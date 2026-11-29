@@ -1751,8 +1751,8 @@ import {
     if (isReaderSessionIdle()) return;
     syncTimer = setTimeout(() => {
       syncTimer = null;
-      pendingPositionSave = null;
       if (isReaderSessionIdle()) return;
+      pendingPositionSave = null;
       positionSaveChain = positionSaveChain
         .then(() => {
           if (epoch !== positionSaveEpoch) return undefined;

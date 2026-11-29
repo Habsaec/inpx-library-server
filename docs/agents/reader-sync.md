@@ -47,6 +47,8 @@ Shared logic lives in `public/position-sync.js` (copied to Android `public/inpx-
 
 Both readers use the translated section and offset for navigation and verification. Translation invalidates section-local paginator coordinates. Pre-split FB2 bookmark and annotation CFIs are resolved against the original top-level block numbers. Highlights that span buckets are drawn in each affected section. New bucket-local CFIs include the spine assertion `[fb2-bucket]`. Old Android chapter bookmarks (`0#N`) retain their whole-body heading number.
 
+The web reader keeps a pending position when the session becomes idle during the save debounce. Closing the tab flushes that position with the original CAS revision.
+
 ## Read state and history
 
 - `GET /api/reader-activity-sync-meta` — read-state and reading-history revs
