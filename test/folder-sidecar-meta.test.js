@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import iconv from 'iconv-lite';
 import { initDb, db, addSource, getSourceById, updateSource, getMeta } from '../src/db.js';
 import { indexFolder } from '../src/folder-indexer.js';
@@ -72,7 +72,7 @@ const COMIC_INFO = `<?xml version="1.0"?>
 function writeZip(file, entries) {
   return new Promise((resolve, reject) => {
     const out = fs.createWriteStream(file);
-    const archive = archiver('zip', { store: true });
+    const archive = new ZipArchive({ store: true });
     out.on('close', resolve);
     archive.on('error', reject);
     archive.pipe(out);

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWriteStream } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -86,7 +86,7 @@ console.log(`  Project version: ${version}`);
 console.log();
 
 const output = createWriteStream(outPath);
-const archive = archiver('zip', { zlib: { level: 9 } });
+const archive = new ZipArchive({ zlib: { level: 9 } });
 
 archive.on('warning', (err) => {
   if (err.code === 'ENOENT') console.warn('  WARN:', err.message);

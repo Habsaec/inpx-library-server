@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/Habsaec/inpx-library-server/releases/latest"><img src="https://img.shields.io/github/v/release/Habsaec/inpx-library-server?style=flat-square&labelColor=1e1a16&color=a1671b&label=release" alt="Latest release"></a>
   <a href="https://hub.docker.com/r/habsaec/inpx-library-server"><img src="https://img.shields.io/badge/docker-amd64%20%7C%20arm64-7a5a28?style=flat-square&labelColor=1e1a16" alt="Docker amd64 / arm64"></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D20-9a8e7e?style=flat-square&labelColor=1e1a16" alt="Node.js 20+">
+  <img src="https://img.shields.io/badge/node-%3E%3D20.9-9a8e7e?style=flat-square&labelColor=1e1a16" alt="Node.js 20.9+">
   <img src="https://img.shields.io/badge/OPDS-1.x%20%7C%202-3d4a5c?style=flat-square&labelColor=1e1a16" alt="OPDS 1.x / 2">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d4ac5c?style=flat-square&labelColor=1e1a16" alt="MIT License"></a>
 </p>
@@ -97,7 +97,13 @@ docker run -d \
   habsaec/inpx-library-server:latest
 ```
 
-Откройте http://localhost:3000 и войдите как **admin / admin**.
+Откройте http://localhost:3000 и войдите как **admin** с паролем из файла `data/.initial-admin-password` (или из `INPX_BOOTSTRAP_ADMIN_PASSWORD`, если он задан).
+
+Если в Docker используется стандартный путь к данным, прочитайте файл с паролем с хоста командой ниже.
+
+```sh
+docker exec inpx-library cat /app/data/.initial-admin-password
+```
 
 - `inpx-data` — база, настройки и кэш. Её и нужно бэкапить.
 - `inpx-app` — код приложения. При запуске нового образа код в томе обновляется сам.
@@ -143,7 +149,7 @@ docker compose up -d
 1. Создайте папку данных: `mkdir -p /volume1/docker/inpx-library-data`.
 2. В `docker-compose.yml` раскомментируйте строку с томом книг и укажите свой путь, например `- /volume1/books/library:/library:ro`.
 3. **Container Manager → Проект → Создать**, выберите папку с `docker-compose.yml` → **Применить**.
-4. Откройте `http://<IP-NAS>:3000` → **admin / admin**.
+4. Откройте `http://<IP-NAS>:3000` → **admin** с паролем из файла `data/.initial-admin-password` (или из `INPX_BOOTSTRAP_ADMIN_PASSWORD`, если он задан).
 
 Образ собран для **amd64** и **arm64**.
 </details>
@@ -174,7 +180,7 @@ sudo journalctl -u inpx-library -f
 
 ### macOS
 
-Нужны Xcode Command Line Tools и Node.js 20+ (Homebrew или установщик с nodejs.org).
+Нужны Xcode Command Line Tools и Node.js 20.9+ (Homebrew или установщик с nodejs.org).
 
 ```bash
 git clone https://github.com/Habsaec/inpx-library-server.git
@@ -185,7 +191,13 @@ sudo ./install.sh
 
 ## Первые шаги
 
-1. Войдите как **admin / admin** и сразу смените пароль в профиле.
+1. Войдите как **admin**.
+
+   При первом запуске сервер по умолчанию сохраняет случайный пароль в `data/.initial-admin-password`. Полный путь к файлу указан в журнале запуска. Откройте файл и скопируйте пароль.
+
+   Если вы задали `INPX_BOOTSTRAP_ADMIN_PASSWORD` до первого запуска, используйте это значение. В этом случае сервер пропускает создание файла с паролем.
+
+   После входа смените пароль в профиле и удалите файл с начальным паролем, если он был создан.
 2. **Админка → Источники книг → «Добавить источник»**: путь к файлу `.inpx`, к библиотеке Calibre или к папке с книгами (для Docker — путь внутри контейнера, например `/library`).
 3. Дождитесь индексации. Ход виден в админке; коллекция из сотен тысяч книг индексируется около 45 минут.
 4. Создайте пользователей в **Админка → Пользователи** или включите там же «Анонимный доступ».

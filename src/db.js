@@ -648,7 +648,6 @@ function ensureCatalogSchema(tableName) {
 
 function seedDefaultAdmin() {
   const DEFAULT_ADMIN_USERNAME = 'admin';
-  const DEFAULT_ADMIN_PASSWORD = 'admin';
 
   const adminCount = db.prepare(`SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'`).get().cnt;
   if (adminCount > 0) {
@@ -660,9 +659,8 @@ function seedDefaultAdmin() {
     db.prepare(`
       INSERT INTO users(username, password_hash, role)
       VALUES(?, ?, 'admin')
-    `).run(DEFAULT_ADMIN_USERNAME, hashPassword(DEFAULT_ADMIN_PASSWORD));
-    console.log(`[init] Admin user created: ${DEFAULT_ADMIN_USERNAME} / ${DEFAULT_ADMIN_PASSWORD}`);
-    console.warn('[security] WARNING: Смените пароль admin в профиле после первого входа.');
+    `).run(DEFAULT_ADMIN_USERNAME, hashPassword(getBootstrapAdminPassword()));
+    console.log(`[init] Admin user created: ${DEFAULT_ADMIN_USERNAME}`);
     return;
   }
 
@@ -671,14 +669,33 @@ function seedDefaultAdmin() {
       UPDATE users
       SET password_hash = ?, role = 'admin'
       WHERE username = ?
-    `).run(hashPassword(DEFAULT_ADMIN_PASSWORD), DEFAULT_ADMIN_USERNAME);
-    console.log(`[init] Admin password reset to default.`);
+    `).run(hashPassword(getBootstrapAdminPassword()), DEFAULT_ADMIN_USERNAME);
+    console.log('[init] Local password initialized for admin.');
     return;
   }
 
   if (existing.role !== 'admin') {
     db.prepare(`UPDATE users SET role = 'admin' WHERE username = ?`).run(DEFAULT_ADMIN_USERNAME);
   }
+}
+
+function getBootstrapAdminPassword() {
+  const configured = process.env.INPX_BOOTSTRAP_ADMIN_PASSWORD;
+  if (configured) return configured;
+
+  const passwordFile = path.join(config.dataDir, '.initial-admin-password');
+  const password = crypto.randomBytes(24).toString('base64url');
+  try {
+    fs.writeFileSync(passwordFile, password + '\n', { mode: 0o600, flag: 'wx' });
+  } catch (error) {
+    if (error?.code === 'EEXIST' && fs.lstatSync(passwordFile).isFile()) {
+      const saved = fs.readFileSync(passwordFile, 'utf8').trim();
+      if (/^[A-Za-z0-9_-]{32}$/.test(saved)) return saved;
+    }
+    throw new Error('Cannot write the initial admin password. Set INPX_BOOTSTRAP_ADMIN_PASSWORD or check the data directory permissions.', { cause: error });
+  }
+  console.log(`[init] Initial admin password saved to ${passwordFile}`);
+  return password;
 }
 
 let _stmtGetUser = null;

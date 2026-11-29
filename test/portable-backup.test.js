@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { initDb, db, reattachDetachedUserData, encryptValue, decryptValue } from '../src/db.js';
 import { initCollections } from '../src/collections.js';
+import { config } from '../src/config.js';
 import {
   writePortableBackupFile, importPortableBackup,
-  PORTABLE_EXPORTED_TABLES, PORTABLE_SKIPPED_TABLES
+  PORTABLE_EXPORTED_TABLES, PORTABLE_SKIPPED_TABLES, PORTABLE_BACKUP_FORMAT
 } from '../src/services/portable-backup.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pbk-'));
@@ -26,6 +28,51 @@ test('every table is classified as exported or skipped', () => {
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'books_fts%'").all().map((r) => r.name);
   const unclassified = tables.filter((n) => !PORTABLE_EXPORTED_TABLES.has(n) && !PORTABLE_SKIPPED_TABLES.has(n));
   assert.deepEqual(unclassified, [], 'classify new tables in src/services/portable-backup.js');
+});
+
+test('a malformed record after a full batch leaves settings unchanged', async () => {
+  const file = path.join(tmp, 'invalid.jsonl.gz');
+  const header = JSON.stringify({ format: PORTABLE_BACKUP_FORMAT, version: 1 });
+  const row = JSON.stringify({ t: 'setting', r: { key: 'restore_atomicity_test', value: 'changed' } });
+  fs.writeFileSync(file, gzipSync(header + '\n' + (row + '\n').repeat(400) + '{\n'));
+
+  await assert.rejects(importPortableBackup(file), { code: 'INVALID_BACKUP' });
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key = ?').get('restore_atomicity_test'), undefined);
+});
+
+test('a truncated gzip leaves settings unchanged', async () => {
+  const file = path.join(tmp, 'truncated.jsonl.gz');
+  const header = JSON.stringify({ format: PORTABLE_BACKUP_FORMAT, version: 1 });
+  const row = JSON.stringify({ t: 'setting', r: { key: 'restore_truncated_test', value: 'changed' } });
+  const zip = gzipSync(header + '\n' + (row + '\n').repeat(400));
+  fs.writeFileSync(file, zip.subarray(0, zip.length - 4));
+
+  await assert.rejects(importPortableBackup(file), { code: 'INVALID_BACKUP' });
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key = ?').get('restore_truncated_test'), undefined);
+});
+
+test('an apply error rolls back database writes and replaced appearance files', async (context) => {
+  const file = path.join(tmp, 'apply-error.jsonl.gz');
+  const uiDir = path.join(config.dataDir, 'ui');
+  fs.mkdirSync(path.join(uiDir, 'restore-error-target.png'), { recursive: true });
+  const original = path.join(uiDir, 'restore-original.png');
+  fs.writeFileSync(original, 'original');
+  context.after(() => {
+    fs.unlinkSync(original);
+    fs.rmdirSync(path.join(uiDir, 'restore-error-target.png'));
+  });
+  const uiRecord = (name) => ({ t: 'ui_file', r: { name, b64: Buffer.from('replacement').toString('base64') } });
+  const records = [
+    { format: PORTABLE_BACKUP_FORMAT, version: 1 },
+    { t: 'setting', r: { key: 'restore_apply_test', value: 'changed' } },
+    uiRecord('restore-original.png'),
+    uiRecord('restore-error-target.png')
+  ];
+  fs.writeFileSync(file, gzipSync(records.map((record) => JSON.stringify(record)).join('\n')));
+
+  await assert.rejects(importPortableBackup(file), { code: 'INVALID_BACKUP' });
+  assert.equal(db.prepare('SELECT value FROM settings WHERE key = ?').get('restore_apply_test'), undefined);
+  assert.equal(fs.readFileSync(original, 'utf8'), 'original');
 });
 
 test('round trip onto a server where book ids differ and an old id collides with another book', async () => {

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-if (!process.env.DATA_DIR) {
+{
   // Fresh dir per process: a pid-named dir gets reused after pid recycling, and tests that
   // insert unique rows (genres_catalog.name, ...) then fail on leftover data from an old run.
   // Dirs of finished runs can't be removed on exit (DB open on Windows): sweep old ones here.
@@ -34,6 +34,7 @@ if (!process.env.DATA_DIR) {
 }
 
 process.env.INPX_TEST_RUN = '1';
+process.env.INPX_BOOTSTRAP_ADMIN_PASSWORD = 'admin';
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
 
 fs.mkdirSync(process.env.DATA_DIR, { recursive: true });

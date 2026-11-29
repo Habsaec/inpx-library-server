@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import iconv from 'iconv-lite';
 import { initDb, db, addSource } from '../src/db.js';
 import { rebuildIndex } from '../src/inpx.js';
@@ -18,7 +18,7 @@ function inpLine({ author, title, libId }) {
 async function writeInpx(filePath, inps) {
   await new Promise((resolve, reject) => {
     const out = fs.createWriteStream(filePath);
-    const zip = archiver('zip');
+    const zip = new ZipArchive();
     out.on('close', resolve);
     zip.on('error', reject);
     zip.pipe(out);

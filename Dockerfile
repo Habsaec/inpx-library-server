@@ -1,8 +1,8 @@
 # --- Build stage: полная Node image со всеми инструментами для сборки нативных модулей ---
 FROM node:20-bookworm AS builder
 WORKDIR /app
-COPY package.json ./
-RUN npm install --omit=dev
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 
 # --- Assets stage: сборка минифицированных JS/CSS ---
 FROM node:20-bookworm-slim AS assets

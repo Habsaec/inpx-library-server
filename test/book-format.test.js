@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { Writable } from 'node:stream';
 import { detectBookFormat, classifyReaderExt } from '../src/utils/book-format.js';
 
@@ -10,7 +10,7 @@ function buildZip(entries) {
     const sink = new Writable({
       write(chunk, _enc, cb) { chunks.push(chunk); cb(); }
     });
-    const zip = archiver('zip', { zlib: { level: 0 } });
+    const zip = new ZipArchive({ zlib: { level: 0 } });
     zip.on('error', reject);
     sink.on('finish', () => resolve(Buffer.concat(chunks)));
     zip.pipe(sink);

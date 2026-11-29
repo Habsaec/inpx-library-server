@@ -22,7 +22,13 @@ docker run -d \
   habsaec/inpx-library-server:latest
 ```
 
-Откройте [http://localhost:3000](http://localhost:3000) и войдите как **admin / admin**.
+Откройте [http://localhost:3000](http://localhost:3000) и войдите как **admin** с паролем из файла `data/.initial-admin-password` (или из `INPX_BOOTSTRAP_ADMIN_PASSWORD`, если он задан).
+
+Если в Docker используется стандартный путь к данным, прочитайте файл с паролем с хоста командой ниже.
+
+```sh
+docker exec inpx-library cat /app/data/.initial-admin-password
+```
 
 - `inpx-data` — база, настройки и кэш. Именно её нужно бэкапить.
 - `inpx-app` — код приложения. При запуске нового образа код в томе обновляется сам.
@@ -68,7 +74,7 @@ docker compose up -d
 1. Создайте папку для данных: `mkdir -p /volume1/docker/inpx-library-data`.
 2. В `docker-compose.yml` раскомментируйте строку с томом книг и укажите путь, например `- /volume1/books/library:/library:ro`.
 3. **Container Manager → Project → Create**, выберите папку с `docker-compose.yml` → **Apply**.
-4. Откройте `http://<IP-NAS>:3000` → **admin / admin**.
+4. Откройте `http://<IP-NAS>:3000` → **admin** с паролем из файла `data/.initial-admin-password` (или из `INPX_BOOTSTRAP_ADMIN_PASSWORD`, если он задан).
 
 </TabItem>
 <TabItem label="Windows">
@@ -101,7 +107,7 @@ sudo journalctl -u inpx-library -f
 </TabItem>
 <TabItem label="macOS">
 
-Нужны Xcode Command Line Tools и Node.js 20+ (Homebrew или установщик с nodejs.org).
+Нужны Xcode Command Line Tools и Node.js 20.9+ (Homebrew или установщик с nodejs.org).
 
 ```bash
 git clone https://github.com/Habsaec/inpx-library-server.git

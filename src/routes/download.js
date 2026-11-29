@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { t, tp } from '../i18n.js';
 import { ApiErrorCode } from '../api-errors.js';
 import { requireDownloadAuth } from '../middleware/auth.js';
@@ -89,7 +89,7 @@ function parsePerBookZip(req) {
 /** Один файл — один небольшой ZIP в памяти (для вложения в общий архив). */
 function bufferSingleFileZip(content, entryName) {
   return new Promise((resolve, reject) => {
-    const inner = archiver('zip', { store: true, forceZip64: false, forceLocalTime: true });
+    const inner = new ZipArchive({ store: true, forceZip64: false, forceLocalTime: true });
     const chunks = [];
     inner.on('data', (chunk) => chunks.push(chunk));
     inner.on('end', () => resolve(Buffer.concat(chunks)));
@@ -178,7 +178,7 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     res.setHeader('X-Batch-Requested', String(bookIds.length));
     res.type('application/zip');
 
-    const archive = archiver('zip', {
+    const archive = new ZipArchive({
       store: true,
       forceZip64: bookIds.length > 200,
       forceLocalTime: true

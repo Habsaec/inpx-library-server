@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import sharp from 'sharp';
 import { config } from '../src/config.js';
 import { decodeJxlInWorker } from '../src/services/jxl-pool.js';
@@ -19,7 +19,7 @@ function buildZip(entries) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     const sink = new Writable({ write(chunk, _enc, cb) { chunks.push(chunk); cb(); } });
-    const zip = archiver('zip', { zlib: { level: 0 } });
+    const zip = new ZipArchive({ zlib: { level: 0 } });
     zip.on('error', reject);
     sink.on('finish', () => resolve(Buffer.concat(chunks)));
     zip.pipe(sink);

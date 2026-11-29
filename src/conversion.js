@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { config } from './config.js';
 import { logSystemEvent } from './services/system-events.js';
 import { readBookBuffer, readBookBufferForDelivery } from './fb2.js';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import {
   DOWNLOAD_FORMATS,
   FB2_ZIP_FORMAT,
@@ -212,7 +212,7 @@ function getBookFormatFileName(book, format, style = null) {
 
 function zipSingleFile(content, entryName) {
   return new Promise((resolve, reject) => {
-    const archive = archiver('zip', { zlib: { level: 6 }, forceLocalTime: true });
+    const archive = new ZipArchive({ zlib: { level: 6 }, forceLocalTime: true });
     const chunks = [];
     archive.on('data', (chunk) => chunks.push(chunk));
     archive.on('end', () => resolve(Buffer.concat(chunks)));

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { config } from './config.js';
 import { listSevenZipEntries, readSevenZipEntry } from './seven-zip.js';
 import { detectImageMimeFromBuffer } from './services/cover.js';
@@ -227,7 +227,7 @@ function normalizeEpubEntryList(entries) {
 function zipBuffers(entries) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    const archive = archiver('zip', { zlib: { level: 9 } });
+    const archive = new ZipArchive({ zlib: { level: 9 } });
     archive.on('error', reject);
     archive.on('data', (chunk) => chunks.push(chunk));
     archive.on('end', () => resolve(Buffer.concat(chunks)));

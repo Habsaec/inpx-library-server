@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { initDb, db, addSource, getSourceById } from '../src/db.js';
 import { indexCalibre } from '../src/calibre-indexer.js';
 import { indexFolder } from '../src/folder-indexer.js';
@@ -94,7 +94,7 @@ test('folder sources: loose PDF / DJVU / TXT… indexed by file name, not inside
     fs.writeFileSync(path.join(dir, 'skip.lit'), 'x');
     await new Promise((resolve, reject) => {
       const out = fs.createWriteStream(path.join(dir, 'pack.zip'));
-      const zip = archiver('zip');
+      const zip = new ZipArchive();
       out.on('close', resolve);
       zip.on('error', reject);
       zip.pipe(out);

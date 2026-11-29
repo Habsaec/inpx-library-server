@@ -7,7 +7,13 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 <Steps>
 
-1. **Sign in** as **admin / admin** and change the password in your profile right away. To switch the interface to English, press **EN** in the top bar.
+1. Sign in as **admin**.
+
+   On first startup, the server saves a random password in `data/.initial-admin-password` by default. The startup log shows the full path to the file. Open the file and copy the password.
+
+   If you set `INPX_BOOTSTRAP_ADMIN_PASSWORD` before first startup, use that value. The server skips creating the password file in this case.
+
+   After signing in, change the password in your profile and delete the initial password file if it was created.
 
 2. **Add a source.** Admin → **Book sources → Add source**: the path to a `.inpx` file, to a Calibre library or to a folder with books. In Docker, use the path inside the container, e.g. `/library`.
 

@@ -9,7 +9,7 @@ const rootDir = path.resolve(__dirname, '..');
 
 for (const fileName of ['.env', '.env.local']) {
   const target = path.join(rootDir, fileName);
-  if (fs.existsSync(target)) {
+  if (process.env.INPX_TEST_RUN !== '1' && fs.existsSync(target)) {
     dotenv.config({ path: target, override: fileName === '.env.local' });
   }
 }

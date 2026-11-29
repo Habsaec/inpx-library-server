@@ -20,3 +20,7 @@ Optional OpenID Connect login (Authentik-compatible): Authorization Code + PKCE,
 ## Android HTTPS
 
 - Android HTTPS with a home CA (app-only): the app's `network_security_config.xml` trusts `system` + `user` certificate stores, so a server behind a reverse proxy with a certificate from the owner's own CA (mkcert) works once that CA is installed in Android settings; chain and host name checks are not relaxed, there is no per-server CA import. No server API
+
+## Initial administrator
+
+A new installation creates the local administrator `admin` with `INPX_BOOTSTRAP_ADMIN_PASSWORD` or a random password saved to `data/.initial-admin-password` (under the configured data directory). Passwords are never printed. Change the initial password and remove the file after sign-in. Existing administrator passwords are preserved.

@@ -18,3 +18,5 @@ Scope: turning a catalog book into a downloadable or mailed file
 
 - E-mail to an e-reader (`/api/send-to-ereader/:id`, `/batch`) names the attachment by the title (`EMAIL_FILENAME_STYLE` = `title`, `resolveDownload(…, { filenameStyle })`), whatever Admin → Конвертация → Скачивание says: Kindle shows the attachment name as the book title. Downloads, ZIP and Telegram keep the admin style
 - Download format `fb2zip` (label `FB2.ZIP`, file `*.fb2.zip`, `application/zip`): the delivered FB2 (WebP mode, sidecar images applied) zipped as a single entry in memory (`resolveDownload`); offered for every FB2 book without fb2cng, admin can disable it like other formats. Additive entry in `downloadFormats`; OPDS links unchanged. The web e-mail dialog remembers the last format in `localStorage['ereader-format']`
+
+- ZIP writers use Archiver 8's `ZipArchive` for downloads, converted FB2, and EPUB repair. The archive formats and existing streaming behavior remain compatible.

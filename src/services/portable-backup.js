@@ -8,7 +8,7 @@
  * expires); `reattachDetachedUserData` then moves them onto the real books — now, or when indexing creates them.
  * Merge rule: rows that already exist win (INSERT OR IGNORE / UPDATE OR IGNORE).
  *
- * Streams both ways and yields to the event loop (time-sliced), so a 700k-book server is not blocked.
+ * The compressed input is streamed to disk before a single database transaction applies the restore.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import zlib from 'node:zlib';
 import readline from 'node:readline';
 import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
+import Database from 'better-sqlite3';
 import {
   db, runWithForeignKeysOff, reattachDetachedUserData, touchUserReaderRevision, encryptValue, decryptValue
 } from '../db.js';
@@ -295,11 +296,6 @@ function rewriteHomeLayout(raw, maps) {
 export async function importPortableBackup(filePath, {
   dryRun = false, replaceUsers = false, includeSources = true, includeSettings = true, password = ''
 } = {}) {
-  const input = await openBackupSource(filePath, password); // throws BackupPasswordError (code BACKUP_PASSWORD)
-  const gunzip = zlib.createGunzip();
-  input.on('error', (e) => gunzip.destroy(e));
-  const rl = readline.createInterface({ input: input.pipe(gunzip), crlfDelay: Infinity });
-
   const summary = {
     dryRun, header: null,
     users: { created: 0, replaced: 0, kept: 0, invalid: 0 },
@@ -313,6 +309,10 @@ export async function importPortableBackup(filePath, {
   const homeRewrite = new Set();
   const userExists = new Map();
   const seenRefs = new Set();
+  const restoreDir = await fs.promises.mkdtemp(path.join(config.dataDir, '.restore-'));
+  const uiChanges = [];
+  let staging;
+  let preserveRestoreDir = false;
 
   const hasUser = (username) => {
     if (!userExists.has(username)) userExists.set(username, Boolean(db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)));
@@ -453,8 +453,25 @@ export async function importPortableBackup(filePath, {
         summary.uiFiles += 1;
         if (!dryRun) {
           const dir = path.join(config.dataDir, 'ui');
+          const target = path.join(dir, r.name);
+          const previous = path.join(restoreDir, `ui-original-${uiChanges.length}`);
+          const next = path.join(restoreDir, 'ui-next');
+          const data = Buffer.from(r.b64, 'base64');
+          if (data.length > UI_FILE_MAX_BYTES) throw new BackupFormatError('Appearance file is too large');
           fs.mkdirSync(dir, { recursive: true });
-          fs.writeFileSync(path.join(dir, r.name), Buffer.from(r.b64, 'base64'));
+          fs.writeFileSync(next, data, { flag: 'wx' });
+          let hadPrevious = false;
+          try {
+            if (!fs.lstatSync(target).isFile()) throw new BackupFormatError('Appearance file target is not a regular file');
+            fs.renameSync(target, previous);
+            hadPrevious = true;
+          } catch (error) {
+            if (error?.code !== 'ENOENT') throw error;
+          }
+          const change = { target, previous, hadPrevious, installed: false };
+          uiChanges.push(change);
+          fs.renameSync(next, target);
+          change.installed = true;
         }
         break;
       }
@@ -485,54 +502,88 @@ export async function importPortableBackup(filePath, {
     }
   };
 
-  let batch = [];
-  const flushBatch = async () => {
-    if (!batch.length) return;
-    const current = batch;
-    batch = [];
-    runWithForeignKeysOff(() => db.transaction(() => { for (const rec of current) apply(rec); })());
-    await yieldLoop();
-  };
-
-  let first = true;
   try {
-    for await (const line of rl) {
-      if (!line) continue;
-      let rec;
-      try { rec = JSON.parse(line); } catch { throw new BackupFormatError('Invalid JSON line'); }
-      if (first) {
-        first = false;
-        if (rec?.format !== PORTABLE_BACKUP_FORMAT) throw new BackupFormatError('Not a portable backup');
-        if (Number(rec.version) > PORTABLE_BACKUP_VERSION) throw new BackupFormatError('Backup is from a newer version');
-        summary.header = rec;
-        stamp.value = String(rec.createdAt || '').replace(/[^0-9TZ]/g, '').slice(0, 20) || 'x';
-        continue;
+    staging = new Database(path.join(restoreDir, 'records.db'));
+    staging.pragma('journal_mode = OFF');
+    staging.exec('CREATE TABLE records (line TEXT NOT NULL)');
+    const insert = staging.prepare('INSERT INTO records (line) VALUES (?)');
+    const stageBatch = staging.transaction((lines) => {
+      for (const line of lines) insert.run(line);
+    });
+    const input = await openBackupSource(filePath, password);
+    const gunzip = zlib.createGunzip();
+    const decompressed = pipeline(input, gunzip);
+    // Await the pipeline independently of the readline iterator to verify the gzip trailer.
+    decompressed.catch(() => {});
+    const rl = readline.createInterface({ input: gunzip, crlfDelay: Infinity });
+    try {
+      let batch = [];
+      for await (const line of rl) {
+        if (!line) continue;
+        let rec;
+        try { rec = JSON.parse(line); } catch { throw new BackupFormatError('Invalid JSON line'); }
+        if (!summary.header) {
+          if (rec?.format !== PORTABLE_BACKUP_FORMAT) throw new BackupFormatError('Not a portable backup');
+          if (Number(rec.version) > PORTABLE_BACKUP_VERSION) throw new BackupFormatError('Backup is from a newer version');
+          summary.header = rec;
+          stamp.value = String(rec.createdAt || '').replace(/[^0-9TZ]/g, '').slice(0, 20) || 'x';
+          continue;
+        }
+        if (!rec || typeof rec.t !== 'string') throw new BackupFormatError('Invalid backup record');
+        batch.push(line);
+        if (batch.length >= 400 || line.length > 64 * 1024) {
+          stageBatch(batch);
+          batch = [];
+          await yieldLoop();
+        }
       }
-      batch.push(rec);
-      if (batch.length >= 400) await flushBatch();
+      await decompressed;
+      if (!summary.header) throw new BackupFormatError('Empty file');
+      stageBatch(batch);
+    } catch (error) {
+      gunzip.destroy();
+      await decompressed.catch(() => {});
+      if (error instanceof BackupFormatError) throw error;
+      throw new BackupFormatError(`Backup file cannot be read: ${error.message}`);
     }
-    await flushBatch();
-  } catch (error) {
-    if (error instanceof BackupFormatError) throw error;
-    const wrapped = new BackupFormatError(`Backup file cannot be read: ${error.message}`);
-    throw wrapped;
-  }
-  if (first) throw new BackupFormatError('Empty file');
 
-  if (!dryRun) {
     runWithForeignKeysOff(() => db.transaction(() => {
+      for (const { line } of staging.prepare('SELECT line FROM records ORDER BY rowid').iterate()) {
+        apply(JSON.parse(line));
+      }
+      if (dryRun) return;
       for (const username of homeRewrite) {
         const row = db.prepare('SELECT home_layout FROM users WHERE username = ?').get(username);
         if (row?.home_layout) {
           db.prepare('UPDATE users SET home_layout = ? WHERE username = ?').run(rewriteHomeLayout(row.home_layout, maps), username);
         }
       }
+      summary.matchedNow = reattachDetachedUserData(null);
+      for (const username of touchedUsers) {
+        touchUserReaderRevision(username, 'read_books_rev');
+        touchUserReaderRevision(username, 'reading_history_rev');
+      }
     })());
-    summary.matchedNow = runWithForeignKeysOff(() => reattachDetachedUserData(null));
-    for (const username of touchedUsers) {
-      touchUserReaderRevision(username, 'read_books_rev');
-      touchUserReaderRevision(username, 'reading_history_rev');
+    return summary;
+  } catch (error) {
+    const rollbackErrors = [];
+    for (const { target, previous, hadPrevious, installed } of uiChanges.reverse()) {
+      try {
+        if (installed) fs.unlinkSync(target);
+        if (hadPrevious) fs.renameSync(previous, target);
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError);
+      }
     }
+    if (rollbackErrors.length) {
+      preserveRestoreDir = true;
+      throw new AggregateError([error, ...rollbackErrors], `Restore failed and appearance files need recovery from ${restoreDir}`);
+    }
+    throw error;
+  } finally {
+    staging?.close();
+    if (!preserveRestoreDir) await fs.promises.rm(restoreDir, { recursive: true, force: true }).catch((error) => {
+      console.warn('[backup] Could not remove restore staging directory:', error.message);
+    });
   }
-  return summary;
 }
