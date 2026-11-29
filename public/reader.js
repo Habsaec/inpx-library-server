@@ -20,7 +20,7 @@ import {
   positionFromLocation as sharedPositionFromLocation,
 } from '/reader-shared/reader-position.js';
 import { createSuppressionCounter } from '/reader-shared/suppression-counter.js';
-import { needsRebucket, rebucketAnchor } from '/reader-shared/fb2-rebucket.js';
+import { resolveFb2Position } from '/reader-shared/fb2-rebucket.js';
 import {
   acceptPositionSave,
   acceptServerPosition,
@@ -1868,54 +1868,39 @@ import {
       return true;
     }
     // Saved in the app's EPUB copy of this FB2 (or vice versa): only the fraction applies.
-    const saved = positionForBookFormat(rawSaved, isFb2Active());
+    const formatSafe = positionForBookFormat(rawSaved, isFb2Active());
+    const saved = isFb2Active() ? resolveFb2Position(formatSafe, view.book) : formatSafe;
     const cfi = String(saved.position || '').trim();
     const fb2Href = String(saved.fb2Href || '').trim();
     const frac = savedFraction(saved);
+    let verificationTarget = saved;
     const hasCfi = cfi && !isAppReaderPosition(cfi);
     try {
       if (isFb2Active()) {
         // v4 text anchor is layout-independent and exact. Fraction remains the
         // book-wide display/fallback coordinate; fb2Href is the coarsest fallback.
-        const sectionIndex = Number(saved.sectionIndex);
-        const textOffset = Number(saved.textOffset);
-        const linearCount = (view?.book?.sections || []).filter((s) => s?.linear !== 'no').length;
-        const staleExplodedSection = linearCount <= 1 && sectionIndex > 0;
-        /* #40: a position saved before the body was split into buckets says "offset N into
-           the whole body", but section 0 is now only the first bucket. Translate it through
-           the quote, which survives splitting byte for byte. If the quote cannot be found,
-           `rebucketAnchor` returns null and we fall through to the fraction below — the
-           coordinate that does not depend on the section layout at all. */
-        let restoreSection = sectionIndex;
-        let restoreOffset = textOffset;
-        if (needsRebucket(saved, linearCount)) {
-          const moved = rebucketAnchor(saved, (view?.book?.sections || []).map((s) => {
-            try { return s?.createDocument?.()?.body?.textContent || ''; } catch { return ''; }
-          }));
-          if (moved) {
-            restoreSection = moved.sectionIndex;
-            restoreOffset = moved.textOffset;
-          } else {
-            restoreSection = Number.NaN;
-          }
-        }
+        const sectionIndex = saved.sectionIndex == null ? NaN : Number(saved.sectionIndex);
+        const textOffset = saved.textOffset == null ? NaN : Number(saved.textOffset);
+        const linearCount = view.book.sections.filter((s) => s.linear !== 'no').length;
+        const staleExplodedSection = (view.book.fb2FictionCount ?? linearCount) <= 1 && sectionIndex > 0;
         let restoredByTextAnchor = false;
         if (
-          Number.isInteger(restoreSection)
-          && restoreSection >= 0
-          && Number.isInteger(restoreOffset)
-          && restoreOffset >= 0
+          Number.isInteger(sectionIndex)
+          && sectionIndex >= 0
+          && Number.isInteger(textOffset)
+          && textOffset >= 0
           && !staleExplodedSection
           && typeof view.goToTextAnchor === 'function'
         ) {
           try {
-            await view.goToTextAnchor(restoreSection, restoreOffset, String(saved.textQuote || ''));
+            await view.goToTextAnchor(sectionIndex, textOffset, String(saved.textQuote || ''));
             restoredByTextAnchor = true;
           } catch { /* fall through to fraction/href */ }
         }
         if (restoredByTextAnchor) {
           // Exact anchor restored.
         } else if (frac > 0) {
+          verificationTarget = { fraction: frac };
           await view.goToFraction(frac);
         } else if (fb2Href && isFb2Href(fb2Href)) {
           await view.init({ lastLocation: fb2Href });
@@ -1937,7 +1922,7 @@ import {
       await view.renderer.next();
     }
     await waitForLayoutSettled(1200);
-    return isRestoredPositionVerified(saved);
+    return isRestoredPositionVerified(verificationTarget);
   }
 
   /* ===== Auto-mark as read when finished ===== */

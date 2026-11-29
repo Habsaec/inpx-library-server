@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { needsRebucket, rebucketAnchor, normalizeBodyText } from '../public/reader-shared/fb2-rebucket.js';
+import { needsRebucket, rebucketAnchor, normalizeBodyText, resolveFb2Position } from '../public/reader-shared/fb2-rebucket.js';
 
 /** Build bucket texts of `size` characters each, numbered so offsets are checkable. */
 function makeBuckets(count, size) {
@@ -96,4 +96,18 @@ test('an unlocatable quote returns null so the caller falls back to fraction', (
 test('normalization matches the reader: whitespace runs collapse, edges trim', () => {
   assert.equal(normalizeBodyText('  a\n\n\tb   c  '), 'a b c');
   assert.equal(normalizeBodyText(null), '');
+});
+
+test('legacy and KOReader coordinates are translated before verification and page settling', () => {
+  const book = { fb2FictionCount: 2, fb2TextLength: 400,
+    sections: [{ fb2TextLength: 220, fb2TextStart: 0 }, { fb2TextLength: 180, fb2TextStart: 220 }] };
+  for (const sectionIndex of [0, null]) {
+    const saved = { sectionIndex, textOffset: 399, textSectionLength: 400, textQuote: 'x', paginatorPage: 40 };
+    const moved = resolveFb2Position(saved, book);
+    assert.equal(moved.sectionIndex, 1);
+    assert.equal(moved.textOffset, 179);
+    assert.equal(moved.textSectionLength, 180);
+    assert.equal(moved.paginatorPage, null);
+    assert.equal(resolveFb2Position(moved, book), moved);
+  }
 });

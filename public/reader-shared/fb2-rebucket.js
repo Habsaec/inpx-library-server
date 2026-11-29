@@ -35,7 +35,7 @@ export function normalizeBodyText(value) {
  */
 export function needsRebucket(saved, sectionCount) {
   if (!saved) return false;
-  const index = Number(saved?.sectionIndex);
+  const index = Number(saved?.sectionIndex ?? 0);
   if (!Number.isInteger(index) || index < 0) return false;
   if (!(sectionCount > 1)) return false;
   return index === 0;
@@ -97,4 +97,41 @@ export function rebucketAnchor(saved, bucketTexts) {
     return { sectionIndex: 0, textOffset: offset };
   }
   return null;
+}
+
+// Resolve once before navigation so verification, cached pages and close-time
+// saves all refer to the same section. A KOSync offset has no section index.
+export function resolveFb2Position(saved, book) {
+  if (!saved || saved.textOffset == null || !Number.isInteger(Number(saved.textOffset))) return saved;
+  const count = book.fb2FictionCount;
+  if (saved.sectionIndex == null && count === 1) return { ...saved, sectionIndex: 0 };
+  if (!needsRebucket(saved, count)) return saved;
+  const firstLength = book.sections[0].fb2TextLength;
+  if (saved.sectionIndex === 0 && Number.isInteger(firstLength) && saved.textSectionLength === firstLength) return saved;
+
+  const sections = book.sections.slice(0, count);
+  let moved = null;
+  // The converter records each bucket's start in the legacy normalized body.
+  // This also handles a quote spanning two sections, or a short final quote.
+  if (Number.isInteger(book.fb2TextLength) && saved.textSectionLength === book.fb2TextLength) {
+    const offset = Number(saved.textOffset);
+    let i = count - 1;
+    while (i > 0 && sections[i].fb2TextStart > offset) i--;
+    if (offset >= 0 && offset <= book.fb2TextLength) {
+      moved = { sectionIndex: i, textOffset: Math.min(sections[i].fb2TextLength, offset - sections[i].fb2TextStart) };
+    }
+  }
+  if (!moved) {
+    moved = rebucketAnchor(saved, sections.map(s => s.createDocument().body.textContent));
+  }
+  return {
+    ...saved,
+    sectionIndex: moved?.sectionIndex ?? null,
+    textOffset: moved?.textOffset ?? null,
+    textSectionLength: moved ? sections[moved.sectionIndex].fb2TextLength : null,
+    fb2Href: moved ? String(moved.sectionIndex) : null,
+    paginatorPage: null,
+    paginatorPages: null,
+    sectionPageFraction: null,
+  };
 }

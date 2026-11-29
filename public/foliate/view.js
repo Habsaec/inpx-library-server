@@ -523,9 +523,12 @@ export class View extends HTMLElement {
             }
             return
         }
-        const { index, anchor } = await this.resolveNavigation(value)
-        const obj = this.#getOverlayer(index)
-        if (obj) {
+        const resolved = await this.resolveNavigation(value)
+        const { index } = resolved
+        for (const segment of resolved.segments ?? [resolved]) {
+            const obj = this.#getOverlayer(segment.index)
+            if (!obj) continue
+            const { anchor } = segment
             const { overlayer, doc } = obj
             overlayer.remove(value)
             if (!remove) {

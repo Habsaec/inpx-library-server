@@ -115,10 +115,11 @@ class NormalizedText {
  * (`entry` = { name, idx, kind, parent }, `offset` = index into the reader's section text).
  * Returns `{ text }` — the reader section text — or null when there is no <body>.
  */
-export function scanFb2Body(xml, visitor = {}) {
+export function scanFb2Body(xml, visitor = {}, collectBodyBlocks = false) {
   const src = String(xml || '');
   const out = new NormalizedText();
   const rootCounts = new Map();
+  const bodyBlocks = collectBodyBlocks ? [] : null;
   const stack = [];
   let seenBody = false;
   let pos = 0;
@@ -163,6 +164,9 @@ export function scanFb2Body(xml, visitor = {}) {
         verse.entry.start = start;
         visitor.close?.(verse.entry, start, out.length);
       }
+    }
+    if (bodyBlocks && entry.parent?.kind === 'BODY' && entry.kind && entry.kind !== 'OUT') {
+      bodyBlocks.push({ start: entry.start, end: out.length });
     }
     if (entry.kind !== 'V') visitor.close?.(entry, entry.start, out.length);
     // Text after the first body is not part of the reader section.
@@ -220,7 +224,7 @@ export function scanFb2Body(xml, visitor = {}) {
     openElement(m[1], tag.endsWith('/'));
   }
   if (!seenBody) return null;
-  return { text: out.toString() };
+  return { text: out.toString(), ...(bodyBlocks ? { bodyBlocks } : {}) };
 }
 
 function entryPath(entry) {
@@ -274,7 +278,7 @@ function quoteAt(text, offset) {
  * the quote in the current buckets (`public/reader-shared/fb2-rebucket.js` does the same
  * for saved positions) or falls back to `fraction`, which does not depend on the layout.
  */
-export function fb2XPointerToAnchor(xml, xpointer) {
+export function fb2XPointerToAnchor(xml, xpointer, readerPosition) {
   const parsed = parseXPointer(xpointer);
   if (!parsed) return null;
   const target = parsed.steps;
@@ -312,7 +316,7 @@ export function fb2XPointerToAnchor(xml, xpointer) {
         found.end = end;
       }
     },
-  });
+  }, readerPosition?.sectionIndex > 0);
   if (!scan || !found || !scan.text.length) return null;
   const { text } = scan;
   const blockEnd = found.end >= 0 ? found.end : text.length;
@@ -323,6 +327,7 @@ export function fb2XPointerToAnchor(xml, xpointer) {
   // `<p> Text` / `<p>&#160;Text` (leading space in the paragraph): anchor the first letter.
   while (offset + 1 < Math.min(text.length, blockEnd) && /\s/.test(text[offset])) offset++;
   return {
+    ...(readerPosition ? { readerOffset: readerBodyOffset(scan, readerPosition, true) } : {}),
     sectionIndex: null,
     textOffset: offset,
     textQuote: quoteAt(text, offset),
@@ -333,32 +338,68 @@ export function fb2XPointerToAnchor(xml, xpointer) {
   };
 }
 
+// A later section's offset starts at zero again;
+// its block boundaries and quote locate it in the original FB2.
+function readerBodyOffset({ text, bodyBlocks }, position, requireUnique = false) {
+  const { sectionIndex, textOffset, textQuote, fraction, textSectionLength } = position;
+  if (!Number.isInteger(textOffset) || textOffset < 0) return null;
+  const quote = String(textQuote || '').replace(WS_RE, ' ').trim();
+  if (!(sectionIndex > 0)) {
+    const offset = Math.min(textOffset, text.length - 1);
+    if (quote && !text.startsWith(quote, offset)) {
+      const nearby = text.indexOf(quote, Math.max(0, offset - QUOTE_SEARCH_WINDOW));
+      if (nearby >= 0 && nearby <= offset + QUOTE_SEARCH_WINDOW) return nearby;
+    }
+    return offset;
+  }
+  const hint = Math.round((fraction || 0) * text.length);
+  // A bucket consists of contiguous whole blocks. Its saved length and
+  // section-local offset disambiguate repeated quotes (even without a quote
+  // near the end of a bucket). The fraction only breaks remaining ties.
+  if (bodyBlocks && textSectionLength > 0 && textOffset <= textSectionLength) {
+    const ends = new Set(bodyBlocks.map(block => block.end));
+    let best = null;
+    for (let i = sectionIndex; i < bodyBlocks.length; i++) {
+      let start = bodyBlocks[i].start;
+      if (text[start] === ' ') start++;
+      if (!ends.has(start + textSectionLength)) continue;
+      const candidate = start + textOffset;
+      if (quote && !text.startsWith(quote, candidate) && !text.startsWith(' ' + quote, candidate)) continue;
+      if (requireUnique && best != null && candidate !== best) return null;
+      if (best == null || Math.abs(candidate - hint) < Math.abs(best - hint)) best = candidate;
+    }
+    if (best != null) return Math.min(best, text.length - 1);
+  }
+  if (!quote) return null;
+  if (requireUnique) {
+    const first = text.indexOf(quote);
+    return first >= 0 && text.indexOf(quote, first + 1) < 0 ? first : null;
+  }
+  const left = text.lastIndexOf(quote, hint);
+  const right = text.indexOf(quote, hint);
+  if (left < 0) return right < 0 ? null : right;
+  return right < 0 || hint - left <= right - hint ? left : right;
+}
+
 /**
  * Reader position → KOReader xpointer of the block at that spot: `{ xpointer, fraction }` or null.
  * `textOffset` (+ `textQuote`, re-found within ±2000 chars like the reader does) wins; otherwise
  * `fraction` of the section text.
  */
-export function fb2AnchorToXPointer(xml, { textOffset = null, textQuote = '', fraction = null } = {}) {
+export function fb2AnchorToXPointer(xml, position = {}) {
   const blocks = [];
   const scan = scanFb2Body(xml, {
     close(entry, start, end) {
       if (BLOCK_NAMES.has(entry.name) && entry.kind && end > start) blocks.push({ start, end, entry });
     },
-  });
+  }, position.sectionIndex > 0);
   if (!scan || !scan.text.length || !blocks.length) return null;
   const { text } = scan;
-  let offset;
-  if (Number.isInteger(textOffset) && textOffset >= 0) {
-    offset = Math.min(textOffset, text.length - 1);
-    const quote = String(textQuote || '').replace(WS_RE, ' ').trim();
-    if (quote && text.slice(offset, offset + quote.length) !== quote) {
-      const nearby = text.indexOf(quote, Math.max(0, offset - QUOTE_SEARCH_WINDOW));
-      if (nearby >= 0 && nearby <= offset + QUOTE_SEARCH_WINDOW) offset = nearby;
-    }
-  } else if (Number.isFinite(Number(fraction)) && Number(fraction) > 0) {
-    offset = Math.min(text.length - 1, Math.round(Math.min(1, Number(fraction)) * text.length));
-  } else {
-    return null;
+  let offset = readerBodyOffset(scan, position);
+  if (offset == null) {
+    const { fraction } = position;
+    if (fraction == null || !Number.isFinite(fraction) || fraction < 0) return null;
+    offset = Math.min(text.length - 1, Math.round(Math.min(1, fraction) * text.length));
   }
   // Blocks close in document order (verses at their stanza end), so sort by start.
   blocks.sort((a, b) => a.start - b.start);

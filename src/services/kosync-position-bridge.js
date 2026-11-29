@@ -85,12 +85,9 @@ function sqliteUtcSeconds(value) {
 
 function sameSpot(current, next) {
   if (!current) return false;
-  /* Was `current.sectionIndex === 0`: that assumed the whole body was one section. Now the
-     body is bucketed (#40), so a stored anchor may sit in any bucket or carry no index at
-     all — what identifies the spot is `textOffset` and the block range it falls in. */
   if (next.textOffset != null && current.textOffset != null) {
-    // KOReader is in the paragraph the reader is in (e.g. it just jumped to the xpointer we served).
-    return current.textOffset >= next.blockStart && current.textOffset < next.blockEnd;
+    const offset = next.readerOffset;
+    return offset != null && offset >= next.blockStart && offset < next.blockEnd;
   }
   return current.fraction != null && Math.abs(current.fraction - next.fraction) < SAME_SPOT_FRACTION;
 }
@@ -106,9 +103,13 @@ export async function bridgeKosyncPositionToReader(username, document, { progres
   if (!book) return 'skip';
   const ext = String(book.ext || '').toLowerCase();
   let next = null;
+  let xml = null;
   if (isFb2Document(doc, book, progress)) {
-    const xml = await loadFb2Body(book);
-    const anchor = xml ? fb2XPointerToAnchor(xml, progress) : null;
+    xml = await loadFb2Body(book);
+  }
+  const current = getReadingPosition(username, book.id);
+  if (xml) {
+    const anchor = fb2XPointerToAnchor(xml, progress, current && !isEpubCfi(current.position) ? current : null);
     if (anchor) next = { ...anchor, fraction: normalizeReadingFraction(anchor.fraction) };
     // An xpointer that does not resolve in this FB2 (notes body, edited file): percentage only.
   }
@@ -117,7 +118,6 @@ export async function bridgeKosyncPositionToReader(username, document, { progres
     if (!REFLOWABLE_EXTS.has(ext) || !Number.isFinite(pct) || pct <= 0) return 'skip';
     next = { fraction: normalizeReadingFraction(pct), sectionIndex: null, textOffset: null, textQuote: null, textSectionLength: null };
   }
-  const current = getReadingPosition(username, book.id);
   if (sameSpot(current, next)) return 'same';
   const sessionId = `${KOSYNC_SESSION_PREFIX}${String(deviceId || 'koreader').slice(0, 100)}`;
   // fb2Href '0' marks the anchor as an FB2 one, like a native web save: `positionForBookFormat`
@@ -167,18 +167,12 @@ export async function readerProgressForKosync(username, document, stored = null)
   if (!pos || isBridgeWrite(pos) || pos.positionVersion < 4) return null;
   const timestamp = sqliteUtcSeconds(pos.updatedAt);
   if (!timestamp || (stored && timestamp <= Number(stored.timestamp || 0))) return null;
-  /* `sectionIndex === 0` used to mean "the single FB2 body". Now the body is split into
-     buckets (#40), so the anchor is identified by `textOffset` alone — the index is either
-     a bucket number or null (an anchor written before buckets existed). Requiring 0 would
-     silently drop every anchor we write. */
-  const useAnchor = pos.textOffset != null
-    && (pos.sectionIndex == null || Number.isFinite(Number(pos.sectionIndex)))
-    && !isEpubCfi(pos.position);
+  const useAnchor = pos.textOffset != null && !isEpubCfi(pos.position);
   if (!useAnchor && !(pos.fraction > 0)) return null;
   const xml = await loadFb2Body(book);
   if (!xml) return null;
   const hit = fb2AnchorToXPointer(xml, useAnchor
-    ? { textOffset: pos.textOffset, textQuote: pos.textQuote }
+    ? pos
     : { fraction: pos.fraction });
   if (!hit) return null;
   return {

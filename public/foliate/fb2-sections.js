@@ -1,3 +1,5 @@
+import * as CFI from './epubcfi.js';
+
 /**
  * Bucketing rule for the FB2 body: the one place that decides how a book's
  * top-level blocks are grouped into reader sections.
@@ -63,4 +65,75 @@ export function bucketizeBlocks(els, limit = STITCH_MAX_BYTES) {
     current.bytes += size;
   }
   return buckets.map((b) => b.els);
+}
+
+/** Map CFIs saved against the old single div.fb2-body onto its bucket wrappers.
+ * The XHTML path is html → body → wrapper → top-level block. Descendants keep
+ * their original path. A range can cover blocks now living in different docs.
+ */
+export function resolveBucketCFI(cfi, starts, sections) {
+  const parts = CFI.parse(cfi);
+  const spine = (parts.parent ?? parts).shift();
+  const index = CFI.fake.toIndex(spine);
+  const direct = { index, anchor: doc => CFI.toRange(doc, parts) };
+  if (spine.at(-1)?.id === 'fb2-bucket') return direct;
+  if (index > 0) {
+    // Before splitting, the notes bodies immediately followed the fiction.
+    // Interim unmarked bucket CFIs use the same spine numbers. A path which
+    // cannot resolve in the old notes document belongs to the interim layout.
+    const notesIndex = starts.length - 1 + index;
+    if (sections[notesIndex]) {
+      try {
+        const doc = sections[notesIndex].createDocument();
+        const range = direct.anchor(doc);
+        // toRange can clamp an invalid child step to the first/last node.
+        // Require the same DOM path, including any stored element IDs.
+        const actual = CFI.parse(CFI.fromRange(range));
+        const samePath = end => {
+          const [expected] = CFI.collapse(parts, end);
+          const [found] = CFI.collapse(actual, end);
+          return expected.length === found.length && expected.every((step, i) =>
+            step.index === found[i].index && (step.offset ?? 0) === (found[i].offset ?? 0)
+            && (!step.id || step.id === found[i].id));
+        };
+        if (samePath(false) && samePath(true)) {
+          return { ...direct, index: notesIndex };
+        }
+      } catch { /* use the current spine */ }
+    }
+    return direct;
+  }
+
+  const locate = (end) => {
+    const [path] = CFI.collapse(parts, end);
+    const step = path?.[2];
+    if (path?.[0]?.index !== 4 || path?.[1]?.index !== 2 || !step || step.index % 2) return null;
+    const block = step.index / 2 - 1;
+    let bucket = starts.length - 1;
+    while (bucket >= 0 && starts[bucket] > block) bucket--;
+    if (bucket < 0) return null;
+    const local = path.slice();
+    local[2] = { ...step, index: step.index - 2 * starts[bucket] };
+    return { bucket, path: [local] };
+  };
+  const first = locate(false);
+  const last = locate(true);
+  if (!first || !last) return direct;
+  const segments = starts.slice(first.bucket, last.bucket + 1).map((_, offset) => {
+    const index = first.bucket + offset;
+    return { index, anchor(doc) {
+      const range = doc.createRange();
+      range.selectNodeContents(doc.body);
+      if (index === first.bucket) {
+        const start = CFI.toRange(doc, first.path);
+        range.setStart(start.startContainer, start.startOffset);
+      }
+      if (index === last.bucket) {
+        const end = CFI.toRange(doc, last.path);
+        range.setEnd(end.endContainer, end.endOffset);
+      }
+      return range;
+    } };
+  });
+  return { ...segments[0], segments };
 }

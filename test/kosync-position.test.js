@@ -278,6 +278,31 @@ function describeBridge() {
     assert.equal(await readerProgressForKosync(USER, epubDoc, null), null, 'no xpointers for a converted EPUB');
   });
 
+  test('later-bucket GET and PUT compare positions in the same book coordinates', async () => {
+    resetPosition();
+    const quote = 'Distinct paragraph in the later bucket.';
+    const xml = `<FictionBook><body><section><p>${'x'.repeat(230000)}</p></section><section><p>${quote}</p></section></body></FictionBook>`;
+    const bookPath = path.join(dir, 'book.fb2');
+    fs.writeFileSync(bookPath, xml);
+    try {
+      setReadingPositionCas(USER, BOOK_ID, 0, '', 99, 0.99, '1', {
+        sectionIndex: 1, textOffset: 0, textQuote: quote, textSectionLength: quote.length,
+        sessionId: 'web-later',
+      });
+      const served = await readerProgressForKosync(USER, fb2Doc);
+      assert.match(served.progress, /section\[2\]/);
+      assert.equal(await bridgeKosyncPositionToReader(USER, fb2Doc, { progress: served.progress }), 'same');
+      db.prepare('UPDATE reading_positions SET last_user_activity_at = NULL WHERE username = ?').run(USER);
+      assert.equal(await bridgeKosyncPositionToReader(USER, fb2Doc, {
+        progress: '/FictionBook/body/section[1]/p[1]',
+      }), 'saved');
+      assert.equal(getReadingPosition(USER, BOOK_ID).textOffset, 0);
+    } finally {
+      fs.writeFileSync(bookPath, FB2);
+      resetPosition();
+    }
+  });
+
   test('KOSync routes: GET returns the reader position, PUT moves the reader', async () => {
     resetPosition();
     const headers = { 'x-auth-user': USER, 'x-auth-key': md5(password), 'content-type': 'application/json' };
@@ -324,3 +349,27 @@ function describeBridge() {
     assert.equal(pulled.progress, '/FictionBook[1]/body[1]/section[2]/title[1]/p[1]', 'web position still reaches KOReader');
   });
 }
+
+test('a later bucket resolves against the whole FB2 before choosing a KOReader block', () => {
+  const chapter = 'opening '.repeat(32000);
+  const line = 'a distinctive sentence from the second chapter';
+  const xml = `<FictionBook><body><section><p>${chapter}</p></section><section><p>${line}</p></section></body></FictionBook>`;
+  const reader = { sectionIndex: 1, textOffset: 0, textQuote: line, fraction: 0.9999 };
+  const earlier = fb2XPointerToAnchor(xml, '/FictionBook/body/section[1]/p', reader);
+  assert.ok(earlier.readerOffset >= earlier.blockEnd);
+  const later = fb2XPointerToAnchor(xml, '/FictionBook/body/section[2]/p', reader);
+  assert.ok(later.readerOffset >= later.blockStart && later.readerOffset < later.blockEnd);
+  for (const textQuote of [line, '']) {
+    const pos = { sectionIndex: 1, textOffset: 0, textQuote, fraction: chapter.length / (chapter.length + line.length) };
+    assert.match(fb2AnchorToXPointer(xml, pos).xpointer, /section\[2\]/);
+  }
+});
+
+test('a later bucket with a repeated quote resolves by its length and local offset', () => {
+  const quote = 'The same opening line';
+  const xml = `<FictionBook><body><section><p>${quote}${'a'.repeat(235000)}</p></section><section><p>${quote}.</p></section></body></FictionBook>`;
+  for (const textQuote of [quote, '']) {
+    const pos = { sectionIndex: 1, textOffset: 0, textSectionLength: quote.length + 1, textQuote, fraction: 0.1 };
+    assert.match(fb2AnchorToXPointer(xml, pos).xpointer, /section\[2\]/);
+  }
+});

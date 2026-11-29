@@ -19,7 +19,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { bucketizeBlocks, blockBytes, STITCH_MAX_BYTES } from '../public/foliate/fb2-sections.js';
+import { bucketizeBlocks, blockBytes, resolveBucketCFI, STITCH_MAX_BYTES } from '../public/foliate/fb2-sections.js';
 
 const LIMIT = STITCH_MAX_BYTES;
 
@@ -98,4 +98,14 @@ test('a chapter larger than the limit is not broken across buckets', () => {
   assert.equal(buckets[0][0].label, 'huge');
   assert.equal(buckets[1][0].label, 'small');
   assert.equal(blockBytes(buckets[0][0]), huge.outerHTML.length, 'the oversized chapter is intact');
+});
+
+test('pre-split CFIs address the original block even when the range crosses a bucket', () => {
+  const starts = [0, 2, 4];
+  const later = resolveBucketCFI('epubcfi(/6/2!/4/2/10/2/1:4)', starts, []);
+  assert.equal(later.index, 2);
+  const cross = resolveBucketCFI('epubcfi(/6/2!/4/2,/4/2/1:2,/10/2/1:4)', starts, []);
+  assert.deepEqual(cross.segments.map(segment => segment.index), [0, 1, 2]);
+  const current = resolveBucketCFI('epubcfi(/6/4[fb2-bucket]!/4/2/2/2/1:4)', starts, []);
+  assert.equal(current.index, 1);
 });

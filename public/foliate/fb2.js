@@ -3,7 +3,7 @@
  * `test/fb2-section-split.test.js` exercise the same function — a copy in the
  * test would let production and test drift apart (#40 review).
  */
-import { bucketizeBlocks } from './fb2-sections.js';
+import { bucketizeBlocks, resolveBucketCFI } from './fb2-sections.js';
 
 const normalizeWhitespace = str => str ? str
     .replace(/[\t\n\f\r ]+/g, ' ')
@@ -404,6 +404,40 @@ export const makeFB2 = async blob => {
         return { id: index, load, createDocument, size, linear }
     })
 
+    const titleCounts = fictionBuckets.map(bucket => bucket.titles.length)
+    book.fb2FictionCount = fictionEls.length
+    if (fictionEls.length > 1) {
+        let length = 0
+        let lastTextEnd = 0
+        let trailingSpace = false
+        let leadingTrim = 0
+        fictionEls.forEach((el, index) => {
+            // Collapse ASCII whitespace across the seam exactly as textContent
+            // of the pre-split wrapper did, then account for trim() at each end.
+            const raw = (el.textContent || '').replace(/[\t\n\f\r ]+/g, ' ')
+            const joined = trailingSpace && raw.startsWith(' ') ? raw.slice(1) : raw
+            const leading = joined.length - joined.trimStart().length
+            if (!lastTextEnd) leadingTrim += leading
+            const local = raw.trim()
+            const section = book.sections[index]
+            section.fb2TextStart = length + leading - leadingTrim
+            section.fb2TextLength = local.length
+            if (local) lastTextEnd = length + joined.trimEnd().length
+            length += joined.length
+            if (raw) trailingSpace = raw.endsWith(' ')
+        })
+        book.fb2TextLength = Math.max(0, lastTextEnd - leadingTrim)
+        let blocks = 0
+        const starts = fictionEls.map(el => {
+            const first = blocks
+            blocks += el.childElementCount
+            return first
+        })
+        for (const [index, section] of book.sections.entries())
+            section.cfi = `epubcfi(/6/${2 * (index + 1)}[fb2-bucket])`
+        book.resolveCFI = cfi => resolveBucketCFI(cfi, starts, book.sections)
+    }
+
     book.toc = sectionData.flatMap(({ title, titles }, index) => {
         const href = index.toString()
         if (titles?.length) {
@@ -429,6 +463,14 @@ export const makeFB2 = async blob => {
         const id = hashPos === -1 ? '' : h.slice(hashPos + 1)
         /* TOC: "0", "1#2" — не путать с blob:http…#note (Number("blob:…") === NaN). */
         if (before && !before.startsWith('blob:') && !Number.isNaN(Number(before))) {
+            if (before === '0' && /^\d+$/.test(id) && titleCounts.length > 1) {
+                let title = Number(id)
+                for (let i = 0; i < titleCounts.length; i++) {
+                    const count = titleCounts[i]
+                    if (title < count) return { index: i, anchor: doc => doc.querySelector(`[${dataID}="${title}"]`) }
+                    title -= count
+                }
+            }
             if (id === '') return { index: Number(before), anchor: () => 0 }
             return { index: Number(before), anchor: doc => doc.querySelector(`[${dataID}="${id}"]`) }
         }

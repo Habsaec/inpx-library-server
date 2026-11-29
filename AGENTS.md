@@ -47,6 +47,8 @@ in `docs/agents/<topic>.md` plus one row in the table below.
 
 - Product priority: web UI and Android reader are **equal clients** — a user-facing feature is done only when it works in both (see «Feature parity» above). Admin and server-maintenance features stay web-only
 
+FB2 position and bookmark compatibility across section layouts is specified in `docs/agents/reader-sync.md`.
+
 Cursor rule: `.cursor/rules/unified-ecosystem.mdc` (always apply).
 
 ---
