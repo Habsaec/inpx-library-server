@@ -81,7 +81,7 @@ import {
   splitAuthorValues, getDuplicateGroups, softDeleteBook, autoCleanDuplicates,
   previewAutoClean, markLibraryDedupProjectionStale, invalidateDuplicatesCache,
   getDuplicateScanMeta, runDuplicateScan,
-  rebuildTitleTokenDictionary
+  rebuildTitleTokenDictionary, getSourceScanReport
 } from '../inpx.js';
 import {
   detectFlibustaSidecarLayout, resolveLibraryArchiveRelPath, resolveSidecarArchivePath,
@@ -97,7 +97,7 @@ import {
   SYSTEM_EVENTS_MAX_COUNT, SYSTEM_EVENTS_RETAIN_COUNT, SAFE_ADMIN_REDIRECTS
 } from '../constants.js';
 import { exportUsersBackup, importUsersBackup } from '../services/user-backup.js';
-import { writePortableBackup, importPortableBackup } from '../services/portable-backup.js';
+import { writePortableBackup, importPortableBackupInWorker } from '../services/portable-backup.js';
 import { pipeline } from 'node:stream/promises';
 import {
   listPortableBackups, createPortableBackupNow, deletePortableBackup, resolvePortableBackupPath,
@@ -1420,7 +1420,11 @@ export function registerAdminRoutes(app, deps) {
   app.get('/admin/sources', requireAdminWeb, (req, res) => {
     const stats = getCachedStats();
     // Папка с metadata.db — можно перевести в библиотеку Calibre (stat на источник, только в админке).
-    const sources = getSources().map((s) => (s.type === 'folder' && isCalibreLibraryDir(s.path) ? { ...s, calibreConvertible: true } : s));
+    const sources = getSources().map((s) => ({
+      ...s,
+      calibreConvertible: s.type === 'folder' && isCalibreLibraryDir(s.path),
+      scanReport: getSourceScanReport(s.id)
+    }));
     res.send(renderAdminSources({
       user: req.user, stats, indexStatus: getIndexStatus(), sources,
       flash: String(req.query.flash || ''), csrfToken: req.csrfToken || '',
@@ -1893,7 +1897,7 @@ export function registerAdminRoutes(app, deps) {
         await pipeline(req, fs.createWriteStream(tmpFile));
       }
       const dryRun = flag('dryRun');
-      const summary = await importPortableBackup(stored || tmpFile, {
+      const summary = await importPortableBackupInWorker(stored || tmpFile, {
         dryRun,
         replaceUsers: flag('replaceUsers'),
         password: String(req.get('x-backup-password') || ''),

@@ -503,6 +503,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       processed: changedIds.length,
       skipped: calibreTotal - changedIds.length,
       deduplicated: 0,
+      diagnostics: { unsupportedBooks: skippedNoFormat },
       // metadata.db was re-read but no book changed (e.g. Calibre only touched its own prefs): no catalog recount.
       unchanged: incremental && workUnits === 0 && completedSuccessfully
     };

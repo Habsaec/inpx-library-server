@@ -11,10 +11,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { gzipSync } from 'node:zlib';
+import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import { initDb, db, createUser } from '../src/db.js';
+import { initDb, db, createUser, getSetting, setMeta } from '../src/db.js';
 import { registerAdminRoutes } from '../src/routes/admin.js';
+import { registerBrowseApiRoutes } from '../src/routes/browse-api.js';
+import { registerHealthRoutes } from '../src/routes/health.js';
+import { PORTABLE_BACKUP_FORMAT } from '../src/services/portable-backup.js';
 import * as templates from '../src/templates.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 
@@ -33,6 +38,10 @@ test('admin pages render on a minimal install', async (t) => {
   for (const table of ['book_series', 'book_authors', 'books', 'authors', 'series_catalog']) db.exec(`DELETE FROM ${table}`);
   db.exec('DELETE FROM sources');
   db.prepare(`INSERT INTO sources (id, name, type, path, enabled) VALUES (1, 'src', 'folder', '/library', 1)`).run();
+  setMeta('source_scan_report_1', JSON.stringify({
+    scannedAt: '2026-01-02T00:00:00Z', lastSuccessAt: '2026-01-01T00:00:00Z',
+    error: 'Missing <fixture> folder'
+  }));
   if (!db.prepare('SELECT 1 FROM users WHERE username = ?').get('smokeadmin')) {
     createUser({ username: 'smokeadmin', password: 'SmokeAdmin1!', role: 'admin' });
   }
@@ -43,6 +52,8 @@ test('admin pages render on a minimal install', async (t) => {
   app.use(cookieParser());
   /* `attachSessionUser` installs req.user in server.js; here a fixed admin plays that part. */
   app.use((req, res, next) => { req.user = { username: 'smokeadmin', role: 'admin' }; next(); });
+  registerHealthRoutes(app, {});
+  registerBrowseApiRoutes(app);
   registerAdminRoutes(app, {
     operationsState: operationsState(),
     getOperationsSnapshot: () => ({
@@ -101,9 +112,44 @@ test('admin pages render on a minimal install', async (t) => {
 
   const sources = await (await fetch(`${base}/admin/sources`)).text();
   assert.ok(sources.includes('/library'), 'the source row shows its path');
+  assert.match(sources, /data-source-scan-report/);
+  assert.match(sources, /Missing &lt;fixture&gt; folder/);
 
   const users = await (await fetch(`${base}/admin/users`)).text();
   assert.ok(users.includes('smokeadmin'), 'the user list shows the admin account');
+
+  const header = JSON.stringify({ format: PORTABLE_BACKUP_FORMAT, version: 1 });
+  const backupRows = Array.from({ length: 20_000 }, (_, i) =>
+    JSON.stringify({ t: 'setting', r: { key: `restore-smoke-${i}`, value: 'restored' } }));
+  const restore = (lines) => fetch(`${base}/api/operations/portable-restore`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/gzip' },
+    body: gzipSync([header, ...lines].join('\n'))
+  });
+  let finished = false;
+  let samplesDuringRestore = 0;
+  let slowestSampleMs = 0;
+  const started = performance.now();
+  const pending = restore(backupRows).finally(() => { finished = true; });
+  try {
+    while (!finished) {
+      const sampleStart = performance.now();
+      const responses = await Promise.all(['/health', '/api/catalog'].map((route) => fetch(base + route)));
+      assert.ok(responses.every((response) => response.ok));
+      await Promise.all(responses.map((response) => response.arrayBuffer()));
+      if (!finished) {
+        samplesDuringRestore += 1;
+        slowestSampleMs = Math.max(slowestSampleMs, performance.now() - sampleStart);
+      }
+      await delay(20);
+    }
+    assert.ok(samplesDuringRestore > 0, 'health and catalog answer before the restore completes');
+  } finally {
+    assert.equal((await pending).status, 200);
+  }
+  t.diagnostic(`20,000-record portable restore completed in ${Math.round(performance.now() - started)} ms; ${samplesDuringRestore} HTTP samples, slowest ${Math.round(slowestSampleMs)} ms`);
+  assert.equal(getSetting('restore-smoke-19999'), 'restored');
+  assert.equal((await restore(['{'])).status, 400, 'worker preserves invalid backup response');
 });
 
 /** Express prints the error and the stack into the page; the test only needs the message. */

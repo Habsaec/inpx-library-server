@@ -1087,7 +1087,11 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     total: allFiles.length,
     processed: filesToProcess.length,
     skipped: allFiles.length - filesToProcess.length,
-    deduplicated: 0
+    deduplicated: 0,
+    diagnostics: {
+      directoryReadErrors: hadReadErrors,
+      archiveReadErrors: hadListErrors
+    }
   };
   completedSuccessfully = true;
   repairBookJunctionLinks();

@@ -2546,54 +2546,80 @@ export function startSourceIndexing(sourceId, force = false) {
   return true;
 }
 
+export function getSourceScanReport(sourceId) {
+  const value = getMeta(`source_scan_report_${sourceId}`);
+  try { return value ? JSON.parse(value) : null; } catch { return null; }
+}
+
+async function scanSource(source, force, incremental, baseImported = 0) {
+  const key = `source_scan_report_${source.id}`;
+  const previous = getSourceScanReport(source.id);
+  const lastSuccessAt = previous ? previous.lastSuccessAt : source.lastIndexedAt;
+  const newBooksBefore = indexState.newBooksCount;
+  try {
+    let result;
+    if (source.type === 'inpx') {
+      result = await ensureInpxSourceIndex(source, force, incremental);
+    } else {
+      const options = {
+        incremental: !force && incremental,
+        control: {
+          waitIfPaused: waitIfIndexPaused,
+          throwIfCancelled: throwIfIndexCancelled
+        },
+        onProgress: ({ processed, total, imported, currentArchive }) => {
+          indexState.processedArchives = processed;
+          indexState.totalArchives = total;
+          indexState.importedBooks = baseImported + imported;
+          indexState.currentArchive = currentArchive ?? `${source.name}: ${processed}/${total}`;
+        }
+      };
+      if (source.type === 'calibre') {
+        const { indexCalibre } = await import('./calibre-indexer.js');
+        result = await indexCalibre(source, options);
+      } else if (source.type === 'folder') {
+        const { indexFolder } = await import('./folder-indexer.js');
+        result = await indexFolder(source, options);
+      }
+    }
+    const scannedAt = new Date().toISOString();
+    const diagnostics = result?.diagnostics ?? {};
+    const partial = diagnostics.directoryReadErrors || diagnostics.archiveReadErrors
+      || diagnostics.readErrors || diagnostics.oversizedInpSkipped;
+    setMeta(key, JSON.stringify({
+      scannedAt,
+      lastSuccessAt: partial ? lastSuccessAt ?? null : scannedAt,
+      imported: result?.imported ?? 0,
+      added: !force && incremental && (source.type !== 'inpx' || source.lastIndexedAt)
+        ? Math.max(0, indexState.newBooksCount - newBooksBefore) : null,
+      unchanged: result?.skipped ?? 0,
+      unchangedArchives: result?.unchangedArchives ?? 0,
+      diagnostics
+    }));
+    return { unchanged: Boolean(result?.unchanged) };
+  } catch (error) {
+    if (!isIndexCancelledError(error)) {
+      setMeta(key, JSON.stringify({
+        scannedAt: new Date().toISOString(),
+        lastSuccessAt: lastSuccessAt ?? null,
+        error: error.message
+      }));
+    }
+    throw error;
+  }
+}
+
 async function indexSingleSource(sourceId, force = false) {
   await checkIndexControlPoint();
   const source = getSourceById(sourceId);
   if (!source) throw new Error(`Источник #${sourceId} не найден`);
   if (!source.enabled) throw new Error(`Источник «${source.name}» отключён`);
 
-  let unchanged = false;
-  if (source.type === 'inpx') {
-    await ensureInpxSourceIndex(source, force);
-  } else if (source.type === 'calibre') {
-    const { indexCalibre } = await import('./calibre-indexer.js');
-    const result = await indexCalibre(source, {
-      incremental: !force,
-      control: {
-        waitIfPaused: waitIfIndexPaused,
-        throwIfCancelled: throwIfIndexCancelled
-      },
-      onProgress: ({ processed, total, imported, currentArchive }) => {
-        indexState.processedArchives = processed;
-        indexState.totalArchives = total;
-        indexState.importedBooks = imported;
-        indexState.currentArchive = currentArchive ?? `${source.name}: ${processed}/${total}`;
-      }
-    });
-    unchanged = Boolean(result?.unchanged);
-  } else if (source.type === 'folder') {
-    const { indexFolder } = await import('./folder-indexer.js');
-    await indexFolder(source, {
-      incremental: !force,
-      control: {
-        waitIfPaused: waitIfIndexPaused,
-        throwIfCancelled: throwIfIndexCancelled
-      },
-      onProgress: ({ processed, total, imported }) => {
-        indexState.processedArchives = processed;
-        indexState.totalArchives = total;
-        indexState.importedBooks = imported;
-        indexState.currentArchive = `${source.name}: ${processed}/${total}`;
-      }
-    });
-  }
+  const result = await scanSource(source, force, true);
   logSystemEvent('info', 'index', 'single source index phase completed', {
-    sourceId,
-    name: source.name,
-    type: source.type,
-    ...(unchanged ? { unchanged: true } : {})
+    sourceId, name: source.name, type: source.type, ...result
   });
-  return { unchanged };
+  return result;
 }
 
 async function indexAllSources(force = false, incremental = true) {
@@ -2629,42 +2655,7 @@ async function indexAllSources(force = false, incremental = true) {
         force,
         incremental: !force && incremental
       });
-      if (source.type === 'inpx') {
-        await ensureInpxSourceIndex(source, force, incremental);
-      } else if (source.type === 'calibre') {
-        const { indexCalibre } = await import('./calibre-indexer.js');
-        const baseImported = indexState.importedBooks;
-        await indexCalibre(source, {
-          incremental: !force && incremental,
-          control: {
-            waitIfPaused: waitIfIndexPaused,
-            throwIfCancelled: throwIfIndexCancelled
-          },
-          onProgress: ({ processed, total, imported, currentArchive }) => {
-            indexState.processedArchives = processed;
-            indexState.totalArchives = total;
-            indexState.importedBooks = baseImported + imported;
-            indexState.currentArchive = currentArchive ?? `${source.name}: ${processed}/${total}`;
-          }
-        });
-      } else if (source.type === 'folder') {
-        const { indexFolder } = await import('./folder-indexer.js');
-        const baseImported = indexState.importedBooks;
-        await indexFolder(source, {
-          incremental: !force && incremental,
-          control: {
-            waitIfPaused: waitIfIndexPaused,
-            throwIfCancelled: throwIfIndexCancelled
-          },
-          onProgress: ({ processed, total, imported, currentArchive }) => {
-            indexState.processedArchives = processed;
-            indexState.totalArchives = total;
-            indexState.importedBooks = baseImported + imported;
-            indexState.currentArchive =
-              currentArchive ?? `${source.name}: ${processed}/${total}`;
-          }
-        });
-      }
+      await scanSource(source, force, incremental, indexState.importedBooks);
     } catch (err) {
       if (isIndexCancelledError(err)) {
         throw err;
@@ -2715,14 +2706,15 @@ async function ensureInpxSourceIndex(source, force = false, incremental = true) 
       name: source.name,
       inpx: path.basename(inpxPath)
     });
-    return;
+    return { unchanged: true };
   }
 
-  await rebuildIndex(inpxPath, useIncremental, source.id);
+  const result = await rebuildIndex(inpxPath, useIncremental, source.id);
   setMeta(mtimeKey, currentMtime);
   updateSourceBookCount(source.id);
   updateSourceIndexedAt(source.id);
   reattachDetachedUserData(source.id);
+  return result;
 }
 
 export function getConfiguredInpxFile() {
@@ -3585,6 +3577,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
   try {
     const archiveCheck = checkInpxArchivesOnDisk(archiveRoot, inpEntries);
     if (archiveCheck.checked > 0 && archiveCheck.missing > 0) {
+      diagnosticsTotal.missingArchiveSamples = archiveCheck.missing;
       const none = archiveCheck.missing === archiveCheck.checked;
       const text = none
         ? `INPX: ни один из ${archiveCheck.checked} проверенных архивов не найден в ${archiveRoot} — проверьте путь и монтирование диска (примеры: ${archiveCheck.missingNames.slice(0, 3).join(', ')})`
@@ -3636,6 +3629,11 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
   repairBookJunctionLinks();
 
   completedSuccessfully = true;
+  return {
+    imported: indexState.importedBooks,
+    unchangedArchives: skippedCount,
+    diagnostics: diagnosticsTotal
+  };
   } finally {
     if (ftsBulkMode && completedSuccessfully) {
       assignIndexStage('index.stage.ftsFull');

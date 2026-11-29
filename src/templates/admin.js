@@ -1412,6 +1412,38 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
   const calibreTagOptions = (s) => ['genres', 'keywords', 'ignore'].map((mode) => `<option value="${mode}"${(s?.calibreTags || 'genres') === mode ? ' selected' : ''}>${escapeHtml(t(`admin.sources.calibreTags${mode[0].toUpperCase()}${mode.slice(1)}`))}</option>`).join('');
   const fmtDate = (d) => formatLocaleDateTimeShort(d);
 
+  const renderScanReport = (report) => {
+    if (!report) return '';
+    const diagnostics = report.diagnostics || {};
+    const lines = [
+      tp('admin.sources.scanSuccess', { date: fmtDate(report.lastSuccessAt) || '—' }),
+      tp('admin.sources.scanAttempt', { date: fmtDate(report.scannedAt) })
+    ];
+    if (report.error) {
+      lines.push(report.error);
+    } else {
+      lines.push(tp('admin.sources.scanCounts', {
+        imported: formatLocaleInt(report.imported),
+        unchanged: formatLocaleInt(report.unchanged)
+      }));
+      if (report.added != null) {
+        lines.push(tp('admin.sources.scanNewBooks', { count: formatLocaleInt(report.added) }));
+      }
+      for (const [key, count] of Object.entries({
+        unchangedArchives: report.unchangedArchives,
+        directoryReadErrors: diagnostics.directoryReadErrors,
+        archiveReadErrors: diagnostics.archiveReadErrors || diagnostics.readErrors,
+        oversizedInpSkipped: diagnostics.oversizedInpSkipped,
+        missingArchiveSamples: diagnostics.missingArchiveSamples,
+        unsupportedBooks: diagnostics.unsupportedBooks,
+        invalidRows: (diagnostics.parseSkipped || 0) + (diagnostics.longLineSkipped || 0)
+      })) {
+        if (count) lines.push(tp(`admin.sources.scanReason.${key}`, { count: formatLocaleInt(Number(count)) }));
+      }
+    }
+    return `<div class="muted admin-compact-btn" data-source-scan-report>${lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}</div>`;
+  };
+
   const sourceRows = sources.map((s) => `
     <tr data-source-id="${s.id}" data-source-path="${escapeHtml(s.path)}">
       <td data-label="${escapeHtml(t('admin.sources.thType'))}">${typeBadge(s.type)}${s.type === 'folder' && s.fastScan ? ` <span class="admin-chip admin-compact-btn" title="${escapeHtml(t('admin.sources.fastScanHint'))}">${escapeHtml(t('admin.sources.fastScanBadge'))}</span>` : ''}</td>
@@ -1421,6 +1453,7 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
           <span class="muted admin-compact-btn source-path-text" style="word-break:break-all" data-path-status="${s.id}">${escapeHtml(s.path)}</span>
         </div>
         ${renderFolderWatchLine(s, folderWatch)}
+        ${renderScanReport(s.scanReport)}
         ${s.type === 'calibre' ? `
           <form action="/admin/sources/${s.id}/update" method="post" class="admin-inline-form" style="margin-top:6px;gap:6px;align-items:center" title="${escapeHtml(t('admin.sources.calibreTagsHint'))}">
             ${csrfHiddenField(csrfToken)}

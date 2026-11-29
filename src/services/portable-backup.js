@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import readline from 'node:readline';
+import { Worker } from 'node:worker_threads';
 import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
 import Database from 'better-sqlite3';
@@ -22,6 +23,22 @@ import {
 } from '../db.js';
 import { config } from '../config.js';
 import { createEncryptTransform, openBackupSource } from './portable-backup-crypto.js';
+
+export function importPortableBackupInWorker(filePath, options) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./portable-restore-worker.js', import.meta.url), {
+      execArgv: [],
+      env: { ...process.env, DATA_DIR: config.dataDir },
+      workerData: { filePath, options }
+    });
+    worker.once('message', ({ summary, error }) => {
+      if (error) reject(Object.assign(new Error(error.message), { code: error.code }));
+      else resolve(summary);
+    });
+    worker.once('error', reject);
+    worker.once('exit', (code) => reject(new Error(`Portable restore worker exited without a result (${code})`)));
+  });
+}
 
 export const PORTABLE_BACKUP_FORMAT = 'inpx-portable-backup';
 export const PORTABLE_BACKUP_VERSION = 1;
@@ -547,7 +564,7 @@ export async function importPortableBackup(filePath, {
       throw new BackupFormatError(`Backup file cannot be read: ${error.message}`);
     }
 
-    runWithForeignKeysOff(() => db.transaction(() => {
+    const applyRestore = db.transaction(() => {
       for (const { line } of staging.prepare('SELECT line FROM records ORDER BY rowid').iterate()) {
         apply(JSON.parse(line));
       }
@@ -563,7 +580,8 @@ export async function importPortableBackup(filePath, {
         touchUserReaderRevision(username, 'read_books_rev');
         touchUserReaderRevision(username, 'reading_history_rev');
       }
-    })());
+    });
+    runWithForeignKeysOff(() => dryRun ? applyRestore() : applyRestore.immediate());
     return summary;
   } catch (error) {
     const rollbackErrors = [];
