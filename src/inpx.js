@@ -2592,6 +2592,7 @@ async function scanSource(source, force, incremental, baseImported = 0) {
       imported: result?.imported ?? 0,
       added: !force && incremental && (source.type !== 'inpx' || source.lastIndexedAt)
         ? Math.max(0, indexState.newBooksCount - newBooksBefore) : null,
+      skippedWholeSource: Boolean(result?.skippedWholeSource),
       unchanged: result?.skipped ?? 0,
       unchangedArchives: result?.unchangedArchives ?? 0,
       diagnostics

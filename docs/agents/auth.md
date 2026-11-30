@@ -23,4 +23,4 @@ Optional OpenID Connect login (Authentik-compatible): Authorization Code + PKCE,
 
 ## Initial administrator
 
-A new installation creates the local administrator `admin` with `INPX_BOOTSTRAP_ADMIN_PASSWORD` or a random password saved to `data/.initial-admin-password` (under the configured data directory). Passwords are never printed. Change the initial password and remove the file after sign-in. Existing administrator passwords are preserved.
+On a fresh interactive installation, install.cmd and install.sh prompt for the admin password twice. Upgrades keep existing credentials. Docker, unattended installs and direct server startup use INPX_BOOTSTRAP_ADMIN_PASSWORD when configured. Otherwise the server generates a password in .initial-admin-password under DATA_DIR. Change a generated password in the profile and remove its file after signing in.

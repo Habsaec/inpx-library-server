@@ -80,7 +80,7 @@ The repository has a ready-made [`docker-compose.yml`](https://github.com/Habsae
 <TabItem label="Windows">
 
 1. Download `inpx-library-server-<version>.zip` from the [latest release](https://github.com/Habsaec/inpx-library-server/releases/latest) and unpack it, e.g. to `D:\inpx-library-server`.
-2. Run **`install.cmd`**. It downloads a portable Node.js 24 into the `runtime` folder and installs the dependencies and the fb2cng converter. No system Node.js is needed.
+2. Run **`install.cmd`**. It downloads a portable Node.js 24 into the `runtime` folder and installs the dependencies and the fb2cng converter. No system Node.js is needed. On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
 3. Run **`start-server.cmd`** and open [http://localhost:3000](http://localhost:3000).
 
 Stop with `stop-server.cmd`, restart with `restart-server.cmd`. The easiest way to set the books path is in the admin panel when you add a source.
@@ -96,6 +96,8 @@ cd inpx-library-server
 sudo ./install.sh    # Node.js 20, dependencies, converter; offers a systemd service
 ./start.sh
 ```
+
+On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
 
 If you enabled the service during installation:
 
@@ -115,6 +117,8 @@ cd inpx-library-server
 sudo ./install.sh
 ./start.sh
 ```
+
+On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
 
 </TabItem>
 </Tabs>

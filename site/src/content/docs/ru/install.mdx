@@ -80,7 +80,7 @@ docker compose up -d
 <TabItem label="Windows">
 
 1. Скачайте `inpx-library-server-<версия>.zip` из [последнего релиза](https://github.com/Habsaec/inpx-library-server/releases/latest) и распакуйте, например, в `D:\inpx-library-server`.
-2. Запустите **`install.cmd`**. Он скачает портативный Node.js 24 в папку `runtime`, поставит зависимости и конвертер fb2cng. Системный Node.js не нужен.
+2. Запустите **`install.cmd`**. Он скачает портативный Node.js 24 в папку `runtime`, поставит зависимости и конвертер fb2cng. Системный Node.js не нужен. При первой установке придумайте пароль для **admin** и введите его дважды. После запуска сервера войдите с этим паролем.
 3. Запустите **`start-server.cmd`** и откройте [http://localhost:3000](http://localhost:3000).
 
 Остановка — `stop-server.cmd`, перезапуск — `restart-server.cmd`. Путь к книгам проще всего указать в админке при добавлении источника.
@@ -96,6 +96,8 @@ cd inpx-library-server
 sudo ./install.sh    # Node.js 20, зависимости, конвертер; предложит systemd-сервис
 ./start.sh
 ```
+
+При первой установке придумайте пароль для **admin** и введите его дважды. После запуска сервера войдите с этим паролем.
 
 Если при установке включили сервис:
 
@@ -115,6 +117,8 @@ cd inpx-library-server
 sudo ./install.sh
 ./start.sh
 ```
+
+При первой установке придумайте пароль для **admin** и введите его дважды. После запуска сервера войдите с этим паролем.
 
 </TabItem>
 </Tabs>

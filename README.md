@@ -157,7 +157,7 @@ The image is built for **amd64** and **arm64**.
 ### Windows
 
 1. Download `inpx-library-server-<version>.zip` from the [latest release](https://github.com/Habsaec/inpx-library-server/releases/latest) and unpack it, e.g. to `D:\inpx-library-server`.
-2. Run **`install.cmd`**. It downloads a portable Node.js 24 into the `runtime` folder, installs the dependencies and the fb2cng converter. No system Node.js is needed.
+2. Run **`install.cmd`**. It downloads a portable Node.js 24 into the `runtime` folder, installs the dependencies and the fb2cng converter. No system Node.js is needed. On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
 3. Run **`start-server.cmd`** and open http://localhost:3000.
 
 Stop with `stop-server.cmd`, restart with `restart-server.cmd`. The easiest way to set the books path is in the admin panel when you add a source.
@@ -170,6 +170,8 @@ cd inpx-library-server
 sudo ./install.sh    # Node.js 20, dependencies, converter; offers a systemd service
 ./start.sh
 ```
+
+On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
 
 If you enabled the service during installation:
 
@@ -189,15 +191,15 @@ sudo ./install.sh
 ./start.sh
 ```
 
+On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
+
 ## Getting started
 
 1. Sign in as **admin**.
 
-   On first startup, the server saves a random password in `data/.initial-admin-password` by default. The startup log shows the full path to the file. Open the file and copy the password.
+   If you used `install.cmd` or `install.sh`, enter the password you chose during installation. After an upgrade, use your existing password.
 
-   If you set `INPX_BOOTSTRAP_ADMIN_PASSWORD` before first startup, use that value. The server skips creating the password file in this case.
-
-   After signing in, change the password in your profile and delete the initial password file if it was created.
+   For Docker or unattended setup, use `INPX_BOOTSTRAP_ADMIN_PASSWORD` if you set it. Otherwise, copy the generated password from `.initial-admin-password` in the data directory. The startup log gives the full path. After signing in, change the generated password in your profile and delete the file.
 2. **Admin → Book sources → Add source**: the path to a `.inpx` file, to a Calibre library or to a folder with books (in Docker, the path inside the container, e.g. `/library`).
 3. Wait for indexing. Progress is shown in the admin panel; a collection of hundreds of thousands of books takes about 45 minutes.
 4. Create users in **Admin → Users**, or turn on anonymous access there.

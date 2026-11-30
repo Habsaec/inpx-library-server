@@ -174,6 +174,7 @@ install_macos() {
   step "Автозапуск"
   warn "В macOS нет systemd. Автозапуск можно настроить через launchd вручную или использовать ./start.sh после входа."
 
+  node scripts/setup-admin.mjs
   step "Права доступа"
   if [ -n "$SERVICE_USER" ] && [ "$SERVICE_USER" != "root" ]; then
     info "Установка прав для $SERVICE_USER..."
@@ -196,7 +197,7 @@ install_macos() {
   else
     info "  2. Браузер: http://localhost:3000"
   fi
-  info "  3. Вход: admin / admin"
+  info "  3. Войдите как admin. Введите свой пароль."
   info "  4. Путь к библиотеке и .inpx — в админ-панели"
   echo ""
 }
@@ -419,7 +420,8 @@ fi
 
 # ── Fix ownership ────────────────────────────────────────────────────
 
-step "Права доступа"
+node scripts/setup-admin.mjs
+  step "Права доступа"
 
 if [ -n "$SERVICE_USER" ] && [ "$SERVICE_USER" != "root" ]; then
   info "Установка прав для $SERVICE_USER..."
@@ -445,6 +447,6 @@ else
   info "       cd ${APP_DIR} && ./start.sh"
 fi
 info "  2. Откройте в браузере: http://$(hostname -I 2>/dev/null | awk '{print $1}' || echo 'IP-адрес'):3000"
-info "  3. Войдите как admin / admin"
+info "  3. Войдите как admin. Введите свой пароль."
 info "  4. Укажите путь к библиотеке и .inpx в админ-панели"
 echo ""

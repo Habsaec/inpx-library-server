@@ -526,7 +526,7 @@
   "admin.portable.restoreTitle": "Restore from a portable backup",
   "admin.portable.restoreHint": "Existing data is not overwritten: if a record already exists, it stays. Data for books that are not in the catalog yet waits for indexing. Bookmarks and notes may duplicate on a repeated import — restore once.",
   "admin.portable.replaceUsers": "Replace existing accounts",
-  "admin.portable.replaceUsersHint": "Turn on for a clean install: otherwise the default admin/admin keeps its password and role.",
+  "admin.portable.replaceUsersHint": "Enable to restore an existing user’s password and role from the backup.",
   "admin.portable.includeSettings": "Restore settings and appearance files",
   "admin.portable.includeSources": "Add book sources (disabled — enable and index them manually)",
   "admin.portable.check": "Check",

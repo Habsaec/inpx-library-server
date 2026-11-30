@@ -250,7 +250,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
   const hasSnapshot = Boolean(getCalibreSnapshotDb(source.id));
   if (incremental && source.lastIndexedAt && hasSnapshot && getStoredCalibreFingerprint(source.id) === calibreDbFingerprint(liveStat)) {
     logSystemEvent('info', 'index', 'Calibre source skipped (unchanged metadata.db)', { sourceId: source.id, name: sourceLabel });
-    return { imported: 0, total: 0, processed: 0, skipped: 0, deduplicated: 0, unchanged: true };
+    return { imported: 0, total: 0, processed: 0, skipped: 0, deduplicated: 0, unchanged: true, skippedWholeSource: true };
   }
 
   console.log(`[calibre-index] start source_id=${source.id} path=${source.path} incremental=${incremental}`);

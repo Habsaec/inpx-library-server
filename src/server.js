@@ -1176,11 +1176,11 @@ registerKosyncRoutes(app);
 /* Download / 7z queues full: an expected overload, not a server fault — 503 + Retry-After. */
 let _busyLoggedAt = 0;
 app.use((error, req, res, next) => {
-  if (!isServerBusyError(error)) return next(error);
+  if (!isServerBusyError(error) && !/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) return next(error);
   const now = Date.now();
   if (now - _busyLoggedAt > 60_000) {
     _busyLoggedAt = now;
-    logSystemEvent('warn', 'server', 'heavy task queue full, answered 503', { message: error.message, path: req.path });
+    logSystemEvent('warn', 'server', 'server busy, answered 503', { message: error.message, path: req.path });
   }
   if (res.headersSent) return res.end();
   res.setHeader('Retry-After', '15');
@@ -1374,6 +1374,8 @@ async function bootstrap() {
     /* ignore */
   }
 
+  // HTTP handlers share the event loop. Leave long lock waits to background connections.
+  db.pragma('busy_timeout = 50');
   const httpServer = app.listen(config.port, () => {
     console.log(`INPX Library Server listening on http://localhost:${config.port}`);
     console.log(`Library root: ${getLibraryRoot()}`);

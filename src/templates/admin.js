@@ -1422,7 +1422,7 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
     if (report.error) {
       lines.push(report.error);
     } else {
-      lines.push(tp('admin.sources.scanCounts', {
+      lines.push(report.skippedWholeSource ? t('admin.sources.scanUnchanged') : tp('admin.sources.scanCounts', {
         imported: formatLocaleInt(report.imported),
         unchanged: formatLocaleInt(report.unchanged)
       }));

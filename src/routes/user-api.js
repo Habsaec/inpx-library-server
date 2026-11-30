@@ -263,7 +263,8 @@ export function registerUserApiRoutes(app, deps) {
     const year = Number(req.body?.year) || new Date().getFullYear();
     try {
       setReadingGoal(req.user.username, year, req.body?.goal);
-    } catch {
+    } catch (error) {
+      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.error.unknown'));
     }
     res.json(getUserReadingStats(req.user.username));

@@ -302,6 +302,8 @@ if exist "converter\fbc.exe" (
 :: ── Done ────────────────────────────────────────────────────────────
 
 :done
+"%NODE_EXE%" scripts\setup-admin.mjs --en
+if errorlevel 1 goto :fail
 echo.
 echo  =============================================
 echo   Installation complete!
@@ -310,7 +312,7 @@ echo.
 echo   Next steps:
 echo     1. Run:  start-server.cmd
 echo     2. Open: http://localhost:3000
-echo     3. Log in as admin / admin
+echo     3. Log in as admin. Enter your password.
 echo     4. Set library path and .inpx in admin panel
 echo.
 pause
