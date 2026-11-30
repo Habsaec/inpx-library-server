@@ -1,6 +1,21 @@
 name: Build and Push Docker Image
 
 on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/docker-publish.yml'
+      - '.dockerignore'
+      - '.env.example'
+      - 'Dockerfile'
+      - 'docker-entrypoint.sh'
+      - 'package*.json'
+      - 'collections/**'
+      - 'converter/fb2cng.yaml'
+      - 'public/**'
+      - 'scripts/**'
+      - 'src/**'
+  workflow_dispatch:
   release:
     types: [published]
 
@@ -18,6 +33,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -31,14 +48,16 @@ jobs:
           load: true
           tags: inpx-smoke:local
           cache-from: type=gha,scope=${{ matrix.arch }}
-          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+          cache-to: ${{ github.event_name == 'release' && format('type=gha,scope={0},mode=max', matrix.arch) || '' }}
       - name: Test candidate
         run: bash scripts/docker-smoke.sh inpx-smoke:local
       - uses: docker/login-action@v4
+        if: github.event_name == 'release'
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Upload tested architecture
+        if: github.event_name == 'release'
         env:
           ARCH: ${{ matrix.arch }}
         run: |
@@ -47,6 +66,7 @@ jobs:
           docker push "$candidate"
 
   publish:
+    if: github.event_name == 'release'
     needs: smoke
     runs-on: ubuntu-24.04
     permissions:

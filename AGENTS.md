@@ -395,6 +395,11 @@ Stubs hide exactly the 500s such a test is for. CI runs `npm run test:coverage` 
 (lines 70 / branches 66 / functions 69): a change that drops coverage below it fails the build, so
 add the test rather than lowering the number.
 
+The Docker workflow builds and smoke-tests `amd64` and `arm64` images for PRs to
+`master` that change image inputs, and can also be run manually before a release.
+The smoke test checks first login, book indexing and catalog persistence after
+container recreation. Only release runs upload the tested images and publish tags.
+
 ---
 
 ## Git and Branch Workflow
