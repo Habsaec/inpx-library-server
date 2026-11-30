@@ -8,7 +8,7 @@ import { readArchiveEntryBuffer } from './archives.js';
 import { isSevenZipPath } from './seven-zip.js';
 import { detectImageMimeFromBuffer } from './services/cover.js';
 import {
-  readFlibustaAnnotationHtml,
+  readFlibustaAnnotation,
   readFlibustaCover,
   mergeSidecarBinariesIntoFb2Xml,
   fb2SidecarMergeSignature,
@@ -698,11 +698,13 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
   if (shouldTryFlibustaCoverPaths(book)) {
     const root = getSourceRoot(book.sourceId);
     try {
-      const sideAnn = await readFlibustaAnnotationHtml(root, book.archiveName, book.fileName);
-      if (sideAnn) {
-        details.annotation = sideAnn;
+      const sideAnn = await readFlibustaAnnotation(root, book.archiveName, book.fileName);
+      if (sideAnn.annotation) {
+        details.annotation = sideAnn.annotation;
         details.annotationIsHtml = true;
       }
+      // Reading proof: the shard of this book archive was actually extracted from etc/annotations.7z.
+      if (sideAnn.resolved) details.annotationResolved = true;
     } catch {
       /* sidecar optional */
     }
@@ -720,6 +722,8 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
    * Book page / OPDS meta (skipCoverAugment): never unzip the book archive for Flibusta.
    * Annotation comes from etc/annotations.7z; cover is served later via /cover*.
    * Opening fb2.zip on NAS was the main delay when clicking a search result.
+   * The «settled» flag is set ONLY at the sidecar read above (shard actually extracted) — a mirror
+   * with covers/ but no etc/annotations.7z must stay unresolved instead of poisoning the row.
    */
   const flibustaSsrSkipArchive = skipCoverAugment && bookHasFlibustaSidecar(book);
   // PDF, DJVU, CBZ, TXT…: no FB2-style annotation or cover inside — never read the whole file for them
@@ -761,6 +765,13 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
   if (!details.annotationIsHtml) details.annotationIsHtml = false;
 
   /*
+   * A non-empty annotation is final by definition — the same rule `saveCachedBookDetails` writes
+   * with annotation_resolved = 1 — so a caller must not see it as unsettled. Covers the OPF /
+   * ComicInfo / Flibusta-shard sources that set `details.annotation` directly.
+   */
+  if (String(details.annotation || '').trim()) details.annotationResolved = true;
+
+  /*
    * Document formats (PDF / DJVU / CBZ / TXT…) never yield an annotation from the book itself, only
    * from a sidecar OPF / ComicInfo / the PDF's own Info dict — all of those are read from the file
    * that has to be on disk. Once it is, «no annotation» is the final answer and may be cached; while
@@ -768,12 +779,6 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
    * reads the file that has arrived.
    */
   if (isDocumentFormat(book.ext) && bookFilePresent(book)) details.annotationResolved = true;
-
-  /*
-   * Flibusta SSR rows never take the annotation from the book archive (it comes from
-   * etc/annotations.7z), so a settled lookup is a final answer even when it found nothing.
-   */
-  if (flibustaSsrSkipArchive && !extractFailed) details.annotationResolved = true;
 
   // Провал извлечения (файла ещё нет / битый архив): SQLite-кэш не трогаем вообще — пустая строка
   // там отравила бы карточку навсегда (см. saveCachedBookDetails). Держим FAIL in-memory на 10 минут,

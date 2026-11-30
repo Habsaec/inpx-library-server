@@ -18,9 +18,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import archiver from 'archiver';
-import { initDb, db, addSource } from '../src/db.js';
+import { spawnSync } from 'node:child_process';
+import { initDb, db, addSource, updateSourceFlibustaSidecar } from '../src/db.js';
 import { getOrExtractBookDetails } from '../src/fb2.js';
 import { getBookById } from '../src/inpx.js';
+import { getSevenZipBinary } from '../src/seven-zip.js';
 
 initDb();
 
@@ -264,16 +266,121 @@ test('a corrupt file that is already on disk is not re-read on every request', a
     assert.equal(first.annotationResolved, false);
     assert.equal(cacheRow(id), undefined, 'still no row: the answer is not settled');
 
-    let reads = 0;
-    const original = fs.promises.readFile;
-    fs.promises.readFile = (...args) => { reads += 1; return original.apply(fs.promises, args); };
+    /*
+     * The read path is unzipper.Open.file → graceful-fs.createReadStream, NOT fs.promises.readFile
+     * (that is only used for loose files). Hooking fs.promises.readFile here used to pass while the
+     * archive was opened on every single request — a blind test. Count the real open.
+     */
+    const gf = await import('graceful-fs');
+    let opens = 0;
+    const original = gf.default.createReadStream;
+    gf.default.createReadStream = function (...args) {
+      opens += 1;
+      return original.apply(this, args);
+    };
     try {
       const second = await getOrExtractBookDetails(getBookById(id), { skipCoverAugment: true });
       assert.equal(second.annotation, '');
+      assert.equal(cacheRow(id), undefined);
     } finally {
-      fs.promises.readFile = original;
+      gf.default.createReadStream = original;
     }
-    assert.equal(reads, 0, 'the in-memory failure is served: a broken archive is not re-read every time');
+    assert.equal(opens, 0, 'the in-memory failure is served: a broken archive is not re-opened every time');
+  } finally {
+    cleanup(fixture, [id]);
+  }
+});
+
+/** etc/annotations.7z with one shard whose internal name is the book archive («fb2-1.zip»). */
+function writeAnnotationsShard(dir, { internalName, xml }) {
+  const bin = getSevenZipBinary();
+  const etcDir = path.join(dir, 'etc');
+  const staging = path.join(dir, '__ann_staging');
+  fs.mkdirSync(etcDir, { recursive: true });
+  fs.mkdirSync(staging, { recursive: true });
+  fs.writeFileSync(path.join(staging, internalName), xml, 'utf8');
+  const annPath = path.join(etcDir, 'annotations.7z');
+  const res = spawnSync(bin, ['a', '-t7z', annPath, internalName], { cwd: staging, windowsHide: true });
+  assert.equal(res.status, 0, String(res.stderr || res.stdout));
+  return annPath;
+}
+
+const annotationShardXml = (archiveName, fileBase, html) =>
+  `<annotations><folder name="${archiveName}"><file name="${fileBase}.fb2">${html}</file></folder></annotations>`;
+
+test('Flibusta SSR: a mirror with covers/ but no etc/annotations.7z does not poison the row', async () => {
+  const fixture = makeSource('bd-annotation-flib-1-');
+  const id = 'bdflib1:1';
+  try {
+    updateSourceFlibustaSidecar(fixture.source.id, 1);
+    fs.mkdirSync(path.join(fixture.dir, 'covers'), { recursive: true });
+    fs.writeFileSync(path.join(fixture.dir, 'covers', 'fb2-1.zip'), 'placeholder');
+    insertBook(id, fixture.source, { fileName: '7', archiveName: 'fb2-1.zip' });
+
+    // SSR path: skipCoverAugment → the book archive is never opened, the annotation only comes from
+    // etc/annotations.7z. There is no such archive here, so nothing was read: the answer is unsettled.
+    const first = await getOrExtractBookDetails(getBookById(id), { skipCoverAugment: true });
+    assert.equal(first.annotation, '');
+    assert.equal(first.annotationResolved, false, 'no etc/annotations.7z → the annotation was never read');
+    assert.equal(cacheRow(id), undefined, 'an unproven «no annotation» must not create a row');
+
+    // The mirror finishes syncing etc/annotations.7z: the next request reads it.
+    writeAnnotationsShard(fixture.dir, {
+      internalName: 'fb2-1.zip',
+      xml: annotationShardXml('fb2-1.zip', '7', '&lt;p&gt;Аннотация из шарда&lt;/p&gt;')
+    });
+    const second = await getOrExtractBookDetails(getBookById(id), { skipCoverAugment: true });
+    assert.match(second.annotation, /Аннотация из шарда/);
+    assert.equal(second.annotationResolved, true);
+    const row = cacheRow(id);
+    assert.match(row.annotation, /Аннотация из шарда/);
+    assert.equal(row.resolved, 1, 'now the row may be settled: the shard was actually read');
+  } finally {
+    cleanup(fixture, [id]);
+  }
+});
+
+test('Flibusta SSR: a read shard without this book settles the annotation, a missing shard does not', async () => {
+  const fixture = makeSource('bd-annotation-flib-2-');
+  const withShard = 'bdflib2:1';
+  const missingShard = 'bdflib2:2';
+  try {
+    updateSourceFlibustaSidecar(fixture.source.id, 1);
+    insertBook(withShard, fixture.source, { fileName: '9', archiveName: 'fb2-2.zip' });
+    insertBook(missingShard, fixture.source, { fileName: '9', archiveName: 'fb2-9.zip' });
+    // Only one shard is present: fb2-2.zip. fb2-9.zip has no shard at all.
+    writeAnnotationsShard(fixture.dir, {
+      internalName: 'fb2-2.zip',
+      xml: annotationShardXml('fb2-2.zip', '9', '')
+    });
+
+    const read = await getOrExtractBookDetails(getBookById(withShard), { skipCoverAugment: true });
+    assert.equal(read.annotation, '', 'the shard has no text for this book');
+    assert.equal(read.annotationResolved, true, 'the shard was read: «no annotation» is a real answer');
+    assert.equal(cacheRow(withShard)?.resolved, 1);
+
+    const absent = await getOrExtractBookDetails(getBookById(missingShard), { skipCoverAugment: true });
+    assert.equal(absent.annotation, '');
+    assert.equal(absent.annotationResolved, false, 'no shard for this archive → nothing was read');
+    assert.equal(cacheRow(missingShard), undefined);
+  } finally {
+    cleanup(fixture, [withShard, missingShard]);
+  }
+});
+
+test('document formats: a PDF that is on disk is settled («no annotation» is final) and cached', async () => {
+  const fixture = makeSource('bd-annotation-10-');
+  const id = 'bd10:1';
+  try {
+    insertBook(id, fixture.source, { fileName: 'Manual', ext: 'pdf' });
+    fs.writeFileSync(path.join(fixture.dir, 'Manual.pdf'), '%PDF-1.4\n%fake pdf without Info or OPF\n%%EOF\n');
+
+    const details = await getOrExtractBookDetails(getBookById(id), { skipCoverAugment: true });
+    assert.equal(details.annotation, '', 'no OPF / ComicInfo / Info dict next to it');
+    assert.equal(details.annotationResolved, true, 'the file is on disk, so the answer is final');
+    const row = cacheRow(id);
+    assert.equal(row.annotation, '');
+    assert.equal(row.resolved, 1, 'a settled document row is cached — no re-read on every request');
   } finally {
     cleanup(fixture, [id]);
   }

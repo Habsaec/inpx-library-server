@@ -137,6 +137,24 @@ test('full index reads metadata.db: fields, primary format, details, cover, file
   assert.equal(buf.toString(), 'EPUB of Foundation', 'downloads/reader read the primary file');
 }));
 
+test('Calibre: an empty comment is a settled answer — resolved on return and cached as resolved', () => withLibrary('calibre-empty-comment-', async (lib, add) => {
+  /* metadata.db is the whole truth for a Calibre book: no comments row means «no annotation», not
+     «not read yet». Without this, such a book would be re-read on every card view forever. */
+  const bare = lib.addBook({ title: 'No comment', authors: [['Ann Writer', 'Writer, Ann']], formats: [{ format: 'EPUB' }] });
+  const source = add();
+  await reindex(source, false);
+  const id = makeCalibreBookId(source.id, bare.uuid);
+
+  const details = await getOrExtractBookDetails(getBookById(id), { skipCoverAugment: true });
+  assert.equal(details.annotation, '', 'no comments table row');
+  assert.equal(details.annotationIsHtml, false);
+  assert.equal(details.annotationResolved, true, 'the empty comment is final, not an unread state');
+
+  const row = db.prepare('SELECT annotation, annotation_resolved AS resolved FROM book_details_cache WHERE book_id = ?').get(id);
+  assert.equal(row.annotation, '');
+  assert.equal(row.resolved, 1, 'cached as settled: the next card view answers without metadata.db');
+}));
+
 test('incremental: unchanged db is skipped; rename keeps id and user data; delete and add are picked up', () => withLibrary('calibre-inc-', async (lib, add) => {
   const a = lib.addBook({ title: 'Solaris', authors: [['Stanisław Lem', 'Lem, Stanisław']], formats: [{ format: 'EPUB', content: Buffer.from('x'.repeat(111)) }] });
   const b = lib.addBook({ title: 'Eden', authors: [['Stanisław Lem', 'Lem, Stanisław']], formats: [{ format: 'EPUB', content: Buffer.from('y'.repeat(222)) }] });
