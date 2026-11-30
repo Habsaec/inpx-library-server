@@ -158,7 +158,10 @@ async function getDetails(book) {
   if (cached) {
     const staleDbFlibusta =
       Number(book.sourceFlibusta) !== 1 && effectiveSourceFlibustaForBook(book) === 1;
-    if (!staleDbFlibusta) {
+    // A card rendered while the book file was still downloading holds no annotation and must not
+    // answer forever: keep serving it, but only until getOrExtractBookDetails can settle it.
+    const unsettled = !cached.annotationResolved;
+    if (!staleDbFlibusta && !unsettled) {
       return cached;
     }
     detailsCache.delete(book.id);
@@ -173,6 +176,7 @@ async function getDetails(book) {
     publishYear: details.publishYear || null,
     isbn: details.isbn || '',
     metaResolved: Boolean(details.metaResolved),
+    annotationResolved: Boolean(details.annotationResolved),
     cover: details.cover ? { contentType: details.cover.contentType, hasData: true } : null
   };
   if (detailsCache.size >= DETAILS_CACHE_MAX) {

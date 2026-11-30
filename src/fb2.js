@@ -412,6 +412,7 @@ function getCachedBookDetails(bookId) {
   if (!_stmtGetCachedDetails) {
     _stmtGetCachedDetails = db.prepare(`
       SELECT title, annotation, annotation_is_html AS annotationIsHtml,
+             annotation_resolved AS annotationResolved,
              cover_content_type AS contentType, cover_data AS data,
              publish_year AS publishYear, isbn, meta_version AS metaVersion
       FROM book_details_cache
@@ -425,6 +426,7 @@ function getCachedBookDetails(bookId) {
   }
 
   const annotation = normalizeCachedAnnotation(row.annotation, row.annotationIsHtml);
+  const hasAnnotation = String(annotation.annotation || '').trim() !== '';
   return {
     title: row.title || '',
     annotation: annotation.annotation,
@@ -432,6 +434,8 @@ function getCachedBookDetails(bookId) {
     publishYear: Number(row.publishYear) || null,
     isbn: row.isbn || '',
     metaResolved: (Number(row.metaVersion) || 0) >= BOOK_DETAILS_META_VERSION,
+    // A non-empty annotation is final by definition; an empty one only when the book itself was read.
+    annotationResolved: hasAnnotation || Number(row.annotationResolved) === 1,
     cover: row.data ? { contentType: row.contentType, data: row.data } : null
   };
 }
@@ -463,18 +467,34 @@ export function getStoredBookDetailsCover(book) {
   return null;
 }
 
+/**
+ * Writes a details row. Returns false when nothing worth caching was read.
+ *
+ * A card can be opened before the book file is on disk (the gate prefetches files in the
+ * background, one at a time): the read fails and the annotation is empty. Such a row must NOT be
+ * written — getCachedBookDetails would answer from it forever and the annotation would never
+ * appear (real cases 3:302483, 3:240182, 3:505179, 3:385251). A row is written only when the read
+ * settled the annotation (a non-empty one, or an empty one after the book itself was read) or when
+ * it carries publish info; `annotation_resolved` records which of the two it is.
+ */
 function saveCachedBookDetails(bookId, details) {
   const annHtml = details.annotationIsHtml ? 1 : 0;
+  const hasAnnotation = String(details.annotation || '').trim() !== '';
+  const annotationResolved = hasAnnotation || details.annotationResolved === true;
+  const worthSaving = annotationResolved || details.metaResolved === true;
+  if (!worthSaving) return false;
   if (!_stmtSaveCachedDetails) {
     _stmtSaveCachedDetails = db.prepare(`
       INSERT INTO book_details_cache (
-        book_id, title, annotation, annotation_is_html, cover_content_type, cover_data,
+        book_id, title, annotation, annotation_is_html, annotation_resolved,
+        cover_content_type, cover_data,
         publish_year, isbn, meta_version, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(book_id) DO UPDATE SET
         title = excluded.title,
         annotation = excluded.annotation,
         annotation_is_html = excluded.annotation_is_html,
+        annotation_resolved = excluded.annotation_resolved,
         cover_content_type = excluded.cover_content_type,
         cover_data = excluded.cover_data,
         publish_year = excluded.publish_year,
@@ -488,6 +508,7 @@ function saveCachedBookDetails(bookId, details) {
     details.title || '',
     details.annotation || '',
     annHtml,
+    annotationResolved ? 1 : 0,
     details.cover?.contentType || null,
     details.cover?.data || null,
     details.publishYear || null,
@@ -495,6 +516,7 @@ function saveCachedBookDetails(bookId, details) {
     // Only when the archive was actually parsed; otherwise /publish-info reads it later.
     details.metaResolved ? BOOK_DETAILS_META_VERSION : 0
   );
+  return true;
 }
 
 let _stmtSavePublishInfo;
@@ -562,12 +584,39 @@ function bookHasFlibustaSidecar(book) {
   return effectiveSourceFlibustaForBook(book) === 1;
 }
 
+/**
+ * The book's own bytes are on disk right now (cheap check, no unpacking).
+ *
+ * Used to decide whether an in-memory failure may still be served: a file that has appeared since
+ * the failure (the gate finishes its download a few minutes later) must be read, not skipped.
+ */
+function bookFilePresent(book) {
+  if (!book?.fileName) return false;
+  try {
+    if (book.archiveName) {
+      const root = book.sourceId ? getSourceRoot(book.sourceId) : getLibraryRoot();
+      return Boolean(resolveLibraryArchiveFile(root, book.archiveName));
+    }
+    const root = getSourceRoot(book.sourceId);
+    return fs.existsSync(path.resolve(root, `${book.fileName}.${book.ext || 'fb2'}`));
+  } catch {
+    return false;
+  }
+}
+
 const failedExtractCache = new Map();
 const FAILED_EXTRACT_TTL_MS = 600_000; // 10 минут: при постоянно битом архиве не пытаться перечитывать каждый запрос.
 
 export async function getOrExtractBookDetails(book, { skipCoverAugment = false } = {}) {
   const cached = getCachedBookDetails(book.id);
-  if (cached) {
+  /*
+   * A row that carries an empty annotation without `annotation_resolved` is not an answer: it was
+   * written when the book could not be read (card opened before the gate downloaded the file), so
+   * the annotation would stay empty forever. Re-read the book and replace the row; what the earlier
+   * read did find (cover, publish info) is kept.
+   */
+  const unsettled = cached && !cached.annotationResolved ? cached : null;
+  if (cached && !unsettled) {
     // Calibre: обложка (cover.jpg) уже в кэше или её нет (has_cover = 0) — не перебираем файлы рядом.
     if (!cached.cover && !book.archiveName && !isCalibreBook(book)) {
       const nearCover = findNearFileCover(book);
@@ -580,21 +629,36 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
   }
 
   // Если недавно уже падали при чтении этой книги — не повторяем, сразу возвращаем fallback.
+  // Но только если с тех пор ничего не изменилось: файл мог докачаться (тогда читаем), а битый
+  // файл, который уже лежал на диске, повторно не трогаем до истечения TTL.
   const failEntry = failedExtractCache.get(book.id);
-  if (failEntry && Date.now() - failEntry.ts < FAILED_EXTRACT_TTL_MS) {
-    return failEntry.details;
+  if (
+    failEntry &&
+    Date.now() - failEntry.ts < FAILED_EXTRACT_TTL_MS &&
+    (failEntry.filePresent || !bookFilePresent(book))
+  ) {
+    return { ...failEntry.details, ...(unsettled?.cover ? { cover: unsettled.cover } : {}) };
   }
 
   let details = {
     title: book.title || '',
     annotation: '',
     annotationIsHtml: false,
+    annotationResolved: false,
     publishYear: null,
     isbn: '',
     metaResolved: false,
     cover: null
   };
   let extractFailed = false;
+
+  if (unsettled) {
+    details.title = unsettled.title || details.title;
+    details.publishYear = unsettled.publishYear || null;
+    details.isbn = unsettled.isbn || '';
+    details.metaResolved = Boolean(unsettled.metaResolved);
+    details.cover = unsettled.cover || null;
+  }
 
   // Calibre: аннотация, год, ISBN — из снимка metadata.db, обложка — cover.jpg; книга не распаковывается.
   if (isCalibreBook(book)) {
@@ -680,6 +744,8 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
       details.publishYear = details.publishYear || extracted.publishYear || null;
       details.isbn = details.isbn || extracted.isbn || '';
       details.metaResolved = true;
+      // The book itself was read: an empty annotation is the real answer, not a failed attempt.
+      details.annotationResolved = true;
     } catch {
       extractFailed = true;
     }
@@ -694,11 +760,31 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
 
   if (!details.annotationIsHtml) details.annotationIsHtml = false;
 
-  // Полный провал извлечения: кэшируем FAIL in-memory на 10 минут, чтобы не гонять
-  // повторные запросы к битому/отсутствующему архиву. SQLite-кэш при этом не трогаем.
-  if (extractFailed && !details.cover && !details.annotation) {
-    failedExtractCache.set(book.id, { ts: Date.now(), details });
-    return details;
+  /*
+   * Document formats (PDF / DJVU / CBZ / TXT…) never yield an annotation from the book itself, only
+   * from a sidecar OPF / ComicInfo / the PDF's own Info dict — all of those are read from the file
+   * that has to be on disk. Once it is, «no annotation» is the final answer and may be cached; while
+   * it is missing (the gate is still downloading) the answer is left unsettled so a later request
+   * reads the file that has arrived.
+   */
+  if (isDocumentFormat(book.ext) && bookFilePresent(book)) details.annotationResolved = true;
+
+  /*
+   * Flibusta SSR rows never take the annotation from the book archive (it comes from
+   * etc/annotations.7z), so a settled lookup is a final answer even when it found nothing.
+   */
+  if (flibustaSsrSkipArchive && !extractFailed) details.annotationResolved = true;
+
+  // Провал извлечения (файла ещё нет / битый архив): SQLite-кэш не трогаем вообще — пустая строка
+  // там отравила бы карточку навсегда (см. saveCachedBookDetails). Держим FAIL in-memory на 10 минут,
+  // чтобы не гонять повторные чтения; как только файл появится, bookFilePresent() заставит перечитать.
+  if (extractFailed) {
+    failedExtractCache.set(book.id, {
+      ts: Date.now(),
+      details,
+      // Был ли файл на диске в момент провала: уже лежащий битый файл не перечитываем до TTL.
+      filePresent: bookFilePresent(book)
+    });
   }
 
   try {
