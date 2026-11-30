@@ -39,6 +39,14 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+setup_admin() {
+  if [ -n "$SERVICE_USER" ] && [ "$SERVICE_USER" != root ]; then
+    sudo --preserve-env=DATA_DIR,INPX_BOOTSTRAP_ADMIN_PASSWORD,SESSION_SECRET -u "$SERVICE_USER" -- "$(command -v node)" scripts/setup-admin.mjs
+  else
+    node scripts/setup-admin.mjs
+  fi
+}
+
 KERNEL="$(uname -s)"
 
 # ── macOS ────────────────────────────────────────────────────────────
@@ -174,16 +182,16 @@ install_macos() {
   step "Автозапуск"
   warn "В macOS нет systemd. Автозапуск можно настроить через launchd вручную или использовать ./start.sh после входа."
 
-  node scripts/setup-admin.mjs
   step "Права доступа"
   if [ -n "$SERVICE_USER" ] && [ "$SERVICE_USER" != "root" ]; then
     info "Установка прав для $SERVICE_USER..."
-    chown -R "$SERVICE_USER":"$SERVICE_USER" "$APP_DIR"
+    chown -R "$SERVICE_USER:$(id -gn "$SERVICE_USER")" "$APP_DIR"
     ok "Права на $APP_DIR установлены."
   else
     warn "SERVICE_USER не определён — chown пропущен."
   fi
 
+  setup_admin
   step "Готово!"
   echo ""
   ok "INPX Library Server установлен (macOS)."
@@ -420,12 +428,11 @@ fi
 
 # ── Fix ownership ────────────────────────────────────────────────────
 
-node scripts/setup-admin.mjs
-  step "Права доступа"
+step "Права доступа"
 
 if [ -n "$SERVICE_USER" ] && [ "$SERVICE_USER" != "root" ]; then
   info "Установка прав для $SERVICE_USER..."
-  chown -R "$SERVICE_USER":"$SERVICE_USER" "$APP_DIR"
+  chown -R "$SERVICE_USER:$(id -gn "$SERVICE_USER")" "$APP_DIR"
   ok "Права на $APP_DIR установлены."
 else
   warn "SERVICE_USER не определён или root — chown пропущен."
@@ -434,6 +441,7 @@ fi
 
 # ── Done ─────────────────────────────────────────────────────────────
 
+setup_admin
 step "Готово!"
 
 echo ""

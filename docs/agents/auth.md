@@ -24,3 +24,4 @@ Optional OpenID Connect login (Authentik-compatible): Authorization Code + PKCE,
 ## Initial administrator
 
 On a fresh interactive installation, install.cmd and install.sh prompt for the admin password twice. Upgrades keep existing credentials. Docker, unattended installs and direct server startup use INPX_BOOTSTRAP_ADMIN_PASSWORD when configured. Otherwise the server generates a password in .initial-admin-password under DATA_DIR. Change a generated password in the profile and remove its file after signing in.
+On Unix, setup initializes the database as the service user after fixing application directory ownership. A configured password is applied during installation even without a terminal. An external DATA_DIR must be writable by the service user.

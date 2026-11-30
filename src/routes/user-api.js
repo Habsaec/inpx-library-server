@@ -441,6 +441,7 @@ export function registerUserApiRoutes(app, deps) {
       const id = createShelf(req.user.username, req.body.name, req.body.description);
       res.json({ ok: true, id });
     } catch (error) {
+      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
       return apiFail(res, 400, ApiErrorCode.VALIDATION, translateKnownErrorMessage(error.message));
     }
   });
@@ -452,6 +453,7 @@ export function registerUserApiRoutes(app, deps) {
       updateShelf(shelf.id, req.user.username, req.body.name, req.body.description);
       res.json({ ok: true });
     } catch (error) {
+      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
       return apiFail(res, 400, ApiErrorCode.VALIDATION, translateKnownErrorMessage(error.message));
     }
   });
