@@ -469,6 +469,12 @@ function ensureBooksSchema() {
   if (!detailsNames.has('meta_version')) {
     db.exec(`ALTER TABLE book_details_cache ADD COLUMN meta_version INTEGER NOT NULL DEFAULT 0`);
   }
+  // 1 = the book itself was read and the annotation is final («nothing there» included). 0 = the
+  // row was written before the file could be read (card opened before the download) — such a row
+  // must not answer forever, getOrExtractBookDetails reads the book again. See src/fb2.js.
+  if (!detailsNames.has('annotation_resolved')) {
+    db.exec(`ALTER TABLE book_details_cache ADD COLUMN annotation_resolved INTEGER NOT NULL DEFAULT 0`);
+  }
 
   const backfillManagedColumns = [
     'title_sort',
@@ -1828,8 +1834,13 @@ WHERE rp.progress >= 99
       book_id TEXT PRIMARY KEY,
       title TEXT,
       annotation TEXT,
+      annotation_is_html INTEGER NOT NULL DEFAULT 0,
+      annotation_resolved INTEGER NOT NULL DEFAULT 0,
       cover_content_type TEXT,
       cover_data BLOB,
+      publish_year INTEGER,
+      isbn TEXT,
+      meta_version INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
     );

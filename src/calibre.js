@@ -332,6 +332,8 @@ export async function readCalibreBookDetails(book) {
     publishYear: calibreYear(row.pubdate),
     isbn,
     metaResolved: true,
+    // metadata.db is the whole truth for a Calibre book: an empty comment is a final answer.
+    annotationResolved: true,
     cover
   };
 }

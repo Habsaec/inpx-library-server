@@ -746,11 +746,16 @@ function parseAnnotationFromShardXml(xml, archiveName, fileBase) {
 
 /**
  * Аннотация из etc/annotations.7z (внутри — XML UTF-8 с «папками» по имени книжного архива).
+ *
+ * `resolved` — доказательство чтения: true только когда архив на диске и шард этого книжного
+ * архива реально извлечён. Тогда и «аннотации нет» — окончательный ответ. Нет etc/annotations.7z
+ * (например, у выкладки только covers/) или шард не прочитался — resolved: false, и вызывающий
+ * обязан не помечать аннотацию прочитанной: Flibusta-строки берут её только отсюда, из книги — никогда.
  */
-export async function readFlibustaAnnotationHtml(libraryRoot, archiveName, fileName) {
+export async function readFlibustaAnnotation(libraryRoot, archiveName, fileName) {
   const root = path.resolve(libraryRoot);
   const annPath = path.join(root, ANNOTATIONS_REL);
-  if (!fs.existsSync(annPath)) return '';
+  if (!hasAnnotationsArchiveFile(root)) return { annotation: '', resolved: false };
   const resolved = resolveLibraryArchiveRelPath(root, archiveName);
   const keySet = new Set([
     ...candidateAnnotationSevenZipInternals(archiveName),
@@ -765,7 +770,7 @@ export async function readFlibustaAnnotationHtml(libraryRoot, archiveName, fileN
     xml = await loadAnnotationShardXml(annPath, internal);
     if (xml) break;
   }
-  if (!xml) return '';
+  if (!xml) return { annotation: '', resolved: false };
   const fileBase = String(fileName || '').replace(/\.fb2$/i, '');
   const folderNameSet = new Set([
     ...annotationXmlFolderNameCandidates(archiveName),
@@ -773,9 +778,9 @@ export async function readFlibustaAnnotationHtml(libraryRoot, archiveName, fileN
   ]);
   for (const folderName of folderNameSet) {
     const raw = parseAnnotationFromShardXml(xml, folderName, fileBase);
-    if (raw) return sanitizeRichAnnotationHtml(raw);
+    if (raw) return { annotation: sanitizeRichAnnotationHtml(raw), resolved: true };
   }
-  return '';
+  return { annotation: '', resolved: true };
 }
 
 /**
