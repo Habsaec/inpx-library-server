@@ -605,6 +605,7 @@ function bookFilePresent(book) {
 }
 
 const failedExtractCache = new Map();
+const FAILED_EXTRACT_CACHE_MAX = 1024;
 const FAILED_EXTRACT_TTL_MS = 600_000; // 10 минут: при постоянно битом архиве не пытаться перечитывать каждый запрос.
 
 export async function getOrExtractBookDetails(book, { skipCoverAugment = false } = {}) {
@@ -628,18 +629,6 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
     return cached;
   }
 
-  // Если недавно уже падали при чтении этой книги — не повторяем, сразу возвращаем fallback.
-  // Но только если с тех пор ничего не изменилось: файл мог докачаться (тогда читаем), а битый
-  // файл, который уже лежал на диске, повторно не трогаем до истечения TTL.
-  const failEntry = failedExtractCache.get(book.id);
-  if (
-    failEntry &&
-    Date.now() - failEntry.ts < FAILED_EXTRACT_TTL_MS &&
-    (failEntry.filePresent || !bookFilePresent(book))
-  ) {
-    return { ...failEntry.details, ...(unsettled?.cover ? { cover: unsettled.cover } : {}) };
-  }
-
   let details = {
     title: book.title || '',
     annotation: '',
@@ -650,8 +639,6 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
     metaResolved: false,
     cover: null
   };
-  let extractFailed = false;
-
   if (unsettled) {
     details.title = unsettled.title || details.title;
     details.publishYear = unsettled.publishYear || null;
@@ -734,7 +721,13 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
     (!String(details.annotation || '').trim() ||
       (!skipCoverAugment && !details.cover?.data?.length));
 
-  if (needArchiveExtract) {
+  // Back off only the failed book read. Covers and sidecars can become available independently.
+  const failEntry = failedExtractCache.get(book.id);
+  const skipFailedExtract = needArchiveExtract && failEntry &&
+    Date.now() - failEntry.ts < FAILED_EXTRACT_TTL_MS &&
+    (failEntry.filePresent || !bookFilePresent(book));
+  if (needArchiveExtract && !skipFailedExtract) {
+    failedExtractCache.delete(book.id);
     try {
       const extracted = await extractBookDetails(book);
       if (!String(details.annotation || '').trim() && extracted.annotation) {
@@ -750,8 +743,14 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
       details.metaResolved = true;
       // The book itself was read: an empty annotation is the real answer, not a failed attempt.
       details.annotationResolved = true;
-    } catch {
-      extractFailed = true;
+    } catch (error) {
+      if (failedExtractCache.size >= FAILED_EXTRACT_CACHE_MAX && !failedExtractCache.has(book.id)) {
+        failedExtractCache.delete(failedExtractCache.keys().next().value);
+      }
+      failedExtractCache.set(book.id, {
+        ts: Date.now(),
+        filePresent: !isBookFileMissingError(error) && bookFilePresent(book)
+      });
     }
   }
 
@@ -779,18 +778,6 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
    * reads the file that has arrived.
    */
   if (isDocumentFormat(book.ext) && bookFilePresent(book)) details.annotationResolved = true;
-
-  // Провал извлечения (файла ещё нет / битый архив): SQLite-кэш не трогаем вообще — пустая строка
-  // там отравила бы карточку навсегда (см. saveCachedBookDetails). Держим FAIL in-memory на 10 минут,
-  // чтобы не гонять повторные чтения; как только файл появится, bookFilePresent() заставит перечитать.
-  if (extractFailed) {
-    failedExtractCache.set(book.id, {
-      ts: Date.now(),
-      details,
-      // Был ли файл на диске в момент провала: уже лежащий битый файл не перечитываем до TTL.
-      filePresent: bookFilePresent(book)
-    });
-  }
 
   try {
     const persist = bookHasFlibustaSidecar(book)

@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { spawnSync } from 'node:child_process';
 import { initDb, db, addSource, updateSourceFlibustaSidecar } from '../src/db.js';
 import { getOrExtractBookDetails } from '../src/fb2.js';
@@ -79,7 +79,7 @@ function cleanup({ dir, source }, ids) {
 function writeZip(file, entries) {
   return new Promise((resolve, reject) => {
     const out = fs.createWriteStream(file);
-    const zip = archiver('zip');
+    const zip = new ZipArchive();
     out.on('close', resolve);
     zip.on('error', reject);
     zip.pipe(out);
@@ -123,6 +123,10 @@ test('a read that could not open the file writes no cache row (even when a cover
     assert.equal(details.annotationResolved, false, 'nothing was read, so nothing is settled');
     assert.ok(details.cover, 'a cover next to the book is still served');
     assert.equal(cacheRow(id), undefined, 'no row: an empty annotation must not poison the cache');
+
+    fs.unlinkSync(path.join(fixture.dir, 'cover.jpg'));
+    const retry = await getOrExtractBookDetails(getBookById(id), { skipCoverAugment: true });
+    assert.equal(retry.cover, null, 'a failed book read does not retain the removed cover');
   } finally {
     cleanup(fixture, [id]);
   }
