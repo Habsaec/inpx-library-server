@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import Database from 'better-sqlite3';
+import { config } from '../src/config.js';
 import {
   initDb, db, addSource, getSourceById, updateSource, stashUserDataRefsForSource, reattachDetachedUserData
 } from '../src/db.js';
@@ -227,6 +229,38 @@ test('full reindex and source re-add keep user data (calibre: lib_id rule)', () 
   assert.notEqual(newId, oldId);
   assert.equal(count('read_books', newId), 1, 'matched by calibre:<uuid> although path changed');
   assert.equal(reattachDetachedUserData(second.id), 0);
+}));
+
+test('Calibre import reserves its write transaction before reading existing books', () => withLibrary('calibre-writer-', async (lib, add) => {
+  lib.addBook({ title: 'Concurrent writer', authors: [['Test Author', 'Author, Test']] });
+  const source = add();
+  const other = new Database(config.dbPath, { timeout: 0 });
+  const prepare = db.prepare;
+  let attempted = false;
+  let committed = false;
+  db.prepare = function (sql) {
+    const statement = prepare.call(this, sql);
+    if (sql === 'SELECT 1 FROM books WHERE id = ? AND source_id = ?') {
+      const get = statement.get.bind(statement);
+      statement.get = (...args) => {
+        const row = get(...args);
+        if (!attempted) {
+          attempted = true;
+          try {
+            other.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('calibre-concurrent-write', '1')").run();
+            committed = true;
+          } catch (error) { assert.match(error.code, /^SQLITE_BUSY/); }
+        }
+        return row;
+      };
+    }
+    return statement;
+  };
+  try {
+    assert.equal((await reindex(source, false)).imported, 1);
+    assert.equal(attempted, true);
+    assert.equal(committed, false, 'a concurrent writer cannot invalidate the import snapshot between its read and write');
+  } finally { db.prepare = prepare; other.close(); }
 }));
 
 test('missing metadata.db or an emptied library aborts without touching books', () => withLibrary('calibre-safety-', async (lib, add) => {

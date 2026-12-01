@@ -377,7 +377,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
               deleteBookRow(bookId);
               dropState.run(source.id, calibreId);
             }
-          })());
+          }).immediate());
           await yieldEventLoop();
         }
       }
@@ -437,7 +437,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
             for (const f of calibreExtraFiles(book, row.ext)) insertFile.run(row.id, f.ext, f.fileName, f.size);
             imported += 1;
           }
-        })());
+        }).immediate());
         onProgress?.({
           processed: Math.min(i + IMPORT_CHUNK, changedIds.length),
           total: changedIds.length,

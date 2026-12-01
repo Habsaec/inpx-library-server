@@ -13,6 +13,7 @@ import { runMigrations } from './services/migrations.js';
 import { resolveIndexImportMode } from './index-import-mode.js';
 import { IDLE_MS, sessionStatusFromActivityAt } from '../public/position-sync.js';
 import { queryAsync } from './services/query-pool.js';
+import { hasActiveRequests } from './services/perf-metrics.js';
 
 /* scrypt is deliberately slow (~25 ms); the secret is fixed per process, so derive once.
    Uncached, the Telegram token decrypt on every signed-in book page was ~40% of CPU. */
@@ -1622,70 +1623,68 @@ export function isActiveBooksProjectionFresh() {
   }
 }
 
-const ACTIVE_BOOKS_PROJECTION_CHUNK_ROWS = 20_000;
 const ACTIVE_BOOKS_PROJECTION_MAX_PASSES = 3;
+const ACTIVE_BOOKS_PROJECTION_WORKER = new URL('./services/active-books-projection-worker.js', import.meta.url);
 let _activeBooksProjectionPromise = null;
 let _activeBooksProjectionTimer = null;
+let _activeBooksProjectionJob = null;
+
+function projectionBackgroundBusy() {
+  if (hasActiveRequests()) return true;
+  if (getMeta('index_active') !== '1') return false;
+  const heartbeat = Date.parse(getMeta('index_heartbeat') || '');
+  const pid = Number(getMeta('index_pid'));
+  if (!pid || !Number.isFinite(heartbeat) || Date.now() - heartbeat > 10 * 60_000) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
 
 /**
- * One pass of the projection rebuild. The state row goes 1 (dirty) → 2 (building) → 0 (fresh):
- * any write to the source tables while building flips it back to 1 (triggers fire on `dirty != 1`),
- * so a pass that raced with a write never publishes a half-valid projection. Work is chunked by
- * `books.rowid` with a yield between chunks — on 500k+ books a single sync INSERT…SELECT would
- * freeze the HTTP event loop for seconds. Readers use the dynamic `active_books` view meanwhile.
+ * Heavy SQL runs only on the worker's connection. Background jobs wait at chunk
+ * boundaries while HTTP requests are active; explicit filter changes may run immediately.
  */
-async function buildActiveBooksProjectionPass() {
-  const { excluded, excludedGenres, showDeleted, langs, genres } = readActiveBooksFilters();
-  const fingerprint = `${ACTIVE_BOOKS_PROJECTION_VERSION}\n${excluded}\n${excludedGenres}\n${showDeleted ? '1' : '0'}`;
-  const langFilter = langs.length > 0
-    ? ` AND (b.lang IS NULL OR TRIM(b.lang) = '' OR b.lang NOT IN (SELECT value FROM excluded_filters WHERE type = 'lang'))`
-    : '';
-  const genreFilter = genres.length > 0
-    ? ` AND (NOT EXISTS (SELECT 1 FROM book_genres bg WHERE bg.book_id = b.id) OR EXISTS (SELECT 1 FROM book_genres bg JOIN genres_catalog gc ON gc.id = bg.genre_id WHERE bg.book_id = b.id AND gc.name NOT IN (SELECT value FROM excluded_filters WHERE type = 'genre')))`
-    : '';
-  const deletedFilter = showDeleted
-    ? ` AND (b.deleted = 0 OR NOT EXISTS (SELECT 1 FROM suppressed_books sp WHERE sp.book_id = b.id))`
-    : ' AND b.deleted = 0';
-  const yieldLoop = () => new Promise((resolve) => setImmediate(resolve));
-
-  const started = Date.now();
-  db.transaction(() => {
-    db.exec('DELETE FROM excluded_filters');
-    const insertFilter = db.prepare('INSERT OR IGNORE INTO excluded_filters (type, value) VALUES (?, ?)');
-    for (const lang of langs) insertFilter.run('lang', lang);
-    for (const genre of genres) insertFilter.run('genre', genre);
-    db.prepare('UPDATE active_books_projection_state SET dirty = 2 WHERE id = 1').run();
-  })();
-
-  const clear = db.prepare('DELETE FROM active_book_ids WHERE book_id IN (SELECT book_id FROM active_book_ids LIMIT ?)');
-  while (clear.run(ACTIVE_BOOKS_PROJECTION_CHUNK_ROWS).changes > 0) await yieldLoop();
-
-  const insert = db.prepare(`
-    INSERT OR IGNORE INTO active_book_ids(book_id)
-    SELECT b.id
-    FROM books b
-    LEFT JOIN sources s ON s.id = b.source_id
-    WHERE b.rowid >= ? AND b.rowid < ?
-      AND (b.source_id IS NULL OR s.enabled = 1)${deletedFilter}${langFilter}${genreFilter}
-  `);
-  const range = db.prepare('SELECT MIN(rowid) AS lo, MAX(rowid) AS hi FROM books').get();
-  if (range?.lo != null) {
-    for (let lo = range.lo; lo <= range.hi; lo += ACTIVE_BOOKS_PROJECTION_CHUNK_ROWS) {
-      insert.run(lo, lo + ACTIVE_BOOKS_PROJECTION_CHUNK_ROWS);
-      await yieldLoop();
-    }
-  }
-
-  const published = db.transaction(() => {
-    if (getActiveBooksProjectionFingerprint() !== fingerprint) return false; // filters changed meanwhile
-    if (db.prepare('UPDATE active_books_projection_state SET dirty = 0 WHERE id = 1 AND dirty = 2').run().changes !== 1) {
-      return false; // books/sources/genres changed while building
-    }
-    setMeta('active_books_projection_fp', fingerprint);
-    return true;
-  })();
-  console.log(`[db] active_books projection pass: ${published ? 'published' : 'stale, will retry'} in ${Date.now() - started} ms`);
-  return published;
+function buildActiveBooksProjectionPass(job) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(ACTIVE_BOOKS_PROJECTION_WORKER, {
+      workerData: { dbPath: config.dbPath, fingerprint: getActiveBooksProjectionFingerprint(), filters: readActiveBooksFilters() },
+      execArgv: []
+    });
+    let settled = false;
+    let idleTimer;
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(idleTimer);
+      clearTimeout(timeout);
+      if (error) reject(error);
+      else resolve(result);
+    };
+    const resumeWhenIdle = () => {
+      if (settled) return;
+      if (job.background && projectionBackgroundBusy()) {
+        idleTimer = setTimeout(resumeWhenIdle, 100);
+        idleTimer.unref?.();
+      } else worker.postMessage({ type: 'continue' });
+    };
+    const timeout = setTimeout(() => {
+      worker.terminate().catch(() => {});
+      finish(new Error('active_books projection worker timed out'));
+    }, 10 * 60_000);
+    timeout.unref?.();
+    worker.on('message', (message) => {
+      if (message?.type === 'checkpoint') resumeWhenIdle();
+      else if (message?.type === 'progress') {
+        console.log(`[db] active_books projection start: generation ${message.generation}, dirty ${message.previousDirty} (worker)`);
+        try { job.onProgress?.(message); }
+        catch (error) { worker.terminate().catch(() => {}); finish(error); }
+      }
+      else if (message?.type === 'done') {
+        console.log(`[db] active_books projection pass: ${message.published ? 'published' : message.superseded ? 'superseded' : 'stale, will retry'} in ${message.elapsedMs} ms (worker, max chunk ${message.maxChunkMs} ms)`);
+        finish(null, message);
+      } else if (message?.type === 'error') finish(new Error(message.message));
+    });
+    worker.on('error', (error) => finish(error));
+    worker.on('exit', (code) => finish(new Error(`active_books projection worker exited with code ${code}`)));
+  });
 }
 
 /**
@@ -1694,18 +1693,29 @@ async function buildActiveBooksProjectionPass() {
  * compatibility; catalog browsing uses this projection only while it is fresh.
  * Single-flight, non-blocking: resolves once the projection is fresh (or after a few raced passes).
  */
-export function ensureActiveBooksProjection() {
+export function ensureActiveBooksProjection({ background = false, onProgress } = {}) {
+  if (_activeBooksProjectionPromise) {
+    // A settings request may join a background rebuild. It must not wait for
+    // itself to finish before the worker can resume.
+    if (!background) _activeBooksProjectionJob.background = false;
+    return _activeBooksProjectionPromise;
+  }
+  if (!_activeBooksProjectionPromise && isActiveBooksProjectionFresh()) return Promise.resolve(true);
   if (!_activeBooksProjectionPromise) {
+    _activeBooksProjectionJob = { background, onProgress };
     _activeBooksProjectionPromise = (async () => {
       try {
         let rebuilt = false;
         for (let pass = 0; pass < ACTIVE_BOOKS_PROJECTION_MAX_PASSES && !isActiveBooksProjectionFresh(); pass += 1) {
-          rebuilt = (await buildActiveBooksProjectionPass()) || rebuilt;
+          const result = await buildActiveBooksProjectionPass(_activeBooksProjectionJob);
+          rebuilt = result.published || rebuilt;
+          if (result.superseded) break; // another process owns the newer build
         }
         if (rebuilt) for (const cb of _viewResetCallbacks) cb();
         return isActiveBooksProjectionFresh();
       } finally {
         _activeBooksProjectionPromise = null;
+        _activeBooksProjectionJob = null;
       }
     })();
   }
@@ -1717,9 +1727,24 @@ export function scheduleActiveBooksProjection(delayMs = 15_000) {
   if (_activeBooksProjectionTimer || isActiveBooksProjectionFresh()) return;
   _activeBooksProjectionTimer = setTimeout(() => {
     _activeBooksProjectionTimer = null;
-    ensureActiveBooksProjection().catch((err) => console.warn('[db] active_books projection rebuild failed:', err.message));
+    if (projectionBackgroundBusy()) { scheduleActiveBooksProjection(1000); return; }
+    ensureActiveBooksProjection({ background: true })
+      .catch((err) => console.warn('[db] active_books projection rebuild failed:', err.message))
+      .finally(() => { if (!isActiveBooksProjectionFresh()) scheduleActiveBooksProjection(); });
   }, delayMs);
   _activeBooksProjectionTimer.unref?.();
+}
+
+/** Trigger-only, indexed single-book maintenance. A racing full build is invalidated. */
+function updateProjectedBookSql(id, oldId = id) {
+  return `
+    DELETE FROM active_book_ids WHERE book_id = ${oldId}
+      AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
+    INSERT OR IGNORE INTO active_book_ids(book_id)
+      SELECT id FROM active_books WHERE id = ${id}
+        AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
+    UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty = 2;
+  `;
 }
 
 export function initDb() {
@@ -2110,7 +2135,8 @@ WHERE rp.progress >= 99
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS active_books_projection_state (
       id INTEGER PRIMARY KEY CHECK (id = 1),
-      dirty INTEGER NOT NULL DEFAULT 1
+      dirty INTEGER NOT NULL DEFAULT 1,
+      generation INTEGER NOT NULL DEFAULT 0
     );
     INSERT OR IGNORE INTO active_books_projection_state(id, dirty) VALUES(1, 1);
     /* Триггеры пересоздаются на каждом старте: в них смысл dirty (0 свежо / 1 устарело / 2 строится). */
@@ -2120,51 +2146,70 @@ WHERE rp.progress >= 99
     DROP TRIGGER IF EXISTS active_books_projection_sources_change;
     DROP TRIGGER IF EXISTS active_books_projection_genres_insert;
     DROP TRIGGER IF EXISTS active_books_projection_genres_delete;
+    DROP TRIGGER IF EXISTS active_books_projection_genres_update;
     DROP TRIGGER IF EXISTS active_books_projection_genre_name;
     DROP TRIGGER IF EXISTS active_books_projection_suppressed_insert;
     DROP TRIGGER IF EXISTS active_books_projection_suppressed_delete;
+    DROP TRIGGER IF EXISTS active_books_projection_suppressed_update;
     CREATE VIEW IF NOT EXISTS catalog_active_books AS
       SELECT b.* FROM books b JOIN active_book_ids visible ON visible.book_id = b.id;
 
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_insert
       AFTER INSERT ON books BEGIN
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
+        ${updateProjectedBookSql('NEW.id')}
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_update
-      AFTER UPDATE OF id, deleted, lang, source_id ON books
+      AFTER UPDATE OF id, deleted, lang, source_id, rowid ON books
       WHEN OLD.id IS NOT NEW.id OR OLD.deleted IS NOT NEW.deleted
-        OR OLD.lang IS NOT NEW.lang OR OLD.source_id IS NOT NEW.source_id BEGIN
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
+        OR OLD.lang IS NOT NEW.lang OR OLD.source_id IS NOT NEW.source_id
+        OR OLD.rowid IS NOT NEW.rowid BEGIN
+        ${updateProjectedBookSql('NEW.id', 'OLD.id')}
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_delete
       AFTER DELETE ON books BEGIN
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
+        DELETE FROM active_book_ids WHERE book_id = OLD.id
+          AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
+        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty = 2;
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_sources_change
-      AFTER UPDATE OF enabled ON sources BEGIN
+      AFTER UPDATE OF enabled ON sources WHEN OLD.enabled IS NOT NEW.enabled BEGIN
         UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_genres_insert
       AFTER INSERT ON book_genres BEGIN
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
+        ${updateProjectedBookSql('NEW.book_id')}
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_genres_delete
       AFTER DELETE ON book_genres BEGIN
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
+        ${updateProjectedBookSql('OLD.book_id')}
+      END;
+    CREATE TRIGGER IF NOT EXISTS active_books_projection_genres_update
+      AFTER UPDATE OF book_id, genre_id ON book_genres
+      WHEN OLD.book_id IS NOT NEW.book_id OR OLD.genre_id IS NOT NEW.genre_id BEGIN
+        ${updateProjectedBookSql('OLD.book_id')}
+        ${updateProjectedBookSql('NEW.book_id')}
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_genre_name
-      AFTER UPDATE OF name ON genres_catalog BEGIN
+      AFTER UPDATE OF name ON genres_catalog WHEN OLD.name IS NOT NEW.name BEGIN
         UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_suppressed_insert
       AFTER INSERT ON suppressed_books BEGIN
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
+        ${updateProjectedBookSql('NEW.book_id')}
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_suppressed_delete
       AFTER DELETE ON suppressed_books BEGIN
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
+        ${updateProjectedBookSql('OLD.book_id')}
+      END;
+    CREATE TRIGGER IF NOT EXISTS active_books_projection_suppressed_update
+      AFTER UPDATE OF book_id ON suppressed_books WHEN OLD.book_id IS NOT NEW.book_id BEGIN
+        ${updateProjectedBookSql('OLD.book_id')}
+        ${updateProjectedBookSql('NEW.book_id')}
       END;
   `);
+  if (!db.pragma('table_info(active_books_projection_state)').some((column) => column.name === 'generation')) {
+    db.exec('ALTER TABLE active_books_projection_state ADD COLUMN generation INTEGER NOT NULL DEFAULT 0');
+  }
   scheduleActiveBooksProjection(2000); // chunked in the background; browse uses the dynamic view until then
 
   ensureBooksFtsTriggers();
@@ -3869,6 +3914,7 @@ export function resetDbPreparedStatements() {
  * настройки show_deleted_books (INPX DEL=1). Вызывается при изменении фильтров.
  */
 export async function rebuildActiveBooksView() {
+  db.prepare('UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1').run();
   const excluded = getSetting('excluded_languages');
   const langs = excluded
     ? excluded.split(',').map(s => s.trim()).filter(Boolean)

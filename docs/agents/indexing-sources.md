@@ -6,6 +6,8 @@ Read it before changing that area and update it in the same commit as the code.
 
 Scope: how catalog rows are produced from an INPX collection, a folder or a Calibre library
 
+Calibre import/delete chunks that read book state before writing use `BEGIN IMMEDIATE` (`db.transaction(...).immediate()`). A deferred read snapshot cannot be upgraded after a background projection worker commits; SQLite returns `SQLITE_BUSY_SNAPSHOT` immediately regardless of busy timeout. Reserve the writer before these reads, keep chunks short, and yield between them. The regression test commits a competing connection exactly between the read and write.
+
 ---
 
 ## Rules

@@ -9,6 +9,9 @@ const EVENT_LOOP_SAMPLE_LIMIT = 180;
 const routeStats = new Map();
 let totalRequests = 0;
 let inFlight = 0;
+
+/** Cheap idle check for background database maintenance; no route aggregation. */
+export function hasActiveRequests() { return inFlight > 0; }
 let lastEventLoopLagMs = 0;
 const eventLoopLagSamples = [];
 const slowRequestRing = [];
