@@ -6921,6 +6921,7 @@ export function listSeries({ page = 1, pageSize = 50, query = '', sort = 'name',
     /* Слова серии целиком (префикс слова), а не LIKE '%слово%' по всему каталогу. */
     nameSearch = seriesNameTokenSearch(needleTokens);
   }
+  const scanSeriesNames = !nameSearch && parsed.operator !== '=';
   if (!nameSearch) nameSearch = buildCatalogSearchSql('s.search_name', query);
 
   /*
@@ -7000,12 +7001,16 @@ export function listSeries({ page = 1, pageSize = 50, query = '', sort = 'name',
     ? applyOrder(`${rankSQL} ASC, COALESCE(s.sort_name, LOWER(s.name)) ASC`, order)
     : applyOrder(`s.book_count DESC, ${rankSQL} ASC, COALESCE(s.sort_name, LOWER(s.name)) ASC`, order);
 
+  // A substring has no usable name range. Walking the book_count index then
+  // fetches almost every series in random disk order (40 s on a cold catalog).
+  // Scan rows sequentially and sort only matches; keep prefix/token plans indexed.
+  const seriesFrom = scanSeriesNames && !mixedWhere ? 'series_catalog s NOT INDEXED' : 'series_catalog s';
   const items = db.prepare(`
     SELECT s.name AS name,
            COALESCE(s.display_name, s.name) AS displayName,
            COALESCE(s.sort_name, LOWER(s.name)) AS sortKey,
            s.book_count AS bookCount
-    FROM series_catalog s
+    FROM ${seriesFrom}
     WHERE (${combinedWhere}) AND s.book_count > 0
     ORDER BY ${orderBy}
     LIMIT ? OFFSET ?
@@ -7017,7 +7022,7 @@ export function listSeries({ page = 1, pageSize = 50, query = '', sort = 'name',
   let total = seriesKnownTotal != null
     ? seriesKnownTotal
     : db.prepare(`
-      SELECT COUNT(*) AS count FROM series_catalog s
+      SELECT COUNT(*) AS count FROM ${seriesFrom}
       WHERE (${combinedWhere}) AND s.book_count > 0
     `).get(...mainWhereParams).count;
   if (langClause && offset === 0 && items.length >= total) total = countedItems.length;

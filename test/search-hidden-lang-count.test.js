@@ -81,6 +81,64 @@ test('plain catalog falls back to the dynamic view while the projection is dirty
 
 const visibleInProjection = (id) => Boolean(db.prepare('SELECT 1 FROM active_book_ids WHERE book_id = ?').get(id));
 
+test('metadata and unchanged visibility values keep the projection fresh', async () => {
+  await ensureActiveBooksProjection();
+  db.prepare(`UPDATE books SET date = '2026-12-01', ext = 'epub', file_name = 'renamed.epub',
+    imported_at = '2026-12-01', title = 'Updated metadata' WHERE id = ?`).run(RU_ID);
+  assert.equal(isActiveBooksProjectionFresh(), true, 'metadata does not change catalog membership');
+  db.prepare('UPDATE books SET id = id, deleted = deleted, lang = lang, source_id = source_id WHERE id = ?').run(RU_ID);
+  assert.equal(isActiveBooksProjectionFresh(), true, 'unchanged values, including NULL, do not invalidate');
+  assert.equal(visibleInProjection(RU_ID), true);
+});
+
+test('visibility changes invalidate the projection and rebuild its membership', async () => {
+  for (const [column, hidden, visible] of [['lang', 'en', 'ru'], ['deleted', 1, 0]]) {
+    db.prepare(`UPDATE books SET ${column} = ? WHERE id = ?`).run(hidden, RU_ID);
+    assert.equal(isActiveBooksProjectionFresh(), false, `${column} invalidates`);
+    await ensureActiveBooksProjection();
+    assert.equal(visibleInProjection(RU_ID), false, `${column} hides the book`);
+    db.prepare(`UPDATE books SET ${column} = ? WHERE id = ?`).run(visible, RU_ID);
+    await ensureActiveBooksProjection();
+    assert.equal(visibleInProjection(RU_ID), true, `${column} restores the book`);
+  }
+  const sourceId = Number(db.prepare("INSERT INTO sources(name, type, path, enabled) VALUES ('projection disabled', 'folder', 'projection-disabled', 0)").run().lastInsertRowid);
+  db.prepare('UPDATE books SET source_id = ? WHERE id = ?').run(sourceId, RU_ID);
+  assert.equal(isActiveBooksProjectionFresh(), false);
+  await ensureActiveBooksProjection();
+  assert.equal(visibleInProjection(RU_ID), false);
+  db.prepare('UPDATE books SET source_id = NULL WHERE id = ?').run(RU_ID);
+  await ensureActiveBooksProjection();
+  assert.equal(visibleInProjection(RU_ID), true, 'NULL source remains visible');
+  db.prepare('DELETE FROM sources WHERE id = ?').run(sourceId);
+});
+
+test('metadata writes during a rebuild do not discard an otherwise valid pass', async () => {
+  db.prepare('UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1').run();
+  const rebuilding = ensureActiveBooksProjection();
+  try {
+    assert.equal(db.prepare('SELECT dirty FROM active_books_projection_state WHERE id = 1').get().dirty, 2);
+    db.prepare('UPDATE books SET date = date WHERE id = ?').run(RU_ID);
+    assert.equal(db.prepare('SELECT dirty FROM active_books_projection_state WHERE id = 1').get().dirty, 2);
+  } finally {
+    await rebuilding;
+  }
+  assert.equal(isActiveBooksProjectionFresh(), true);
+});
+
+test('changing a book id invalidates the projected id', async () => {
+  const renamed = 'projection-renamed-id';
+  try {
+    db.prepare('UPDATE books SET id = ? WHERE id = ?').run(renamed, RU_ID);
+    assert.equal(isActiveBooksProjectionFresh(), false);
+    await ensureActiveBooksProjection();
+    assert.equal(visibleInProjection(RU_ID), false);
+    assert.equal(visibleInProjection(renamed), true);
+  } finally {
+    db.prepare('UPDATE books SET id = ? WHERE id = ?').run(RU_ID, renamed);
+    await ensureActiveBooksProjection();
+  }
+});
+
 test('refreshCatalogBookCounts never rebuilds the projection synchronously; ensure() republishes it', async () => {
   const id = 'projection-refresh-ru';
   insertBook(id, 'ru', 'projection refresh');

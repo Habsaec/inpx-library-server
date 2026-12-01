@@ -56,6 +56,62 @@ before(() => {
   seed();
 });
 
+test('series substring search avoids the book-count index walk and keeps paging order', () => {
+  const insert = db.prepare(`INSERT INTO series_catalog(name, display_name, sort_name, search_name, book_count)
+    VALUES (?, ?, ?, ?, ?)`);
+  insert.run('райдер и наутилус тест', 'Райдер и Наутилус тест', 'райдер и наутилус тест', 'райдер и наутилус тест', 2);
+  insert.run('архив наутилус тест', 'Архив Наутилус тест', 'архив наутилус тест', 'архив наутилус тест', 3);
+  db.transaction(() => {
+    for (let i = 0; i < 1000; i += 1) {
+      const name = `substring-plan-filler-${i}`;
+      insert.run(name, name, name, name, 1 + i % 10);
+    }
+  })();
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_series_catalog_book_count ON series_catalog(book_count DESC);
+    CREATE INDEX IF NOT EXISTS idx_series_catalog_search_name ON series_catalog(search_name);
+    CREATE INDEX IF NOT EXISTS idx_series_catalog_sort_name ON series_catalog(sort_name);`);
+  db.exec('ANALYZE series_catalog');
+  // Production estimates (91k series, few distinct counts) make SQLite prefer
+  // book_count ordering over a sequential scan for a rare substring match.
+  db.exec(`UPDATE sqlite_stat1 SET stat = CASE
+    WHEN idx = 'idx_series_catalog_book_count' THEN '93449 7788'
+    ELSE '93449 1' END WHERE tbl = 'series_catalog';
+    ANALYZE sqlite_schema;`);
+  const prepare = db.prepare;
+  const plans = [];
+  db.prepare = function (sql) {
+    const statement = prepare.call(this, sql);
+    if (sql.includes('SELECT s.name AS name') && sql.includes('ORDER BY')) {
+      const all = statement.all.bind(statement);
+      statement.all = (...params) => {
+        plans.push(prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all(...params));
+        return all(...params);
+      };
+    }
+    return statement;
+  };
+  try {
+    const args = { query: 'наутилус', pageSize: 1, sort: 'count', nameOnly: true };
+    const first = listSeries({ ...args, page: 1 });
+    const second = listSeries({ ...args, page: 2 });
+    assert.equal(first.total, 2);
+    assert.equal(second.total, 2);
+    assert.equal(first.items[0].name, 'архив наутилус тест');
+    assert.equal(second.items[0].name, 'райдер и наутилус тест');
+    assert.equal(plans.length, 2);
+    assert.ok(plans.every(plan => !plan.some(row => row.detail.includes('idx_series_catalog_book_count'))),
+      'substring matching must not visit every series in book-count index order');
+    listSeries({ query: 'Алиса', pageSize: 3, sort: 'count', nameOnly: true });
+    assert.ok(plans.at(-1).some(row => /idx_series_catalog_(sort|search)_name/.test(row.detail)),
+      'prefix matches keep their indexed name range');
+  } finally {
+    db.prepare = prepare;
+    db.prepare("DELETE FROM series_catalog WHERE name IN ('райдер и наутилус тест', 'архив наутилус тест')").run();
+    db.prepare("DELETE FROM series_catalog WHERE name LIKE 'substring-plan-filler-%'").run();
+    db.exec('ANALYZE series_catalog');
+  }
+});
+
 test('listSeries finds series by name alone', () => {
   const result = listSeries({ query: 'Алиса', page: 1, pageSize: 24, sort: 'name' });
   const names = result.items.map((row) => row.name);

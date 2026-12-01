@@ -2131,7 +2131,9 @@ WHERE rp.progress >= 99
         UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_update
-      AFTER UPDATE ON books BEGIN
+      AFTER UPDATE OF id, deleted, lang, source_id ON books
+      WHEN OLD.id IS NOT NEW.id OR OLD.deleted IS NOT NEW.deleted
+        OR OLD.lang IS NOT NEW.lang OR OLD.source_id IS NOT NEW.source_id BEGIN
         UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_delete
