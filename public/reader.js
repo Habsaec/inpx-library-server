@@ -2856,7 +2856,7 @@ import {
       hideSelMenu();
       activeSel = null;
       initReaderMediaSessionHandlers();
-      setChromeVisible(true);
+      setChromeVisible(false);
     },
     onSpeechStart: () => { void startTtsKeepalivePlayback(); },
     /* Пока страница скрыта, Chrome/Android отменяет фразу без произнесения и всё равно шлёт

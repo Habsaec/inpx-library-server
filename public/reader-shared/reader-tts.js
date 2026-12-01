@@ -113,6 +113,11 @@ const STRINGS = {
     noText: 'Нет текста для озвучки',
     voice: 'Голос',
     voiceAuto: 'Авто — по языку книги',
+    backgroundSettings: 'Фоновое чтение: настройки Android',
+    backgroundUnavailable: 'Не удалось открыть настройки Android.',
+    backgroundHint: 'Экран можно выключить. Если телефон останавливает озвучку, разрешите приложению работу в фоне без ограничений. На Honor также проверьте «Запуск приложений» в настройках батареи.',
+    speechError: 'Не удалось прочитать фразу. Проверьте голос и соединение для сетевого голоса, затем нажмите «Продолжить».',
+    sleepDisabled: 'Таймер: выкл.',
     voiceBookLang: 'Язык книги',
     voiceOther: 'Другие языки',
     voiceNetwork: 'сеть',
@@ -172,6 +177,11 @@ const STRINGS = {
     noText: 'No text to read aloud',
     voice: 'Voice',
     voiceAuto: 'Auto — book language',
+    backgroundSettings: 'Background reading: Android settings',
+    backgroundUnavailable: 'Could not open Android settings.',
+    backgroundHint: 'You can turn the screen off. If the phone stops read aloud, allow unrestricted background activity. On Honor, also check App launch in battery settings.',
+    speechError: 'Could not read this sentence. Check the voice and connection for online voices, then press Resume.',
+    sleepDisabled: 'Timer: off',
     voiceBookLang: 'Book language',
     voiceOther: 'Other languages',
     voiceNetwork: 'online',
@@ -440,7 +450,7 @@ const STYLE = `
 .reader-tts-dock-inner.rtts{position:relative;gap:2px;padding:4px 8px 8px;width:min(400px,calc(100vw - 24px))}
 .rtts-head{display:flex;align-items:center;gap:2px;width:100%;min-width:0}
 .rtts-title{flex:1 1 auto;min-width:0;padding-left:8px;font-size:12px;line-height:1.3;opacity:.72;color:var(--r-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.reader-tts-dock .reader-tts-dock-btn.rtts-small{min-width:38px;min-height:38px;padding:7px}
+.reader-tts-dock .reader-tts-dock-btn.rtts-small{min-width:48px;min-height:48px;padding:7px}
 .reader-tts-dock .reader-tts-dock-btn.rtts-small svg{width:20px;height:20px}
 .rtts-transport{width:100%;justify-content:space-between !important}
 .reader-tts-dock .reader-tts-dock-btn.rtts-main{min-width:60px;min-height:60px;background:var(--r-hover);box-shadow:inset 0 0 0 1px var(--r-border)}
@@ -449,10 +459,14 @@ const STYLE = `
 .rtts-opts{width:100%;gap:8px !important}
 .rtts-rate{display:inline-flex;align-items:center;border:1px solid var(--r-border);border-radius:999px;overflow:hidden}
 .rtts-rate button,.rtts-chip{background:none;border:none;color:var(--r-fg);font:inherit;cursor:pointer}
-.rtts-rate button{min-width:40px;min-height:36px;font-size:20px;line-height:1}
+.rtts-rate button{min-width:48px;min-height:48px;font-size:20px;line-height:1}
 .rtts-rate button:disabled{opacity:.35;cursor:not-allowed}
 .rtts-rate .rtts-rate-val{min-width:4.2em;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;border-left:1px solid var(--r-border);border-right:1px solid var(--r-border)}
-.rtts-chip{display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:4px 12px;border:1px solid var(--r-border);border-radius:999px;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rtts-chip{display:inline-flex;align-items:center;gap:6px;min-height:48px;padding:4px 12px;border:1px solid var(--r-border);border-radius:999px;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rtts-dock-voice{display:flex;align-items:center;gap:8px;width:100%;padding:0 4px;box-sizing:border-box;font-size:13px}
+.rtts-dock-voice select{flex:1;min-width:0;min-height:48px;max-width:100%;border:1px solid var(--r-border);border-radius:8px;background:var(--r-bg,var(--r-bar));color:var(--r-fg);font:inherit;padding:8px}
+.rtts select:focus-visible,.rtts button:focus-visible{outline:2px solid var(--r-accent);outline-offset:2px}
+.rtts button:active{background:var(--r-hover)}
 .rtts-chip svg{width:16px;height:16px;flex:none}
 .rtts-chip.is-on{border-color:var(--r-accent);color:var(--r-accent)}
 .rtts-chip.is-extended{animation:rtts-extended .6s ease-out}
@@ -466,7 +480,9 @@ const STYLE = `
 .rtts-menu button.is-active{color:var(--r-accent);font-weight:600}
 .rtts-voice-row{display:flex;gap:8px;align-items:center}
 .rtts-voice-row .rs-select{flex:1 1 auto;min-width:0}
-.rtts-preview{flex:none;min-height:36px;padding:6px 12px;border:1px solid var(--r-border);border-radius:8px;background:none;color:var(--r-fg);font:inherit;font-size:13px;cursor:pointer}
+.rtts-preview{flex:none;min-height:48px;padding:6px 12px;border:1px solid var(--r-border);border-radius:8px;background:none;color:var(--r-fg);font:inherit;font-size:13px;cursor:pointer}
+.rtts-preview:disabled{opacity:.5;cursor:not-allowed}
+.rtts-background{width:100%;margin-top:12px;white-space:normal;text-align:start}
 .rtts-colors{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:4px 0 6px}
 .rtts-swatch{width:30px;height:30px;padding:0;border:2px solid transparent;border-radius:50%;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
 .rtts-swatch.is-active{border-color:var(--r-fg)}
@@ -498,6 +514,7 @@ html[data-eink="1"] .rtts-chip.is-on{border-width:2px;color:inherit;border-color
  * @param {(onMove: () => void, level: {threshold: number, spanMs: number}) => (() => void)} [host.watchMotion]  start a phone motion sensor and return its stop function (Android: native accelerometer, keeps working with the screen off; default: `devicemotion` while the page is visible)
  * @param {boolean} [host.nativePause]              pause/resume the engine (Android) instead of cancel + repeat
  * @param {string} [host.voiceHint]
+ * @param {() => void} [host.openBackgroundSettings] Android battery settings (native only)
  */
 export function createReaderTts(host) {
   const S = () => host.getSettings();
@@ -742,7 +759,19 @@ export function createReaderTts(host) {
       showWord(seg, Number(e?.charIndex) || 0, Number(e?.charLength) || 0);
     };
     u.onend = () => onItemDone(item, tk);
-    u.onerror = () => onItemDone(item, tk);
+    u.onerror = (e) => {
+      if (!active || tk !== token || !inflight.includes(item)) return;
+      // Some browsers cancel hidden-page speech without a real engine error.
+      // The host repeats that sentence when the page becomes visible again.
+      if (host.canAdvance && !host.canAdvance()) return;
+      console.warn('[reader TTS] speech failed', e?.error);
+      // A failure preparing the lookahead must not skip the current sentence.
+      if (inflight[0] === item || !pos) pos = item.pos;
+      paused = true;
+      interrupt();
+      render();
+      host.toast?.(str('speechError'));
+    };
     inflight.push(item);
     try {
       s.speak(u);
@@ -1287,6 +1316,7 @@ export function createReaderTts(host) {
     </div>
     <button type="button" class="rtts-chip" data-rtts="sleep" title="${escapeAttr(str('sleep'))}" aria-haspopup="menu">${svgIcon(ICONS.sleep)}<span data-rtts-el="sleep"></span></button>
   </div>
+  <label class="rtts-dock-voice"><span>${str('voice')}</span><select id="rtts-dock-voice" name="readerTtsDockVoice" aria-label="${escapeAttr(str('voice'))}"></select></label>
   <div class="rtts-menu" role="menu" hidden></div>
 </div>`;
     for (const node of dockEl.querySelectorAll('[data-rtts]')) el[node.dataset.rtts] = node;
@@ -1313,6 +1343,7 @@ export function createReaderTts(host) {
         pick: () => setSleep(m),
       })));
     });
+    document.getElementById('rtts-dock-voice')?.addEventListener('change', (e) => setVoice(e.target.value));
     wirePrimary(el.toggle);
   }
 
@@ -1454,7 +1485,7 @@ export function createReaderTts(host) {
       return;
     }
     if (!el.sleepText) return;
-    let label = str('sleep');
+    let label = str('sleepDisabled');
     if (sleepMode === 'chapter') label = str('sleepChapterShort');
     else if (sleepDeadline) label = formatSleepLeft(sleepDeadline - Date.now());
     el.sleepText.textContent = label;
@@ -1487,6 +1518,8 @@ export function createReaderTts(host) {
     renderTitle();
     renderRate();
     renderSleep();
+    const previewButton = document.getElementById('rs-tts-preview');
+    if (previewButton) previewButton.disabled = active;
     if (!active) closeMenu();
     document.body.classList.toggle('reader-tts-active', active);
     syncMotionWatch();
@@ -1551,15 +1584,17 @@ export function createReaderTts(host) {
       <div class="rs-hint">${str('sleepMotionHint')}</div>
       <div class="rs-sublabel">${str('paraPause')}</div>
       ${seg('ttsParaPause', [['0', str('pauseNone')], ['1', str('pauseShort')], ['2', str('pauseLong')]])}
-      <div class="rs-hint">${str('wordHint')}${host.voiceHint ? ` ${escapeAttr(host.voiceHint)}` : ''}</div>`;
+      <div class="rs-hint">${str('wordHint')}${host.voiceHint ? ` ${escapeAttr(host.voiceHint)}` : ''}</div>
+      ${host.openBackgroundSettings ? `<button type="button" class="rtts-preview rtts-background" id="rs-tts-background">${str('backgroundSettings')}</button><div class="rs-hint">${str('backgroundHint')}</div>` : ''}`;
 
     const q = (id) => document.getElementById(id);
     q('rs-tts-voice')?.addEventListener('change', (e) => {
-      S().ttsVoice = e.target.value || '';
-      host.saveSettings();
-      applyLive();
+      setVoice(e.target.value);
     });
     q('rs-tts-preview')?.addEventListener('click', preview);
+    q('rs-tts-background')?.addEventListener('click', () => {
+      Promise.resolve(host.openBackgroundSettings?.()).catch(() => host.toast?.(str('backgroundUnavailable')));
+    });
     q('rs-tts-rate')?.addEventListener('input', (e) => setRate(Number(e.target.value), { fromSlider: true }));
     q('rs-tts-pitch')?.addEventListener('input', (e) => {
       S().ttsPitch = clampTtsPitch(e.target.value);
@@ -1612,8 +1647,8 @@ export function createReaderTts(host) {
   }
 
   function populateVoices() {
-    const sel = document.getElementById('rs-tts-voice');
-    if (!sel) return;
+    const selects = ['rs-tts-voice', 'rtts-dock-voice'].map((id) => document.getElementById(id)).filter(Boolean);
+    if (!selects.length) return;
     const list = voices().slice();
     const base = bookLang().toLowerCase().split(/[-_]/)[0];
     const isBook = (v) => String(v.lang || '').toLowerCase().split(/[-_]/)[0] === base;
@@ -1623,26 +1658,35 @@ export function createReaderTts(host) {
     };
     const opts = { network: str('voiceNetwork'), isDefault: str('voiceDefaultMark') };
     const keep = S().ttsVoice || '';
-    sel.innerHTML = '';
-    const auto = document.createElement('option');
-    auto.value = '';
-    auto.textContent = str('voiceAuto');
-    sel.appendChild(auto);
-    const groups = [[str('voiceBookLang'), list.filter(isBook).sort(byName)], [str('voiceOther'), list.filter((v) => !isBook(v)).sort(byName)]];
-    for (const [label, items] of groups) {
-      if (!items.length) continue;
-      const g = document.createElement('optgroup');
-      g.label = label;
-      for (const v of items) {
-        const o = document.createElement('option');
-        o.value = v.voiceURI || v.name;
-        const name = prettyVoiceName(v, opts);
-        o.textContent = label === str('voiceOther') && v.lang && !name.toLowerCase().includes(String(v.lang).toLowerCase()) ? `${name} — ${v.lang}` : name;
-        g.appendChild(o);
+    for (const sel of selects) {
+      sel.innerHTML = '';
+      const auto = document.createElement('option');
+      auto.value = '';
+      auto.textContent = str('voiceAuto');
+      sel.appendChild(auto);
+      const groups = [[str('voiceBookLang'), list.filter(isBook).sort(byName)], [str('voiceOther'), list.filter((v) => !isBook(v)).sort(byName)]];
+      for (const [label, items] of groups) {
+        if (!items.length) continue;
+        const g = document.createElement('optgroup');
+        g.label = label;
+        for (const v of items) {
+          const o = document.createElement('option');
+          o.value = v.voiceURI || v.name;
+          const name = prettyVoiceName(v, opts);
+          o.textContent = label === str('voiceOther') && v.lang && !name.toLowerCase().includes(String(v.lang).toLowerCase()) ? `${name} — ${v.lang}` : name;
+          g.appendChild(o);
+        }
+        sel.appendChild(g);
       }
-      sel.appendChild(g);
+      sel.value = keep && [...sel.options].some((o) => o.value === keep) ? keep : '';
     }
-    sel.value = keep && [...sel.options].some((o) => o.value === keep) ? keep : '';
+  }
+
+  function setVoice(value) {
+    S().ttsVoice = value || '';
+    host.saveSettings();
+    refreshSettingsUi();
+    applyLive();
   }
 
   function refreshSettingsUi() {
@@ -1656,6 +1700,8 @@ export function createReaderTts(host) {
     if (q('rs-tts-pitch-val')) q('rs-tts-pitch-val').textContent = pitch.toFixed(2);
     const sel = q('rs-tts-voice');
     if (sel) sel.value = s.ttsVoice && [...sel.options].some((o) => o.value === s.ttsVoice) ? s.ttsVoice : '';
+    const dockVoice = q('rtts-dock-voice');
+    if (dockVoice) dockVoice.value = s.ttsVoice && [...dockVoice.options].some((o) => o.value === s.ttsVoice) ? s.ttsVoice : '';
     document.querySelectorAll('[data-rtts-set]').forEach((box) => {
       const cur = String(s[box.dataset.rttsSet]);
       box.querySelectorAll('button[data-v]').forEach((b) => b.classList.toggle('is-active', b.dataset.v === cur));

@@ -49,6 +49,8 @@ in `docs/agents/<topic>.md` plus one row in the table below.
 
 FB2 position and bookmark compatibility across section layouts is specified in `docs/agents/reader-sync.md`.
 
+TTS player/voice selection and speech errors are shared by web and Android in `public/reader-shared/reader-tts.js`. Android screen-off playback, media volume keys and foreground-service lifecycle are native-only; see `docs/agents/android-app.md`. These require no server API.
+
 Cursor rule: `.cursor/rules/unified-ecosystem.mdc` (always apply).
 
 ---
