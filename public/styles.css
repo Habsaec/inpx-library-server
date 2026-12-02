@@ -10939,7 +10939,9 @@ form[data-shelf-create].is-open input:focus {
   .admin-collections-table tbody,
   .admin-collections-table tr,
   .admin-collections-table td {
-    display: block;
+    /* Base .acg-table/.admin-table rules use display:table!important on purpose; the
+       phone card view must win, so repeat !important here. */
+    display: block !important;
     width: 100%;
   }
 

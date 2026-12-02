@@ -49,10 +49,15 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
 
 ## Visual check
 
-There is no browser tool in the agent session, so use `npm run ui:shots` — it starts the Edge/Chrome already
-installed on the host through the DevTools protocol (no npm dependencies), logs in with an admin account, walks
-the admin pages, and writes PNGs plus `report.json` with console errors to the OS temp directory
-(`inpx-ui-shots`). Start the server first.
+Two ways, depending on the session:
+
+- **DSH with the Playwright MCP bundle** (this profile): the agent has `mcp__browser__*` tools — navigate,
+  accessibility snapshot, click/type, resize, console and network. Use them for interactive checks
+  (tabs, confirmations, field errors, mobile resize) and `browser_take_screenshot` for the visual result.
+- **No browser tool**: use `npm run ui:shots` — it starts the Edge/Chrome already installed on the host
+  through the DevTools protocol (no npm dependencies), logs in with an admin account, walks the admin
+  pages, and writes PNGs plus `report.json` with console errors to the OS temp directory
+  (`inpx-ui-shots`). Start the server first.
 
 ```
 UI_USER=admin UI_PASS=secret npm run ui:shots
@@ -64,3 +69,8 @@ Useful variables: `UI_BASE` (default `http://127.0.0.1:8080`), `UI_WIDTH`/`UI_HE
 password and removes its temporary browser profile. Open the PNGs with the image preview to check spacing,
 tabs, empty states and mobile card layout; a console error with its URL means a missing asset or a crashed
 client plugin, not a rendering quirk.
+
+Mobile table card view: the base `.acg-table`/`.admin-table` rules use `display:table!important`, so the
+`@media (max-width: 768px)` block must also use `display:block!important` — otherwise the header hides but
+the columns stay a table. Verify with a real narrow viewport (`matchMedia` plus `getComputedStyle` on the
+table), not by reading CSS alone.
