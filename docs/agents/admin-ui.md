@@ -24,8 +24,10 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   (e.g. no users at all) may use the full version with the illustration and, optionally, action links.
 - **Feedback** is `renderAlert(type, text)`; it adds `role="alert"` for errors and `aria-live="polite"`
   otherwise. Do not hand-roll alert markup. Forms show the result as a redirect `?flash=` (web) or a JSON
-  message (API); destructive actions confirm through `data-confirm` on the form with a specific question,
-  and use `button-danger`.
+  message (API); destructive actions confirm through `data-confirm` on the form (with `data-confirm-danger`
+  when the modal should be red) or, for JS-driven actions, `await confirmAction(message, { danger: true })` —
+  never `window.confirm`. An action that changes what all visitors see (e.g. activating a theme) or deletes
+  uploaded files also confirms first.
 - **Tabs inside an admin page** use `renderAdminTabs` + `renderAdminTabPanel` (client-side; without JS every
   panel is visible). Keep tab ids stable — the selected tab is remembered per pathname.
 - **Labels and hints**: every input has a `<label for>` (or is wrapped), hints use `.admin-field-hint`

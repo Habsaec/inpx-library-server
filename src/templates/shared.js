@@ -1922,7 +1922,7 @@ function renderThemeSetPreviewBanner(user, csrfToken = '') {
   return `<div class="theme-set-preview-bar" role="status">
     <span class="theme-set-preview-bar-text">${escapeHtml(tp('admin.ui.sets.previewBanner', { name: set.name }))}</span>
     <span class="theme-set-preview-bar-actions">
-      <form method="post" action="/admin/settings/ui/sets/${escapeHtml(set.id)}/activate">
+      <form method="post" action="/admin/settings/ui/sets/${escapeHtml(set.id)}/activate" data-confirm="${escapeHtml(t('admin.ui.sets.confirmActivate'))}">
         ${csrfHiddenField(token)}
         <button type="submit" class="button button-primary">${escapeHtml(t('admin.ui.sets.activate'))}</button>
       </form>

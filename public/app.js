@@ -2481,6 +2481,10 @@ async function attachOperationActions() {
         if (!await confirmAction(uiT('app.confirmRestart'))) return;
       }
 
+      if (action === 'events-retain') {
+        if (!await confirmAction(uiT('admin.events.retainConfirm'), { danger: true })) return;
+      }
+
       if (action === 'reindex' && button.dataset.operationMode === 'full') {
         if (!await confirmAction(uiT('app.confirmFullReindex'))) return;
       }
@@ -5674,7 +5678,7 @@ function attachUsersImport() {
     const run = async (dryRun) => {
       const file = input?.files[0];
       if (!file) return;
-      if (!dryRun && !window.confirm(uiT('admin.portable.confirm'))) return;
+      if (!dryRun && !(await confirmAction(uiT('admin.portable.confirm'), { danger: true }))) return;
       checkBtn.disabled = true;
       applyBtn.disabled = true;
       result.textContent = uiT('app.running');
@@ -5721,8 +5725,8 @@ function attachUsersImport() {
     document.getElementById('portable-pw-save')?.addEventListener('click', () => {
       savePassword({ password: document.getElementById('portable-pw')?.value || '' });
     });
-    document.getElementById('portable-pw-clear')?.addEventListener('click', () => {
-      if (window.confirm(uiT('admin.portable.pwClearConfirm'))) savePassword({ clear: true });
+    document.getElementById('portable-pw-clear')?.addEventListener('click', async () => {
+      if (await confirmAction(uiT('admin.portable.pwClearConfirm'))) savePassword({ clear: true });
     });
     const store = document.querySelector('[data-portable-store]');
     document.getElementById('portable-make-now')?.addEventListener('click', async (event) => {
@@ -5753,7 +5757,7 @@ function attachUsersImport() {
       const del = event.target.closest('[data-portable-delete]');
       const rest = event.target.closest('[data-portable-restore-file]');
       if (del) {
-        if (!window.confirm(uiT('admin.portable.deleteConfirm'))) return;
+        if (!(await confirmAction(uiT('admin.portable.deleteConfirm'), { danger: true }))) return;
         try {
           await post(`/api/operations/portable-backups/${encodeURIComponent(del.dataset.portableDelete)}`, { method: 'DELETE' });
           del.closest('tr')?.remove();
@@ -5761,7 +5765,7 @@ function attachUsersImport() {
           showToast(error.message, 'error');
         }
       } else if (rest) {
-        if (!window.confirm(uiT('admin.portable.confirm'))) return;
+        if (!(await confirmAction(uiT('admin.portable.confirm'), { danger: true }))) return;
         const qs = new URLSearchParams({
           file: rest.dataset.portableRestoreFile, dryRun: '0', replaceUsers: flag('replaceUsers'),
           includeSettings: flag('includeSettings'), includeSources: flag('includeSources')
@@ -6271,10 +6275,12 @@ function attachUiAppearanceUpload() {
   }
 
   page.querySelectorAll('.ui-asset-remove-form').forEach((form) => {
-    form.addEventListener('submit', (event) => {
+    form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const asset = form.querySelector('[name="asset"]')?.value;
-      if (asset) removeUiAssetClient(String(asset));
+      if (!asset) return;
+      if (!(await confirmAction(uiT('admin.ui.confirmRemoveAsset'), { danger: true }))) return;
+      removeUiAssetClient(String(asset));
     });
   });
 
@@ -6865,6 +6871,8 @@ function attachUiAppearanceUpload() {
     if (!flashKey) return;
     const btn = page.querySelector(`[data-ui-reset="${section}"]`);
     if (btn?.disabled) return;
+    const label = (btn?.textContent || section).trim();
+    if (!(await confirmAction(uiTp('admin.ui.confirmResetSection', { label }), { danger: true }))) return;
     if (btn) btn.disabled = true;
     try {
       const csrf = getCsrfTokenFromPage();

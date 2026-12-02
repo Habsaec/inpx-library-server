@@ -1943,8 +1943,8 @@ function renderThemeCardsSection({ sets = [], schedule = {}, active = null, main
         <div class="ui-theme-card-actions">
           <a class="button" href="/admin/appearance/theme?theme=${escapeHtml(set.id)}#theme">${escapeHtml(t('admin.ui.sets.edit'))}</a>
           ${isActive
-    ? post(set, 'deactivate', t('admin.ui.sets.showMain'), 'button', '', t('admin.ui.sets.showMainHint'))
-    : post(set, 'activate', t('admin.ui.sets.activate'), 'button button-primary', '', t('admin.ui.sets.activateHint'))}
+    ? post(set, 'deactivate', t('admin.ui.sets.showMain'), 'button', t('admin.ui.sets.confirmShowMain'), t('admin.ui.sets.showMainHint'))
+    : post(set, 'activate', t('admin.ui.sets.activate'), 'button button-primary', t('admin.ui.sets.confirmActivate'), t('admin.ui.sets.activateHint'))}
           <a class="button" href="/admin/settings/ui/sets/${escapeHtml(set.id)}/preview" title="${escapeHtml(t('admin.ui.sets.previewHint'))}">${escapeHtml(t('admin.ui.sets.preview'))}</a>
         </div>
         <div class="ui-theme-card-actions ui-theme-card-actions--muted">
