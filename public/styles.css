@@ -1498,6 +1498,13 @@ form.is-dirty button[type="submit"]::after {
   font-size: .9em;
 }
 
+/* Tables without the card-view fallback (rare, narrow columns): scroll instead of clipping. */
+.admin-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .admin-table th,
 .admin-table td {
   padding: 10px 12px;
@@ -10891,7 +10898,9 @@ form[data-shelf-create].is-open input:focus {
   /* Generic table card-view mixin */
   .sources-table thead,
   .admin-dup-table thead,
-  .admin-lang-table thead {
+  .admin-lang-table thead,
+  .acg-table thead,
+  .admin-collections-table thead {
     display: none;
   }
 
@@ -10906,27 +10915,41 @@ form[data-shelf-create].is-open input:focus {
   .admin-lang-table,
   .admin-lang-table tbody,
   .admin-lang-table tr,
-  .admin-lang-table td {
+  .admin-lang-table td,
+  .acg-table,
+  .acg-table tbody,
+  .acg-table tr,
+  .acg-table td,
+  .admin-collections-table,
+  .admin-collections-table tbody,
+  .admin-collections-table tr,
+  .admin-collections-table td {
     display: block;
     width: 100%;
   }
 
   .sources-table tr,
   .admin-dup-table tr,
-  .admin-lang-table tr {
+  .admin-lang-table tr,
+  .acg-table tr,
+  .admin-collections-table tr {
     padding: 10px 0;
     border-bottom: 1px solid var(--border);
   }
 
   .sources-table tr:last-child,
   .admin-dup-table tr:last-child,
-  .admin-lang-table tr:last-child {
+  .admin-lang-table tr:last-child,
+  .acg-table tr:last-child,
+  .admin-collections-table tr:last-child {
     border-bottom: none;
   }
 
   .sources-table td,
   .admin-dup-table td,
-  .admin-lang-table td {
+  .admin-lang-table td,
+  .acg-table td,
+  .admin-collections-table td {
     padding: 3px 0;
     border-bottom: none;
     text-align: left !important;
@@ -10934,7 +10957,9 @@ form[data-shelf-create].is-open input:focus {
 
   .sources-table td[data-label]:not([data-label=""])::before,
   .admin-dup-table td[data-label]:not([data-label=""])::before,
-  .admin-lang-table td[data-label]:not([data-label=""])::before {
+  .admin-lang-table td[data-label]:not([data-label=""])::before,
+  .acg-table td[data-label]:not([data-label=""])::before,
+  .admin-collections-table td[data-label]:not([data-label=""])::before {
     content: attr(data-label) ": ";
     font-weight: 600;
     font-size: .85em;

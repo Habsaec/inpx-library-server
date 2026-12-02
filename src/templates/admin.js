@@ -477,7 +477,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
           <button type="button" id="portable-schedule-save">${escapeHtml(t('admin.save'))}</button>
           <button type="button" id="portable-make-now" class="button button-primary">${escapeHtml(t('admin.portable.makeNow'))}</button>
         </div>
-        ${portableRows ? `<table class="admin-table" style="margin-top:10px;width:100%;"><tbody>${portableRows}</tbody></table>` : `${renderEmptyState({ title: t('admin.portable.none'), compact: true })}`}
+        ${portableRows ? `<div class="admin-table-scroll"><table class="admin-table" style="margin-top:10px;width:100%;"><tbody>${portableRows}</tbody></table></div>` : `${renderEmptyState({ title: t('admin.portable.none'), compact: true })}`}
       </div>
       </div>
     </details>
@@ -1339,14 +1339,14 @@ function renderScanScheduleForm({ csrfToken, scanSchedule, scanScheduleNextRunAt
 
           <details class="scan-schedule-log-wrap">
             <summary class="muted">${escapeHtml(t('admin.schedule.logTitle'))}</summary>
-            <table class="admin-table">
+            <div class="admin-table-scroll"><table class="admin-table">
               <thead><tr>
                 <th>${escapeHtml(t('admin.schedule.logWhen'))}</th>
                 <th>${escapeHtml(t('admin.schedule.logKind'))}</th>
                 <th>${escapeHtml(t('admin.schedule.logStatus'))}</th>
               </tr></thead>
               <tbody data-scan-schedule-log>${renderLogRows(scanScheduleLog)}</tbody>
-            </table>
+            </table></div>
           </details>
         </div>
         <div class="admin-actions-row">
@@ -2735,7 +2735,7 @@ export function renderAdminCollectionsCard({ collections = [], matching = false,
             <span class="acg-arrow" style="flex:none;font-size:11px;color:var(--muted);transition:transform .15s">&#9654;</span>
           </div>
         <div class="acg-body" style="border-top:1px solid var(--border);padding:12px 14px">
-      ${collections.length ? `<table class="admin-table">
+      ${collections.length ? `<table class="admin-table admin-collections-table">
         <thead><tr>
           <th>${escapeHtml(t('admin.collections.thTitle'))}</th>
           <th style="text-align:right">${escapeHtml(t('admin.collections.thFound'))}</th>

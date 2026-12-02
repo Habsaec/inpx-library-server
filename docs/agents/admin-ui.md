@@ -30,6 +30,11 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   uploaded files also confirms first.
 - **Tabs inside an admin page** use `renderAdminTabs` + `renderAdminTabPanel` (client-side; without JS every
   panel is visible). Keep tab ids stable — the selected tab is remembered per pathname.
+- **Tables on phones**: a data-heavy table gets the card-view fallback (hide `thead`, block `tr`/`td`,
+  `td[data-label]::before` prints the column name) — add its class to the selector group in the
+  `@media (max-width: 768px)` block of `public/styles.css` (sources / duplicates / languages / genre
+  groups / collections use it). A small table without labels is wrapped in `.admin-table-scroll` instead
+  of being clipped.
 - **Labels and hints**: every input has a `<label for>` (or is wrapped), hints use `.admin-field-hint`
   directly after the field, card explanations use `.admin-card-subtitle`. Do not use a placeholder as a
   label.
