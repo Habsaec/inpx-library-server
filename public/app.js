@@ -8461,7 +8461,26 @@ attachSendBatchToTelegram();
 attachUpdateUpload();
 attachUsersImport();
 attachAdminCollapsePersistence();
+/**
+ * Appearance editor: the sticky save states whether there is anything to save and stays disabled
+ * while the form matches its baseline (the generic `data-track-dirty` tracker flips `is-dirty`).
+ */
+function attachAppearanceSaveState() {
+  const form = document.getElementById('ui-main-form');
+  const label = document.querySelector('[data-ui-save-label]');
+  const button = document.querySelector('[data-ui-save-button]');
+  if (!form || !label) return;
+  const apply = () => {
+    const dirty = form.classList.contains('is-dirty');
+    label.textContent = dirty ? (label.dataset.dirty || '') : (label.dataset.clean || '');
+    if (button) button.disabled = !dirty;
+  };
+  new MutationObserver(apply).observe(form, { attributes: true, attributeFilter: ['class'] });
+  apply();
+}
+
 attachUiAppearanceUpload();
+attachAppearanceSaveState();
 attachProfileRemoveActions();
 attachReadingRemoveActions();
 attachNotesPage();

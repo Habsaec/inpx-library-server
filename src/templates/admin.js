@@ -1822,6 +1822,10 @@ function renderAppearanceEditorHead(editedTheme = null, themeSets = {}, csrfToke
               ${csrfHiddenField(csrfToken)}
               <button type="submit" class="button">${escapeHtml(t('admin.ui.sets.duplicate'))}</button>
             </form>
+            <form method="post" action="/admin/settings/ui/sets/${escapeHtml(editedTheme.id)}/reset-base" data-confirm="${escapeHtml(t('admin.ui.sets.confirmResetToBase'))}">
+              ${csrfHiddenField(csrfToken)}
+              <button type="submit" class="button-danger">${escapeHtml(t('admin.ui.sets.resetToBase'))}</button>
+            </form>
             <form method="post" action="/admin/settings/ui/sets/${escapeHtml(editedTheme.id)}/delete" data-confirm="${escapeHtml(tp('admin.ui.sets.confirmDelete', { name: editedTheme.name }))}">
               ${csrfHiddenField(csrfToken)}
               <button type="submit" class="button-danger">${escapeHtml(t('admin.ui.sets.delete'))}</button>
@@ -1953,6 +1957,9 @@ function renderThemeCardsSection({ sets = [], schedule = {}, active = null, main
     </li>`;
   }).join('');
   const activeName = active ? `«${active.name}»` : t('admin.ui.sets.mainCardTitle');
+  const activeReason = schedule.manual
+    ? t('admin.ui.sets.onSiteManual')
+    : schedule.mode !== 'off' ? t('admin.ui.sets.onSiteSchedule') : '';
   return `
       <div class="admin-card" id="themes">
         <div class="ui-theme-cards-head">
@@ -1963,7 +1970,8 @@ function renderThemeCardsSection({ sets = [], schedule = {}, active = null, main
           </form>
         </div>
         <p class="admin-card-subtitle">${escapeHtml(t('admin.ui.sets.listHint'))}</p>
-        <p><strong>${escapeHtml(t('admin.ui.sets.nowShown'))}</strong> ${escapeHtml(activeName)}</p>
+        <p class="admin-field-hint">${escapeHtml(t('admin.ui.sets.actionsHint'))}</p>
+        <p><strong>${escapeHtml(t('admin.ui.sets.nowShown'))}</strong> ${escapeHtml(activeName)}${activeReason ? ` <span class="muted">— ${escapeHtml(activeReason)}</span>` : ''}</p>
         ${schedule.manual ? `<p class="admin-field-hint">${escapeHtml(t('admin.ui.sets.manualHint'))}</p>
         <div class="ui-theme-card-actions">
           ${schedule.mode === 'off' ? '' : `<form method="post" action="/admin/settings/ui/sets/resume">
@@ -2663,16 +2671,18 @@ export function renderAdminAppearanceTheme({
         <input type="hidden" name="theme" value="${escapeHtml(editedTheme?.id || '')}">
       </form>
 
-      <!-- Кнопка сохранения -->
+      <!-- Кнопка сохранения: подпись говорит, сохранено ли уже и куда уйдёт -->
       <div class="admin-appearance-save">
-        <span class="admin-appearance-save-target">${escapeHtml(editedTheme
-    ? tp('admin.ui.sets.saveTarget', { name: editedTheme.name })
-    : t('admin.ui.sets.saveTargetMain'))}</span>
-        <button type="submit" form="ui-main-form" class="button button-primary admin-appearance-save-btn">${escapeHtml(t('admin.save'))}</button>
+        <span class="admin-appearance-save-target" data-ui-save-label
+          data-clean="${escapeHtml(t('admin.ui.sets.saveClean'))}"
+          data-dirty="${escapeHtml(editedTheme ? tp('admin.ui.sets.saveTarget', { name: editedTheme.name }) : t('admin.ui.sets.saveTargetMain'))}">${escapeHtml(t('admin.ui.sets.saveClean'))}</span>
+        <button type="submit" form="ui-main-form" class="button button-primary admin-appearance-save-btn" data-ui-save-button>${escapeHtml(t('admin.save'))}</button>
       </div>
     </div>`;
   return pageShell({
-    title: t('admin.ui.title'),
+    title: editedTheme
+      ? tp('admin.ui.sets.editorPageTitle', { name: editedTheme.name })
+      : t('admin.ui.sets.editorPageTitleMain'),
     content,
     user,
     stats,

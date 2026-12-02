@@ -15,6 +15,7 @@ import {
   resolveThemeSetAt,
   upcomingThemeSetChanges,
   createThemeSet,
+  resetThemeSetToMainLook,
   duplicateThemeSet,
   updateThemeSet,
   updateThemeSetSettings,
@@ -273,6 +274,31 @@ test('create, duplicate, rename, move and delete', () => {
   assert.equal(fs.existsSync(themeSetFilePath(a.id, 'favicon-32.png')), false, 'theme files are removed');
   assert.deepEqual(listThemeSets().map((s) => s.name), ['B']);
   assert.throws(() => deleteThemeSet(a.id), /errorNotFound/);
+  resetAll();
+});
+
+test('a theme can be reset to the current main look, keeping its name and dates', () => {
+  resetAll();
+  setSetting('ui_accent_dark', '#112233');
+  fs.writeFileSync(path.join(uiDir, 'logo.png'), 'main-logo');
+  const theme = createThemeSet({ name: 'Дрейф', from: '12-01', to: '01-31' });
+  updateThemeSetSettings(theme.id, { ui_accent_dark: '#ff0000' });
+  fs.writeFileSync(themeSetFilePath(theme.id, 'logo.png'), 'theme-logo');
+  fs.writeFileSync(path.join(uiDir, 'logo.png'), 'new-main-logo');
+  setSetting('ui_accent_dark', '#445566');
+
+  const reset = resetThemeSetToMainLook(theme.id);
+  assert.equal(reset.settings.ui_accent_dark, '#445566', 'settings come from the main look');
+  assert.equal(fs.readFileSync(themeSetFilePath(theme.id, 'logo.png'), 'utf8'), 'new-main-logo', 'files come from the main look');
+  assert.equal(reset.name, 'Дрейф', 'the name is kept');
+  assert.equal(reset.from, '12-01');
+  assert.equal(reset.to, '01-31');
+
+  /* a file the main look does not have is removed from the theme */
+  fs.writeFileSync(themeSetFilePath(theme.id, 'cover.webp'), 'theme-cover');
+  resetThemeSetToMainLook(theme.id);
+  assert.ok(!getThemeSet(theme.id).files.includes('cover.webp'));
+  assert.equal(fs.existsSync(themeSetFilePath(theme.id, 'cover.webp')), false);
   resetAll();
 });
 

@@ -58,7 +58,7 @@ import {
 } from '../services/ui-customization.js';
 import {
   baseAppearanceMiddleware, listThemeSets, getThemeSchedule, saveThemeSchedule,
-  createThemeSet, duplicateThemeSet, updateThemeSet, updateThemeSetSettings, syncThemeSetFiles,
+  createThemeSet, duplicateThemeSet, resetThemeSetToMainLook, updateThemeSet, updateThemeSetSettings, syncThemeSetFiles,
   deleteThemeSet, moveThemeSet, resolveThemeSetAt, upcomingThemeSetChanges, getThemeSet, setManualThemeLook,
   runWithThemeEdit, currentThemeEditDraft, migrateThemeSets, THEME_SET_PREVIEW_COOKIE,
 } from '../services/theme-sets.js';
@@ -1102,6 +1102,17 @@ export function registerAdminRoutes(app, deps) {
       afterSetsChange(req, 'duplicated', { id: set.id, name: set.name });
       res.redirect(editorPath(set.id, t('admin.ui.sets.flashDuplicated'), '#theme'));
     } catch (error) { setsError(res, error); }
+  });
+
+  app.post('/admin/settings/ui/sets/:id/reset-base', requireAdminWeb, (req, res) => {
+    const id = String(req.params.id || '');
+    try {
+      resetThemeSetToMainLook(id);
+      afterSetsChange(req, 'reset to main look', { id });
+      res.redirect(editorPath(id, t('admin.ui.sets.flashResetToBase'), '#theme'));
+    } catch (error) {
+      res.redirect(editorPath(id, uiAdminFlashMessage(error), '#theme'));
+    }
   });
 
   /* «Посмотреть»: the admin's own requests show this theme on the real site (cookie, until closed) */

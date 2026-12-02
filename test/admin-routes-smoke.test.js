@@ -160,6 +160,8 @@ test('admin pages render on a minimal install', async (t) => {
   editor = await pageHtml(`/admin/appearance/theme?theme=${season.id}`);
   assert.match(editor, new RegExp(`data-ui-theme="${season.id}"`));
   assert.ok(editor.includes('Season'), 'the editor shows the set name');
+  assert.match(editor, /data-ui-save-label/, 'the save bar states whether there are changes');
+  assert.match(editor, /reset-base/, 'a set can be reset to the main look');
 
   assert.equal((await postSet('schedule', { mode: 'calendar' })).status, 302);
   list = await pageHtml('/admin/appearance');
@@ -203,6 +205,12 @@ test('admin pages render on a minimal install', async (t) => {
   assert.equal(getSetting('site_name'), 'Smoke Library');
   assert.equal(getSetting('home_subtitle'), 'Smoke subtitle');
   assert.equal(getSetting('home_newest_count'), '7');
+
+  /* Resetting a set copies the main look back into it, keeping its name. */
+  assert.equal((await postSet(`${season.id}/reset-base`)).status, 302);
+  const reset = JSON.parse(getSetting('ui_theme_sets')).find((set) => set.id === season.id);
+  assert.equal(reset.name, 'Season');
+  assert.equal(reset.settings.ui_accent_dark, getSetting('ui_accent_dark'), 'the set takes the main values');
 
   assert.equal((await postSet(`${season.id}/deactivate`)).status, 302);
   list = await pageHtml('/admin/appearance');

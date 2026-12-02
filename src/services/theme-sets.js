@@ -729,9 +729,45 @@ export function syncThemeSetFiles(id, settings = null) {
   return updated[idx];
 }
 
+/**
+ * Replaces a theme's settings and files with the current main look, keeping its name and calendar
+ * dates. The escape hatch for a theme that drifted too far from the base design.
+ */
+export function resetThemeSetToMainLook(id) {
+  const list = listThemeSets();
+  const idx = list.findIndex((s) => s.id === id);
+  if (idx < 0) throw new Error('admin.ui.sets.errorNotFound');
+  fs.mkdirSync(UI_DIR, { recursive: true });
+  const settings = Object.fromEntries(THEME_SET_KEYS.map((key) => [key, getSetting(key)]));
+  const files = [];
+  for (const fileName of THEME_SET_FILES) {
+    if (fileName === 'header.webp') {
+      /* the retired shared header never comes back */
+      fs.rmSync(themeSetFilePath(id, fileName), { force: true });
+      continue;
+    }
+    const source = path.join(UI_DIR, fileName);
+    const dest = themeSetFilePath(id, fileName);
+    if (fs.existsSync(source)) {
+      fs.copyFileSync(source, dest);
+      files.push(fileName);
+    } else {
+      fs.rmSync(dest, { force: true });
+    }
+  }
+  const updated = [...list];
+  updated[idx] = sanitizeSet({
+    ...list[idx],
+    settings,
+    files,
+    updatedAt: new Date().toISOString(),
+  });
+  saveThemeSets(updated);
+  return updated[idx];
+}
+
 /** Moves a theme one step up / down in the list (rotation order, calendar priority). */
-export function moveThemeSet(id, direction) {
-  keepShownSet(() => moveThemeSetNow(id, direction));
+export function moveThemeSet(id, direction) {  keepShownSet(() => moveThemeSetNow(id, direction));
 }
 
 function moveThemeSetNow(id, direction) {
