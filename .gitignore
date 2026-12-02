@@ -28,3 +28,7 @@ test-data-debug/
 .github/hooks/
 .agents/
 .impeccable/
+
+# Local agent instruction overlays (machine-specific, see agent-instructions)
+AGENTS.local.md
+CLAUDE.local.md
