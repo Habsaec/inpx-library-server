@@ -128,9 +128,6 @@ test('admin pages render on a minimal install', async (t) => {
   let appearance = await (await fetch(`${base}/admin/appearance`)).text();
   for (const mode of ['light', 'dark']) assert.match(appearance, new RegExp(`data-ui-asset="header-${mode}"`));
   assert.match(appearance, /data-admin-tab="effects"/, 'effects are their own tab');
-  assert.match(appearance, /class="admin-subnav"/, 'the style tab lists its sections');
-  assert.match(appearance, /id="ui-appearance-panels"/, 'panel glass has its own anchor');
-  assert.match(appearance, /id="ui-appearance-typography"/, 'typography has its own anchor');
   assert.match(appearance, /class="admin-card ui-site-settings"/, 'site-wide content is separated from themes');
   assert.match(appearance, /data-ui-theme-picker/, 'the theme picker is a real control');
   assert.match(appearance, /data-ui-theme=""/, 'the editor starts on the main set');

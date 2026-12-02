@@ -12046,36 +12046,6 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
   margin-bottom: 10px;
 }
 
-/* In-tab section chips: the Style tab holds colours, panels, shape and font — jump directly to one. */
-.admin-subnav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0 0 12px;
-}
-
-.admin-subnav a {
-  padding: 4px 12px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 0.8125rem;
-  text-decoration: none;
-}
-
-.admin-subnav a:hover,
-.admin-subnav a:focus-visible {
-  border-color: var(--accent);
-  color: var(--text);
-}
-
-#ui-appearance-colors,
-#ui-appearance-panels,
-#ui-appearance-shape,
-#ui-appearance-typography {
-  scroll-margin-top: 100px;
-}
-
 /* Site-wide content: belongs to the whole site, never to one theme. */
 .ui-site-settings > summary {
   display: flex;

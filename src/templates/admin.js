@@ -2471,15 +2471,9 @@ export function renderAdminAppearance({
 
       </div>
       <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="theme" role="tabpanel">
-      <nav class="admin-subnav" aria-label="${escapeHtml(t('admin.ui.styleSections'))}">
-        <a href="#ui-appearance-colors">${escapeHtml(t('admin.ui.subnavColors'))}</a>
-        <a href="#ui-appearance-panels">${escapeHtml(t('admin.ui.subnavPanels'))}</a>
-        <a href="#ui-appearance-shape">${escapeHtml(t('admin.ui.subnavShape'))}</a>
-        <a href="#ui-appearance-typography">${escapeHtml(t('admin.ui.subnavTypography'))}</a>
-      </nav>
 
       <!-- Цвета, панели, форма и шрифт набора -->
-      <div class="admin-card" id="ui-appearance-colors">
+      <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionColors'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.glassSectionHint'))}</div>
         <div class="admin-section-label">${escapeHtml(t('admin.ui.presetsTitle'))}</div>
@@ -2504,7 +2498,7 @@ export function renderAdminAppearance({
         ${`<div class="admin-card-reset" data-ui-reset-wrap="colors"${ui.hasCustomThemeColors ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="colors">${escapeHtml(t('admin.ui.resetColors'))}</button></div>`}
       </div>
 
-      <div class="admin-card" id="ui-appearance-panels">
+      <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionPanels'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionPanelsHint'))}</div>
 
@@ -2523,7 +2517,7 @@ export function renderAdminAppearance({
       </div>
 
       <!-- Форма и тени -->
-      <div class="admin-card" id="ui-appearance-shape">
+      <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionShape'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionShapeHint'))}</div>
         <div class="admin-form-grid admin-form-grid--gap-12">
@@ -2562,7 +2556,7 @@ export function renderAdminAppearance({
       </div>
 
       <!-- Типографика и плотность -->
-      <div class="admin-card" id="ui-appearance-typography">
+      <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionTypography'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionTypographyHint'))}</div>
         <div class="admin-typography-fields">
