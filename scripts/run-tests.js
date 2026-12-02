@@ -5,13 +5,51 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bundledNode = path.join(rootDir, 'runtime', process.platform === 'win32' ? 'node.exe' : 'node');
-const nodeBin = fs.existsSync(bundledNode) ? bundledNode : process.execPath;
 const testDir = path.join(rootDir, 'test');
 const testEnvUrl = pathToFileURL(path.join(testDir, 'test-env.js')).href;
 const testFiles = fs.readdirSync(testDir, { withFileTypes: true })
   .filter((entry) => entry.isFile() && entry.name.endsWith('.test.js'))
   .map((entry) => path.join(testDir, entry.name))
   .sort();
+
+/*
+ * Prefer the bundled runtime (it matches the native modules), but a Node
+ * binary that lives inside the workspace can be denied writes outside it by
+ * a host sandbox (observed on Windows: mkdtemp in %TEMP% returns EPERM even
+ * for a signed node.exe). Probe once; fall back to the system Node, or to a
+ * copy of the bundled binary in the temp directory, instead of failing every
+ * test file with EPERM.
+ */
+function canWriteTemp(nodePath) {
+  const probe = spawnSync(nodePath, ['-e',
+    "const fs=require('fs'),os=require('os'),path=require('path');"
+    + "const d=fs.mkdtempSync(path.join(os.tmpdir(),'inpx-test-node-'));"
+    + 'fs.rmSync(d,{recursive:true,force:true});'
+  ], { stdio: 'ignore', windowsHide: true, timeout: 20000 });
+  return probe.status === 0;
+}
+
+let nodeBin = fs.existsSync(bundledNode) ? bundledNode : process.execPath;
+let cleanupNodeCopy = null;
+if (!canWriteTemp(nodeBin)) {
+  if (nodeBin !== process.execPath && canWriteTemp(process.execPath)) {
+    nodeBin = process.execPath;
+  } else {
+    try {
+      const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-test-node-'));
+      const copyPath = path.join(copyDir, process.platform === 'win32' ? 'node.exe' : 'node');
+      fs.copyFileSync(nodeBin, copyPath);
+      if (process.platform !== 'win32') fs.chmodSync(copyPath, 0o755);
+      nodeBin = copyPath;
+      cleanupNodeCopy = () => fs.rmSync(copyDir, { recursive: true, force: true });
+    } catch (error) {
+      console.warn(`[test] could not prepare a temp copy of ${nodeBin}: ${error.message}`);
+    }
+  }
+  if (nodeBin !== bundledNode) {
+    console.log(`[test] the bundled runtime cannot use the temp directory here; running tests with ${nodeBin}`);
+  }
+}
 
 const result = spawnSync(
   nodeBin,
@@ -25,6 +63,9 @@ const result = spawnSync(
   { cwd: rootDir, stdio: 'inherit' }
 );
 
+if (cleanupNodeCopy) {
+  try { cleanupNodeCopy(); } catch { /* best effort */ }
+}
 process.exit(result.status ?? 1);
 
 /**
