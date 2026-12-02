@@ -59,6 +59,14 @@ test('shared.js escapeHtml works correctly', async () => {
   assert.strictEqual(escapeHtml('id\u0000suffix'), 'idsuffix');
 });
 
+test('shared alerts and empty states carry the admin semantics', async () => {
+  const { renderAlert, renderEmptyState } = await import('../src/templates/shared.js');
+  assert.match(renderAlert('error', 'broken'), /role="alert"/, 'errors interrupt the screen reader');
+  assert.match(renderAlert('success', 'saved'), /aria-live="polite"/, 'success is announced politely');
+  assert.match(renderEmptyState({ title: 'Empty', compact: true }), /empty-state--compact/, 'in-card empty state is compact');
+  assert.doesNotMatch(renderEmptyState({ title: 'Empty' }), /empty-state--compact/, 'page-level empty state keeps the scene');
+});
+
 test('shared.js setSiteName / getSiteName round-trip', async () => {
   const { setSiteName, getSiteName } = await import('../src/templates/shared.js');
   setSiteName('Test Library');

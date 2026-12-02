@@ -412,8 +412,8 @@ function renderDbMemoryForm({ dbMemory, csrfToken }) {
               <div class="muted">${escapeHtml(isRecommended ? t('admin.dbMemory.isRecommended') : (custom ? t('admin.dbMemory.notRecommended') : ''))} ${escapeHtml(t('admin.dbMemory.applyNote'))}</div>
             </div>
             <div class="admin-actions-row">
-              ${isRecommended ? '' : `<button type="submit" name="action" value="recommended" class="button-primary">${escapeHtml(t('admin.dbMemory.applyRecommended'))}</button>`}
-              <button type="submit" name="action" value="save"${isRecommended ? ' class="button-primary"' : ''}>${escapeHtml(t('admin.dbMemory.saveCustom'))}</button>
+              ${isRecommended ? '' : `<button type="submit" name="action" value="recommended" class="button button-primary">${escapeHtml(t('admin.dbMemory.applyRecommended'))}</button>`}
+              <button type="submit" name="action" value="save"${isRecommended ? ' class="button button-primary"' : ''}>${escapeHtml(t('admin.dbMemory.saveCustom'))}</button>
               ${custom ? `<button type="submit" name="action" value="reset">${escapeHtml(t('admin.dbMemory.reset'))}</button>` : ''}
             </div>
           </div>
@@ -440,15 +440,15 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
       </summary>
       <div class="admin-card-collapsible-body">
       <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.subtitle'))}</div>
-      <div class="admin-field-group" style="margin-top:12px;" data-portable-password>
+      <div class="admin-field-group" data-portable-password>
         <span class="admin-field-hint">${escapeHtml(t(portable.hasPassword ? 'admin.portable.pwSet' : 'admin.portable.pwNone'))}</span>
-        <div class="admin-actions-row" style="margin-top:6px;flex-wrap:wrap;align-items:center;">
+        <div class="admin-actions-row">
           <input type="password" id="portable-pw" autocomplete="new-password" placeholder="${escapeHtml(t('admin.portable.pwPlaceholder'))}" style="max-width:280px">
           <button type="button" id="portable-pw-save">${escapeHtml(t(portable.hasPassword ? 'admin.portable.pwChange' : 'admin.portable.pwSave'))}</button>
           ${portable.hasPassword ? `<button type="button" id="portable-pw-clear">${escapeHtml(t('admin.portable.pwClear'))}</button>` : ''}
         </div>
       </div>
-      <div class="admin-actions-row" style="margin-top:10px;flex-wrap:wrap;">
+      <div class="admin-actions-row">
         <a class="button button-primary" href="/api/operations/portable-backup">${escapeHtml(t('admin.portable.download'))}</a>
       </div>
       <form class="admin-field-group" style="margin-top:16px;" data-portable-restore>
@@ -459,39 +459,39 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
         <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;margin-top:6px;"><input type="checkbox" name="includeSettings" value="1" checked style="accent-color:var(--accent);width:16px;height:16px;flex:none;"> <span>${escapeHtml(t('admin.portable.includeSettings'))}</span></label>
         <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;margin-top:6px;"><input type="checkbox" name="includeSources" value="1" checked style="accent-color:var(--accent);width:16px;height:16px;flex:none;"> <span>${escapeHtml(t('admin.portable.includeSources'))}</span></label>
         <input type="password" id="portable-restore-pw" autocomplete="off" placeholder="${escapeHtml(t('admin.portable.restorePwPlaceholder'))}" style="max-width:320px;margin-top:8px;">
-        <div class="admin-actions-row" style="margin-top:10px;flex-wrap:wrap;">
+        <div class="admin-actions-row">
           <label for="portable-restore-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.portable.pick'))}</label>
           <input type="file" id="portable-restore-input" accept=".gz,application/gzip" style="display:none;">
           <span id="portable-restore-name" class="muted"></span>
           <button type="button" id="portable-restore-check" disabled>${escapeHtml(t('admin.portable.check'))}</button>
-          <button type="button" id="portable-restore-apply" class="button-primary" disabled>${escapeHtml(t('admin.portable.restore'))}</button>
+          <button type="button" id="portable-restore-apply" class="button button-primary" disabled>${escapeHtml(t('admin.portable.restore'))}</button>
         </div>
         <div id="portable-restore-result" class="muted" style="margin-top:10px;white-space:pre-line;"></div>
       </form>
       <div class="admin-field-group" style="margin-top:20px;" data-portable-store>
         <strong>${escapeHtml(t('admin.portable.storedTitle'))}</strong>
         <span class="admin-field-hint">${escapeHtml(t('admin.portable.storedHint'))}</span>
-        <div class="admin-actions-row" style="margin-top:8px;flex-wrap:wrap;align-items:center;">
+        <div class="admin-actions-row">
           <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;"><input type="checkbox" id="portable-schedule-enabled" style="accent-color:var(--accent);width:16px;height:16px;flex:none;" ${portable.schedule?.enabled ? 'checked' : ''}> <span>${escapeHtml(t('admin.portable.scheduleDaily'))}</span></label>
           <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;">${escapeHtml(t('admin.portable.keep'))} <input type="number" id="portable-schedule-keep" min="1" max="60" value="${Number(portable.schedule?.keep) || 7}" style="width:70px"></label>
           <button type="button" id="portable-schedule-save">${escapeHtml(t('admin.save'))}</button>
-          <button type="button" id="portable-make-now" class="button-primary">${escapeHtml(t('admin.portable.makeNow'))}</button>
+          <button type="button" id="portable-make-now" class="button button-primary">${escapeHtml(t('admin.portable.makeNow'))}</button>
         </div>
-        ${portableRows ? `<table class="admin-table" style="margin-top:10px;width:100%;"><tbody>${portableRows}</tbody></table>` : `<p class="muted" style="margin-top:10px;">${escapeHtml(t('admin.portable.none'))}</p>`}
+        ${portableRows ? `<table class="admin-table" style="margin-top:10px;width:100%;"><tbody>${portableRows}</tbody></table>` : `${renderEmptyState({ title: t('admin.portable.none'), compact: true })}`}
       </div>
       </div>
     </details>
-    <details class="admin-card" style="margin-top:20px;">
+    <details class="admin-card">
       <summary class="admin-card-title" style="cursor:pointer;">${escapeHtml(t('admin.update.legacyTitle'))}</summary>
       <div class="admin-card-subtitle">${escapeHtml(t('admin.update.legacyHint'))}</div>
-      <div class="admin-actions-row" style="margin-top:10px;flex-wrap:wrap;">
+      <div class="admin-actions-row">
         <a class="button" href="/api/operations/users-export">${escapeHtml(t('admin.update.exportUsers'))}</a>
         <a class="button" href="/api/operations/settings-export?download=1">${escapeHtml(t('admin.update.exportJson'))}</a>
       </div>
       <form class="admin-field-group" style="margin-top:16px;" method="post" action="/api/operations/users-import" enctype="multipart/form-data" data-users-import>
         ${csrfHiddenField(csrfToken)}
         <span class="admin-field-hint">${escapeHtml(t('admin.update.importUsersHint'))}</span>
-        <div class="admin-actions-row" style="margin-top:8px;flex-wrap:wrap;">
+        <div class="admin-actions-row">
           <label for="users-import-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.update.importUsersPick'))}</label>
           <input type="file" id="users-import-input" name="usersJson" accept="application/json,.json" style="display:none;">
           <span id="users-import-name" class="muted"></span>
@@ -499,7 +499,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
         </div>
       </form>
     </details>
-    <div class="admin-card" style="margin-top:20px;">
+    <div class="admin-card">
       <div class="admin-card-title">${escapeHtml(t('admin.update.checkTitle'))}</div>
       <div class="admin-card-subtitle">${escapeHtml(t('admin.update.checkSubtitle'))}</div>
       <div class="admin-inline-row" style="flex-wrap:wrap;">
@@ -509,7 +509,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
       </div>
       <div id="update-check-status" class="muted" style="margin-top:10px;"></div>
     </div>
-    <div class="admin-card" style="margin-top:20px;">
+    <div class="admin-card">
       <div class="admin-card-title">${escapeHtml(t('admin.update.uploadTitle'))}</div>
       <div class="admin-card-subtitle">${escapeHtml(t('admin.update.uploadSubtitle'))}</div>
       <div class="admin-inline-row" style="flex-wrap:wrap;">
@@ -597,7 +597,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
             </div>
           </div>
           <div class="admin-actions-row">
-            <button type="submit" class="button-primary">${escapeHtml(t('admin.save'))}</button>
+            <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
           </div>
         </form>
         ${!isSelf(account) ? `
@@ -670,7 +670,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
           </div>
         </div>
         <div class="admin-actions-row">
-          <button type="submit" class="button-primary">${escapeHtml(t('admin.users.create'))}</button>
+          <button type="submit" class="button button-primary">${escapeHtml(t('admin.users.create'))}</button>
         </div>
       </form>
     </div>
@@ -743,7 +743,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
           </label>
         </div>
         <div class="admin-actions-row">
-          <button type="submit" class="button-primary">${escapeHtml(t('admin.save'))}</button>
+          <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </div>
       </form>
     </div>
@@ -775,7 +775,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
           </div>
         </div>
         <div class="admin-actions-row">
-          <button type="submit" class="button-primary">${escapeHtml(t('admin.save'))}</button>
+          <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </div>
       </form>
       <div class="admin-action-item">
@@ -802,7 +802,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
         </div>
         <div class="admin-actions-row">
           <button type="submit" name="inviteAction" value="generate">${escapeHtml(t('admin.users.inviteGenerate'))}</button>
-          <button type="submit" class="button-primary" name="inviteAction" value="save">${escapeHtml(t('admin.save'))}</button>
+          <button type="submit" class="button button-primary" name="inviteAction" value="save">${escapeHtml(t('admin.save'))}</button>
         </div>
         <div id="registration-invite-link-wrap" class="admin-field-group" style="flex:1 1 100%;margin:8px 0 0;${registrationInviteUrl ? '' : 'display:none;'}">
           <label for="registration-invite-url">${escapeHtml(t('admin.users.inviteLink'))}</label>
@@ -834,7 +834,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
               </div>
             </div>
             <div class="admin-actions-row">
-              <button type="submit" class="button-primary">${escapeHtml(t('admin.save'))}</button>
+              <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
             </div>
           </form>
         </div>
@@ -872,7 +872,7 @@ export function renderAdminEvents({ user, stats, indexStatus, events = [], total
               </div>
             </div>
           </div>`).join('')
-    : `<div class="muted admin-events-empty">${escapeHtml(t('admin.events.empty'))}</div>`;
+    : `${renderEmptyState({ title: t('admin.events.empty'), compact: true })}`;
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
 
@@ -1061,7 +1061,7 @@ export function renderAdminContent({
           <span class="admin-field-hint">${escapeHtml(t('admin.defaultLocaleHint'))}</span>
         </div>
         <div class="admin-actions-row">
-          <button type="submit" class="button-primary">${escapeHtml(t('admin.save'))}</button>
+          <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </div>
       </form>
     </div>
@@ -1342,7 +1342,7 @@ function renderScanScheduleForm({ csrfToken, scanSchedule, scanScheduleNextRunAt
           </details>
         </div>
         <div class="admin-actions-row">
-          <button type="submit" class="button-primary">${escapeHtml(t('admin.save'))}</button>
+          <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </div>
       </div>
     </form>
@@ -1398,7 +1398,7 @@ function renderFolderWatchForm({ csrfToken, folderWatch }) {
           </div>
         </div>
         <div class="admin-actions-row">
-          <button type="submit" class="button-primary">${escapeHtml(t('admin.save'))}</button>
+          <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </div>
       </div>
     </form>
@@ -1540,7 +1540,7 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
             <tbody>${sourceRows}</tbody>
           </table>
         </div>
-      ` : `<p class="muted" style="margin:16px 0">${escapeHtml(t('admin.sources.empty'))}</p>`}
+      ` : `${renderEmptyState({ title: t('admin.sources.empty'), compact: true })}`}
 
       <hr class="admin-divider">
       <div class="admin-card-title" style="font-size:1em">${escapeHtml(t('admin.sources.addTitle'))}</div>
@@ -1577,7 +1577,7 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
           <span class="admin-field-hint">${escapeHtml(t('admin.sources.calibreTagsHint'))}</span>
         </div>
         <div class="admin-actions-row">
-          <button type="submit" id="add-source-btn" class="button-primary">${escapeHtml(t('admin.sources.addBtn'))}</button>
+          <button type="submit" id="add-source-btn" class="button button-primary">${escapeHtml(t('admin.sources.addBtn'))}</button>
         </div>
       </form>
       <hr class="admin-divider">
@@ -1632,8 +1632,8 @@ export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordR
           <label>${escapeHtml(t('admin.smtp.from'))}</label>
           <input type="email" name="from" value="${escapeHtml(smtp.from || '')}" placeholder="your@gmail.com">
         </div>
-        <div class="admin-actions-row" style="margin-top:6px;">
-          <button type="submit" class="button-primary">${escapeHtml(t('admin.save'))}</button>
+        <div class="admin-actions-row">
+          <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
           <button type="submit" name="test" value="1">${escapeHtml(t('admin.smtp.test'))}</button>
         </div>
       </form>
@@ -1657,7 +1657,7 @@ export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordR
           <span class="admin-field-hint">${escapeHtml(t('admin.smtp.publicBaseUrlHint'))}</span>
         </div>
         <div class="admin-actions-row">
-          <button type="submit" class="button-primary">${escapeHtml(t('admin.save'))}</button>
+          <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </div>
       </form>
     </div>`;
@@ -1855,17 +1855,17 @@ function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCo
           <input id="admin-site-name" name="siteName" value="${escapeHtml(siteName)}" placeholder="${escapeHtml(t('nav.library'))}" autocomplete="off">
           <span class="admin-field-hint">${escapeHtml(t('admin.siteNameHint'))}</span>
         </div>
-        <div class="admin-field-group" style="margin-top:12px">
+        <div class="admin-field-group">
           <label for="admin-home-subtitle">${escapeHtml(t('admin.homeSubtitle'))}</label>
           <input id="admin-home-subtitle" name="homeSubtitle" value="${escapeHtml(homeSubtitle)}" placeholder="${escapeHtml(t('home.subtitle'))}" autocomplete="off">
           <span class="admin-field-hint">${escapeHtml(t('admin.homeSubtitleHint'))}</span>
         </div>
-        <div class="admin-field-group" style="margin-top:12px">
+        <div class="admin-field-group">
           <label for="admin-home-newest-count">${escapeHtml(t('admin.homeNewestCount'))}</label>
           <input id="admin-home-newest-count" name="homeNewestCount" type="number" min="1" max="200" step="1" value="${escapeHtml(homeNewestCount)}" placeholder="${escapeHtml(String(homeNewestCountDefault))}" autocomplete="off">
           <span class="admin-field-hint">${escapeHtml(tp('admin.homeNewestCountHint', { default: homeNewestCountDefault }))}</span>
         </div>
-        <div class="admin-form-footer">
+        <div class="admin-actions-row">
           <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </div>
       </form>`;
@@ -2315,7 +2315,7 @@ export function renderAdminAppearanceTheme({
             <span class="admin-field-hint">${escapeHtml(t('admin.ui.headerPositionHint'))}</span>
           </div>
         </div>
-        <div class="admin-form-grid admin-form-grid--gap-12" style="margin-top:12px">
+        <div class="admin-form-grid admin-form-grid--gap-12">
           <div class="admin-field-group">
             <label for="ui-headerSize">${escapeHtml(t('admin.ui.headerSize'))}</label>
             ${selectPreset('headerSize', ui.headerSize, ['contain', 'cover'], {
@@ -2346,7 +2346,7 @@ export function renderAdminAppearanceTheme({
             <span class="admin-field-hint">${escapeHtml(t('admin.ui.bgOverlayHint'))} <strong data-ui-range-value="bgOverlay">${ui.bgContrast}</strong></span>
           </div>
         </div>
-        <div class="admin-form-grid admin-form-grid--gap-12" style="margin-top:12px">
+        <div class="admin-form-grid admin-form-grid--gap-12">
           <div class="admin-field-group">
             <label for="ui-bg-size">${escapeHtml(t('admin.ui.bgSize'))}</label>
             ${selectPreset('bgSize', ui.bgSize, ['cover', 'contain', 'tile'], {
@@ -2368,7 +2368,7 @@ export function renderAdminAppearanceTheme({
             <span class="admin-field-hint">${escapeHtml(t('admin.ui.bgPositionHint'))}</span>
           </div>
         </div>
-        <div class="admin-form-grid admin-form-grid--gap-12" style="margin-top:12px">
+        <div class="admin-form-grid admin-form-grid--gap-12">
           <div class="ui-color-field">
             <div class="ui-color-field-head">
               <label for="ui-overlay-dark">${escapeHtml(t('admin.ui.overlayColorDark'))}</label>
@@ -2418,7 +2418,7 @@ export function renderAdminAppearanceTheme({
           </div>
         </div>
         ${assetBlock('cover', t('admin.ui.coverImage'), t('admin.ui.coverImageHint'), ui.coverFallbackUrl ? `<img src="${escapeHtml(ui.coverFallbackUrl)}" alt="" class="ui-asset-preview">` : `<span class="muted">${escapeHtml(t('admin.ui.defaultAsset'))}</span>`, ui.hasCustomCover)}
-        <div class="admin-form-grid admin-form-grid--gap-12" style="margin-top:12px">
+        <div class="admin-form-grid admin-form-grid--gap-12">
           <div class="admin-field-group">
             <label for="ui-cover-title-font">${escapeHtml(t('admin.ui.coverTitleFont'))}</label>
             <select id="ui-cover-title-font" name="coverTitleFont" form="ui-main-form" class="admin-preset-select">
@@ -2441,7 +2441,7 @@ export function renderAdminAppearanceTheme({
             <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleSizeHint'))} <strong data-ui-range-value="coverTitleSize">${ui.coverTitleSize ?? 100}</strong></span>
           </div>
         </div>
-        <div class="admin-form-grid admin-form-grid--gap-12" style="margin-top:12px">
+        <div class="admin-form-grid admin-form-grid--gap-12">
           <div class="admin-field-group">
             <label for="ui-cover-title-x">${escapeHtml(t('admin.ui.coverTitleX'))}</label>
             <input type="range" id="ui-cover-title-x" name="coverTitleX" form="ui-main-form" min="${MIN_COVER_TITLE_OFFSET}" max="${MAX_COVER_TITLE_OFFSET}" step="1" value="${ui.coverTitleX ?? 0}">
@@ -2503,7 +2503,7 @@ export function renderAdminAppearanceTheme({
           ${escapeHtml(t('admin.ui.manuscriptWash'))}
         </label>
         <div data-ui-manuscript-fields${ui.manuscriptWash === false ? ' hidden' : ''}>
-          <div class="admin-form-grid admin-form-grid--gap-12" style="margin-top:12px">
+          <div class="admin-form-grid admin-form-grid--gap-12">
             <div class="admin-field-group">
               <label for="ui-manuscript-font">${escapeHtml(t('admin.ui.manuscriptFont'))}</label>
               <select id="ui-manuscript-font" name="manuscriptFont" form="ui-main-form" class="admin-preset-select">
@@ -2521,7 +2521,7 @@ export function renderAdminAppearanceTheme({
               <span class="admin-field-hint">${escapeHtml(t('admin.ui.manuscriptSizeHint'))} <strong data-ui-range-value="manuscriptSize">${ui.manuscriptSize ?? DEFAULT_MANUSCRIPT_SIZE}</strong></span>
             </div>
           </div>
-          <div class="admin-field-group" style="margin-top:12px">
+          <div class="admin-field-group">
             <label for="ui-manuscript-text">${escapeHtml(t('admin.ui.manuscriptText'))}</label>
             <textarea id="ui-manuscript-text" name="manuscriptText" form="ui-main-form" rows="5" maxlength="${MAX_MANUSCRIPT_TEXT}" placeholder="${escapeHtml(t('admin.ui.manuscriptTextPlaceholder'))}">${escapeHtml(ui.manuscriptText || '')}</textarea>
             <span class="admin-field-hint">${escapeHtml(t('admin.ui.manuscriptTextHint'))}</span>
@@ -2716,7 +2716,7 @@ export function renderAdminCollectionsCard({ collections = [], matching = false,
       </td>
     </tr>`).join('');
   return `
-    <div class="admin-card" id="collections" style="margin-top:16px">
+    <div class="admin-card" id="collections">
       <div class="admin-card-title">${escapeHtml(t('admin.collections.title'))}</div>
       <p class="muted admin-compact-btn" style="margin:4px 0 12px">${escapeHtml(t('admin.collections.hint'))}</p>
       ${error ? renderAlert('error', error) : ''}
@@ -2735,7 +2735,7 @@ export function renderAdminCollectionsCard({ collections = [], matching = false,
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>` : ''}
-      <div class="admin-actions-row" style="margin-top:12px;flex-wrap:wrap;gap:8px">
+      <div class="admin-actions-row">
         <form method="post" action="/admin/collections/rematch">
           ${csrfHiddenField(csrfToken)}
           <button type="submit" class="button" ${matching ? 'disabled' : ''}>${escapeHtml(matching ? t('admin.collections.matching') : t('admin.collections.rematch'))}</button>
@@ -2751,7 +2751,7 @@ export function renderAdminCollectionsCard({ collections = [], matching = false,
           <span class="admin-field-hint">${escapeHtml(t('admin.collections.importHint'))}</span>
         </div>
         <div class="admin-actions-row">
-          <button type="submit" class="button-primary">${escapeHtml(t('admin.collections.import'))}</button>
+          <button type="submit" class="button button-primary">${escapeHtml(t('admin.collections.import'))}</button>
         </div>
       </form>
         </div>
@@ -2820,7 +2820,7 @@ export function renderAdminConversionCard({ values = {}, templateDefaults = {}, 
       <button type="submit" class="button admin-compact-btn">${escapeHtml(label)}</button>
     </form>`;
   const fbcBox = `
-    <div class="admin-card" id="fbc" style="margin-top:16px">
+    <div class="admin-card" id="fbc">
       <div class="admin-card-title">${escapeHtml(t('admin.conv.fbc.title'))}</div>
       <p class="admin-compact-btn" style="margin:4px 0">
         ${escapeHtml(fbc.version ? tp('admin.conv.fbc.installed', { version: fbc.version }) : t('admin.conv.fbc.unknown'))}
@@ -2841,7 +2841,7 @@ export function renderAdminConversionCard({ values = {}, templateDefaults = {}, 
   return `
     ${error ? renderAlert('error', error) : ''}
     ${fbcBox}
-    <div class="admin-card" id="conversion" style="margin-top:16px">
+    <div class="admin-card" id="conversion">
       <div class="admin-card-title">${escapeHtml(t('admin.conv.settingsTitle'))}</div>
       <p class="muted admin-compact-btn" style="margin:4px 0 12px">${escapeHtml(t('admin.conv.hint'))}</p>
       ${customBase ? `<p class="muted admin-compact-btn">${escapeHtml(t('admin.conv.customBase'))}</p>` : ''}
@@ -2861,7 +2861,7 @@ export function renderAdminConversionCard({ values = {}, templateDefaults = {}, 
                   </div>
                 </div>`).join('')}` : defs.filter((d) => d.group === g).map(field).join('')}
           </div>`).join('')}
-        <div class="admin-actions-row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
+        <div class="admin-actions-row">
           <button type="submit" class="button">${escapeHtml(t('admin.conv.save'))}</button>
           <button type="submit" name="reset" value="1" class="button">${escapeHtml(t('admin.conv.reset'))}</button>
           <script>
@@ -2918,7 +2918,7 @@ export function renderAdminConversionCard({ values = {}, templateDefaults = {}, 
         </div>
       </form>
     </div>
-    <div class="admin-card" id="conv-preview" style="margin-top:16px">
+    <div class="admin-card" id="conv-preview">
         <div class="admin-card-title">${escapeHtml(t('admin.conv.pv.title'))}</div>
         <p class="muted admin-compact-btn" style="margin:4px 0 8px">${escapeHtml(t('admin.conv.pv.hint'))}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -3062,8 +3062,8 @@ export function renderAdminDeliveryCard({ disabledDownloadFormatSet = new Set(),
             </select>
           </div>
         </div>
-        <div class="admin-actions-row" style="margin-top:12px">
-          <button type="submit" class="button-primary">${escapeHtml(t('admin.save'))}</button>
+        <div class="admin-actions-row">
+          <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </div>
       </div>
     </form>

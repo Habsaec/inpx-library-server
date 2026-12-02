@@ -912,8 +912,26 @@ html[data-theme="light"] .topbar-admin {
 .admin-actions-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 10px;
+}
+
+/* Admin spacing scale: sibling blocks use one gap unless a grid already spaces them. */
+.admin-field-group + .admin-field-group {
+  margin-top: 12px;
+}
+
+.admin-form-grid > .admin-field-group {
+  margin-top: 0;
+}
+
+.admin-form-grid + .admin-form-grid {
+  margin-top: 12px;
+}
+
+.admin-card > .admin-actions-row {
+  margin-top: 10px;
 }
 
 /* ???????: ????? ???? (??????? ????? ????????????, ??? inline grid) */
@@ -8393,6 +8411,21 @@ html[data-theme="light"] .page-link-active {
   border-color: color-mix(in srgb, var(--border) 60%, var(--muted));
 }
 
+/* In-card empty lists: the same message without a second bordered box or illustration. */
+.empty-state--compact {
+  padding: 18px 0;
+  border: 0;
+  background: transparent;
+}
+
+.empty-state--compact .empty-state-icon {
+  display: none;
+}
+
+.empty-state--compact strong {
+  margin-bottom: 4px;
+}
+
 .empty-state strong {
   display: block;
   color: var(--text);
@@ -14487,15 +14520,6 @@ html[data-eink="1"] :is(.button, button) {
 /* Одноколоночные формы (Mail, Telegram) не растягиваем на всю ширину. */
 .admin-card--form {
   max-width: 820px;
-}
-
-/* Кнопка «Сохранить» внизу формы, слева — единое место для всех страниц. */
-.admin-form-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 14px;
 }
 
 .admin-card-head {

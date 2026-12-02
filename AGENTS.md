@@ -25,6 +25,7 @@ in `docs/agents/<topic>.md` plus one row in the table below.
 | Telegram bot | `docs/agents/telegram.md` | `src/services/telegram-*.js` |
 | Reader plane (position, bookmarks, notes, KOSync, TTS) | `docs/agents/reader-sync.md` | `src/routes/reader.js`, `src/kosync*.js`, `src/services/kosync-position-bridge.js`, `public/reader*.js`, `public/position-sync.js` |
 | Appearance (palette, theme sets, background, effects, covers) | `docs/agents/appearance.md` | `src/services/theme-*.js`, `src/services/ui-customization.js`, `src/services/cover-tones.js`, `public/styles.css` |
+| Admin UI system (spacing, buttons, empty states, alerts, confirmations) | `docs/agents/admin-ui.md` | `src/templates/admin.js`, admin blocks of `public/styles.css` |
 | Catalog, search and facets | `docs/agents/catalog-search.md` | `searchBooks` in `src/inpx.js`, `src/search-*.js`, `src/routes/browse-api.js` |
 | Personal lists, ratings, goal, preferences | `docs/agents/personal-lists.md` | `src/routes/library.js`, `src/routes/user-api.js`, `src/routes/browse-api.js` |
 | Shelves, smart shelves, collections, home layout | `docs/agents/shelves-collections.md` | `src/smart-shelves.js`, `src/collections.js`, `src/home-layout.js` |

@@ -1,0 +1,34 @@
+# Admin UI standards
+
+Part of the INPX Library Server agent spec. The rules every task must obey are in
+[`AGENTS.md`](../../AGENTS.md); this file is the detailed reference of one subsystem.
+Read it before adding or changing an admin page and update it in the same commit as the code.
+
+Scope: the shared look and interaction patterns of the admin panel (`/admin/*`, `src/templates/admin.js`,
+admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appearance.md`](appearance.md).
+
+---
+
+- **Spacing comes from classes, not inline styles.** `.admin-card + .admin-card` = 16px,
+  `.admin-field-group + .admin-field-group` = 12px (a hosting `.admin-form-grid` resets its own children to
+  the grid gap), `.admin-form-grid + .admin-form-grid` = 12px, `.admin-actions-row` = 10px with
+  `flex-wrap` and centred items. New markup uses these; `style="margin-top:…"` is only acceptable for a
+  one-off hidden/output element, never for regular card/field spacing. The appearance editor is the one
+  sticky exception: its `.admin-appearance-save` bar is fixed at the bottom of the theme editor.
+- **Primary buttons** are `class="button button-primary"` everywhere. The bare `button-primary` class
+  relies on the `:is(.button, button)` compatibility rule and renders differently between pages.
+- **A save row** is `<div class="admin-actions-row"><button type="submit" class="button button-primary">…`.
+  There is no separate footer class; page-level forms put their save in the last actions row.
+- **Empty lists inside a card** use `renderEmptyState({ title, compact: true })` from
+  `src/templates/shared.js` — no second bordered box, no illustration. A page-level empty state
+  (e.g. no users at all) may use the full version with the illustration and, optionally, action links.
+- **Feedback** is `renderAlert(type, text)`; it adds `role="alert"` for errors and `aria-live="polite"`
+  otherwise. Do not hand-roll alert markup. Forms show the result as a redirect `?flash=` (web) or a JSON
+  message (API); destructive actions confirm through `data-confirm` on the form with a specific question,
+  and use `button-danger`.
+- **Tabs inside an admin page** use `renderAdminTabs` + `renderAdminTabPanel` (client-side; without JS every
+  panel is visible). Keep tab ids stable — the selected tab is remembered per pathname.
+- **Labels and hints**: every input has a `<label for>` (or is wrapped), hints use `.admin-field-hint`
+  directly after the field, card explanations use `.admin-card-subtitle`. Do not use a placeholder as a
+  label.
+- **Icons** are inline SVG with `aria-hidden="true"`; an icon-only button needs `aria-label` and a title.

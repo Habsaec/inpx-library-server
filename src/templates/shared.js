@@ -396,7 +396,9 @@ const ALERT_ICONS = {
 export function renderAlert(type, content, { extraClass = '', attrs = '' } = {}) {
   const icon = ALERT_ICONS[type] || ALERT_ICONS.success;
   const cls = ['alert', type !== 'success' ? `alert-${type}` : '', extraClass].filter(Boolean).join(' ');
-  return `<div class="${cls}"${attrs ? ' ' + attrs : ''}><span class="alert-icon">${icon}</span><span class="alert-content">${escapeHtml(content)}</span></div>`;
+  /* Errors interrupt the screen reader, everything else is announced politely. */
+  const live = type === 'error' ? ' role="alert"' : ' aria-live="polite"';
+  return `<div class="${cls}"${live}${attrs ? ' ' + attrs : ''}><span class="alert-icon">${icon}</span><span class="alert-content">${escapeHtml(content)}</span></div>`;
 }
 
 export function renderIndexStatus(indexStatus, stats) {
@@ -728,7 +730,7 @@ export function renderEmptyStateIllustration(kind = 'books') {
 
 export function renderEmptyState({
   title, text, actionHref = '', actionLabel = '',
-  secondaryHref = '', secondaryLabel = '', kind = 'books'
+  secondaryHref = '', secondaryLabel = '', kind = 'books', compact = false
 } = {}) {
   const textLine = String(text || '').trim()
     ? `<span class="muted">${escapeHtml(text)}</span>`
@@ -743,7 +745,7 @@ export function renderEmptyState({
     ? `<div class="actions empty-state-actions">${primary}${secondary}</div>`
     : '';
   return `
-    <div class="empty-state">
+    <div class="empty-state${compact ? ' empty-state--compact' : ''}">
       <span class="empty-state-icon">${renderEmptyStateIllustration(kind)}</span>
       <strong>${escapeHtml(title)}</strong>
       ${textLine}
