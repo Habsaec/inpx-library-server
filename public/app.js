@@ -3816,77 +3816,6 @@ function attachConfirmedButtonSubmits() {
   }
 }
 
-/**
- * Admin → Appearance → Наборы: a set's own background / header, uploaded straight into the set
- * (POST /api/admin/ui/sets/:id/upload|remove) — the main look and the unsaved preview stay as they are,
- * so the row is updated in place instead of reloading the page.
- */
-function attachThemeSetPictures() {
-  for (const row of document.querySelectorAll('[data-set-pics]')) {
-    const id = row.getAttribute('data-set-pics');
-    const item = row.closest('.ui-theme-set');
-    const states = [...row.querySelectorAll('[data-set-pic-state]')];
-    const setState = (asset, has, url) => {
-      const state = row.querySelector(`[data-set-pic-state="${asset}"]`);
-      if (state) {
-        state.textContent = uiT(has ? 'admin.ui.sets.picOwn' : 'admin.ui.sets.picNone');
-        state.dataset.setPicUrl = url || '';
-      }
-      const remove = row.querySelector(`[data-set-remove="${asset}"]`);
-      if (remove) remove.hidden = !has;
-      const thumb = item?.querySelector('.ui-theme-set-thumb');
-      if (!thumb) return;
-      const thumbUrl = states.find((element) => element.dataset.setPicUrl)?.dataset.setPicUrl;
-      if (thumbUrl) {
-        const img = thumb.tagName === 'IMG' ? thumb : document.createElement('img');
-        img.className = 'ui-theme-set-thumb';
-        img.alt = '';
-        img.src = thumbUrl;
-        if (img !== thumb) thumb.replaceWith(img);
-      } else if (thumb.tagName === 'IMG') {
-        const empty = document.createElement('span');
-        empty.className = 'ui-theme-set-thumb ui-theme-set-thumb--empty';
-        empty.textContent = uiT('admin.ui.sets.noHeader');
-        thumb.replaceWith(empty);
-      }
-    };
-    const call = async (url, body, headers) => {
-      const csrf = getCsrfTokenFromPage();
-      const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { ...headers, ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok || !data.ok) throw new Error(data.error || uiT('admin.ui.uploadFailed'));
-      return data;
-    };
-    row.querySelectorAll('[data-set-upload]').forEach((input) => {
-      input.addEventListener('change', async () => {
-        const asset = input.getAttribute('data-set-upload');
-        const file = input.files && input.files[0];
-        input.value = '';
-        if (!file) return;
-        try {
-          const data = await call(`/api/admin/ui/sets/${encodeURIComponent(id)}/upload?asset=${encodeURIComponent(asset)}`, file, { 'Content-Type': file.type || 'application/octet-stream' });
-          setState(asset, true, data.url);
-          showToast(uiT('admin.ui.sets.picSaved'), 'success');
-        } catch (error) {
-          showToast(error.message, 'error');
-        }
-      });
-    });
-    row.querySelectorAll('[data-set-remove]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const asset = btn.getAttribute('data-set-remove');
-        try {
-          await call(`/api/admin/ui/sets/${encodeURIComponent(id)}/remove?asset=${encodeURIComponent(asset)}`, '{}', { 'Content-Type': 'application/json' });
-          setState(asset, false);
-          showToast(uiT('admin.ui.sets.picRemoved'), 'success');
-        } catch (error) {
-          showToast(error.message, 'error');
-        }
-      });
-    });
-  }
-}
-
 /** Add inline btn-spinner to all regular form submit buttons (forms without data-confirm). */
 function attachFormSubmitSpinners() {
   const forms = [...document.querySelectorAll('form[action][method="post"], form[action][method="POST"]')];
@@ -6174,13 +6103,16 @@ function attachUpdateUpload() {
 function attachUiAppearanceUpload() {
   const page = document.querySelector('[data-ui-appearance-page]');
   if (!page) return;
+  /* Theme being edited (?theme=<id>): uploads / removals / resets / previews target that theme. */
+  const editTheme = page.getAttribute('data-ui-theme') || '';
+  const themeQuery = editTheme ? `&theme=${encodeURIComponent(editTheme)}` : '';
 
   async function uploadUiAsset(asset, file, statusEl) {
     if (!file) return;
     if (statusEl) statusEl.textContent = uiT('admin.ui.uploading');
     try {
       const csrf = getCsrfTokenFromPage();
-      const resp = await fetch(`/api/admin/ui/upload?asset=${encodeURIComponent(asset)}`, {
+      const resp = await fetch(`/api/admin/ui/upload?asset=${encodeURIComponent(asset)}${themeQuery}`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: {
@@ -6211,7 +6143,7 @@ function attachUiAppearanceUpload() {
           'Content-Type': 'application/json',
           ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
         },
-        body: JSON.stringify({ asset }),
+        body: JSON.stringify({ asset, theme: editTheme }),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.error || uiT('admin.ui.uploadFailed'));
@@ -6639,7 +6571,7 @@ function attachUiAppearanceUpload() {
           'Content-Type': 'application/json',
           ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
         },
-        body: JSON.stringify(collectDraft()),
+        body: JSON.stringify({ ...collectDraft(), ...(editTheme ? { theme: editTheme } : {}) }),
       });
       if (!resp.ok) return;
       const data = await resp.json().catch(() => null);
@@ -6939,7 +6871,11 @@ function attachUiAppearanceUpload() {
       const resp = await fetch(`/api/admin/ui/reset/${encodeURIComponent(section)}`, {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+        },
+        body: JSON.stringify(editTheme ? { theme: editTheme } : {}),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.error || uiT('app.errorPrefix'));
@@ -6975,7 +6911,11 @@ function attachUiAppearanceUpload() {
       const resp = await fetch('/api/admin/ui/refresh-bg-palette', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+        },
+        body: JSON.stringify(editTheme ? { theme: editTheme } : {}),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.error || uiT('app.errorPrefix'));
@@ -8511,7 +8451,6 @@ attachLoadMore();
 attachBatchDownloadSelection();
 attachConfirmedFormSubmits();
 attachConfirmedButtonSubmits();
-attachThemeSetPictures();
 attachFormSubmitSpinners();
 attachShelfActions();
 attachAddToShelfButtons();

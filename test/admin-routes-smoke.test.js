@@ -15,7 +15,7 @@ import { gzipSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import { initDb, db, createUser, getSetting, setMeta } from '../src/db.js';
+import { initDb, db, createUser, getSetting, setSetting, setMeta } from '../src/db.js';
 import { registerAdminRoutes } from '../src/routes/admin.js';
 import { registerBrowseApiRoutes } from '../src/routes/browse-api.js';
 import { registerHealthRoutes } from '../src/routes/health.js';
@@ -119,18 +119,53 @@ test('admin pages render on a minimal install', async (t) => {
   const users = await (await fetch(`${base}/admin/users`)).text();
   assert.ok(users.includes('smokeadmin'), 'the user list shows the admin account');
 
+  setSetting('ui_theme_sets', '');
+  setSetting('ui_theme_schedule', '');
+  setSetting('ui_theme_sets_schema', '2');
   const postSet = (action, fields = {}) => fetch(`${base}/admin/settings/ui/sets/${action}`, {
     method: 'POST', body: new URLSearchParams(fields), redirect: 'manual',
   });
   let appearance = await (await fetch(`${base}/admin/appearance`)).text();
   for (const mode of ['light', 'dark']) assert.match(appearance, new RegExp(`data-ui-asset="header-${mode}"`));
-  assert.equal((await postSet('create', { name: 'Season', from: '01.01', to: '31.12' })).status, 302);
+  assert.match(appearance, /data-ui-theme=""/, 'the editor starts on the main set');
+  assert.equal((await postSet('create', { name: 'Season' })).status, 302);
   const [season] = JSON.parse(getSetting('ui_theme_sets'));
   assert.equal(season.name, 'Season');
+  assert.ok(season.settings.ui_radius_preset !== undefined, 'a new set copies every appearance setting');
+  assert.equal((await postSet(`${season.id}/update`, { name: 'Season', from: '01.01', to: '31.12' })).status, 302);
+  const dated = JSON.parse(getSetting('ui_theme_sets')).find((set) => set.id === season.id);
+  assert.equal(dated.from, '01-01');
+  assert.equal(dated.to, '12-31');
   assert.equal((await postSet('schedule', { mode: 'calendar' })).status, 302);
   appearance = await (await fetch(`${base}/admin/appearance`)).text();
   assert.match(appearance, new RegExp(`/${season.id}/deactivate"`));
+  assert.ok(appearance.includes('Season'), 'the set card shows its name');
   const calendarTheme = getPublicUiSettingsJson().themeVersion;
+
+  /* Every tab edits the selected set: the accent lands in the set, the main set stays as it was. */
+  const mainAccent = getSetting('ui_accent_dark');
+  const editRes = await fetch(`${base}/admin/settings/ui`, {
+    method: 'POST',
+    body: new URLSearchParams({ theme: season.id, accentDark: '#123456' }),
+    redirect: 'manual',
+  });
+  assert.equal(editRes.status, 302);
+  const edited = JSON.parse(getSetting('ui_theme_sets')).find((set) => set.id === season.id);
+  assert.equal(edited.settings.ui_accent_dark, '#123456', 'the save writes into the edited set');
+  assert.equal(getSetting('ui_accent_dark'), mainAccent, 'the main set was not touched');
+  assert.notEqual(getPublicUiSettingsJson().themeVersion, calendarTheme);
+  const themeAppearance = await (await fetch(`${base}/admin/appearance?theme=${season.id}`)).text();
+  assert.match(themeAppearance, new RegExp(`data-ui-theme="${season.id}"`));
+  assert.ok(themeAppearance.includes('value="#123456"'), 'the editor shows the set colours');
+  /* A stale theme id must not turn «Сохранить» into a main-look write. */
+  const staleSave = await fetch(`${base}/admin/settings/ui`, {
+    method: 'POST',
+    body: new URLSearchParams({ theme: 'deadbeef', accentDark: '#ff0000' }),
+    redirect: 'manual',
+  });
+  assert.equal(staleSave.status, 302);
+  assert.equal(getSetting('ui_accent_dark'), mainAccent, 'a deleted theme target saves nothing');
+
   assert.equal((await postSet(`${season.id}/deactivate`)).status, 302);
   appearance = await (await fetch(`${base}/admin/appearance`)).text();
   assert.match(appearance, /\/sets\/resume"/);
@@ -140,7 +175,6 @@ test('admin pages render on a minimal install', async (t) => {
   assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, season.id);
   assert.equal((await postSet('resume')).status, 302);
   assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, undefined);
-  assert.equal(getPublicUiSettingsJson().themeVersion, calendarTheme);
 
   const header = JSON.stringify({ format: PORTABLE_BACKUP_FORMAT, version: 1 });
   const backupRows = Array.from({ length: 20_000 }, (_, i) =>

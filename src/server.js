@@ -13,7 +13,7 @@ import { getClientI18nScript } from './i18n.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import { themeSetPreviewMiddleware, migrateLegacyHeaders } from './services/theme-sets.js';
+import { themeSetPreviewMiddleware, migrateLegacyHeaders, migrateThemeSets } from './services/theme-sets.js';
 import compression from 'compression';
 
 import { config } from './config.js';
@@ -1333,6 +1333,7 @@ function schedulePeriodicWalCheckpoint() {
 async function bootstrap() {
   initDb();
   migrateLegacyHeaders();
+  migrateThemeSets();
   try {
     const mem = applyDbMemorySettings();
     console.log(`[perf] SQLite memory: cache ${mem.cacheMb} MB, mmap ${mem.mmapMb} MB`);

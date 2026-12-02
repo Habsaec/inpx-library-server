@@ -3,12 +3,15 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { getSharp } from './sharp-loader.js';
-import { setSetting } from '../db.js';
-import { themeSetSetting, themeSetAssetPath, THEME_SET_UPLOAD_ASSETS } from './theme-sets.js';
+import {
+  themeSetSetting, themeSetAssetPath, themeSetWritePath, uiSetSetting, runWithBaseAppearance, getThemeSet,
+  THEME_SET_UPLOAD_ASSETS, MAIN_LOOK_ASSET_ID,
+} from './theme-sets.js';
 
-/* Every appearance read goes through the active theme set (src/services/theme-sets.js): a scheduled
-   set overrides the keys it covers; admin appearance routes run in the base context and see the main
-   look. Settings this module does not override fall through to the plain stored value. */
+/* Every appearance read goes through the theme layer (src/services/theme-sets.js): the edited theme's
+   draft, the admin-previewed / scheduled theme, or the main look in the base-appearance context.
+   Every write goes through `uiSetSetting`, which lands in the edited theme's draft or in the plain
+   main-look setting — never in the theme the schedule currently shows. */
 const uiSetting = themeSetSetting;
 import {
   DEFAULT_GLASS_DARK,
@@ -392,8 +395,7 @@ function clampInt(value, min, max, fallback) {
    files replaced by hand (or by another cluster worker). */
 const UI_FILE_URL_TTL_MS = 10_000;
 const _uiFileUrlCache = new Map(); // fileName -> { url, at }
-/** `?s=` value of a main-look file URL (a set id is 8 hex chars, so they never collide). */
-export const MAIN_LOOK_ASSET_ID = 'main';
+/** `?s=` value of a main-look file URL (a theme id is 8 hex chars, so they never collide). */
 let _uiDirReady = false;
 
 function fileMtimeUrl(basePath, fileName) {
@@ -454,7 +456,7 @@ function customFontFileName(ext = readCustomFontExt()) {
 function removeCustomFontFiles() {
   for (const ext of Object.keys(FONT_EXTENSIONS)) {
     try {
-      fs.unlinkSync(path.join(UI_DIR, `${CUSTOM_FONT_BASENAME}${ext}`));
+      fs.unlinkSync(themeSetWritePath(`${CUSTOM_FONT_BASENAME}${ext}`).full);
     } catch {
       /* ignore missing */
     }
@@ -545,7 +547,10 @@ function headerLayoutToCssVars(height, position, size) {
 }
 
 function hasCustomFontFile() {
-  return Boolean(readCustomFontExt() && fs.existsSync(path.join(UI_DIR, customFontFileName())));
+  const fileName = customFontFileName();
+  if (!fileName) return false;
+  const { full } = themeSetAssetPath(fileName);
+  return Boolean(full) && fs.existsSync(full);
 }
 
 /** Совместимость: раньше был in-process кэш, теперь читаем файлы с диска каждый раз. */
@@ -598,13 +603,13 @@ function resolveThemeSurface(mode, glassColorFromForm) {
 }
 
 function clearManualGlassSurfaceColors() {
-  setSetting('ui_glass_color_dark', '');
-  setSetting('ui_glass_color_light', '');
+  uiSetSetting('ui_glass_color_dark', '');
+  uiSetSetting('ui_glass_color_light', '');
 }
 
 function clearExtractedBgPalette() {
-  setSetting('ui_bg_palette_dark', '');
-  setSetting('ui_bg_palette_light', '');
+  uiSetSetting('ui_bg_palette_dark', '');
+  uiSetSetting('ui_bg_palette_light', '');
 }
 
 export function hasUiDynamicThemeFromBg() {
@@ -616,12 +621,12 @@ export function hasExtractedBgPalette() {
 }
 
 function clearManualGlassTypographyColors() {
-  setSetting('ui_glass_text_dark', '');
-  setSetting('ui_glass_text_light', '');
-  setSetting('ui_glass_muted_dark', '');
-  setSetting('ui_glass_muted_light', '');
-  setSetting('ui_glass_link_dark', '');
-  setSetting('ui_glass_link_light', '');
+  uiSetSetting('ui_glass_text_dark', '');
+  uiSetSetting('ui_glass_text_light', '');
+  uiSetSetting('ui_glass_muted_dark', '');
+  uiSetSetting('ui_glass_muted_light', '');
+  uiSetSetting('ui_glass_link_dark', '');
+  uiSetSetting('ui_glass_link_light', '');
 }
 
 /** Surfaces sampled from a background file (a theme set's own picture): { dark, light } or null. */
@@ -632,12 +637,12 @@ export async function bgPaletteFromFile(filePath) {
 
 export async function refreshBgThemePaletteFromFile({ resetTypography = false } = {}) {
   ensureUiDir();
-  const filePath = path.join(UI_DIR, 'background.webp');
-  if (!fs.existsSync(filePath)) throw new Error('admin.ui.errorNoBackground');
+  const { full: filePath } = themeSetAssetPath('background.webp');
+  if (!filePath || !fs.existsSync(filePath)) throw new Error('admin.ui.errorNoBackground');
   const palette = await extractThemeFromImageFile(filePath);
   if (!palette) throw new Error('admin.ui.errorSharpUnavailable');
-  setSetting('ui_bg_palette_dark', palette.darkSurface);
-  setSetting('ui_bg_palette_light', palette.lightSurface);
+  uiSetSetting('ui_bg_palette_dark', palette.darkSurface);
+  uiSetSetting('ui_bg_palette_light', palette.lightSurface);
   if (resetTypography) clearManualGlassTypographyColors();
   invalidateUiCustomizationCache();
   return palette;
@@ -646,7 +651,7 @@ export async function refreshBgThemePaletteFromFile({ resetTypography = false } 
 /** Re-sample palette from background file and enable dynamic theme (admin action). */
 export async function refreshBgThemePaletteForAdmin() {
   if (!hasUiBackgroundImage()) throw new Error('admin.ui.errorNoBackground');
-  setSetting('ui_dynamic_theme_from_bg', '1');
+  uiSetSetting('ui_dynamic_theme_from_bg', '1');
   return refreshBgThemePaletteFromFile();
 }
 
@@ -762,14 +767,14 @@ export function hasUiThemeTypographyConfigured() {
 }
 
 export function resetUiThemeColors() {
-  setSetting('ui_dynamic_theme_from_bg', '');
+  uiSetSetting('ui_dynamic_theme_from_bg', '');
   clearExtractedBgPalette();
-  setSetting('ui_glass_color_dark', '');
-  setSetting('ui_glass_color_light', '');
-  setSetting('ui_accent_dark', '');
-  setSetting('ui_accent_light', '');
-  setSetting('ui_bg_overlay_color_dark', '');
-  setSetting('ui_bg_overlay_color_light', '');
+  uiSetSetting('ui_glass_color_dark', '');
+  uiSetSetting('ui_glass_color_light', '');
+  uiSetSetting('ui_accent_dark', '');
+  uiSetSetting('ui_accent_light', '');
+  uiSetSetting('ui_bg_overlay_color_dark', '');
+  uiSetSetting('ui_bg_overlay_color_light', '');
   clearManualGlassTypographyColors();
   invalidateUiCustomizationCache();
 }
@@ -807,26 +812,26 @@ export function resetUiThemeSliders() {
     'ui_topbar_opacity',
     'ui_sidebar_opacity',
   ]) {
-    setSetting(key, '');
+    uiSetSetting(key, '');
   }
   invalidateUiCustomizationCache();
 }
 
 export function resetUiThemeShape() {
-  setSetting('ui_radius_preset', '');
-  setSetting('ui_shadow_preset', '');
-  setSetting('ui_radius_scale', '');
+  uiSetSetting('ui_radius_preset', '');
+  uiSetSetting('ui_shadow_preset', '');
+  uiSetSetting('ui_radius_scale', '');
   invalidateUiCustomizationCache();
 }
 
 export function resetUiThemeTypography() {
-  setSetting('ui_font_size', '');
-  setSetting('ui_font_scale', '');
-  setSetting('ui_heading_scale', '');
-  setSetting('ui_density', '');
-  setSetting('ui_font_family', '');
-  setSetting('ui_custom_font_name', '');
-  setSetting('ui_custom_font_ext', '');
+  uiSetSetting('ui_font_size', '');
+  uiSetSetting('ui_font_scale', '');
+  uiSetSetting('ui_heading_scale', '');
+  uiSetSetting('ui_density', '');
+  uiSetSetting('ui_font_family', '');
+  uiSetSetting('ui_custom_font_name', '');
+  uiSetSetting('ui_custom_font_ext', '');
   ensureUiDir();
   removeCustomFontFiles();
   invalidateUiCustomizationCache();
@@ -1364,141 +1369,141 @@ export function saveUiSettings({
 } = {}) {
   if (dynamicThemeFromBg !== undefined) {
     const enabled = dynamicThemeFromBg === true || dynamicThemeFromBg === '1' || dynamicThemeFromBg === 1;
-    setSetting('ui_dynamic_theme_from_bg', enabled ? '1' : '0');
+    uiSetSetting('ui_dynamic_theme_from_bg', enabled ? '1' : '0');
     if (enabled) clearManualGlassSurfaceColors();
   }
   const dynamicActive = uiSetting('ui_dynamic_theme_from_bg') === '1';
   if (bgBlur !== undefined) {
-    setSetting('ui_bg_blur', String(clampInt(bgBlur, 0, 24, 0)));
+    uiSetSetting('ui_bg_blur', String(clampInt(bgBlur, 0, 24, 0)));
   }
   if (bgOverlay !== undefined) {
-    setSetting('ui_bg_overlay', String(overlayStrengthFromBgContrast(bgOverlay)));
+    uiSetSetting('ui_bg_overlay', String(overlayStrengthFromBgContrast(bgOverlay)));
   }
   if (surfaceOpacity !== undefined) {
     const opacity = clampInt(surfaceOpacity, 0, 100, 88);
-    setSetting('ui_surface_opacity', opacity === 88 ? '' : String(opacity));
+    uiSetSetting('ui_surface_opacity', opacity === 88 ? '' : String(opacity));
     // The unified slider replaces the old per-panel values, which readSurfaceOpacity() would fall back to.
-    for (const key of ['ui_panel_opacity', 'ui_topbar_opacity', 'ui_sidebar_opacity']) setSetting(key, '');
+    for (const key of ['ui_panel_opacity', 'ui_topbar_opacity', 'ui_sidebar_opacity']) uiSetSetting(key, '');
   }
   if (surfaceBlur !== undefined) {
     const panelBlur = clampInt(surfaceBlur, 0, 24, 0);
-    setSetting('ui_surface_blur', panelBlur === 0 ? '' : String(panelBlur));
+    uiSetSetting('ui_surface_blur', panelBlur === 0 ? '' : String(panelBlur));
   }
   if (!dynamicActive && glassColorDark !== undefined) {
     const palette = buildThemePair(glassColorDark, DEFAULT_GLASS_LIGHT).dark;
-    setSetting('ui_glass_color_dark', palette.surface);
+    uiSetSetting('ui_glass_color_dark', palette.surface);
   }
   if (!dynamicActive && glassColorLight !== undefined) {
     const palette = buildThemePair(DEFAULT_GLASS_DARK, glassColorLight).light;
-    setSetting('ui_glass_color_light', palette.surface);
+    uiSetSetting('ui_glass_color_light', palette.surface);
   }
   if (glassTextAutoDark !== undefined || glassTextDark !== undefined) {
     const auto = glassTextAutoDark === true || glassTextAutoDark === '1' || glassTextAutoDark === 1;
     if (auto) {
-      setSetting('ui_glass_text_dark', '');
+      uiSetSetting('ui_glass_text_dark', '');
     } else if (glassTextDark !== undefined) {
       const surface = resolveThemeSurface('dark', dynamicActive ? undefined : glassColorDark);
       const palette = buildThemePair(surface, DEFAULT_GLASS_LIGHT, glassTextDark, '');
-      setSetting('ui_glass_text_dark', palette.dark.text);
+      uiSetSetting('ui_glass_text_dark', palette.dark.text);
     }
   }
   if (glassTextAutoLight !== undefined || glassTextLight !== undefined) {
     const auto = glassTextAutoLight === true || glassTextAutoLight === '1' || glassTextAutoLight === 1;
     if (auto) {
-      setSetting('ui_glass_text_light', '');
+      uiSetSetting('ui_glass_text_light', '');
     } else if (glassTextLight !== undefined) {
       const surface = resolveThemeSurface('light', dynamicActive ? undefined : glassColorLight);
       const palette = buildThemePair(DEFAULT_GLASS_DARK, surface, '', glassTextLight);
-      setSetting('ui_glass_text_light', palette.light.text);
+      uiSetSetting('ui_glass_text_light', palette.light.text);
     }
   }
   if (glassMutedAutoDark !== undefined || glassMutedDark !== undefined) {
     const auto = glassMutedAutoDark === true || glassMutedAutoDark === '1' || glassMutedAutoDark === 1;
-    if (auto) setSetting('ui_glass_muted_dark', '');
+    if (auto) uiSetSetting('ui_glass_muted_dark', '');
     else if (glassMutedDark !== undefined) {
-      setSetting('ui_glass_muted_dark', normalizeHexColor(glassMutedDark, ''));
+      uiSetSetting('ui_glass_muted_dark', normalizeHexColor(glassMutedDark, ''));
     }
   }
   if (glassMutedAutoLight !== undefined || glassMutedLight !== undefined) {
     const auto = glassMutedAutoLight === true || glassMutedAutoLight === '1' || glassMutedAutoLight === 1;
-    if (auto) setSetting('ui_glass_muted_light', '');
+    if (auto) uiSetSetting('ui_glass_muted_light', '');
     else if (glassMutedLight !== undefined) {
-      setSetting('ui_glass_muted_light', normalizeHexColor(glassMutedLight, ''));
+      uiSetSetting('ui_glass_muted_light', normalizeHexColor(glassMutedLight, ''));
     }
   }
   if (glassLinkAutoDark !== undefined || glassLinkDark !== undefined) {
     const auto = glassLinkAutoDark === true || glassLinkAutoDark === '1' || glassLinkAutoDark === 1;
-    if (auto) setSetting('ui_glass_link_dark', '');
+    if (auto) uiSetSetting('ui_glass_link_dark', '');
     else if (glassLinkDark !== undefined) {
-      setSetting('ui_glass_link_dark', normalizeHexColor(glassLinkDark, ''));
+      uiSetSetting('ui_glass_link_dark', normalizeHexColor(glassLinkDark, ''));
     }
   }
   if (glassLinkAutoLight !== undefined || glassLinkLight !== undefined) {
     const auto = glassLinkAutoLight === true || glassLinkAutoLight === '1' || glassLinkAutoLight === 1;
-    if (auto) setSetting('ui_glass_link_light', '');
+    if (auto) uiSetSetting('ui_glass_link_light', '');
     else if (glassLinkLight !== undefined) {
-      setSetting('ui_glass_link_light', normalizeHexColor(glassLinkLight, ''));
+      uiSetSetting('ui_glass_link_light', normalizeHexColor(glassLinkLight, ''));
     }
   }
   if (accentAutoDark !== undefined || accentDark !== undefined) {
     const auto = accentAutoDark === true || accentAutoDark === '1' || accentAutoDark === 1;
-    if (auto) setSetting('ui_accent_dark', '');
-    else if (accentDark !== undefined) setSetting('ui_accent_dark', normalizeHexColor(accentDark, ''));
+    if (auto) uiSetSetting('ui_accent_dark', '');
+    else if (accentDark !== undefined) uiSetSetting('ui_accent_dark', normalizeHexColor(accentDark, ''));
   }
   if (accentAutoLight !== undefined || accentLight !== undefined) {
     const auto = accentAutoLight === true || accentAutoLight === '1' || accentAutoLight === 1;
-    if (auto) setSetting('ui_accent_light', '');
-    else if (accentLight !== undefined) setSetting('ui_accent_light', normalizeHexColor(accentLight, ''));
+    if (auto) uiSetSetting('ui_accent_light', '');
+    else if (accentLight !== undefined) uiSetSetting('ui_accent_light', normalizeHexColor(accentLight, ''));
   }
   if (overlayColorAutoDark !== undefined || overlayColorDark !== undefined) {
     const auto = overlayColorAutoDark === true || overlayColorAutoDark === '1' || overlayColorAutoDark === 1;
-    if (auto) setSetting('ui_bg_overlay_color_dark', '');
-    else if (overlayColorDark !== undefined) setSetting('ui_bg_overlay_color_dark', normalizeHexColor(overlayColorDark, ''));
+    if (auto) uiSetSetting('ui_bg_overlay_color_dark', '');
+    else if (overlayColorDark !== undefined) uiSetSetting('ui_bg_overlay_color_dark', normalizeHexColor(overlayColorDark, ''));
   }
   if (overlayColorAutoLight !== undefined || overlayColorLight !== undefined) {
     const auto = overlayColorAutoLight === true || overlayColorAutoLight === '1' || overlayColorAutoLight === 1;
-    if (auto) setSetting('ui_bg_overlay_color_light', '');
-    else if (overlayColorLight !== undefined) setSetting('ui_bg_overlay_color_light', normalizeHexColor(overlayColorLight, ''));
+    if (auto) uiSetSetting('ui_bg_overlay_color_light', '');
+    else if (overlayColorLight !== undefined) uiSetSetting('ui_bg_overlay_color_light', normalizeHexColor(overlayColorLight, ''));
   }
   if (bgSize !== undefined) {
-    setSetting('ui_bg_size', BG_SIZE_PRESETS.includes(bgSize) && bgSize !== 'cover' ? bgSize : '');
+    uiSetSetting('ui_bg_size', BG_SIZE_PRESETS.includes(bgSize) && bgSize !== 'cover' ? bgSize : '');
   }
   if (bgPosition !== undefined) {
-    setSetting('ui_bg_position', BG_POSITION_PRESETS.includes(bgPosition) && bgPosition !== 'center' ? bgPosition : '');
+    uiSetSetting('ui_bg_position', BG_POSITION_PRESETS.includes(bgPosition) && bgPosition !== 'center' ? bgPosition : '');
   }
   if (headerHeight !== undefined) {
     const height = clampInt(headerHeight, MIN_HEADER_HEIGHT, MAX_HEADER_HEIGHT, DEFAULT_HEADER_HEIGHT);
-    setSetting('ui_header_height', height === DEFAULT_HEADER_HEIGHT ? '' : String(height));
+    uiSetSetting('ui_header_height', height === DEFAULT_HEADER_HEIGHT ? '' : String(height));
   }
   if (headerPosition !== undefined) {
-    setSetting('ui_header_position', HEADER_POSITION_PRESETS.includes(headerPosition) && headerPosition !== 'center' ? headerPosition : '');
+    uiSetSetting('ui_header_position', HEADER_POSITION_PRESETS.includes(headerPosition) && headerPosition !== 'center' ? headerPosition : '');
   }
   if (headerSize !== undefined) {
-    setSetting('ui_header_size', HEADER_SIZE_PRESETS.includes(headerSize) && headerSize !== DEFAULT_HEADER_SIZE ? headerSize : '');
+    uiSetSetting('ui_header_size', HEADER_SIZE_PRESETS.includes(headerSize) && headerSize !== DEFAULT_HEADER_SIZE ? headerSize : '');
   }
   if (showHeader !== undefined) {
-    setSetting('ui_show_header', showHeader ? '1' : '0');
+    uiSetSetting('ui_show_header', showHeader ? '1' : '0');
   }
   if (showLogo !== undefined) {
-    setSetting('ui_show_logo', showLogo ? '1' : '0');
+    uiSetSetting('ui_show_logo', showLogo ? '1' : '0');
   }
   if (showLogoOnLogin !== undefined) {
-    setSetting('ui_show_logo_login', showLogoOnLogin ? '1' : '0');
+    uiSetSetting('ui_show_logo_login', showLogoOnLogin ? '1' : '0');
   }
   if (manuscriptWash !== undefined) {
-    setSetting('ui_manuscript', manuscriptWash ? '1' : '0');
+    uiSetSetting('ui_manuscript', manuscriptWash ? '1' : '0');
   }
   if (book3d !== undefined) {
-    setSetting('ui_book_3d', book3d ? '1' : '0');
+    uiSetSetting('ui_book_3d', book3d ? '1' : '0');
   }
   if (pageTransitions !== undefined) {
-    setSetting('ui_page_transitions', pageTransitions ? '1' : '0');
+    uiSetSetting('ui_page_transitions', pageTransitions ? '1' : '0');
   }
   if (decor !== undefined) {
-    setSetting('ui_decor', normalizeDecor(decor));
+    uiSetSetting('ui_decor', normalizeDecor(decor));
   }
   if (coverDim !== undefined) {
-    setSetting('ui_cover_dim', coverDim ? '1' : '0');
+    uiSetSetting('ui_cover_dim', coverDim ? '1' : '0');
   }
   invalidateUiCustomizationCache();
 }
@@ -1513,39 +1518,39 @@ export function saveCoverFallbackSettings({
 } = {}) {
   if (coverTitleFont !== undefined) {
     const id = String(coverTitleFont || '').trim();
-    setSetting('ui_cover_title_font', COVER_TITLE_FONTS[id] && id !== DEFAULT_COVER_TITLE_FONT ? id : '');
+    uiSetSetting('ui_cover_title_font', COVER_TITLE_FONTS[id] && id !== DEFAULT_COVER_TITLE_FONT ? id : '');
   }
   if (coverTitleSize !== undefined) {
     const size = clampInt(coverTitleSize, MIN_COVER_TITLE_SIZE, MAX_COVER_TITLE_SIZE, DEFAULT_COVER_TITLE_SIZE);
-    setSetting('ui_cover_title_size', size === DEFAULT_COVER_TITLE_SIZE ? '' : String(size));
+    uiSetSetting('ui_cover_title_size', size === DEFAULT_COVER_TITLE_SIZE ? '' : String(size));
   }
   if (coverTitleX !== undefined) {
     const x = clampInt(coverTitleX, MIN_COVER_TITLE_OFFSET, MAX_COVER_TITLE_OFFSET, 0);
-    setSetting('ui_cover_title_x', x === 0 ? '' : String(x));
+    uiSetSetting('ui_cover_title_x', x === 0 ? '' : String(x));
   }
   if (coverTitleY !== undefined) {
     const y = clampInt(coverTitleY, MIN_COVER_TITLE_OFFSET, MAX_COVER_TITLE_OFFSET, 0);
-    setSetting('ui_cover_title_y', y === 0 ? '' : String(y));
+    uiSetSetting('ui_cover_title_y', y === 0 ? '' : String(y));
   }
   if (coverTitleColor !== undefined) {
     const color = normalizeHexColor(coverTitleColor, DEFAULT_COVER_TITLE_COLOR);
-    setSetting('ui_cover_title_color', color === DEFAULT_COVER_TITLE_COLOR ? '' : color);
+    uiSetSetting('ui_cover_title_color', color === DEFAULT_COVER_TITLE_COLOR ? '' : color);
   }
   if (coverTitleShadow !== undefined) {
     const shadow = clampInt(coverTitleShadow, MIN_COVER_TITLE_SHADOW, MAX_COVER_TITLE_SHADOW, DEFAULT_COVER_TITLE_SHADOW);
-    setSetting('ui_cover_title_shadow', shadow === DEFAULT_COVER_TITLE_SHADOW ? '' : String(shadow));
+    uiSetSetting('ui_cover_title_shadow', shadow === DEFAULT_COVER_TITLE_SHADOW ? '' : String(shadow));
   }
   invalidateUiCustomizationCache();
 }
 
 /** Clears the placeholder image and every title setting in that appearance card. */
 export function resetCoverFallbackSettings() {
-  setSetting('ui_cover_title_font', '');
-  setSetting('ui_cover_title_size', '');
-  setSetting('ui_cover_title_x', '');
-  setSetting('ui_cover_title_y', '');
-  setSetting('ui_cover_title_color', '');
-  setSetting('ui_cover_title_shadow', '');
+  uiSetSetting('ui_cover_title_font', '');
+  uiSetSetting('ui_cover_title_size', '');
+  uiSetSetting('ui_cover_title_x', '');
+  uiSetSetting('ui_cover_title_y', '');
+  uiSetSetting('ui_cover_title_color', '');
+  uiSetSetting('ui_cover_title_shadow', '');
   removeUiAsset('cover');
 }
 
@@ -1557,15 +1562,15 @@ export function saveManuscriptSettings({
 } = {}) {
   if (manuscriptFont !== undefined) {
     const id = String(manuscriptFont || '').trim();
-    setSetting('ui_manuscript_font', COVER_TITLE_FONTS[id] && id !== DEFAULT_MANUSCRIPT_FONT ? id : '');
+    uiSetSetting('ui_manuscript_font', COVER_TITLE_FONTS[id] && id !== DEFAULT_MANUSCRIPT_FONT ? id : '');
   }
   if (manuscriptInk !== undefined) {
     const ink = clampInt(manuscriptInk, MIN_MANUSCRIPT_INK, MAX_MANUSCRIPT_INK, DEFAULT_MANUSCRIPT_INK);
-    setSetting('ui_manuscript_ink', ink === DEFAULT_MANUSCRIPT_INK ? '' : String(ink));
+    uiSetSetting('ui_manuscript_ink', ink === DEFAULT_MANUSCRIPT_INK ? '' : String(ink));
   }
   if (manuscriptSize !== undefined) {
     const size = clampInt(manuscriptSize, MIN_MANUSCRIPT_SIZE, MAX_MANUSCRIPT_SIZE, DEFAULT_MANUSCRIPT_SIZE);
-    setSetting('ui_manuscript_size', size === DEFAULT_MANUSCRIPT_SIZE ? '' : String(size));
+    uiSetSetting('ui_manuscript_size', size === DEFAULT_MANUSCRIPT_SIZE ? '' : String(size));
   }
   if (manuscriptText !== undefined) {
     const text = String(manuscriptText || '')
@@ -1574,16 +1579,16 @@ export function saveManuscriptSettings({
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, MAX_MANUSCRIPT_TEXT);
-    setSetting('ui_manuscript_text', !text || text === DEFAULT_MANUSCRIPT_TEXT ? '' : text);
+    uiSetSetting('ui_manuscript_text', !text || text === DEFAULT_MANUSCRIPT_TEXT ? '' : text);
   }
   invalidateUiCustomizationCache();
 }
 
 export function resetManuscriptSettings() {
-  setSetting('ui_manuscript_font', '');
-  setSetting('ui_manuscript_ink', '');
-  setSetting('ui_manuscript_size', '');
-  setSetting('ui_manuscript_text', '');
+  uiSetSetting('ui_manuscript_font', '');
+  uiSetSetting('ui_manuscript_ink', '');
+  uiSetSetting('ui_manuscript_size', '');
+  uiSetSetting('ui_manuscript_text', '');
   invalidateUiCustomizationCache();
 }
 
@@ -1594,15 +1599,15 @@ export function saveUiShapeSettings({
 } = {}) {
   if (radiusPreset !== undefined) {
     const valid = UI_RADIUS_PRESETS.includes(radiusPreset) ? radiusPreset : '';
-    setSetting('ui_radius_preset', valid);
+    uiSetSetting('ui_radius_preset', valid);
   }
   if (radiusScale !== undefined) {
     const scale = clampInt(radiusScale, MIN_RADIUS_SCALE, MAX_RADIUS_SCALE, DEFAULT_RADIUS_SCALE);
-    setSetting('ui_radius_scale', String(scale));
+    uiSetSetting('ui_radius_scale', String(scale));
   }
   if (shadowPreset !== undefined) {
     const valid = ['none', 'subtle', 'normal', 'pronounced'].includes(shadowPreset) ? shadowPreset : '';
-    setSetting('ui_shadow_preset', valid);
+    uiSetSetting('ui_shadow_preset', valid);
   }
   invalidateUiCustomizationCache();
 }
@@ -1615,43 +1620,46 @@ export function saveUiTypographySettings({
 } = {}) {
   if (fontSize !== undefined) {
     const size = clampInt(fontSize, MIN_FONT_SIZE_PX, MAX_FONT_SIZE_PX, DEFAULT_FONT_SIZE_PX);
-    setSetting('ui_font_size', size === DEFAULT_FONT_SIZE_PX ? '' : String(size));
-    setSetting('ui_font_scale', '');
+    uiSetSetting('ui_font_size', size === DEFAULT_FONT_SIZE_PX ? '' : String(size));
+    uiSetSetting('ui_font_scale', '');
   }
   if (headingScale !== undefined) {
     const scale = clampInt(headingScale, MIN_HEADING_SCALE, MAX_HEADING_SCALE, DEFAULT_HEADING_SCALE);
-    setSetting('ui_heading_scale', scale === DEFAULT_HEADING_SCALE ? '' : String(scale));
+    uiSetSetting('ui_heading_scale', scale === DEFAULT_HEADING_SCALE ? '' : String(scale));
   }
   if (density !== undefined) {
     const valid = ['compact', 'normal', 'comfortable'].includes(density) ? density : '';
-    setSetting('ui_density', valid);
+    uiSetSetting('ui_density', valid);
   }
   if (fontFamily !== undefined) {
     const normalized = String(fontFamily || '').trim();
     if (!UI_FONT_FAMILY_PRESETS.includes(normalized) || normalized === 'inter') {
-      setSetting('ui_font_family', '');
+      uiSetSetting('ui_font_family', '');
     } else if (normalized === 'custom') {
       if (!hasCustomFontFile()) throw new Error('admin.ui.errorFontRequired');
-      setSetting('ui_font_family', 'custom');
+      uiSetSetting('ui_font_family', 'custom');
     } else {
-      setSetting('ui_font_family', normalized);
+      uiSetSetting('ui_font_family', normalized);
     }
   }
   invalidateUiCustomizationCache();
 }
 
 /**
- * `options.target(fileName)` → full path to write instead of `data/ui/<fileName>` (a theme set's own
- * picture); then the main look's derived values (background palette) are left alone.
+ * Writes an appearance file into the look the admin editor is editing: the main look, or the
+ * `?theme=<id>` theme's own file (`themeSetWritePath`). Derived settings (background palette, cover
+ * title ink, custom font extension) are written through `uiSetSetting` — so a theme editor keeps them
+ * in its draft. Returns `{ files }` — the file names written.
  */
 export async function saveUiAsset(asset, buffer, options = {}) {
   if (!VALID_ASSETS.has(asset)) throw new Error('admin.ui.errorUnknownAsset');
-  const target = typeof options.target === 'function' ? options.target : (fileName) => path.join(UI_DIR, fileName);
-  const forMainLook = typeof options.target !== 'function';
+  const target = typeof options.target === 'function'
+    ? options.target
+    : (fileName) => themeSetWritePath(fileName).full;
   if (!buffer || !buffer.length) throw new Error('admin.ui.errorEmptyFile');
   if (asset === 'font') {
     await saveUiFontFile(buffer, options.originalName || '');
-    return;
+    return { files: [customFontFileName()].filter(Boolean) };
   }
   if (buffer.length > MAX_BYTES) throw new Error('admin.ui.errorTooLarge');
 
@@ -1662,6 +1670,7 @@ export async function saveUiAsset(asset, buffer, options = {}) {
   const meta = await image.metadata();
   if (!meta.width || !meta.height) throw new Error('admin.ui.errorInvalidImage');
 
+  let files = [];
   if (asset === 'logo') {
     const out = await image
       .clone()
@@ -1669,11 +1678,13 @@ export async function saveUiAsset(asset, buffer, options = {}) {
       .png({ compressionLevel: 9 })
       .toBuffer();
     fs.writeFileSync(target('logo.png'), out);
+    files = ['logo.png'];
   } else if (asset === 'favicon') {
     const png32 = await image.clone().resize(32, 32, { fit: 'cover' }).png().toBuffer();
     const png192 = await image.clone().resize(192, 192, { fit: 'cover' }).png().toBuffer();
     fs.writeFileSync(target('favicon-32.png'), png32);
     fs.writeFileSync(target('favicon-192.png'), png192);
+    files = ['favicon-32.png', 'favicon-192.png'];
   } else if (asset === 'background') {
     const out = await image
       .clone()
@@ -1681,7 +1692,8 @@ export async function saveUiAsset(asset, buffer, options = {}) {
       .webp({ quality: 82 })
       .toBuffer();
     fs.writeFileSync(target('background.webp'), out);
-    if (forMainLook && hasUiDynamicThemeFromBg()) {
+    files = ['background.webp'];
+    if (hasUiDynamicThemeFromBg()) {
       await refreshBgThemePaletteFromFile();
     }
   } else if (HEADER_ASSETS.includes(asset)) {
@@ -1695,14 +1707,17 @@ export async function saveUiAsset(asset, buffer, options = {}) {
       .resize(2560, 1400, { fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 84 })
       .toBuffer();
-    fs.writeFileSync(target(THEME_SET_UPLOAD_ASSETS[asset]), out);
+    const fileName = THEME_SET_UPLOAD_ASSETS[asset];
+    fs.writeFileSync(target(fileName), out);
+    files = [fileName];
   } else if (asset === 'cover') {
     const out = await image
       .clone()
       .resize(800, 1200, { fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 82 })
       .toBuffer();
-    fs.writeFileSync(path.join(UI_DIR, 'cover.webp'), out);
+    fs.writeFileSync(target('cover.webp'), out);
+    files = ['cover.webp'];
     let titleColor = DEFAULT_COVER_TITLE_COLOR;
     try {
       titleColor = await coverTitleColorFromImageBuffer(out);
@@ -1713,6 +1728,7 @@ export async function saveUiAsset(asset, buffer, options = {}) {
   }
 
   invalidateUiCustomizationCache();
+  return { files };
 }
 
 export async function saveUiFontFile(buffer, originalName = '') {
@@ -1722,10 +1738,10 @@ export async function saveUiFontFile(buffer, originalName = '') {
   if (!ext) throw new Error('admin.ui.errorInvalidFont');
   ensureUiDir();
   removeCustomFontFiles();
-  fs.writeFileSync(path.join(UI_DIR, `${CUSTOM_FONT_BASENAME}${ext}`), buffer);
-  setSetting('ui_custom_font_ext', ext);
-  setSetting('ui_custom_font_name', sanitizeFontFamilyName(originalName));
-  setSetting('ui_font_family', 'custom');
+  fs.writeFileSync(themeSetWritePath(`${CUSTOM_FONT_BASENAME}${ext}`).full, buffer);
+  uiSetSetting('ui_custom_font_ext', ext);
+  uiSetSetting('ui_custom_font_name', sanitizeFontFamilyName(originalName));
+  uiSetSetting('ui_font_family', 'custom');
   invalidateUiCustomizationCache();
 }
 
@@ -1734,11 +1750,11 @@ export function removeUiAsset(asset) {
   ensureUiDir();
   if (asset === 'font') {
     removeCustomFontFiles();
-    setSetting('ui_custom_font_ext', '');
-    setSetting('ui_custom_font_name', '');
-    if (uiSetting('ui_font_family') === 'custom') setSetting('ui_font_family', '');
+    uiSetSetting('ui_custom_font_ext', '');
+    uiSetSetting('ui_custom_font_name', '');
+    if (uiSetting('ui_font_family') === 'custom') uiSetSetting('ui_font_family', '');
     invalidateUiCustomizationCache();
-    return;
+    return { files: [] };
   }
   const files = {
     logo: ['logo.png'],
@@ -1749,32 +1765,44 @@ export function removeUiAsset(asset) {
   }[asset];
   for (const fileName of files) {
     try {
-      fs.unlinkSync(path.join(UI_DIR, fileName));
+      fs.unlinkSync(themeSetWritePath(fileName).full);
     } catch {
       /* ignore missing */
     }
   }
   if (asset === 'background') {
     clearExtractedBgPalette();
-    if (hasUiDynamicThemeFromBg()) setSetting('ui_dynamic_theme_from_bg', '0');
+    if (hasUiDynamicThemeFromBg()) uiSetSetting('ui_dynamic_theme_from_bg', '0');
   }
   if (asset === 'cover') {
-    setSetting('ui_cover_title_color', '');
+    uiSetSetting('ui_cover_title_color', '');
   }
   invalidateUiCustomizationCache();
+  return { files };
 }
 
 /**
- * `setId` = the `?s=` of the URL: a theme set's id → that set's file, `main` → the main look's file
- * (whatever set is active), empty (old URLs) → whatever the site shows now.
+ * `setId` = the `?s=` of the URL: a theme id → that theme's own file, `main` → the main look's file
+ * (whatever theme is active), empty (old URLs) → whatever the site shows now.
  */
 export function serveUiAsset(asset, res, setId = '') {
+  const explicit = String(setId || '');
+  const explicitSet = /^[a-f0-9]{8}$/.test(explicit) ? getThemeSet(explicit) : null;
   if (asset === 'font') {
-    const ext = readCustomFontExt();
+    let ext = '';
+    if (explicit === MAIN_LOOK_ASSET_ID) {
+      ext = runWithBaseAppearance(() => readCustomFontExt());
+    } else if (explicitSet) {
+      ext = explicitSet.settings.ui_custom_font_ext || '';
+    } else {
+      ext = readCustomFontExt();
+    }
     const fileName = customFontFileName(ext);
     if (!fileName) return false;
-    const full = path.join(UI_DIR, fileName);
-    if (!fs.existsSync(full)) return false;
+    const { full } = explicitSet
+      ? themeSetAssetPath(fileName, explicit)
+      : themeSetAssetPath(fileName, explicit === MAIN_LOOK_ASSET_ID ? MAIN_LOOK_ASSET_ID : '');
+    if (!full || !fs.existsSync(full)) return false;
     res.type(FONT_EXTENSIONS[ext]?.mime || 'application/octet-stream');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.sendFile(full);
@@ -1782,9 +1810,7 @@ export function serveUiAsset(asset, res, setId = '') {
   }
   const spec = SERVE_MAP[asset];
   if (!spec) return false;
-  const { full } = String(setId) === MAIN_LOOK_ASSET_ID
-    ? { full: path.join(UI_DIR, spec.file) }
-    : themeSetAssetPath(spec.file, /^[a-f0-9]{8}$/.test(String(setId)) ? String(setId) : '');
+  const { full } = themeSetAssetPath(spec.file, explicitSet ? explicit : (explicit === MAIN_LOOK_ASSET_ID ? MAIN_LOOK_ASSET_ID : ''));
   if (!full || !fs.existsSync(full)) return false;
   res.type(spec.type);
   res.setHeader('Cache-Control', 'public, max-age=3600');

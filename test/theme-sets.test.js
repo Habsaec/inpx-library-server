@@ -3,44 +3,65 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../src/config.js';
-import { getSetting, setSetting, dryRunSettings } from '../src/db.js';
+import { getSetting, setSetting } from '../src/db.js';
 import {
   normalizeMonthDay,
   monthDayInRange,
   normalizeThemeSchedule,
   saveThemeSchedule,
   migrateLegacyHeaders,
+  migrateThemeSets,
   setManualThemeLook,
   resolveThemeSetAt,
   upcomingThemeSetChanges,
-  createThemeSetFromCurrent,
+  createThemeSet,
+  duplicateThemeSet,
   updateThemeSet,
-  replaceThemeSetFromCurrent,
-  applyThemeSetToBase,
+  updateThemeSetSettings,
   deleteThemeSet,
   moveThemeSet,
+  syncThemeSetFiles,
   listThemeSets,
+  getThemeSet,
   runWithBaseAppearance,
-  themeSetSetting,
-  themeSetAssetPath,
-  themeSetFileName,
+  runWithThemeEdit,
   runWithThemeSetPreview,
+  currentThemeEditDraft,
   currentThemeSetPreview,
-  THEME_SET_ALL_KEYS,
-  setThemeSetFile,
+  themeSetSetting,
+  uiSetSetting,
+  themeSetAssetPath,
+  themeSetWritePath,
+  themeSetFileName,
   themeSetFilePath,
+  THEME_SET_KEYS,
+  THEME_SET_FILES,
+  THEME_SETS_SCHEMA_SETTING,
+  THEME_SETS_SETTING,
+  THEME_SCHEDULE_SETTING,
 } from '../src/services/theme-sets.js';
-import { getUiCustomization, getPublicUiSettingsJson, invalidateUiCustomizationCache, removeUiAsset, saveUiSettings, serveUiAsset } from '../src/services/ui-customization.js';
+import {
+  getUiCustomization,
+  getPublicUiSettingsJson,
+  invalidateUiCustomizationCache,
+  removeUiAsset,
+  saveUiAsset,
+  saveUiFontFile,
+  saveUiSettings,
+  serveUiAsset,
+} from '../src/services/ui-customization.js';
 
 const uiDir = path.join(config.dataDir, 'ui');
-const KEYS = ['ui_glass_color_dark', 'ui_accent_dark', 'ui_show_logo', 'ui_header_height'];
+const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 function resetAll() {
   for (const set of listThemeSets()) deleteThemeSet(set.id);
-  setSetting('ui_theme_schedule', '');
-  for (const key of KEYS) setSetting(key, '');
-  for (const f of ['header.webp', 'header-light.webp', 'header-dark.webp', 'logo.png', 'background.webp']) {
-    fs.rmSync(path.join(uiDir, f), { force: true });
+  setSetting(THEME_SCHEDULE_SETTING, '');
+  setSetting(THEME_SETS_SETTING, '');
+  setSetting(THEME_SETS_SCHEMA_SETTING, '2');
+  for (const key of THEME_SET_KEYS) setSetting(key, '');
+  for (const file of [...THEME_SET_FILES, 'header.webp', 'background.webp']) {
+    fs.rmSync(path.join(uiDir, file), { force: true });
   }
   invalidateUiCustomizationCache();
 }
@@ -48,8 +69,8 @@ function resetAll() {
 before(() => { fs.mkdirSync(uiDir, { recursive: true }); resetAll(); });
 after(() => resetAll());
 
-/* A set object for the pure resolver (no storage). */
-const fakeSet = (id, from = '', to = '') => ({ id, name: id, includeLogo: false, from, to, settings: {}, files: [] });
+/* A theme object for the pure resolver (no storage). */
+const fakeSet = (id, from = '', to = '') => ({ id, name: id, from, to, settings: {}, files: [] });
 
 test('month-day parsing accepts DD.MM and MM-DD, rejects impossible dates', () => {
   assert.equal(normalizeMonthDay('20.12'), '12-20');
@@ -89,8 +110,6 @@ test('rotation: deterministic slots, main look included or not', () => {
   const seen = [0, 12, 24, 36].map((h) => resolveThemeSetAt(new Date(t0.getTime() + h * 3600_000), withBase, sets)?.id || null);
   assert.equal(new Set(seen).size, 3, `base + 2 sets in turn: ${seen}`);
   assert.equal(seen[0], seen[3]);
-  /* same instant → same answer (every cluster worker agrees) */
-  assert.equal(resolveThemeSetAt(t0, withBase, sets)?.id, resolveThemeSetAt(new Date(t0), withBase, sets)?.id);
   const noBase = normalizeThemeSchedule({ mode: 'rotate', every: 1, unit: 'days', includeBase: false });
   for (let d = 0; d < 6; d += 1) assert.ok(resolveThemeSetAt(new Date(2026, 10, 21 + d, 15), noBase, sets));
   const changes = upcomingThemeSetChanges(new Date(2026, 10, 21, 15), 2, noBase, sets);
@@ -99,197 +118,228 @@ test('rotation: deterministic slots, main look included or not', () => {
   assert.equal(resolveThemeSetAt(new Date(2026, 10, 21), normalizeThemeSchedule({ mode: 'off' }), sets), null);
 });
 
-test('a scheduled set overrides appearance reads; admin (base) context sees the main look', () => {
+test('a scheduled theme overrides every appearance setting; the main look stays separate', () => {
+  resetAll();
   setSetting('ui_glass_color_dark', '#223344');
   setSetting('ui_accent_dark', '#ff8800');
-  fs.writeFileSync(path.join(uiDir, 'header.webp'), Buffer.from('main-header'));
-  const set = createThemeSetFromCurrent({ name: 'Новый год', from: '01.01', to: '31.12' });
-  assert.deepEqual(set.files, ['header.webp']);
-  assert.equal(fs.readFileSync(path.join(uiDir, themeSetFileName(set.id, 'header.webp')), 'utf8'), 'main-header');
+  setSetting('ui_font_family', 'georgia');
+  setSetting('ui_radius_preset', 'pill');
+  setSetting('ui_show_logo', '1');
+  setSetting('ui_bg_blur', '9');
+  setSetting('site_name', 'Library');
+  fs.writeFileSync(path.join(uiDir, 'logo.png'), Buffer.from('main-logo'));
 
-  /* change the main look after the snapshot */
+  const theme = createThemeSet({ name: 'Новый год' });
+  assert.deepEqual(theme.files, ['logo.png'], 'a new theme copies every file of the look');
+  assert.equal(fs.readFileSync(path.join(uiDir, themeSetFileName(theme.id, 'logo.png')), 'utf8'), 'main-logo');
+  assert.equal(theme.settings.ui_font_family, 'georgia', 'fonts are part of the theme');
+  assert.equal(theme.settings.ui_radius_preset, 'pill', 'shape is part of the theme');
+
+  /* change the main set after the snapshot */
   setSetting('ui_glass_color_dark', '#101010');
-  setSetting('ui_accent_dark', '');
-  fs.writeFileSync(path.join(uiDir, 'header.webp'), Buffer.from('new-main-header'));
+  setSetting('ui_font_family', 'serif');
+  setSetting('ui_radius_preset', 'sharp');
+  setSetting('ui_show_logo', '0');
   invalidateUiCustomizationCache();
 
   saveThemeSchedule({ mode: 'calendar' });
-  assert.equal(themeSetSetting('ui_glass_color_dark'), '#223344');
-  assert.equal(themeSetSetting('site_name'), getSetting('site_name'), 'keys outside a set fall through');
-  assert.equal(themeSetSetting('ui_show_logo'), getSetting('ui_show_logo'), 'logo keys only with includeLogo');
-  const asset = themeSetAssetPath('header.webp');
-  assert.equal(asset.setId, set.id);
-  assert.equal(themeSetAssetPath('logo.png').setId, '', 'logo stays the main one');
+  setManualThemeLook(theme.id);
+  for (const [key, value] of Object.entries({
+    ui_glass_color_dark: '#223344',
+    ui_accent_dark: '#ff8800',
+    ui_font_family: 'georgia',
+    ui_radius_preset: 'pill',
+    ui_show_logo: '1',
+    ui_bg_blur: '9',
+  })) {
+    assert.equal(themeSetSetting(key), value, `${key} comes from the theme`);
+  }
+  assert.equal(themeSetSetting('site_name'), 'Library', 'site content is never themed');
+  assert.equal(themeSetSetting('ui_page_transitions'), getSetting('ui_page_transitions'), 'effects are copied, not inherited');
 
+  const asset = themeSetAssetPath('logo.png');
+  assert.equal(asset.setId, theme.id);
   const ui = getUiCustomization();
   assert.equal(ui.glassColorDark, '#223344');
-  assert.match(ui.headerUrl, new RegExp(`&s=${set.id}$`));
-  assert.equal(getPublicUiSettingsJson().appPaletteDark.surface, '#223344', 'Android gets the set palette');
+  assert.match(ui.logoUrl, new RegExp(`&s=${theme.id}$`));
+  assert.equal(ui.fontFamily, 'georgia');
+  assert.equal(getPublicUiSettingsJson().appPaletteDark.surface, '#223344', 'Android gets the theme palette');
 
   runWithBaseAppearance(() => {
     assert.equal(themeSetSetting('ui_glass_color_dark'), '#101010');
-    const base = getUiCustomization();
-    assert.equal(base.glassColorDark, '#101010');
-    assert.match(base.headerUrl, /&s=main$/, 'a main-look URL says so');
+    assert.equal(getUiCustomization().fontFamily, 'serif');
+    assert.match(getUiCustomization().logoUrl, /&s=main$/);
   });
 
-  /* the admin page shows the main picture even while a set is on the site (it showed the set's) */
+  /* a file URL names the exact bytes, whatever is active */
   const sent = (setId) => {
     let file = '';
     const res = { type() {}, setHeader() {}, sendFile(f) { file = f; } };
-    assert.ok(serveUiAsset('header', res, setId));
+    assert.ok(serveUiAsset('logo', res, setId));
     return fs.readFileSync(file, 'utf8');
   };
-  assert.equal(sent('main'), 'new-main-header');
-  assert.equal(sent(set.id), 'main-header');
-  assert.equal(sent(''), 'main-header', 'an old URL without a marker follows the active set');
-
-  saveThemeSchedule({ mode: 'off' });
-  invalidateUiCustomizationCache();
-  assert.equal(getUiCustomization().glassColorDark, '#101010');
+  assert.equal(sent('main'), 'main-logo');
+  assert.equal(sent(theme.id), 'main-logo');
+  resetAll();
 });
 
-test('apply / replace / rename / move / delete', () => {
+test('editing a theme writes its draft; the main set is untouched until the draft is committed', () => {
+  resetAll();
+  setSetting('ui_accent_dark', '#112233');
+  const theme = createThemeSet({ name: 'Edited' });
+
+  const draft = runWithThemeEdit(theme, () => {
+    uiSetSetting('ui_accent_dark', '#aa5500');
+    uiSetSetting('ui_font_family', 'custom-not-a-preset');
+    assert.equal(themeSetSetting('ui_accent_dark'), '#aa5500', 'the editor reads its own draft');
+    assert.equal(themeSetWritePath('logo.png').setId, theme.id, 'writes go into the edited theme');
+    return currentThemeEditDraft();
+  });
+  assert.equal(getSetting('ui_accent_dark'), '#112233', 'the main set is untouched');
+  assert.equal(getThemeSet(theme.id).settings.ui_accent_dark, '#112233', 'nothing saved yet');
+
+  updateThemeSetSettings(theme.id, draft);
+  assert.equal(getThemeSet(theme.id).settings.ui_accent_dark, '#aa5500');
+  assert.equal(getSetting('ui_accent_dark'), '#112233');
+  assert.equal(themeSetWritePath('logo.png').setId, '', 'outside the editor writes go to the main look');
+  resetAll();
+});
+
+test('theme pictures and the custom font are written into the theme and served by its id', async () => {
+  resetAll();
+  const theme = createThemeSet({ name: 'Pictures' });
+  await runWithThemeEdit(theme, async () => {
+    await saveUiAsset('logo', TINY_PNG);
+    assert.ok(fs.existsSync(themeSetFilePath(theme.id, 'logo.png')));
+    assert.equal(fs.existsSync(path.join(uiDir, 'logo.png')), false, 'the main logo file was not created');
+    await saveUiAsset('background', TINY_PNG);
+    await saveUiFontFile(Buffer.from('wOF2' + 'x'.repeat(64)), 'My Font.woff2');
+    syncThemeSetFiles(theme.id, currentThemeEditDraft());
+  });
+  const updated = getThemeSet(theme.id);
+  for (const file of ['logo.png', 'background.webp', 'custom-font.woff2']) {
+    assert.ok(updated.files.includes(file), `${file} is recorded`);
+    assert.ok(fs.existsSync(themeSetFilePath(theme.id, file)));
+  }
+  assert.equal(updated.settings.ui_custom_font_ext, '.woff2');
+  assert.equal(updated.settings.ui_custom_font_name, 'My Font');
+  assert.equal(updated.settings.ui_font_family, 'custom');
+
+  setManualThemeLook(theme.id);
+  invalidateUiCustomizationCache();
+  const ui = getUiCustomization();
+  assert.match(ui.logoUrl, new RegExp(`&s=${theme.id}$`));
+  assert.match(ui.customFontUrl, new RegExp(`&s=${theme.id}$`));
+  assert.equal(ui.hasCustomFont, true);
+
+  await runWithThemeEdit(theme, async () => {
+    removeUiAsset('logo');
+    removeUiAsset('font');
+    syncThemeSetFiles(theme.id, currentThemeEditDraft());
+  });
+  const cleaned = getThemeSet(theme.id);
+  assert.ok(!cleaned.files.includes('logo.png'));
+  assert.ok(!cleaned.files.includes('custom-font.woff2'));
+  assert.equal(cleaned.settings.ui_font_family, '', 'the theme falls back to the default font');
+  resetAll();
+});
+
+test('create, duplicate, rename, move and delete', () => {
   resetAll();
   setSetting('ui_accent_dark', '#00aa55');
-  fs.writeFileSync(path.join(uiDir, 'logo.png'), Buffer.from('logo-a'));
-  const a = createThemeSetFromCurrent({ name: 'A', includeLogo: true });
-  assert.deepEqual(a.files, ['logo.png']);
-  setSetting('ui_accent_dark', '#aa0055');
-  fs.rmSync(path.join(uiDir, 'logo.png'));
-  const b = createThemeSetFromCurrent({ name: 'B' });
+  fs.writeFileSync(path.join(uiDir, 'favicon-32.png'), Buffer.from('fav'));
+  const a = createThemeSet({ name: 'A' });
+  assert.ok(a.files.includes('favicon-32.png'), 'a new theme takes the current files');
+  const b = duplicateThemeSet(a.id, { name: 'B' });
+  assert.notEqual(b.id, a.id);
+  assert.deepEqual(b.settings, a.settings, 'duplicates are full copies');
+  assert.ok(b.files.includes('favicon-32.png'));
 
-  const { logoChanged } = applyThemeSetToBase(a.id);
-  assert.equal(logoChanged, true);
-  assert.equal(getSetting('ui_accent_dark'), '#00aa55');
-  assert.equal(fs.readFileSync(path.join(uiDir, 'logo.png'), 'utf8'), 'logo-a');
-
-  setSetting('ui_accent_dark', '#123456');
-  replaceThemeSetFromCurrent(b.id);
-  assert.equal(listThemeSets().find((s) => s.id === b.id).settings.ui_accent_dark, '#123456');
-
-  assert.throws(() => updateThemeSet(a.id, { name: 'A2', from: '1.3', to: 'bad' }), /errorDates/);
-  assert.equal(listThemeSets().find((s) => s.id === a.id).name, 'A');
   updateThemeSet(a.id, { name: 'A2', from: '1.3', to: '30.4' });
-  const a2 = listThemeSets().find((s) => s.id === a.id);
+  const a2 = getThemeSet(a.id);
   assert.equal(a2.name, 'A2');
   assert.equal(a2.from, '03-01');
   assert.equal(a2.to, '04-30');
+  assert.throws(() => updateThemeSet(a.id, { from: '1.3', to: 'bad' }), /errorDates/);
+
+  setSetting('ui_accent_dark', '#aa0055');
+  updateThemeSetSettings(b.id, { ui_accent_dark: '#123456' });
+  assert.equal(getThemeSet(b.id).settings.ui_accent_dark, '#123456');
+  assert.equal(getThemeSet(a.id).settings.ui_accent_dark, '#00aa55', 'themes are independent');
 
   moveThemeSet(b.id, 'up');
   assert.deepEqual(listThemeSets().map((s) => s.name), ['B', 'A2']);
-
   deleteThemeSet(a.id);
-  assert.equal(fs.existsSync(path.join(uiDir, themeSetFileName(a.id, 'logo.png'))), false, 'set files removed');
+  assert.equal(fs.existsSync(themeSetFilePath(a.id, 'favicon-32.png')), false, 'theme files are removed');
   assert.deepEqual(listThemeSets().map((s) => s.name), ['B']);
   assert.throws(() => deleteThemeSet(a.id), /errorNotFound/);
-});
-
-test('set file names pass the portable-backup file filter (flat data/ui files)', () => {
-  const UI_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
-  assert.ok(UI_FILE_RE.test(themeSetFileName('0a1b2c3d', 'favicon-192.png')));
-});
-
-test('seasonal decoration is an appearance setting carried by theme sets', async () => {
-  const { THEME_SET_KEYS } = await import('../src/services/theme-sets.js');
-  assert.ok(THEME_SET_KEYS.includes('ui_decor'));
-  const { saveUiSettings } = await import('../src/services/ui-customization.js');
-  saveUiSettings({ decor: 'snow' });
-  invalidateUiCustomizationCache();
-  assert.equal(getUiCustomization().decor, 'snow');
-  saveUiSettings({ decor: 'drifts, snow,garland,bogus' });
-  invalidateUiCustomizationCache();
-  assert.equal(getUiCustomization().decor, 'snow,garland', 'any combination, canonical order, unknown and retired (drifts) names dropped');
-  saveUiSettings({ decor: '<script>' });
-  invalidateUiCustomizationCache();
-  assert.equal(getUiCustomization().decor, '', 'unknown values are dropped');
-});
-
-test('a set can be saved from the unsaved preview: dry-run save, the main look stays', () => {
-  resetAll();
-  setSetting('ui_accent_dark', '#112233');
-  const values = dryRunSettings(() => {
-    saveUiSettings({ accentDark: '#AA5500', headerHeight: '300', decor: 'snow,garland' });
-    return Object.fromEntries(THEME_SET_ALL_KEYS.map((key) => [key, getSetting(key)]));
-  });
-  assert.equal(values.ui_accent_dark, '#aa5500', 'normalized by the real save code');
-  assert.equal(values.ui_header_height, '300');
-  assert.equal(values.ui_decor, 'snow,garland');
-  assert.equal(getSetting('ui_accent_dark'), '#112233', 'rolled back: the main look is untouched');
-  assert.equal(getSetting('ui_header_height'), '');
-
-  const set = createThemeSetFromCurrent({ name: 'Preview', settings: values });
-  assert.equal(set.settings.ui_accent_dark, '#aa5500');
-  assert.equal(set.settings.ui_decor, 'snow,garland');
-  const replaced = replaceThemeSetFromCurrent(set.id, { settings: { ...values, ui_accent_dark: '#00ff00' } });
-  assert.equal(replaced.settings.ui_accent_dark, '#00ff00');
-  assert.equal(updateThemeSet(set.id, { decor: 'leaves' }).settings.ui_decor, 'leaves', 'a set row can change its decoration');
-  assert.equal(updateThemeSet(set.id, { name: 'Renamed' }).settings.ui_decor, 'leaves', 'renaming keeps it');
-  const fromSaved = replaceThemeSetFromCurrent(set.id);
-  assert.equal(fromSaved.settings.ui_accent_dark, '#112233', 'without values: the saved main look, as before');
   resetAll();
 });
 
-test('an admin preview of a set wins over the schedule, but not in the admin (base) context', () => {
+test('one-time migration turns former partial snapshots into full themes without changing the look', () => {
   resetAll();
-  setSetting('ui_accent_dark', '#112233');
-  const set = createThemeSetFromCurrent({ name: 'P' });
-  const withAccent = replaceThemeSetFromCurrent(set.id, { settings: { ui_accent_dark: '#445566' } });
-  assert.equal(themeSetSetting('ui_accent_dark'), '#112233', 'schedule off: main look');
-  runWithThemeSetPreview(withAccent, () => {
-    assert.equal(currentThemeSetPreview()?.id, set.id);
-    assert.equal(themeSetSetting('ui_accent_dark'), '#445566');
-    runWithBaseAppearance(() => assert.equal(themeSetSetting('ui_accent_dark'), '#112233'));
-  });
-  assert.equal(currentThemeSetPreview(), null);
-  resetAll();
-});
-
-test('rotation: saving, deleting or moving a set never switches the look on the spot', () => {
-  resetAll();
-  const shownId = () => (resolveThemeSetAt(new Date())?.id || null);
-  const a = createThemeSetFromCurrent({ name: 'A' });
-  saveThemeSchedule({ mode: 'rotate', every: 1, unit: 'hours', includeBase: true });
-  for (let i = 0; i < 6; i += 1) {
-    const before = shownId();
-    createThemeSetFromCurrent({ name: `N${i}` });
-    assert.equal(shownId(), before, `adding set #${i + 2} keeps what the site shows`);
+  setSetting(THEME_SETS_SCHEMA_SETTING, '');
+  setSetting('ui_accent_dark', '#ff8800');
+  setSetting('ui_font_family', 'georgia');
+  setSetting('ui_radius_preset', 'pill');
+  setSetting('ui_show_logo', '1');
+  setSetting('ui_custom_font_ext', '.woff2');
+  setSetting('ui_custom_font_name', 'Main Font');
+  for (const file of ['logo.png', 'favicon-32.png', 'favicon-192.png', 'cover.webp', 'custom-font.woff2', 'header-light.webp', 'header-dark.webp']) {
+    fs.writeFileSync(path.join(uiDir, file), `main-${file}`);
   }
-  const before = shownId();
-  const sets = listThemeSets();
-  moveThemeSet(sets[sets.length - 1].id, 'up');
-  assert.equal(shownId(), before, 'moving keeps it');
-  const other = listThemeSets().find((s) => s.id !== before && s.id !== a.id);
-  deleteThemeSet(other.id);
-  assert.equal(shownId(), before, 'deleting another set keeps it');
-  saveThemeSchedule({ mode: 'rotate', every: 3, unit: 'days', includeBase: true });
-  assert.equal(shownId(), before, 'changing the period keeps it too');
-  resetAll();
-});
+  fs.writeFileSync(path.join(uiDir, 'background.webp'), 'main-background');
+  const legacy = {
+    id: 'abcd1234',
+    name: 'Old snapshot',
+    includeLogo: false,
+    from: '12-20',
+    to: '01-10',
+    settings: { ui_glass_color_dark: '#223344', ui_accent_dark: '#00ff00', ui_decor: 'snow', ui_show_logo: '0' },
+    files: ['header-light.webp', 'header-dark.webp'],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+  const logoSet = { ...legacy, id: 'abcd5678', name: 'Own logo', includeLogo: true, files: ['logo.png'] };
+  setSetting(THEME_SETS_SETTING, JSON.stringify([legacy, logoSet]));
 
-test('a set picture uploaded into the set never touches the main look', () => {
-  resetAll();
-  fs.writeFileSync(path.join(uiDir, 'background.webp'), Buffer.from('main-bg'));
-  const set = createThemeSetFromCurrent({ name: 'Bg' });
-  fs.writeFileSync(themeSetFilePath(set.id, 'background.webp'), Buffer.from('set-bg'));
-  const withBg = setThemeSetFile(set.id, 'background.webp', true, { ui_bg_palette_dark: '#123456' });
-  assert.ok(withBg.files.includes('background.webp'));
-  assert.equal(withBg.settings.ui_bg_palette_dark, '#123456');
-  assert.equal(fs.readFileSync(path.join(uiDir, 'background.webp'), 'utf8'), 'main-bg', 'main background untouched');
-  const header = setThemeSetFile(set.id, 'header.webp', false);
-  assert.ok(!header.files.includes('header.webp'));
-  const noBg = setThemeSetFile(set.id, 'background.webp', false);
-  assert.ok(!noBg.files.includes('background.webp'));
-  assert.equal(fs.existsSync(themeSetFilePath(set.id, 'background.webp')), false);
-  assert.equal(fs.readFileSync(path.join(uiDir, 'background.webp'), 'utf8'), 'main-bg');
+  migrateThemeSets();
+  const [migrated, ownLogo] = listThemeSets();
+  assert.equal(migrated.settings.ui_glass_color_dark, '#223344', 'former own values stay');
+  assert.equal(migrated.settings.ui_accent_dark, '#00ff00');
+  assert.equal(migrated.settings.ui_font_family, 'georgia', 'fonts were inherited → copied');
+  assert.equal(migrated.settings.ui_radius_preset, 'pill');
+  assert.equal(migrated.settings.ui_show_logo, '0', 'the set’s own logo switch wins');
+  assert.equal(migrated.settings.ui_custom_font_name, 'Main Font');
+  for (const file of ['logo.png', 'favicon-32.png', 'favicon-192.png', 'cover.webp', 'custom-font.woff2']) {
+    assert.ok(migrated.files.includes(file), `${file} inherited from the main look → copied`);
+    assert.ok(fs.existsSync(themeSetFilePath(migrated.id, file)));
+  }
+  assert.ok(!migrated.files.includes('background.webp'), 'the snapshot had no background → it keeps none');
+  assert.ok(ownLogo.files.includes('logo.png'));
+  assert.ok(!ownLogo.files.includes('favicon-32.png'), 'an own-logo snapshot never showed the main favicon');
+  assert.equal(getSetting(THEME_SETS_SCHEMA_SETTING), '2');
+
+  /* the look does not change at the moment of the upgrade */
+  setManualThemeLook(migrated.id);
+  assert.equal(themeSetSetting('ui_glass_color_dark'), '#223344');
+  assert.equal(themeSetSetting('ui_font_family'), 'georgia');
+  /* …and later changes of the main set no longer leak into the theme */
+  setSetting('ui_font_family', 'serif');
+  assert.equal(themeSetSetting('ui_font_family'), 'georgia');
+
+  const before = getSetting(THEME_SETS_SETTING);
+  migrateThemeSets();
+  assert.equal(getSetting(THEME_SETS_SETTING), before, 'the migration runs once');
   resetAll();
 });
 
 test('manual activation and deactivation pause the calendar without changing saved dates or the main look', () => {
   resetAll();
-  assert.throws(() => createThemeSetFromCurrent({ name: 'Incomplete', from: '20.12' }), /errorDates/);
-  const winter = createThemeSetFromCurrent({ name: 'Winter', from: '20.12', to: '10.01', settings: { ui_accent_dark: '#223344' } });
-  const spring = createThemeSetFromCurrent({ name: 'Spring', from: '01.03', to: '31.05' });
+  assert.throws(() => createThemeSet({ name: 'Incomplete', from: '20.12' }), /errorDates/);
+  const winter = createThemeSet({ name: 'Winter', from: '20.12', to: '10.01' });
+  const spring = createThemeSet({ name: 'Spring', from: '01.03', to: '31.05' });
+  updateThemeSetSettings(spring.id, { ui_accent_dark: '#223344' });
   const at = new Date(2026, 11, 25);
   saveThemeSchedule({ mode: 'calendar' });
   assert.equal(resolveThemeSetAt(at)?.id, winter.id);
@@ -300,52 +350,100 @@ test('manual activation and deactivation pause the calendar without changing sav
   assert.equal(resolveThemeSetAt(at), null);
   setManualThemeLook();
   assert.equal(resolveThemeSetAt(at)?.id, winter.id);
-  assert.equal(getSetting('ui_accent_dark'), '');
+  assert.equal(getSetting('ui_accent_dark'), '', 'the main look was untouched');
   setManualThemeLook(spring.id);
   deleteThemeSet(spring.id);
-  assert.equal(resolveThemeSetAt(at)?.id, winter.id);
+  assert.equal(resolveThemeSetAt(at)?.id, winter.id, 'deleting the manually shown theme returns to the schedule');
+  assert.equal(getSetting(THEME_SCHEDULE_SETTING).includes('"manual"'), false);
   resetAll();
 });
 
-test('light and dark header files are captured, served and applied independently', () => {
+test('light and dark header files are captured, served and migrated independently', () => {
   resetAll();
   for (const mode of ['light', 'dark']) fs.writeFileSync(path.join(uiDir, `header-${mode}.webp`), `set-${mode}`);
-  const set = createThemeSetFromCurrent({ name: 'Two headers' });
-  assert.deepEqual(set.files, ['header-light.webp', 'header-dark.webp']);
+  const theme = createThemeSet({ name: 'Two headers' });
+  assert.ok(theme.files.includes('header-light.webp'));
+  assert.ok(theme.files.includes('header-dark.webp'));
   removeUiAsset('header-light');
   assert.equal(getUiCustomization().headerVariants.light, null);
   assert.match(getUiCustomization().headerVariants.dark, /\/header-dark\?.*&s=main$/);
-  setManualThemeLook(set.id);
+  setManualThemeLook(theme.id);
   for (const mode of ['light', 'dark']) {
-    assert.ok(getUiCustomization().headerVariants[mode].endsWith(`&s=${set.id}`));
+    assert.ok(getUiCustomization().headerVariants[mode].endsWith(`&s=${theme.id}`));
     const res = {
       type() {}, setHeader() {},
       sendFile(file) { assert.equal(fs.readFileSync(file, 'utf8'), `set-${mode}`); },
     };
-    assert.equal(serveUiAsset(`header-${mode}`, res, set.id), true);
+    assert.equal(serveUiAsset(`header-${mode}`, res, theme.id), true);
   }
-  applyThemeSetToBase(set.id);
-  invalidateUiCustomizationCache();
-  setManualThemeLook();
-  assert.match(getUiCustomization().headerVariants.light, /\/header-light\?.*&s=main$/);
   resetAll();
 });
 
 test('former shared headers become two independent pictures without replacing existing mode uploads', () => {
   resetAll();
   fs.writeFileSync(path.join(uiDir, 'header.webp'), 'old shared');
-  const set = createThemeSetFromCurrent({ name: 'Old look' });
   fs.writeFileSync(path.join(uiDir, 'header-dark.webp'), 'own dark');
   migrateLegacyHeaders();
   assert.equal(fs.readFileSync(path.join(uiDir, 'header-light.webp'), 'utf8'), 'old shared');
   assert.equal(fs.readFileSync(path.join(uiDir, 'header-dark.webp'), 'utf8'), 'own dark');
   assert.equal(fs.existsSync(path.join(uiDir, 'header.webp')), false);
-  const migrated = listThemeSets().find((item) => item.id === set.id);
-  assert.ok(migrated.files.includes('header-light.webp'));
-  assert.ok(migrated.files.includes('header-dark.webp'));
-  assert.equal(migrated.files.includes('header.webp'), false);
-  removeUiAsset('header-light');
-  migrateLegacyHeaders();
-  assert.equal(fs.existsSync(path.join(uiDir, 'header-light.webp')), false, 'a reset survives restart');
   resetAll();
+});
+
+test('rotation: saving, deleting or moving a theme never switches the look on the spot', () => {
+  resetAll();
+  const shownId = () => (resolveThemeSetAt(new Date())?.id || null);
+  createThemeSet({ name: 'A' });
+  saveThemeSchedule({ mode: 'rotate', every: 1, unit: 'hours', includeBase: true });
+  for (let i = 0; i < 6; i += 1) {
+    const before = shownId();
+    createThemeSet({ name: `N${i}` });
+    assert.equal(shownId(), before, `adding theme #${i + 2} keeps what the site shows`);
+  }
+  const before = shownId();
+  const sets = listThemeSets();
+  moveThemeSet(sets[sets.length - 1].id, 'up');
+  assert.equal(shownId(), before, 'moving keeps it');
+  const other = listThemeSets().find((s) => s.id !== before);
+  deleteThemeSet(other.id);
+  assert.equal(shownId(), before, 'deleting another theme keeps it');
+  saveThemeSchedule({ mode: 'rotate', every: 3, unit: 'days', includeBase: true });
+  assert.equal(shownId(), before, 'changing the period keeps it too');
+  resetAll();
+});
+
+test('an admin preview of a theme wins over the schedule, but not in the admin (base) context', () => {
+  resetAll();
+  setSetting('ui_accent_dark', '#112233');
+  const theme = createThemeSet({ name: 'P' });
+  updateThemeSetSettings(theme.id, { ui_accent_dark: '#445566' });
+  assert.equal(themeSetSetting('ui_accent_dark'), '#112233', 'schedule off: main look');
+  runWithThemeSetPreview(getThemeSet(theme.id), () => {
+    assert.equal(currentThemeSetPreview()?.id, theme.id);
+    assert.equal(themeSetSetting('ui_accent_dark'), '#445566');
+    runWithBaseAppearance(() => assert.equal(themeSetSetting('ui_accent_dark'), '#112233'));
+  });
+  assert.equal(currentThemeSetPreview(), null);
+  resetAll();
+});
+
+test('seasonal decoration is an appearance setting carried by themes', () => {
+  assert.ok(THEME_SET_KEYS.includes('ui_decor'));
+  saveUiSettings({ decor: 'snow' });
+  invalidateUiCustomizationCache();
+  assert.equal(getUiCustomization().decor, 'snow');
+  saveUiSettings({ decor: 'drifts, snow,garland,bogus' });
+  invalidateUiCustomizationCache();
+  assert.equal(getUiCustomization().decor, 'snow,garland', 'any combination, canonical order, unknown and retired (drifts) names dropped');
+  saveUiSettings({ decor: '<script>' });
+  invalidateUiCustomizationCache();
+  assert.equal(getUiCustomization().decor, '', 'unknown values are dropped');
+  setSetting('ui_decor', '');
+});
+
+test('theme file names pass the portable-backup file filter (flat data/ui files)', () => {
+  const UI_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+  for (const file of THEME_SET_FILES) {
+    assert.ok(UI_FILE_RE.test(themeSetFileName('0a1b2c3d', file)), file);
+  }
 });

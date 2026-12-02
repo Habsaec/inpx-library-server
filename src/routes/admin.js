@@ -53,17 +53,17 @@ import {
   resetUiThemeShape, resetUiThemeTypography,
   saveUiShapeSettings, saveUiTypographySettings,
   refreshBgThemePaletteForAdmin, refreshBgThemePaletteFromFile,
-  getPublicUiSettingsJson, getThemePreviewFromDraft, getUiAppearanceFormState, decorFromFlags,
-  invalidateUiCustomizationCache, bgPaletteFromFile,
+  getThemePreviewFromDraft, getUiAppearanceFormState, decorFromFlags,
+  invalidateUiCustomizationCache,
 } from '../services/ui-customization.js';
 import {
   baseAppearanceMiddleware, listThemeSets, getThemeSchedule, saveThemeSchedule,
-  createThemeSetFromCurrent, updateThemeSet, replaceThemeSetFromCurrent, deleteThemeSet, moveThemeSet,
-  applyThemeSetToBase, resolveThemeSetAt, upcomingThemeSetChanges, getThemeSet, setManualThemeLook,
-  THEME_SET_ALL_KEYS, THEME_SET_PREVIEW_COOKIE, THEME_SET_UPLOAD_ASSETS, setThemeSetFile, themeSetFilePath,
+  createThemeSet, duplicateThemeSet, updateThemeSet, updateThemeSetSettings, syncThemeSetFiles,
+  deleteThemeSet, moveThemeSet, resolveThemeSetAt, upcomingThemeSetChanges, getThemeSet, setManualThemeLook,
+  runWithThemeEdit, currentThemeEditDraft, migrateThemeSets, THEME_SET_PREVIEW_COOKIE,
 } from '../services/theme-sets.js';
 import {
-  setSetting, getSetting, dryRunSettings, encryptValue, decryptValue, getSources, getSourceById,
+  setSetting, getSetting, invalidateSettingsCache, encryptValue, decryptValue, getSources, getSourceById,
   addSource, updateSource, deleteSourceProgressive, forceDetachSourceRowUnsafe, convertFolderSourceToCalibre,
   getSmtpSettings, setSmtpSettings, getTelegramSettings, setTelegramSettings, resolveTelegramTokenForAdmin, resolveTelegramApiBase, syncTelegramChatsFromLinkedUsers, hasAdminUser, listUsers, countAdminUsers,
   isPasswordResetEnabled, getPublicBaseUrlSetting, setPasswordResetSettings,
@@ -866,11 +866,57 @@ export function registerAdminRoutes(app, deps) {
     }
   });
 
+  /* ── Appearance: one editor for the main look and for every theme ── */
+
+  const previewCookieOptions = { httpOnly: true, sameSite: 'lax', path: '/' };
+
+  /** The theme the appearance editor edits (`?theme=<id>` on GET, `theme` field on POST), or null. */
+  const editedThemeFrom = (source = {}) => getThemeSet(String(lastFormFieldValue(source.theme) || '').trim());
+
+  /**
+   * The appearance write target: `{ theme, error }`. A stale theme id (deleted in another tab) must
+   * not silently turn «Сохранить» into a write to the main look.
+   */
+  const editTargetFrom = (source = {}) => {
+    const id = String(lastFormFieldValue(source.theme) || '').trim();
+    if (!id) return { theme: null, error: '' };
+    const theme = getThemeSet(id);
+    return { theme, error: theme ? '' : 'admin.ui.sets.errorNotFound' };
+  };
+
+  /** Redirect back to the appearance page, keeping the theme being edited. */
+  const appearanceRedirect = (themeId, flash, hash = '') => {
+    const params = [];
+    if (themeId) params.push(`theme=${encodeURIComponent(themeId)}`);
+    if (flash) params.push(`flash=${encodeURIComponent(flash)}`);
+    return `/admin/appearance${params.length ? `?${params.join('&')}` : ''}${hash}`;
+  };
+
+  /** Appearance editor response state: the edited theme's values, or the main look's. */
+  const appearanceState = (theme) => (theme
+    ? runWithThemeEdit(getThemeSet(theme.id) || theme, () => ({
+      ui: getUiCustomization(),
+      appearance: getUiAppearanceFormState(),
+    }))
+    : { ui: getUiCustomization(), appearance: getUiAppearanceFormState() });
+
+  /** Writes the theme editor's draft into the theme's stored settings. */
+  const commitThemeDraft = (theme) => {
+    const draft = currentThemeEditDraft();
+    if (draft) updateThemeSetSettings(theme.id, draft);
+    return getThemeSet(theme.id) || theme;
+  };
+
   app.get('/admin/appearance', requireAdminWeb, (req, res) => {
     const now = new Date();
+    const editedTheme = getThemeSet(String(req.query.theme || ''));
+    const ui = editedTheme
+      ? runWithThemeEdit(editedTheme, () => getUiCustomization())
+      : getUiCustomization();
     res.send(renderAdminAppearance({
       user: req.user, stats: getCachedStats(), indexStatus: getIndexStatus(),
-      ui: getUiCustomization(),
+      ui,
+      editedTheme,
       themeSets: {
         sets: listThemeSets(),
         schedule: getThemeSchedule(),
@@ -887,67 +933,87 @@ export function registerAdminRoutes(app, deps) {
   });
 
   app.post('/admin/settings/ui', requireAdminWeb, asyncHandler(async (req, res) => {
+    const target = editTargetFrom(req.body);
+    const editedTheme = target.theme;
+    if (target.error) {
+      return res.redirect(appearanceRedirect('', uiAdminFlashMessage(new Error(target.error))));
+    }
     try {
-      const name = String(req.body.siteName || '').trim();
+      /* Site name, subtitle and the home counter are content: they always belong to the whole site,
+         never to one theme. */
+      const name = String(lastFormFieldValue(req.body.siteName) || '').trim();
       setSetting('site_name', name);
       setSiteName(name);
-      const subtitle = String(req.body.homeSubtitle ?? '').trim();
+      const subtitle = String(lastFormFieldValue(req.body.homeSubtitle) || '').trim();
       setSetting('home_subtitle', subtitle);
-      const rawHomeNewestCount = String(req.body.homeNewestCount ?? '').trim();
+      const rawHomeNewestCount = String(lastFormFieldValue(req.body.homeNewestCount) || '').trim();
       if (!rawHomeNewestCount) {
         setSetting('home_newest_count', '');
       } else {
         const homeNewestCount = Math.max(1, Math.min(200, Math.floor(Number(rawHomeNewestCount) || config.homeNewestCount)));
         setSetting('home_newest_count', String(homeNewestCount));
       }
+
       const dynamicThemeFromBg = isFormFlagEnabled(req.body.dynamicThemeFromBg);
-      if (dynamicThemeFromBg) {
-        await refreshBgThemePaletteFromFile();
+      const applyForm = async () => {
+        if (dynamicThemeFromBg) {
+          await refreshBgThemePaletteFromFile();
+        }
+        saveUiSettings(uiSettingsInputFromForm(req.body, dynamicThemeFromBg));
+        saveCoverFallbackSettings({
+          coverTitleFont: lastFormFieldValue(req.body.coverTitleFont),
+          coverTitleSize: lastFormFieldValue(req.body.coverTitleSize),
+          coverTitleX: lastFormFieldValue(req.body.coverTitleX),
+          coverTitleY: lastFormFieldValue(req.body.coverTitleY),
+          coverTitleColor: lastFormFieldValue(req.body.coverTitleColor),
+          coverTitleShadow: lastFormFieldValue(req.body.coverTitleShadow),
+        });
+        saveManuscriptSettings({
+          manuscriptFont: lastFormFieldValue(req.body.manuscriptFont),
+          manuscriptInk: lastFormFieldValue(req.body.manuscriptInk),
+          manuscriptSize: lastFormFieldValue(req.body.manuscriptSize),
+          manuscriptText: lastFormFieldValue(req.body.manuscriptText),
+        });
+        saveUiShapeSettings({
+          radiusPreset: lastFormFieldValue(req.body.radiusPreset),
+          radiusScale: lastFormFieldValue(req.body.radiusScale),
+          shadowPreset: lastFormFieldValue(req.body.shadowPreset),
+        });
+        saveUiTypographySettings({
+          fontSize: lastFormFieldValue(req.body.fontSize),
+          headingScale: lastFormFieldValue(req.body.headingScale),
+          density: lastFormFieldValue(req.body.density),
+          fontFamily: lastFormFieldValue(req.body.fontFamily),
+        });
+      };
+
+      if (editedTheme) {
+        await runWithThemeEdit(editedTheme, async () => {
+          await applyForm();
+          commitThemeDraft(editedTheme);
+        });
+      } else {
+        await applyForm();
       }
-      saveUiSettings(uiSettingsInputFromForm(req.body, dynamicThemeFromBg));
-      saveCoverFallbackSettings({
-        coverTitleFont: lastFormFieldValue(req.body.coverTitleFont),
-        coverTitleSize: lastFormFieldValue(req.body.coverTitleSize),
-        coverTitleX: lastFormFieldValue(req.body.coverTitleX),
-        coverTitleY: lastFormFieldValue(req.body.coverTitleY),
-        coverTitleColor: lastFormFieldValue(req.body.coverTitleColor),
-        coverTitleShadow: lastFormFieldValue(req.body.coverTitleShadow),
-      });
-      saveManuscriptSettings({
-        manuscriptFont: lastFormFieldValue(req.body.manuscriptFont),
-        manuscriptInk: lastFormFieldValue(req.body.manuscriptInk),
-        manuscriptSize: lastFormFieldValue(req.body.manuscriptSize),
-        manuscriptText: lastFormFieldValue(req.body.manuscriptText),
-      });
-      saveUiShapeSettings({
-        radiusPreset: lastFormFieldValue(req.body.radiusPreset),
-        radiusScale: lastFormFieldValue(req.body.radiusScale),
-        shadowPreset: lastFormFieldValue(req.body.shadowPreset),
-      });
-      saveUiTypographySettings({
-        fontSize: lastFormFieldValue(req.body.fontSize),
-        headingScale: lastFormFieldValue(req.body.headingScale),
-        density: lastFormFieldValue(req.body.density),
-        fontFamily: lastFormFieldValue(req.body.fontFamily),
-      });
       afterAppearanceChange();
-      logSystemEvent('info', 'settings', 'ui appearance settings updated', {
+      logSystemEvent('info', 'settings', editedTheme ? 'theme updated' : 'ui appearance settings updated', {
         actor: req.user.username,
+        theme: editedTheme ? `${editedTheme.id} «${editedTheme.name}»` : '(main look)',
         siteName: name || '(default)',
         homeSubtitle: subtitle || '(default)',
       });
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(t('admin.ui.flashSaved')));
+      res.redirect(appearanceRedirect(editedTheme?.id, t('admin.ui.flashSaved')));
     } catch (error) {
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)));
+      res.redirect(appearanceRedirect(editedTheme?.id, uiAdminFlashMessage(error)));
     }
   }));
 
-  // --- Theme sets («Наборы оформления») ---
-  const setsRedirect = (res, key) => res.redirect('/admin/appearance?flash=' + encodeURIComponent(t(key)) + '#sets');
-  const setsError = (res, error) => res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)) + '#sets');
+  // --- Themes («Наборы оформления») ---
+  const setsRedirect = (res, key, themeId = '', hash = '#themes') => res.redirect(appearanceRedirect(themeId, t(key), hash));
+  const setsError = (res, error, themeId = '') => res.redirect(appearanceRedirect(themeId, uiAdminFlashMessage(error), '#themes'));
   const afterSetsChange = (req, action, extra = {}) => {
     afterAppearanceChange();
-    logSystemEvent('info', 'settings', `ui theme set ${action}`, { actor: req.user.username, ...extra });
+    logSystemEvent('info', 'settings', `ui theme ${action}`, { actor: req.user.username, ...extra });
   };
 
   app.post('/admin/settings/ui/sets/schedule', requireAdminWeb, (req, res) => {
@@ -971,44 +1037,35 @@ export function registerAdminRoutes(app, deps) {
     } catch (error) { setsError(res, error); }
   });
 
-  /**
-   * A set action submitted with the appearance form (button `fromPreview=1` inside #ui-main-form):
-   * the unsaved live-preview state, normalized by the real save code in a rolled-back transaction, so
-   * the set gets exactly what «Сохранить» would store — and the main look stays as it is.
-   */
-  const settingsFromPreview = async (body) => {
-    if (lastFormFieldValue(body.fromPreview) !== '1') return null;
-    const input = uiSettingsInputFromForm(body);
-    if (input.dynamicThemeFromBg && !getSetting('ui_bg_palette_dark')) await refreshBgThemePaletteFromFile();
-    const values = dryRunSettings(() => {
-      saveUiSettings(input);
-      return Object.fromEntries(THEME_SET_ALL_KEYS.map((key) => [key, getSetting(key)]));
-    });
-    invalidateUiCustomizationCache();
-    return values;
-  };
-  const previewCookieOptions = { httpOnly: true, sameSite: 'lax', path: '/' };
-
-  app.post('/admin/settings/ui/sets/create', requireAdminWeb, asyncHandler(async (req, res) => {
+  /* «Новая тема»: a full copy of the main look, or of the theme being edited. */
+  app.post('/admin/settings/ui/sets/create', requireAdminWeb, (req, res) => {
     try {
-      const settings = await settingsFromPreview(req.body);
-      const typedName = String(lastFormFieldValue(req.body.setName ?? req.body.name) || '').trim();
-      const set = createThemeSetFromCurrent({
+      const source = getThemeSet(String(lastFormFieldValue(req.body.source ?? req.body.theme) || '').trim());
+      const typedName = String(lastFormFieldValue(req.body.name ?? req.body.setName) || '').trim();
+      const set = createThemeSet({
+        sourceId: source ? source.id : '',
         name: typedName || tp('admin.ui.sets.defaultName', { n: listThemeSets().length + 1 }),
-        includeLogo: isFormFlagEnabled(req.body.setIncludeLogo ?? req.body.includeLogo),
-        from: lastFormFieldValue(req.body.setFrom ?? req.body.from),
-        to: lastFormFieldValue(req.body.setTo ?? req.body.to),
-        settings,
       });
       afterSetsChange(req, 'created', { id: set.id, name: set.name });
-      setsRedirect(res, 'admin.ui.sets.flashCreated');
+      res.redirect(appearanceRedirect(set.id, t('admin.ui.sets.flashCreated'), '#theme'));
     } catch (error) { setsError(res, error); }
-  }));
+  });
 
-  /* «Посмотреть»: the admin's own requests show this set on the real site (cookie, until closed) */
+  app.post('/admin/settings/ui/sets/:id/duplicate', requireAdminWeb, (req, res) => {
+    const id = String(req.params.id || '');
+    try {
+      const source = getThemeSet(id);
+      if (!source) throw new Error('admin.ui.sets.errorNotFound');
+      const set = duplicateThemeSet(id, { name: tp('admin.ui.sets.copyName', { name: source.name }) });
+      afterSetsChange(req, 'duplicated', { id: set.id, name: set.name });
+      res.redirect(appearanceRedirect(set.id, t('admin.ui.sets.flashDuplicated'), '#theme'));
+    } catch (error) { setsError(res, error); }
+  });
+
+  /* «Посмотреть»: the admin's own requests show this theme on the real site (cookie, until closed) */
   app.get('/admin/settings/ui/sets/preview-stop', requireAdminWeb, (req, res) => {
     res.clearCookie(THEME_SET_PREVIEW_COOKIE, previewCookieOptions);
-    res.redirect('/admin/appearance#sets');
+    res.redirect('/admin/appearance#themes');
   });
 
   app.get('/admin/settings/ui/sets/:id/preview', requireAdminWeb, (req, res) => {
@@ -1018,234 +1075,260 @@ export function registerAdminRoutes(app, deps) {
     res.redirect('/');
   });
 
-  app.post('/admin/settings/ui/sets/:id/:action', requireAdminWeb, asyncHandler(async (req, res) => {
+  app.post('/admin/settings/ui/sets/:id/update', requireAdminWeb, (req, res) => {
+    const id = String(req.params.id || '');
+    try {
+      updateThemeSet(id, {
+        name: lastFormFieldValue(req.body.name),
+        from: lastFormFieldValue(req.body.from),
+        to: lastFormFieldValue(req.body.to),
+      });
+      afterAppearanceChange();
+      logSystemEvent('info', 'settings', 'ui theme changed', { actor: req.user.username, id });
+      res.redirect(appearanceRedirect(id, t('admin.ui.sets.flash_update'), '#theme'));
+    } catch (error) { setsError(res, error, id); }
+  });
+
+  app.post('/admin/settings/ui/sets/:id/activate', requireAdminWeb, (req, res) => {
+    const id = String(req.params.id || '');
+    try {
+      setManualThemeLook(id);
+      res.clearCookie(THEME_SET_PREVIEW_COOKIE, previewCookieOptions);
+      afterSetsChange(req, 'activate', { id });
+      setsRedirect(res, 'admin.ui.sets.flash_activate');
+    } catch (error) { setsError(res, error); }
+  });
+
+  app.post('/admin/settings/ui/sets/:id/deactivate', requireAdminWeb, (req, res) => {
+    try {
+      setManualThemeLook('main');
+      res.clearCookie(THEME_SET_PREVIEW_COOKIE, previewCookieOptions);
+      afterSetsChange(req, 'deactivate', { id: String(req.params.id || '') });
+      setsRedirect(res, 'admin.ui.sets.flash_deactivate');
+    } catch (error) { setsError(res, error); }
+  });
+
+  app.post('/admin/settings/ui/sets/main', requireAdminWeb, (req, res) => {
+    try {
+      setManualThemeLook('main');
+      res.clearCookie(THEME_SET_PREVIEW_COOKIE, previewCookieOptions);
+      afterSetsChange(req, 'main-look');
+      setsRedirect(res, 'admin.ui.sets.flash_deactivate');
+    } catch (error) { setsError(res, error); }
+  });
+
+  app.post('/admin/settings/ui/sets/:id/:action', requireAdminWeb, (req, res) => {
     const id = String(req.params.id || '');
     const action = String(req.params.action || '');
+    if (action !== 'up' && action !== 'down' && action !== 'delete') return res.status(404).end();
     try {
-      if (action === 'update') {
-        updateThemeSet(id, {
-          name: lastFormFieldValue(req.body.name),
-          from: lastFormFieldValue(req.body.from),
-          to: lastFormFieldValue(req.body.to),
-          /* the row's seasonal decoration checkboxes (marker: an unchecked box sends nothing) */
-          decor: lastFormFieldValue(req.body.decorForm) === '1'
-            ? decorFromFlags({
-              decorSnow: isFormFlagEnabled(req.body.decorSnow),
-              decorLeaves: isFormFlagEnabled(req.body.decorLeaves),
-              decorGarland: isFormFlagEnabled(req.body.decorGarland),
-            })
-            : undefined,
-        });
-      } else if (action === 'replace') {
-        replaceThemeSetFromCurrent(id, { settings: await settingsFromPreview(req.body) });
-      } else if (action === 'activate' || action === 'deactivate') {
-        if (!getThemeSet(id)) throw new Error('admin.ui.sets.errorNotFound');
-        if (action === 'activate') setManualThemeLook(id);
-        else if (resolveThemeSetAt()?.id === id) setManualThemeLook('main');
-        res.clearCookie(THEME_SET_PREVIEW_COOKIE, previewCookieOptions);
-      } else if (action === 'apply') {
-        res.clearCookie(THEME_SET_PREVIEW_COOKIE, previewCookieOptions);
-        const { logoChanged } = applyThemeSetToBase(id);
-        if (logoChanged) {
-          void syncTelegramBotProfilePhoto({ force: true }).catch((err) => {
-            logSystemEvent('warn', 'telegram-bot', 'аватар бота не обновлён после применения набора', { error: err.message });
-          });
-        }
-      } else if (action === 'up' || action === 'down') {
+      if (action === 'up' || action === 'down') {
         moveThemeSet(id, action);
-      } else if (action === 'delete') {
-        deleteThemeSet(id);
+        afterSetsChange(req, 'move', { id });
+        setsRedirect(res, 'admin.ui.sets.flash_move', editedThemeFrom(req.body)?.id);
       } else {
-        return res.status(404).end();
+        deleteThemeSet(id);
+        afterSetsChange(req, 'delete', { id });
+        const editing = editedThemeFrom(req.body);
+        setsRedirect(res, 'admin.ui.sets.flash_delete', editing && editing.id !== id ? editing.id : '');
       }
-      afterSetsChange(req, action, { id });
-      setsRedirect(res, `admin.ui.sets.flash_${action === 'up' || action === 'down' ? 'move' : action}`);
-    } catch (error) { setsError(res, error); }
-  }));
+    } catch (error) { setsError(res, error, id); }
+  });
 
   app.post('/admin/settings/ui/remove', requireAdminWeb, (req, res) => {
+    const themeId = String(lastFormFieldValue(req.body.theme) || '').trim();
+    const theme = getThemeSet(themeId);
     try {
-      const asset = String(req.body.asset || '').trim();
-      removeUiAsset(asset);
-      afterAppearanceChange();
-      logSystemEvent('info', 'settings', 'ui asset removed', { actor: req.user.username, asset });
-      if (asset === 'logo') {
-        void syncTelegramBotProfilePhoto({ force: true }).catch((err) => {
-          logSystemEvent('warn', 'telegram-bot', 'аватар бота не сброшен после удаления логотипа', { error: err.message });
+      if (themeId && !theme) throw new Error('admin.ui.sets.errorNotFound');
+      const asset = String(lastFormFieldValue(req.body.asset) || '').trim();
+      if (theme) {
+        runWithThemeEdit(theme, () => {
+          removeUiAsset(asset);
+          syncThemeSetFiles(theme.id, currentThemeEditDraft());
         });
+      } else {
+        removeUiAsset(asset);
+        if (asset === 'logo') {
+          void syncTelegramBotProfilePhoto({ force: true }).catch((err) => {
+            logSystemEvent('warn', 'telegram-bot', 'аватар бота не сброшен после удаления логотипа', { error: err.message });
+          });
+        }
       }
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(t('admin.ui.flashRemoved')));
-    } catch (error) {
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)));
-    }
-  });
-
-  app.post('/admin/settings/ui/reset/sliders', requireAdminWeb, (req, res) => {
-    try {
-      resetUiThemeSliders();
-      clearPageDataCache();
-      logSystemEvent('info', 'settings', 'ui theme sliders reset', { actor: req.user.username });
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(t('admin.ui.flashResetSliders')));
-    } catch (error) {
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)));
-    }
-  });
-
-  app.post('/admin/settings/ui/reset/colors', requireAdminWeb, (req, res) => {
-    try {
-      resetUiThemeColors();
-      clearPageDataCache();
-      logSystemEvent('info', 'settings', 'ui theme colors reset', { actor: req.user.username });
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(t('admin.ui.flashResetColors')));
-    } catch (error) {
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)));
-    }
-  });
-
-  app.post('/admin/settings/ui/reset/shape', requireAdminWeb, (req, res) => {
-    try {
-      resetUiThemeShape();
-      clearPageDataCache();
-      logSystemEvent('info', 'settings', 'ui theme shape reset', { actor: req.user.username });
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(t('admin.ui.flashResetShape')));
-    } catch (error) {
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)));
-    }
-  });
-
-  app.post('/admin/settings/ui/refresh-bg-palette', requireAdminWeb, asyncHandler(async (req, res) => {
-    try {
-      await refreshBgThemePaletteForAdmin();
-      clearPageDataCache();
-      logSystemEvent('info', 'settings', 'ui background palette refreshed', { actor: req.user.username });
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(t('admin.ui.flashBgPaletteRefreshed')));
-    } catch (error) {
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)));
-    }
-  }));
-
-  app.post('/admin/settings/ui/reset/typography', requireAdminWeb, (req, res) => {
-    try {
-      resetUiThemeTypography();
-      clearPageDataCache();
-      logSystemEvent('info', 'settings', 'ui theme typography reset', { actor: req.user.username });
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(t('admin.ui.flashResetTypography')));
-    } catch (error) {
-      res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)));
-    }
-  });
-
-  /* A theme set's own background / header: written into the set only, the main look stays as it is. */
-  app.post('/api/admin/ui/sets/:id/upload', requireAdminApi, parseUiUploadBody, asyncHandler(async (req, res) => {
-    const id = String(req.params.id || '');
-    const asset = String(req.query.asset || '').trim();
-    const fileName = THEME_SET_UPLOAD_ASSETS[asset];
-    try {
-      if (!fileName) throw new Error('admin.ui.errorUnknownAsset');
-      const set = getThemeSet(id);
-      if (!set) throw new Error('admin.ui.sets.errorNotFound');
-      const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
-      await saveUiAsset(asset, buffer, { target: (name) => themeSetFilePath(id, name) });
-      let settings = null;
-      if (asset === 'background' && set.settings.ui_dynamic_theme_from_bg === '1') {
-        const palette = await bgPaletteFromFile(themeSetFilePath(id, fileName)).catch(() => null);
-        if (palette) settings = { ui_bg_palette_dark: palette.dark, ui_bg_palette_light: palette.light };
-      }
-      const updated = setThemeSetFile(id, fileName, true, settings);
       afterAppearanceChange();
-      logSystemEvent('info', 'settings', 'ui theme set picture uploaded', { actor: req.user.username, id, asset, size: buffer.length });
-      res.json({ ok: true, url: `/custom/ui/${asset}?s=${id}&v=${encodeURIComponent(updated.updatedAt)}` });
+      logSystemEvent('info', 'settings', theme ? 'ui theme asset removed' : 'ui asset removed', {
+        actor: req.user.username, asset, theme: theme?.id || '',
+      });
+      res.redirect(appearanceRedirect(theme?.id, t('admin.ui.flashRemoved')));
     } catch (error) {
-      return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
-    }
-  }));
-
-  app.post('/api/admin/ui/sets/:id/remove', requireAdminApi, asyncHandler(async (req, res) => {
-    const id = String(req.params.id || '');
-    const fileName = THEME_SET_UPLOAD_ASSETS[String(req.query.asset || req.body?.asset || '').trim()];
-    try {
-      if (!fileName) throw new Error('admin.ui.errorUnknownAsset');
-      setThemeSetFile(id, fileName, false);
-      afterAppearanceChange();
-      res.json({ ok: true });
-    } catch (error) {
-      return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
-    }
-  }));
-
-  app.post('/api/admin/ui/upload', requireAdminApi, parseUiUploadBody, asyncHandler(async (req, res) => {
-    const asset = String(req.query.asset || req.headers['x-ui-asset'] || '').trim();
-    try {
-      const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
-      const originalName = readUiAssetOriginalName(req.headers['x-ui-asset-name'] || req.query.name);
-      await saveUiAsset(asset, buffer, { originalName });
-      afterAppearanceChange();
-      logSystemEvent('info', 'settings', 'ui asset uploaded', { actor: req.user.username, asset, size: buffer.length });
-      if (asset === 'logo') {
-        void syncTelegramBotProfilePhoto({ force: true }).catch((err) => {
-          logSystemEvent('warn', 'telegram-bot', 'аватар бота не обновлён после загрузки логотипа', { error: err.message });
-        });
-      }
-      res.json({ ok: true, ui: getPublicUiSettingsJson(), appearance: getUiAppearanceFormState() });
-    } catch (error) {
-      return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
-    }
-  }));
-
-  app.post('/api/admin/ui/remove', requireAdminApi, (req, res) => {
-    const asset = String(req.body?.asset || '').trim();
-    try {
-      removeUiAsset(asset);
-      afterAppearanceChange();
-      logSystemEvent('info', 'settings', 'ui asset removed', { actor: req.user.username, asset });
-      if (asset === 'logo') {
-        void syncTelegramBotProfilePhoto({ force: true }).catch((err) => {
-          logSystemEvent('warn', 'telegram-bot', 'аватар бота не сброшен после удаления логотипа', { error: err.message });
-        });
-      }
-      res.json({ ok: true, ui: getPublicUiSettingsJson(), appearance: getUiAppearanceFormState() });
-    } catch (error) {
-      return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
+      res.redirect(appearanceRedirect(theme?.id, uiAdminFlashMessage(error)));
     }
   });
 
-  app.post('/api/admin/ui/refresh-bg-palette', requireAdminApi, asyncHandler(async (req, res) => {
-    try {
-      await refreshBgThemePaletteForAdmin();
-      clearPageDataCache();
-      logSystemEvent('info', 'settings', 'ui background palette refreshed', { actor: req.user.username });
-      res.json({ ok: true, state: getUiAppearanceFormState() });
-    } catch (error) {
-      return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
-    }
-  }));
-
-  app.post('/api/admin/ui/preview', requireAdminApi, (req, res) => {
-    try {
-      const preview = getThemePreviewFromDraft(req.body || {});
-      res.json({ ok: true, ...preview });
-    } catch (error) {
-      return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
-    }
-  });
-
-  const UI_APPEARANCE_RESET = {
+  const uiResetSpec = (section) => ({
     sliders: { fn: resetUiThemeSliders, log: 'ui theme sliders reset', flash: 'admin.ui.flashResetSliders' },
     colors: { fn: resetUiThemeColors, log: 'ui theme colors reset', flash: 'admin.ui.flashResetColors' },
     shape: { fn: resetUiThemeShape, log: 'ui theme shape reset', flash: 'admin.ui.flashResetShape' },
     typography: { fn: resetUiThemeTypography, log: 'ui theme typography reset', flash: 'admin.ui.flashResetTypography' },
     cover: { fn: resetCoverFallbackSettings, log: 'ui cover fallback reset', flash: 'admin.ui.flashResetCover' },
     manuscript: { fn: resetManuscriptSettings, log: 'ui manuscript reset', flash: 'admin.ui.flashResetManuscript' },
-  };
+  }[section]);
+
+  /* Web form resets (kept for no-JS): the same sections as the JSON endpoint below. */
+  for (const section of ['sliders', 'colors', 'shape', 'typography']) {
+    app.post(`/admin/settings/ui/reset/${section}`, requireAdminWeb, (req, res) => {
+      const spec = uiResetSpec(section);
+      try {
+        spec.fn();
+        clearPageDataCache();
+        logSystemEvent('info', 'settings', spec.log, { actor: req.user.username });
+        res.redirect('/admin/appearance?flash=' + encodeURIComponent(t(spec.flash)));
+      } catch (error) {
+        res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)));
+      }
+    });
+  }
+
+  app.post('/admin/settings/ui/refresh-bg-palette', requireAdminWeb, asyncHandler(async (req, res) => {
+    const themeId = String(lastFormFieldValue(req.body.theme) || '').trim();
+    const theme = getThemeSet(themeId);
+    try {
+      if (themeId && !theme) throw new Error('admin.ui.sets.errorNotFound');
+      if (theme) {
+        await runWithThemeEdit(theme, async () => {
+          await refreshBgThemePaletteForAdmin();
+          commitThemeDraft(theme);
+        });
+      } else {
+        await refreshBgThemePaletteForAdmin();
+      }
+      clearPageDataCache();
+      afterAppearanceChange();
+      logSystemEvent('info', 'settings', 'ui background palette refreshed', {
+        actor: req.user.username, theme: theme?.id || '',
+      });
+      res.redirect(appearanceRedirect(theme?.id, t('admin.ui.flashBgPaletteRefreshed')));
+    } catch (error) {
+      res.redirect(appearanceRedirect(theme?.id, uiAdminFlashMessage(error)));
+    }
+  }));
+
+  /* Uploads / removals / resets / palette refresh from the editor: with `?theme=` they write into the
+     edited theme (files + settings), otherwise into the main look. */
+  app.post('/api/admin/ui/upload', requireAdminApi, parseUiUploadBody, asyncHandler(async (req, res) => {
+    const asset = String(req.query.asset || req.headers['x-ui-asset'] || '').trim();
+    const themeId = String(req.query.theme || '').trim();
+    const theme = getThemeSet(themeId);
+    try {
+      if (themeId && !theme) throw new Error('admin.ui.sets.errorNotFound');
+      const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
+      const originalName = readUiAssetOriginalName(req.headers['x-ui-asset-name'] || req.query.name);
+      if (theme) {
+        await runWithThemeEdit(theme, async () => {
+          await saveUiAsset(asset, buffer, { originalName });
+          syncThemeSetFiles(theme.id, currentThemeEditDraft());
+        });
+      } else {
+        await saveUiAsset(asset, buffer, { originalName });
+        if (asset === 'logo') {
+          void syncTelegramBotProfilePhoto({ force: true }).catch((err) => {
+            logSystemEvent('warn', 'telegram-bot', 'аватар бота не обновлён после загрузки логотипа', { error: err.message });
+          });
+        }
+      }
+      afterAppearanceChange();
+      logSystemEvent('info', 'settings', theme ? 'ui theme asset uploaded' : 'ui asset uploaded', {
+        actor: req.user.username, asset, theme: theme?.id || '', size: buffer.length,
+      });
+      res.json({ ok: true, theme: theme?.id || '', ...appearanceState(theme) });
+    } catch (error) {
+      return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
+    }
+  }));
+
+  app.post('/api/admin/ui/remove', requireAdminApi, (req, res) => {
+    const asset = String(lastFormFieldValue(req.body?.asset) || '').trim();
+    const themeId = String(lastFormFieldValue(req.body?.theme) || '').trim();
+    const theme = getThemeSet(themeId);
+    try {
+      if (themeId && !theme) throw new Error('admin.ui.sets.errorNotFound');
+      if (theme) {
+        runWithThemeEdit(theme, () => {
+          removeUiAsset(asset);
+          syncThemeSetFiles(theme.id, currentThemeEditDraft());
+        });
+      } else {
+        removeUiAsset(asset);
+        if (asset === 'logo') {
+          void syncTelegramBotProfilePhoto({ force: true }).catch((err) => {
+            logSystemEvent('warn', 'telegram-bot', 'аватар бота не сброшен после удаления логотипа', { error: err.message });
+          });
+        }
+      }
+      afterAppearanceChange();
+      logSystemEvent('info', 'settings', theme ? 'ui theme asset removed' : 'ui asset removed', {
+        actor: req.user.username, asset, theme: theme?.id || '',
+      });
+      res.json({ ok: true, theme: theme?.id || '', ...appearanceState(theme) });
+    } catch (error) {
+      return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
+    }
+  });
+
+  app.post('/api/admin/ui/refresh-bg-palette', requireAdminApi, asyncHandler(async (req, res) => {
+    const themeId = String(lastFormFieldValue(req.body?.theme) || '').trim();
+    const theme = getThemeSet(themeId);
+    try {
+      if (themeId && !theme) throw new Error('admin.ui.sets.errorNotFound');
+      if (theme) {
+        await runWithThemeEdit(theme, async () => {
+          await refreshBgThemePaletteForAdmin();
+          commitThemeDraft(theme);
+        });
+      } else {
+        await refreshBgThemePaletteForAdmin();
+      }
+      clearPageDataCache();
+      afterAppearanceChange();
+      logSystemEvent('info', 'settings', 'ui background palette refreshed', {
+        actor: req.user.username, theme: theme?.id || '',
+      });
+      res.json({ ok: true, state: runWithThemeEdit(theme, () => getUiAppearanceFormState()) });
+    } catch (error) {
+      return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
+    }
+  }));
+
+  app.post('/api/admin/ui/preview', requireAdminApi, (req, res) => {
+    const themeId = String(lastFormFieldValue(req.body?.theme) || '').trim();
+    const theme = getThemeSet(themeId);
+    try {
+      if (themeId && !theme) throw new Error('admin.ui.sets.errorNotFound');
+      const preview = runWithThemeEdit(theme, () => getThemePreviewFromDraft(req.body || {}));
+      res.json({ ok: true, ...preview });
+    } catch (error) {
+      return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
+    }
+  });
 
   app.post('/api/admin/ui/reset/:section', requireAdminApi, (req, res) => {
-    const spec = UI_APPEARANCE_RESET[String(req.params.section || '')];
+    const spec = uiResetSpec(String(req.params.section || ''));
     if (!spec) return apiFail(res, 404, ApiErrorCode.NOT_FOUND, 'Not found');
+    const themeId = String(lastFormFieldValue(req.body?.theme) || '').trim();
+    const theme = getThemeSet(themeId);
     try {
-      spec.fn();
+      if (themeId && !theme) throw new Error('admin.ui.sets.errorNotFound');
+      if (theme) {
+        runWithThemeEdit(theme, () => {
+          spec.fn();
+          syncThemeSetFiles(theme.id, currentThemeEditDraft());
+        });
+      } else {
+        spec.fn();
+      }
       clearPageDataCache();
-      logSystemEvent('info', 'settings', spec.log, { actor: req.user.username });
-      res.json({ ok: true, state: getUiAppearanceFormState() });
+      afterAppearanceChange();
+      logSystemEvent('info', 'settings', spec.log, { actor: req.user.username, theme: theme?.id || '' });
+      res.json({ ok: true, theme: theme?.id || '', state: runWithThemeEdit(theme, () => getUiAppearanceFormState()) });
     } catch (error) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
     }
@@ -1921,6 +2004,11 @@ export function registerAdminRoutes(app, deps) {
         includeSources: !('includeSources' in req.query) || flag('includeSources')
       });
       if (!dryRun) {
+        /* Restored settings are written by the worker: drop the settings cache, then upgrade old
+           partial theme snapshots right away instead of waiting for the next boot. */
+        invalidateSettingsCache();
+        migrateThemeSets();
+        invalidateUiCustomizationCache();
         clearPageDataCache();
         logSystemEvent('info', 'operations', 'portable backup restored', { user: req.user.username, ...summary, header: undefined });
       }
