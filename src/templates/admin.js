@@ -1771,59 +1771,75 @@ export function renderAdminTelegram({ user, stats, indexStatus, tg = {}, botRunn
   return pageShell({ title: t('admin.telegram.title'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.telegram.title') }], mode: 'admin', currentPath: '/admin/telegram', csrfToken });
 }
 
-/** The theme being edited: picker, «new theme» form, and that theme's name / calendar dates / actions. */
+/** The toolbar above the tabs: which set the editor changes and what the site shows right now. */
 function renderThemeEditorHead(editedTheme = null, themeSets = {}, csrfToken = '') {
   const sets = Array.isArray(themeSets.sets) ? themeSets.sets : [];
+  const active = themeSets.active || null;
   const md = (value) => {
     const m = /^(\d{2})-(\d{2})$/.exec(String(value || ''));
     return m ? `${m[2]}.${m[1]}` : '';
   };
   const options = [
     `<option value=""${editedTheme ? '' : ' selected'}>${escapeHtml(t('admin.ui.sets.baseName'))}</option>`,
-    ...sets.map((set) => `<option value="${escapeHtml(set.id)}"${editedTheme?.id === set.id ? ' selected' : ''}>${escapeHtml(set.name)}</option>`),
+    ...sets.map((set) => {
+      const onSite = active?.id === set.id ? ` — ${t('admin.ui.sets.activeBadgeShort')}` : '';
+      return `<option value="${escapeHtml(set.id)}"${editedTheme?.id === set.id ? ' selected' : ''}>${escapeHtml(set.name + onSite)}</option>`;
+    }),
   ].join('');
-  const metaForm = editedTheme ? `
-        <form class="ui-theme-editor-meta" method="post" action="/admin/settings/ui/sets/${escapeHtml(editedTheme.id)}/update">
-          ${csrfHiddenField(csrfToken)}
-          <label>${escapeHtml(t('admin.ui.sets.name'))}
-            <input type="text" name="name" value="${escapeHtml(editedTheme.name)}" maxlength="60" required>
-          </label>
-          <label>${escapeHtml(t('admin.ui.sets.from'))}
-            <input type="text" name="from" value="${escapeHtml(md(editedTheme.from))}" placeholder="20.12" maxlength="5" size="5">
-          </label>
-          <label>${escapeHtml(t('admin.ui.sets.to'))}
-            <input type="text" name="to" value="${escapeHtml(md(editedTheme.to))}" placeholder="10.01" maxlength="5" size="5">
-          </label>
-          <button type="submit" class="button">${escapeHtml(t('admin.save'))}</button>
-          <span class="admin-field-hint">${escapeHtml(t('admin.ui.sets.datesHint'))}</span>
-        </form>
-        <div class="ui-theme-editor-actions">
-          <form method="post" action="/admin/settings/ui/sets/${escapeHtml(editedTheme.id)}/duplicate">
+  const activeName = active ? `«${active.name}»` : t('admin.ui.sets.baseName');
+  const activeDiffers = (active?.id || '') !== (editedTheme?.id || '');
+  const activeHref = active ? `/admin/appearance?theme=${escapeHtml(active.id)}#theme` : '/admin/appearance#theme';
+  const props = editedTheme ? `
+        <details class="ui-theme-editor-props">
+          <summary>${escapeHtml(t('admin.ui.sets.datesTitle'))}</summary>
+          <form class="ui-theme-editor-meta" method="post" action="/admin/settings/ui/sets/${escapeHtml(editedTheme.id)}/update">
             ${csrfHiddenField(csrfToken)}
-            <button type="submit" class="button">${escapeHtml(t('admin.ui.sets.duplicate'))}</button>
+            <label>${escapeHtml(t('admin.ui.sets.name'))}
+              <input type="text" name="name" value="${escapeHtml(editedTheme.name)}" maxlength="60" required>
+            </label>
+            <label>${escapeHtml(t('admin.ui.sets.from'))}
+              <input type="text" name="from" value="${escapeHtml(md(editedTheme.from))}" placeholder="20.12" maxlength="5" size="5">
+            </label>
+            <label>${escapeHtml(t('admin.ui.sets.to'))}
+              <input type="text" name="to" value="${escapeHtml(md(editedTheme.to))}" placeholder="10.01" maxlength="5" size="5">
+            </label>
+            <button type="submit" class="button">${escapeHtml(t('admin.ui.sets.saveMeta'))}</button>
+            <span class="admin-field-hint">${escapeHtml(t('admin.ui.sets.datesHint'))}</span>
           </form>
-          <form method="post" action="/admin/settings/ui/sets/${escapeHtml(editedTheme.id)}/delete" data-confirm="${escapeHtml(tp('admin.ui.sets.confirmDelete', { name: editedTheme.name }))}">
-            ${csrfHiddenField(csrfToken)}
-            <button type="submit" class="button-danger">${escapeHtml(t('admin.ui.sets.delete'))}</button>
-          </form>
-        </div>` : `<p class="admin-field-hint">${escapeHtml(t('admin.ui.sets.mainHint'))}</p>`;
+          <div class="ui-theme-editor-actions">
+            <form method="post" action="/admin/settings/ui/sets/${escapeHtml(editedTheme.id)}/duplicate">
+              ${csrfHiddenField(csrfToken)}
+              <button type="submit" class="button">${escapeHtml(t('admin.ui.sets.duplicate'))}</button>
+            </form>
+            <form method="post" action="/admin/settings/ui/sets/${escapeHtml(editedTheme.id)}/delete" data-confirm="${escapeHtml(tp('admin.ui.sets.confirmDelete', { name: editedTheme.name }))}">
+              ${csrfHiddenField(csrfToken)}
+              <button type="submit" class="button-danger">${escapeHtml(t('admin.ui.sets.delete'))}</button>
+            </form>
+          </div>
+        </details>` : '';
   return `
       <div class="admin-card ui-theme-editor" id="theme">
         <div class="ui-theme-editor-top">
-          <form class="ui-theme-editor-picker" method="get" action="/admin/appearance">
-            <label for="ui-theme-picker">${escapeHtml(t('admin.ui.sets.editing'))}</label>
-            <select id="ui-theme-picker" name="theme">${options}</select>
-            <button type="submit" class="button">${escapeHtml(t('admin.ui.sets.open'))}</button>
-          </form>
-          <form class="ui-theme-editor-new" method="post" action="/admin/settings/ui/sets/create">
+          <div class="ui-theme-editor-picker">
+            <label for="ui-theme-picker">${escapeHtml(t('admin.ui.sets.pickerLabel'))}</label>
+            <form method="get" action="/admin/appearance" data-ui-theme-picker>
+              <select id="ui-theme-picker" name="theme">${options}</select>
+              <button type="submit" class="button">${escapeHtml(t('admin.ui.sets.open'))}</button>
+            </form>
+            <span class="ui-theme-editor-status">${escapeHtml(t('admin.ui.sets.onSite'))} ${escapeHtml(activeName)}</span>
+            ${activeDiffers ? `<a class="button button-secondary" href="${activeHref}">${escapeHtml(t('admin.ui.sets.openActive'))}</a>` : ''}
+          </div>
+          <form class="ui-theme-editor-new" method="post" action="/admin/settings/ui/sets/create" title="${escapeHtml(t('admin.ui.sets.createHint'))}">
             ${csrfHiddenField(csrfToken)}
             <input type="hidden" name="source" value="${escapeHtml(editedTheme?.id || '')}">
-            <input type="text" name="name" maxlength="60" placeholder="${escapeHtml(t('admin.ui.sets.namePlaceholder'))}" aria-label="${escapeHtml(t('admin.ui.sets.name'))}">
             <button type="submit" class="button button-primary">${escapeHtml(t('admin.ui.sets.create'))}</button>
           </form>
         </div>
-        ${editedTheme ? `<p class="ui-theme-editor-hint">${escapeHtml(tp('admin.ui.sets.editingHint', { name: editedTheme.name }))}</p>` : ''}
-        ${metaForm}
+        <p class="ui-theme-editor-hint">${escapeHtml(editedTheme
+    ? tp('admin.ui.sets.editingHint', { name: editedTheme.name })
+    : t('admin.ui.sets.mainHint'))}</p>
+        <p class="ui-theme-editor-scope">${escapeHtml(t('admin.ui.sets.scopeHint'))}</p>
+        ${props}
       </div>`;
 }
 
@@ -1870,10 +1886,10 @@ function renderThemeSetsPanel({ sets = [], schedule = {}, active = null, upcomin
     if (header) vars.push(`--card-header:url("${header}")`);
     return vars.join(';');
   };
-  const post = (set, action, label, cls = 'button', confirm = '') => `
+  const post = (set, action, label, cls = 'button', confirm = '', title = '') => `
     <form method="post" action="/admin/settings/ui/sets/${escapeHtml(set.id)}/${action}"${confirm ? ` data-confirm="${escapeHtml(confirm)}"` : ''}>
       ${csrfHiddenField(csrfToken)}
-      <button type="submit" class="${cls}">${escapeHtml(label)}</button>
+      <button type="submit" class="${cls}"${title ? ` title="${escapeHtml(title)}"` : ''}>${escapeHtml(label)}</button>
     </form>`;
   const rows = sets.map((set, index) => {
     const isActive = active?.id === set.id;
@@ -1896,9 +1912,9 @@ function renderThemeSetsPanel({ sets = [], schedule = {}, active = null, upcomin
         <div class="ui-theme-card-actions">
           <a class="button${isEditing ? ' button-primary' : ''}" href="/admin/appearance?theme=${escapeHtml(set.id)}#theme">${escapeHtml(t('admin.ui.sets.edit'))}</a>
           ${isActive
-    ? post(set, 'deactivate', t('admin.ui.sets.showMain'))
-    : post(set, 'activate', t('admin.ui.sets.activate'), 'button button-primary')}
-          <a class="button" href="/admin/settings/ui/sets/${escapeHtml(set.id)}/preview">${escapeHtml(t('admin.ui.sets.preview'))}</a>
+    ? post(set, 'deactivate', t('admin.ui.sets.showMain'), 'button', '', t('admin.ui.sets.showMainHint'))
+    : post(set, 'activate', t('admin.ui.sets.activate'), 'button button-primary', '', t('admin.ui.sets.activateHint'))}
+          <a class="button" href="/admin/settings/ui/sets/${escapeHtml(set.id)}/preview" title="${escapeHtml(t('admin.ui.sets.previewHint'))}">${escapeHtml(t('admin.ui.sets.preview'))}</a>
         </div>
         <div class="ui-theme-card-actions ui-theme-card-actions--muted">
           ${index > 0 ? post(set, 'up', '↑') : ''}
@@ -1912,10 +1928,19 @@ function renderThemeSetsPanel({ sets = [], schedule = {}, active = null, upcomin
   const upcomingHtml = upcoming.length
     ? `<ul class="ui-theme-set-upcoming">${upcoming.map((c) => `<li><strong>${escapeHtml(fmtAt(c.at, withTime))}</strong> → ${escapeHtml(setName(c.set))}</li>`).join('')}</ul>`
     : '';
+  const scheduleLabel = schedule.mode === 'calendar'
+    ? t('admin.ui.sets.modeShortCalendar')
+    : schedule.mode === 'rotate'
+      ? tp('admin.ui.sets.modeShortRotate', {
+        every: schedule.every,
+        unit: schedule.unit === 'hours' ? t('admin.ui.sets.unitHours') : t('admin.ui.sets.unitDays'),
+      })
+      : t('admin.ui.sets.modeShortOff');
   return `
       <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="sets" role="tabpanel" id="themes">
       <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(tp('admin.ui.sets.listTitle', { n: sets.length }))}</div>
+        <p class="admin-card-subtitle">${escapeHtml(t('admin.ui.sets.listHint'))}</p>
         <p><strong>${escapeHtml(t('admin.ui.sets.nowShown'))}</strong> ${escapeHtml(setName(active))}</p>
         ${schedule.manual ? `<p class="admin-field-hint">${escapeHtml(t('admin.ui.sets.manualHint'))}</p>
         <div class="ui-theme-card-actions">
@@ -1933,7 +1958,7 @@ function renderThemeSetsPanel({ sets = [], schedule = {}, active = null, upcomin
     : `<p class="muted">${escapeHtml(t('admin.ui.sets.empty'))}</p>`}
       </div>
       <details class="admin-card ui-set-options">
-        <summary>${escapeHtml(t('admin.ui.sets.scheduleTitle'))}</summary>
+        <summary>${escapeHtml(t('admin.ui.sets.scheduleTitle'))}: <span class="muted">${escapeHtml(scheduleLabel)}</span></summary>
         ${upcomingHtml}
         <form method="post" action="/admin/settings/ui/sets/schedule" class="ui-theme-set-schedule">
           ${csrfHiddenField(csrfToken)}
@@ -2145,25 +2170,14 @@ export function renderAdminAppearance({
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
     <div class="admin-appearance-layout" data-ui-appearance-page data-ui-theme="${escapeHtml(editedTheme?.id || '')}">
-      ${themeSets.active ? `<div class="ui-base-look-info">${renderAlert('info', tp('admin.ui.sets.activeBanner', { name: themeSets.active.name }))}</div>` : ''}
       ${renderThemeEditorHead(editedTheme, themeSets, csrfToken)}
-      <div class="admin-appearance-preview-bar" data-ui-preview-bar hidden>
-        <span class="admin-appearance-preview-dot"></span>
-        <span>${escapeHtml(t('admin.ui.livePreviewActive'))}</span>
-      </div>
-
-      ${renderAdminTabs('appearance', [
-        { id: 'brand', label: t('admin.ui.tabBrand') },
-        { id: 'background', label: t('admin.ui.tabBackground') },
-        { id: 'theme', label: t('admin.ui.tabTheme') },
-        { id: 'sets', label: t('admin.ui.tabSets') }
-      ])}
-      <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="brand" role="tabpanel">
-      <!-- 1. Брендинг -->
-      <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionBranding'))}</div>
-        <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionBrandingHint'))}</div>
-        <p class="admin-field-hint">${escapeHtml(t('admin.ui.sectionSiteGlobalHint'))}</p>
+      <details class="admin-card ui-site-settings" id="site">
+        <summary>
+          <strong>${escapeHtml(t('admin.ui.siteDetailsTitle'))}</strong>
+          <span class="ui-scope-badge">${escapeHtml(t('admin.ui.siteDetailsBadge'))}</span>
+          <span class="muted ui-site-settings-current">${escapeHtml(siteName || t('nav.library'))}</span>
+        </summary>
+        <p class="admin-card-subtitle">${escapeHtml(t('admin.ui.siteDetailsHint'))}</p>
         <div class="admin-field-group">
           <label for="admin-site-name">${escapeHtml(t('admin.siteName'))}</label>
           <input id="admin-site-name" form="ui-main-form" name="siteName" value="${escapeHtml(siteName)}" placeholder="${escapeHtml(t('nav.library'))}" autocomplete="off">
@@ -2179,9 +2193,21 @@ export function renderAdminAppearance({
           <input id="admin-home-newest-count" form="ui-main-form" name="homeNewestCount" type="number" min="1" max="200" step="1" value="${escapeHtml(homeNewestCount)}" placeholder="${escapeHtml(String(homeNewestCountDefault))}" autocomplete="off">
           <span class="admin-field-hint">${escapeHtml(tp('admin.homeNewestCountHint', { default: homeNewestCountDefault }))}</span>
         </div>
+      </details>
+      <div class="admin-appearance-preview-bar" data-ui-preview-bar hidden>
+        <span class="admin-appearance-preview-dot"></span>
+        <span>${escapeHtml(t('admin.ui.livePreviewActive'))}</span>
       </div>
 
-      <!-- 2. Изображения -->
+      ${renderAdminTabs('appearance', [
+        { id: 'theme', label: t('admin.ui.tabTheme') },
+        { id: 'background', label: t('admin.ui.tabBackground') },
+        { id: 'brand', label: t('admin.ui.tabBrand') },
+        { id: 'effects', label: t('admin.ui.tabEffects') },
+        { id: 'sets', label: t('admin.ui.tabSets') }
+      ])}
+      <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="brand" role="tabpanel">
+      <!-- Логотип и шапка набора -->
       <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionAssets'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionAssetsHint'))}</div>
@@ -2369,7 +2395,9 @@ export function renderAdminAppearance({
         ${`<div class="admin-card-reset" data-ui-reset-wrap="cover"${ui.hasCustomCoverFallback ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="cover">${escapeHtml(t('admin.ui.resetCover'))}</button></div>`}
       </div>
 
-      <!-- 3. Эффекты -->
+      </div>
+      <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="effects" role="tabpanel">
+      <!-- Эффекты и рукопись набора -->
       <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionEffects'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionEffectsHint'))}</div>

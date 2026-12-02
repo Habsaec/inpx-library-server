@@ -127,6 +127,9 @@ test('admin pages render on a minimal install', async (t) => {
   });
   let appearance = await (await fetch(`${base}/admin/appearance`)).text();
   for (const mode of ['light', 'dark']) assert.match(appearance, new RegExp(`data-ui-asset="header-${mode}"`));
+  assert.match(appearance, /data-admin-tab="effects"/, 'effects are their own tab');
+  assert.match(appearance, /class="admin-card ui-site-settings"/, 'site-wide content is separated from themes');
+  assert.match(appearance, /data-ui-theme-picker/, 'the theme picker is a real control');
   assert.match(appearance, /data-ui-theme=""/, 'the editor starts on the main set');
   assert.equal((await postSet('create', { name: 'Season' })).status, 302);
   const [season] = JSON.parse(getSetting('ui_theme_sets'));

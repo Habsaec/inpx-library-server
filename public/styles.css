@@ -11892,7 +11892,7 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
 
 /* ── Admin → Appearance → «Наборы» (theme sets) ── */
 /* The floating «Save» saves the main form; the sets tab has its own buttons. */
-.admin-appearance-layout:has([data-admin-tab-panel="sets"]:not([hidden])) :is(.admin-appearance-save, .admin-appearance-preview-bar, .ui-base-look-info) {
+.admin-appearance-layout:has([data-admin-tab-panel="sets"]:not([hidden])) :is(.admin-appearance-save, .admin-appearance-preview-bar, .ui-base-look-info, .ui-site-settings) {
   display: none;
 }
 
@@ -12002,6 +12002,78 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
 
 .ui-theme-editor-actions form {
   margin: 0;
+}
+
+.ui-theme-editor-picker form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-theme-editor-picker form.is-enhanced .button {
+  display: none;
+}
+
+.ui-theme-editor-status {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  font-size: 0.9em;
+}
+
+.ui-theme-editor-scope {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--panel-soft-bg, transparent);
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.ui-theme-editor-props {
+  margin-top: 12px;
+}
+
+.ui-theme-editor-props > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 4px;
+}
+
+.ui-theme-editor-props[open] > summary {
+  margin-bottom: 10px;
+}
+
+/* Site-wide content: belongs to the whole site, never to one theme. */
+.ui-site-settings > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 4px;
+}
+
+.ui-site-settings[open] > summary {
+  margin-bottom: 10px;
+}
+
+.ui-scope-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--panel-soft-bg, color-mix(in srgb, var(--accent) 10%, transparent));
+  color: var(--muted);
+  font-size: 0.78em;
+  font-weight: 600;
+  text-transform: none;
+}
+
+.ui-site-settings-current {
+  font-weight: 400;
+  font-size: 0.92em;
 }
 
 /* ── Theme cards: a look preview, status and actions per set ── */
