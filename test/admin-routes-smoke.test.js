@@ -120,6 +120,11 @@ test('admin pages render on a minimal install', async (t) => {
   const users = await (await fetch(`${base}/admin/users`)).text();
   assert.ok(users.includes('smokeadmin'), 'the user list shows the admin account');
 
+  const contentPage = await (await fetch(`${base}/admin/content`)).text();
+  assert.match(contentPage, /data-admin-tab="catalog"/, 'content page groups catalog and collections in tabs');
+  const conversionPage = await (await fetch(`${base}/admin/conversion`)).text();
+  assert.match(conversionPage, /data-admin-tab="delivery"/, 'conversion page groups download and converter in tabs');
+
   setSetting('ui_theme_sets', '');
   setSetting('ui_theme_schedule', '');
   setSetting('ui_theme_sets_schema', '2');

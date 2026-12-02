@@ -1047,6 +1047,11 @@ export function renderAdminContent({
 
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
+    ${renderAdminTabs('content', [
+    { id: 'catalog', label: t('admin.content.tabCatalog') },
+    { id: 'collections', label: t('admin.content.tabCollections') }
+  ])}
+    <div class="admin-tab-panel" data-admin-tab-group="content" data-admin-tab-panel="catalog" role="tabpanel">
     <div class="admin-card admin-card--form" style="margin-bottom:16px">
       <form action="/admin/settings/site-name" method="post" data-track-dirty>
         ${csrfHiddenField(csrfToken)}
@@ -1144,7 +1149,10 @@ export function renderAdminContent({
         <span class="muted admin-compact-btn" style="align-self:center">${escapeHtml(t('admin.content.saveHint'))}</span>
       </div>
     </form>
+    </div>
+    <div class="admin-tab-panel" data-admin-tab-group="content" data-admin-tab-panel="collections" role="tabpanel">
     ${collectionsCardHtml}
+    </div>
     <script>
       document.getElementById('lang-toggle-all')?.addEventListener('change', function() {
         document.querySelectorAll('input[name="enabled_lang"]').forEach(cb => { cb.checked = this.checked; });
@@ -2993,8 +3001,16 @@ export function renderAdminConversion({ user, stats, indexStatus, deliveryHtml =
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
     <p class="muted" style="margin:0 0 14px">${escapeHtml(t('admin.conv.pageIntro'))}</p>
-    ${deliveryHtml}
-    ${cardHtml}`;
+    ${renderAdminTabs('conversion', [
+    { id: 'delivery', label: t('admin.conv.tabDelivery') },
+    { id: 'converter', label: t('admin.conv.tabConverter') }
+  ])}
+    <div class="admin-tab-panel" data-admin-tab-group="conversion" data-admin-tab-panel="delivery" role="tabpanel">
+      ${deliveryHtml}
+    </div>
+    <div class="admin-tab-panel" data-admin-tab-group="conversion" data-admin-tab-panel="converter" role="tabpanel">
+      ${cardHtml}
+    </div>`;
   return pageShell({
     title: t('admin.conv.pageTitle'),
     content,
