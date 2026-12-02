@@ -11890,11 +11890,7 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
   background: rgba(240, 138, 150, 0.14);
 }
 
-/* ── Admin → Appearance → «Наборы» (theme sets) ── */
-/* The floating «Save» saves the main form; the sets tab has its own buttons. */
-.admin-appearance-layout:has([data-admin-tab-panel="sets"]:not([hidden])) :is(.admin-appearance-save, .admin-appearance-preview-bar, .ui-base-look-info, .ui-site-settings) {
-  display: none;
-}
+/* ── Admin → Appearance (theme list + editor) ── */
 
 .ui-theme-set-schedule,
 .ui-theme-set-create {
@@ -11959,28 +11955,6 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
   gap: 12px 22px;
 }
 
-.ui-theme-editor-picker,
-.ui-theme-editor-new {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 10px;
-}
-
-.ui-theme-editor-picker select {
-  min-width: 14em;
-}
-
-.ui-theme-editor-new input[type="text"] {
-  flex: 1 1 12em;
-  min-width: 10em;
-}
-
-.ui-theme-editor-hint {
-  margin: 10px 0 0;
-  color: var(--muted);
-}
-
 .ui-theme-editor-meta {
   display: flex;
   flex-wrap: wrap;
@@ -12004,22 +11978,21 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
   margin: 0;
 }
 
-.ui-theme-editor-picker form {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ui-theme-editor-picker form.is-enhanced .button {
-  display: none;
-}
-
 .ui-theme-editor-status {
   padding: 4px 10px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--text);
   font-size: 0.9em;
+}
+
+.ui-theme-editor-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 1.05rem;
+  font-weight: 600;
 }
 
 .ui-theme-editor-scope {
@@ -12046,19 +12019,45 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
   margin-bottom: 10px;
 }
 
-/* Site-wide content: belongs to the whole site, never to one theme. */
-.ui-site-settings > summary {
+/* Two pages: the theme list (site content + cards + schedule) and the editor of one theme. */
+.admin-page-intro {
+  max-width: 70ch;
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+
+.admin-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 0.9em;
+  text-decoration: none;
+}
+
+.admin-back-link:hover,
+.admin-back-link:focus-visible {
+  color: var(--text);
+}
+
+.ui-theme-cards-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
-  cursor: pointer;
-  font-weight: 600;
-  padding-block: 4px;
+  justify-content: space-between;
+  gap: 10px 16px;
 }
 
-.ui-site-settings[open] > summary {
-  margin-bottom: 10px;
+.ui-theme-cards-head form {
+  margin: 0;
+}
+
+.ui-site-settings-form .admin-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .ui-scope-badge {
@@ -12069,11 +12068,6 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
   font-size: 0.78em;
   font-weight: 600;
   text-transform: none;
-}
-
-.ui-site-settings-current {
-  font-weight: 400;
-  font-size: 0.92em;
 }
 
 /* ── Theme cards: a look preview, status and actions per set ── */
@@ -12099,8 +12093,8 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
   border-color: var(--accent);
 }
 
-.ui-theme-card.is-editing {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+.ui-theme-card.is-main {
+  border-style: dashed;
 }
 
 .ui-theme-card-preview {

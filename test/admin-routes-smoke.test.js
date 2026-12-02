@@ -80,7 +80,7 @@ test('admin pages render on a minimal install', async (t) => {
     templates: Object.fromEntries([
       'renderOperations', 'renderAdminUsers', 'renderAdminUpdate', 'renderAdminSmtp', 'renderAdminTelegram',
       'renderAdminEvents', 'renderAdminSources', 'renderAdminDuplicates', 'renderAdminContent',
-      'renderAdminAppearance'
+      'renderAdminAppearance', 'renderAdminAppearanceTheme'
     ].map((name) => [name, templates[name]]))
   });
   const server = await new Promise((resolve) => {
@@ -96,6 +96,7 @@ test('admin pages render on a minimal install', async (t) => {
     '/admin/content',
     '/admin/duplicates',
     '/admin/appearance',
+    '/admin/appearance/theme',
     '/admin/conversion',
     '/admin/smtp',
     '/admin/telegram',
@@ -125,24 +126,45 @@ test('admin pages render on a minimal install', async (t) => {
   const postSet = (action, fields = {}) => fetch(`${base}/admin/settings/ui/sets/${action}`, {
     method: 'POST', body: new URLSearchParams(fields), redirect: 'manual',
   });
-  let appearance = await (await fetch(`${base}/admin/appearance`)).text();
-  for (const mode of ['light', 'dark']) assert.match(appearance, new RegExp(`data-ui-asset="header-${mode}"`));
-  assert.match(appearance, /data-admin-tab="effects"/, 'effects are their own tab');
-  assert.match(appearance, /class="admin-card ui-site-settings"/, 'site-wide content is separated from themes');
-  assert.match(appearance, /data-ui-theme-picker/, 'the theme picker is a real control');
-  assert.match(appearance, /data-ui-theme=""/, 'the editor starts on the main set');
-  assert.equal((await postSet('create', { name: 'Season' })).status, 302);
+  const pageHtml = async (path) => (await fetch(base + path)).text();
+
+  /* Page 1: the theme list — site content, the cards and the schedule, no editor tabs. */
+  let list = await pageHtml('/admin/appearance');
+  assert.match(list, /class="admin-card ui-site-settings-form"/, 'site-wide content has its own form');
+  assert.match(list, /action="\/admin\/settings\/site"/, 'the site form is independent of a theme');
+  assert.match(list, /id="themes"/, 'the list has its theme cards section');
+  assert.match(list, /href="\/admin\/appearance\/theme#theme"/, 'the main set opens in the editor');
+  assert.ok(!/data-admin-tab=/.test(list), 'the management page is not an editor tab page');
+
+  /* Page 2: the editor of the main look — tabs and theme asset controls, no site form. */
+  let editor = await pageHtml('/admin/appearance/theme');
+  for (const mode of ['light', 'dark']) assert.match(editor, new RegExp(`data-ui-asset="header-${mode}"`));
+  assert.match(editor, /data-admin-tab="effects"/, 'effects are their own tab');
+  assert.match(editor, /data-ui-theme=""/, 'the editor starts on the main set');
+  assert.match(editor, /href="\/admin\/appearance#themes"/, 'the editor links back to the list');
+  assert.ok(!/ui-site-settings-form/.test(editor), 'site content is not part of the theme editor');
+
+  /* Creating from the list opens the editor of the new set. */
+  const createRes = await postSet('create', {});
+  assert.equal(createRes.status, 302);
   const [season] = JSON.parse(getSetting('ui_theme_sets'));
-  assert.equal(season.name, 'Season');
+  assert.ok(season.name, 'the new set has a default name');
   assert.ok(season.settings.ui_radius_preset !== undefined, 'a new set copies every appearance setting');
+  assert.ok((createRes.headers.get('location') || '').includes(`/admin/appearance/theme?theme=${season.id}`));
+
   assert.equal((await postSet(`${season.id}/update`, { name: 'Season', from: '01.01', to: '31.12' })).status, 302);
   const dated = JSON.parse(getSetting('ui_theme_sets')).find((set) => set.id === season.id);
   assert.equal(dated.from, '01-01');
   assert.equal(dated.to, '12-31');
+
+  editor = await pageHtml(`/admin/appearance/theme?theme=${season.id}`);
+  assert.match(editor, new RegExp(`data-ui-theme="${season.id}"`));
+  assert.ok(editor.includes('Season'), 'the editor shows the set name');
+
   assert.equal((await postSet('schedule', { mode: 'calendar' })).status, 302);
-  appearance = await (await fetch(`${base}/admin/appearance`)).text();
-  assert.match(appearance, new RegExp(`/${season.id}/deactivate"`));
-  assert.ok(appearance.includes('Season'), 'the set card shows its name');
+  list = await pageHtml('/admin/appearance');
+  assert.match(list, new RegExp(`/${season.id}/deactivate"`));
+  assert.ok(list.includes('Season'), 'the set card shows its name');
   const calendarTheme = getPublicUiSettingsJson().themeVersion;
 
   /* Every tab edits the selected set: the accent lands in the set, the main set stays as it was. */
@@ -153,13 +175,14 @@ test('admin pages render on a minimal install', async (t) => {
     redirect: 'manual',
   });
   assert.equal(editRes.status, 302);
+  assert.ok((editRes.headers.get('location') || '').includes(`/admin/appearance/theme?theme=${season.id}`));
   const edited = JSON.parse(getSetting('ui_theme_sets')).find((set) => set.id === season.id);
   assert.equal(edited.settings.ui_accent_dark, '#123456', 'the save writes into the edited set');
   assert.equal(getSetting('ui_accent_dark'), mainAccent, 'the main set was not touched');
   assert.notEqual(getPublicUiSettingsJson().themeVersion, calendarTheme);
-  const themeAppearance = await (await fetch(`${base}/admin/appearance?theme=${season.id}`)).text();
-  assert.match(themeAppearance, new RegExp(`data-ui-theme="${season.id}"`));
-  assert.ok(themeAppearance.includes('value="#123456"'), 'the editor shows the set colours');
+  editor = await pageHtml(`/admin/appearance/theme?theme=${season.id}`);
+  assert.ok(editor.includes('value="#123456"'), 'the editor shows the set colours');
+
   /* A stale theme id must not turn «Сохранить» into a main-look write. */
   const staleSave = await fetch(`${base}/admin/settings/ui`, {
     method: 'POST',
@@ -167,12 +190,24 @@ test('admin pages render on a minimal install', async (t) => {
     redirect: 'manual',
   });
   assert.equal(staleSave.status, 302);
+  assert.ok((staleSave.headers.get('location') || '').startsWith('/admin/appearance'));
   assert.equal(getSetting('ui_accent_dark'), mainAccent, 'a deleted theme target saves nothing');
 
+  /* Site-wide content saves on its own form. */
+  const siteRes = await fetch(`${base}/admin/settings/site`, {
+    method: 'POST',
+    body: new URLSearchParams({ siteName: 'Smoke Library', homeSubtitle: 'Smoke subtitle', homeNewestCount: '7' }),
+    redirect: 'manual',
+  });
+  assert.equal(siteRes.status, 302);
+  assert.equal(getSetting('site_name'), 'Smoke Library');
+  assert.equal(getSetting('home_subtitle'), 'Smoke subtitle');
+  assert.equal(getSetting('home_newest_count'), '7');
+
   assert.equal((await postSet(`${season.id}/deactivate`)).status, 302);
-  appearance = await (await fetch(`${base}/admin/appearance`)).text();
-  assert.match(appearance, /\/sets\/resume"/);
-  assert.match(appearance, new RegExp(`/${season.id}/activate"`));
+  list = await pageHtml('/admin/appearance');
+  assert.match(list, /\/sets\/resume"/);
+  assert.match(list, new RegExp(`/${season.id}/activate"`));
   assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, 'main');
   assert.equal((await postSet(`${season.id}/activate`)).status, 302);
   assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, season.id);
@@ -211,6 +246,12 @@ test('admin pages render on a minimal install', async (t) => {
   t.diagnostic(`20,000-record portable restore completed in ${Math.round(performance.now() - started)} ms; ${samplesDuringRestore} HTTP samples, slowest ${Math.round(slowestSampleMs)} ms`);
   assert.equal(getSetting('restore-smoke-19999'), 'restored');
   assert.equal((await restore(['{'])).status, 400, 'worker preserves invalid backup response');
+
+  /* Leave the isolated DB in a neutral state for later files of the same process. */
+  setSetting('ui_theme_sets', '');
+  setSetting('ui_theme_schedule', '');
+  setSetting('ui_show_logo', '');
+  setSetting('ui_accent_dark', '');
 });
 
 /** Express prints the error and the stack into the page; the test only needs the message. */

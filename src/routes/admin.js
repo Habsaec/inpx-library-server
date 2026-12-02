@@ -289,7 +289,7 @@ export function registerAdminRoutes(app, deps) {
     templates: {
       renderOperations, renderAdminUsers, renderAdminUpdate, renderAdminSmtp,
       renderAdminTelegram, renderAdminEvents, renderAdminSources, renderAdminDuplicates, renderAdminContent,
-      renderAdminAppearance
+      renderAdminAppearance, renderAdminAppearanceTheme
     }
   } = deps;
 
@@ -884,12 +884,15 @@ export function registerAdminRoutes(app, deps) {
     return { theme, error: theme ? '' : 'admin.ui.sets.errorNotFound' };
   };
 
-  /** Redirect back to the appearance page, keeping the theme being edited. */
-  const appearanceRedirect = (themeId, flash, hash = '') => {
+  /** Link back to the theme list (`#themes` = its cards block). */
+  const listPath = (flash = '', hash = '') => `/admin/appearance${flash ? `?flash=${encodeURIComponent(flash)}` : ''}${hash}`;
+
+  /** Link to the editor of one theme (empty id = the main look). */
+  const editorPath = (themeId = '', flash = '', hash = '') => {
     const params = [];
     if (themeId) params.push(`theme=${encodeURIComponent(themeId)}`);
     if (flash) params.push(`flash=${encodeURIComponent(flash)}`);
-    return `/admin/appearance${params.length ? `?${params.join('&')}` : ''}${hash}`;
+    return `/admin/appearance/theme${params.length ? `?${params.join('&')}` : ''}${hash}`;
   };
 
   /** Appearance editor response state: the edited theme's values, or the main look's. */
@@ -907,13 +910,47 @@ export function registerAdminRoutes(app, deps) {
     return getThemeSet(theme.id) || theme;
   };
 
+  /* Page 1: the theme list — what the site shows, site-wide content, the cards and the schedule. */
   app.get('/admin/appearance', requireAdminWeb, (req, res) => {
+    /* old bookmarks / links used ?theme= on this path */
+    const legacyTheme = String(req.query.theme || '').trim();
+    if (legacyTheme && getThemeSet(legacyTheme)) return res.redirect(editorPath(legacyTheme));
+    const now = new Date();
+    const main = getUiCustomization();
+    res.send(renderAdminAppearance({
+      user: req.user, stats: getCachedStats(), indexStatus: getIndexStatus(),
+      siteName: getSetting('site_name') || '',
+      homeSubtitle: getSetting('home_subtitle') || '',
+      homeNewestCount: getSetting('home_newest_count') || '',
+      homeNewestCountDefault: config.homeNewestCount,
+      mainLook: {
+        backgroundUrl: main.backgroundUrl,
+        headerUrl: main.headerUrl,
+        headerVariants: main.headerVariants,
+        glassColorDark: main.glassColorDark,
+        glassColorLight: main.glassColorLight,
+        glassAccentDark: main.glassAccentDark,
+        glassAccentLight: main.glassAccentLight,
+      },
+      themeSets: {
+        sets: listThemeSets(),
+        schedule: getThemeSchedule(),
+        active: resolveThemeSetAt(now),
+        upcoming: upcomingThemeSetChanges(now, 3),
+      },
+      flash: String(req.query.flash || ''),
+      csrfToken: req.csrfToken || ''
+    }));
+  });
+
+  /* Page 2: the editor of one theme (or of the main look, without ?theme=). */
+  app.get('/admin/appearance/theme', requireAdminWeb, (req, res) => {
     const now = new Date();
     const editedTheme = getThemeSet(String(req.query.theme || ''));
     const ui = editedTheme
       ? runWithThemeEdit(editedTheme, () => getUiCustomization())
       : getUiCustomization();
-    res.send(renderAdminAppearance({
+    res.send(renderAdminAppearanceTheme({
       user: req.user, stats: getCachedStats(), indexStatus: getIndexStatus(),
       ui,
       editedTheme,
@@ -921,26 +958,15 @@ export function registerAdminRoutes(app, deps) {
         sets: listThemeSets(),
         schedule: getThemeSchedule(),
         active: resolveThemeSetAt(now),
-        upcoming: upcomingThemeSetChanges(now, 3),
       },
-      siteName: getSetting('site_name') || '',
-      homeSubtitle: getSetting('home_subtitle') || '',
-      homeNewestCount: getSetting('home_newest_count') || '',
-      homeNewestCountDefault: config.homeNewestCount,
       flash: String(req.query.flash || ''),
       csrfToken: req.csrfToken || ''
     }));
   });
 
-  app.post('/admin/settings/ui', requireAdminWeb, asyncHandler(async (req, res) => {
-    const target = editTargetFrom(req.body);
-    const editedTheme = target.theme;
-    if (target.error) {
-      return res.redirect(appearanceRedirect('', uiAdminFlashMessage(new Error(target.error))));
-    }
+  /* Site-wide content has its own form: it never belongs to a theme. */
+  app.post('/admin/settings/site', requireAdminWeb, (req, res) => {
     try {
-      /* Site name, subtitle and the home counter are content: they always belong to the whole site,
-         never to one theme. */
       const name = String(lastFormFieldValue(req.body.siteName) || '').trim();
       setSetting('site_name', name);
       setSiteName(name);
@@ -953,7 +979,25 @@ export function registerAdminRoutes(app, deps) {
         const homeNewestCount = Math.max(1, Math.min(200, Math.floor(Number(rawHomeNewestCount) || config.homeNewestCount)));
         setSetting('home_newest_count', String(homeNewestCount));
       }
+      afterAppearanceChange();
+      logSystemEvent('info', 'settings', 'ui site settings updated', {
+        actor: req.user.username,
+        siteName: name || '(default)',
+        homeSubtitle: subtitle || '(default)',
+      });
+      res.redirect(listPath(t('admin.ui.flashSaved')));
+    } catch (error) {
+      res.redirect(listPath(uiAdminFlashMessage(error)));
+    }
+  });
 
+  app.post('/admin/settings/ui', requireAdminWeb, asyncHandler(async (req, res) => {
+    const target = editTargetFrom(req.body);
+    const editedTheme = target.theme;
+    if (target.error) {
+      return res.redirect(listPath(uiAdminFlashMessage(new Error(target.error))));
+    }
+    try {
       const dynamicThemeFromBg = isFormFlagEnabled(req.body.dynamicThemeFromBg);
       const applyForm = async () => {
         if (dynamicThemeFromBg) {
@@ -999,18 +1043,16 @@ export function registerAdminRoutes(app, deps) {
       logSystemEvent('info', 'settings', editedTheme ? 'theme updated' : 'ui appearance settings updated', {
         actor: req.user.username,
         theme: editedTheme ? `${editedTheme.id} «${editedTheme.name}»` : '(main look)',
-        siteName: name || '(default)',
-        homeSubtitle: subtitle || '(default)',
       });
-      res.redirect(appearanceRedirect(editedTheme?.id, t('admin.ui.flashSaved')));
+      res.redirect(editorPath(editedTheme?.id, t('admin.ui.flashSaved')));
     } catch (error) {
-      res.redirect(appearanceRedirect(editedTheme?.id, uiAdminFlashMessage(error)));
+      res.redirect(editorPath(editedTheme?.id, uiAdminFlashMessage(error)));
     }
   }));
 
   // --- Themes («Наборы оформления») ---
-  const setsRedirect = (res, key, themeId = '', hash = '#themes') => res.redirect(appearanceRedirect(themeId, t(key), hash));
-  const setsError = (res, error, themeId = '') => res.redirect(appearanceRedirect(themeId, uiAdminFlashMessage(error), '#themes'));
+  const setsRedirect = (res, key, hash = '#themes') => res.redirect(listPath(t(key), hash));
+  const setsError = (res, error) => res.redirect(listPath(uiAdminFlashMessage(error), '#themes'));
   const afterSetsChange = (req, action, extra = {}) => {
     afterAppearanceChange();
     logSystemEvent('info', 'settings', `ui theme ${action}`, { actor: req.user.username, ...extra });
@@ -1047,7 +1089,7 @@ export function registerAdminRoutes(app, deps) {
         name: typedName || tp('admin.ui.sets.defaultName', { n: listThemeSets().length + 1 }),
       });
       afterSetsChange(req, 'created', { id: set.id, name: set.name });
-      res.redirect(appearanceRedirect(set.id, t('admin.ui.sets.flashCreated'), '#theme'));
+      res.redirect(editorPath(set.id, t('admin.ui.sets.flashCreated'), '#theme'));
     } catch (error) { setsError(res, error); }
   });
 
@@ -1058,14 +1100,14 @@ export function registerAdminRoutes(app, deps) {
       if (!source) throw new Error('admin.ui.sets.errorNotFound');
       const set = duplicateThemeSet(id, { name: tp('admin.ui.sets.copyName', { name: source.name }) });
       afterSetsChange(req, 'duplicated', { id: set.id, name: set.name });
-      res.redirect(appearanceRedirect(set.id, t('admin.ui.sets.flashDuplicated'), '#theme'));
+      res.redirect(editorPath(set.id, t('admin.ui.sets.flashDuplicated'), '#theme'));
     } catch (error) { setsError(res, error); }
   });
 
   /* «Посмотреть»: the admin's own requests show this theme on the real site (cookie, until closed) */
   app.get('/admin/settings/ui/sets/preview-stop', requireAdminWeb, (req, res) => {
     res.clearCookie(THEME_SET_PREVIEW_COOKIE, previewCookieOptions);
-    res.redirect('/admin/appearance#themes');
+    res.redirect(listPath('', '#themes'));
   });
 
   app.get('/admin/settings/ui/sets/:id/preview', requireAdminWeb, (req, res) => {
@@ -1085,8 +1127,10 @@ export function registerAdminRoutes(app, deps) {
       });
       afterAppearanceChange();
       logSystemEvent('info', 'settings', 'ui theme changed', { actor: req.user.username, id });
-      res.redirect(appearanceRedirect(id, t('admin.ui.sets.flash_update'), '#theme'));
-    } catch (error) { setsError(res, error, id); }
+      res.redirect(editorPath(id, t('admin.ui.sets.flash_update'), '#theme'));
+    } catch (error) {
+      res.redirect(editorPath(id, uiAdminFlashMessage(error), '#theme'));
+    }
   });
 
   app.post('/admin/settings/ui/sets/:id/activate', requireAdminWeb, (req, res) => {
@@ -1125,14 +1169,13 @@ export function registerAdminRoutes(app, deps) {
       if (action === 'up' || action === 'down') {
         moveThemeSet(id, action);
         afterSetsChange(req, 'move', { id });
-        setsRedirect(res, 'admin.ui.sets.flash_move', editedThemeFrom(req.body)?.id);
+        setsRedirect(res, 'admin.ui.sets.flash_move');
       } else {
         deleteThemeSet(id);
         afterSetsChange(req, 'delete', { id });
-        const editing = editedThemeFrom(req.body);
-        setsRedirect(res, 'admin.ui.sets.flash_delete', editing && editing.id !== id ? editing.id : '');
+        setsRedirect(res, 'admin.ui.sets.flash_delete');
       }
-    } catch (error) { setsError(res, error, id); }
+    } catch (error) { setsError(res, error); }
   });
 
   app.post('/admin/settings/ui/remove', requireAdminWeb, (req, res) => {
@@ -1158,9 +1201,9 @@ export function registerAdminRoutes(app, deps) {
       logSystemEvent('info', 'settings', theme ? 'ui theme asset removed' : 'ui asset removed', {
         actor: req.user.username, asset, theme: theme?.id || '',
       });
-      res.redirect(appearanceRedirect(theme?.id, t('admin.ui.flashRemoved')));
+      res.redirect(editorPath(theme?.id, t('admin.ui.flashRemoved')));
     } catch (error) {
-      res.redirect(appearanceRedirect(theme?.id, uiAdminFlashMessage(error)));
+      res.redirect(editorPath(theme?.id, uiAdminFlashMessage(error)));
     }
   });
 
@@ -1181,9 +1224,9 @@ export function registerAdminRoutes(app, deps) {
         spec.fn();
         clearPageDataCache();
         logSystemEvent('info', 'settings', spec.log, { actor: req.user.username });
-        res.redirect('/admin/appearance?flash=' + encodeURIComponent(t(spec.flash)));
+        res.redirect(editorPath('', t(spec.flash)));
       } catch (error) {
-        res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)));
+        res.redirect(editorPath('', uiAdminFlashMessage(error)));
       }
     });
   }
@@ -1206,9 +1249,9 @@ export function registerAdminRoutes(app, deps) {
       logSystemEvent('info', 'settings', 'ui background palette refreshed', {
         actor: req.user.username, theme: theme?.id || '',
       });
-      res.redirect(appearanceRedirect(theme?.id, t('admin.ui.flashBgPaletteRefreshed')));
+      res.redirect(editorPath(theme?.id, t('admin.ui.flashBgPaletteRefreshed')));
     } catch (error) {
-      res.redirect(appearanceRedirect(theme?.id, uiAdminFlashMessage(error)));
+      res.redirect(editorPath(theme?.id, uiAdminFlashMessage(error)));
     }
   }));
 

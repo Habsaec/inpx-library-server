@@ -3694,20 +3694,6 @@ function attachAdminTabs() {
   });
 }
 
-/** Admin → Appearance: picking another theme switches the editor right away (the button is the no-JS path). */
-function attachThemePicker() {
-  document.querySelectorAll('[data-ui-theme-picker]').forEach((form) => {
-    const select = form.querySelector('select');
-    if (!select) return;
-    /* The button stays as the no-JS fallback; with JS the picker applies on change. */
-    form.classList.add('is-enhanced');
-    select.addEventListener('change', () => {
-      if (typeof form.requestSubmit === 'function') form.requestSubmit();
-      else form.submit();
-    });
-  });
-}
-
 /** Быстрый фильтр длинных списков админки (языки, жанры): `data-admin-filter="#id"` у поля поиска. */
 function attachAdminFilters() {
   document.querySelectorAll('[data-admin-filter]').forEach((input) => {
@@ -8415,7 +8401,6 @@ attachTopbarSearchToggle();
 attachGooeySearch();
 attachAdminTabs();
 attachAdminFilters();
-attachThemePicker();
 attachTopbarAutoHide();
 attachThemeToggle();
 attachCatalogFilters();

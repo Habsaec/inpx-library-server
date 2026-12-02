@@ -1175,7 +1175,7 @@ registerAdminRoutes(app, {
   templates: {
     renderOperations, renderAdminUsers, renderAdminUpdate, renderAdminSmtp,
     renderAdminTelegram, renderAdminEvents, renderAdminSources, renderAdminDuplicates, renderAdminContent,
-    renderAdminAppearance
+    renderAdminAppearance, renderAdminAppearanceTheme
   }
 });
 
