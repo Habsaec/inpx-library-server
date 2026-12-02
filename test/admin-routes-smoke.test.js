@@ -119,6 +119,18 @@ test('admin pages render on a minimal install', async (t) => {
 
   const users = await (await fetch(`${base}/admin/users`)).text();
   assert.ok(users.includes('smokeadmin'), 'the user list shows the admin account');
+  assert.match(users, /class="admin-page-intro"/, 'admin pages start with a one-line intro');
+
+  /* A failed create redirects with the error attached to the username field, not only a flash. */
+  const badCreate = await fetch(`${base}/admin/users/create`, {
+    method: 'POST', body: new URLSearchParams({ username: '' }), redirect: 'manual',
+  });
+  assert.equal(badCreate.status, 302);
+  const badLocation = badCreate.headers.get('location') || '';
+  assert.match(badLocation, /field=username/);
+  const userErrorPage = await (await fetch(base + badLocation)).text();
+  assert.match(userErrorPage, /class="admin-field-error"/, 'the error is rendered under the field');
+  assert.match(userErrorPage, /aria-invalid="true"/, 'the invalid input is marked for assistive tech');
 
   const contentPage = await (await fetch(`${base}/admin/content`)).text();
   assert.match(contentPage, /data-admin-tab="catalog"/, 'content page groups catalog and collections in tabs');

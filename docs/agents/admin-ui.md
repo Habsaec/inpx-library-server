@@ -35,7 +35,14 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   `@media (max-width: 768px)` block of `public/styles.css` (sources / duplicates / languages / genre
   groups / collections use it). A small table without labels is wrapped in `.admin-table-scroll` instead
   of being clipped.
+- **A page starts with one sentence**: `<p class="admin-page-intro">…</p>` right after the flash, before
+  tabs/cards. It says what the page is for, not how to use every control; the topbar already carries the
+  page title.
 - **Labels and hints**: every input has a `<label for>` (or is wrapped), hints use `.admin-field-hint`
   directly after the field, card explanations use `.admin-card-subtitle`. Do not use a placeholder as a
   label.
+- **Field errors are server-rendered, not only flash.** A failed submit redirects with
+  `?field=<exact input name>&fieldError=<message>`; the template prints `.admin-field-error` under that
+  input and sets `aria-invalid="true"` (see the users page). `focusFirstInvalidField()` focuses and reveals
+  it on load. Errors that belong to no single field (connection failures, permissions) stay a flash.
 - **Icons** are inline SVG with `aria-hidden="true"`; an icon-only button needs `aria-label` and a title.

@@ -8487,8 +8487,19 @@ function attachAppearanceSaveState() {
   apply();
 }
 
+/** A page rendered after a failed submit focuses the invalid input and opens its collapsed section. */
+function focusFirstInvalidField() {
+  const field = document.querySelector('[aria-invalid="true"]');
+  if (!field) return;
+  const details = field.closest('details');
+  if (details) details.open = true;
+  field.focus({ preventScroll: true });
+  field.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
 attachUiAppearanceUpload();
 attachAppearanceSaveState();
+focusFirstInvalidField();
 attachProfileRemoveActions();
 attachReadingRemoveActions();
 attachNotesPage();

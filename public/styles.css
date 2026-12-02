@@ -909,6 +909,21 @@ html[data-theme="light"] .topbar-admin {
   line-height: 1.4;
 }
 
+/* Server-rendered field errors: shown under the input, which is also marked aria-invalid. */
+.admin-field-error {
+  display: block;
+  margin-top: 4px;
+  color: var(--danger);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.admin-field-group input[aria-invalid="true"],
+.admin-field-group select[aria-invalid="true"],
+.admin-field-group textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 .admin-actions-row {
   display: flex;
   flex-wrap: wrap;

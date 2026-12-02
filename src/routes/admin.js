@@ -786,6 +786,21 @@ export function registerAdminRoutes(app, deps) {
     }
   });
 
+  /** Redirect to the users page with the error attached to one input (shown under that field). */
+  const usersFieldRedirect = (res, field, message) => {
+    const params = new URLSearchParams();
+    if (field) params.set('field', field);
+    params.set('fieldError', message);
+    return res.redirect('/admin/users?' + params.toString());
+  };
+  /* Which visible users-form field an account/password validation message belongs to. */
+  const userErrorField = (message) => {
+    const msg = String(message || '');
+    if (/Логин|Username|username/i.test(msg)) return 'username';
+    if (/Пароль|password/i.test(msg)) return 'password';
+    return '';
+  };
+
   app.get('/admin/users', requireAdminWeb, (req, res) => {
     const stats = getCachedStats();
     const registrationInviteToken = String(getSetting('registration_invite_token') || '').trim();
@@ -793,6 +808,8 @@ export function registerAdminRoutes(app, deps) {
     res.send(renderAdminUsers({
       user: req.user, stats, indexStatus: getIndexStatus(),
       users: listUsers(), flash: String(req.query.flash || ''),
+      fieldError: String(req.query.fieldError || ''),
+      errorField: String(req.query.field || ''),
       adminCount: countAdminUsers(),
       registrationEnabled: getSetting('allow_registration') === '1',
       registrationInviteToken,
@@ -1844,17 +1861,23 @@ export function registerAdminRoutes(app, deps) {
       const username = readAdminAccountUsername(req.body);
       const password = String(req.body.newPassword || req.body.password || '');
       const role = req.body.role === 'admin' ? 'admin' : 'user';
-      if (!username || !password) {
-        return res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.users.flashNeedCredentials')));
+      if (!username) {
+        return usersFieldRedirect(res, 'username', t('admin.users.flashNeedCredentials'));
+      }
+      if (!password) {
+        return usersFieldRedirect(res, 'password', t('admin.users.flashNeedCredentials'));
       }
       if (getUserByUsername(username)) {
-        return res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashExists', { username })));
+        return usersFieldRedirect(res, 'username', tp('admin.users.flashExists', { username }));
       }
       upsertUser({ username, password, role });
       logSystemEvent('info', 'auth', 'user created', { actor: req.user.username, username, role });
       res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashSaved', { username })));
     } catch (error) {
-      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
+      const message = translateKnownErrorMessage(error.message);
+      const field = userErrorField(error.message);
+      if (field) return usersFieldRedirect(res, field, message);
+      res.redirect('/admin/users?flash=' + encodeURIComponent(message));
     }
   });
 
@@ -1875,17 +1898,25 @@ export function registerAdminRoutes(app, deps) {
       const prevTelegramId = String(existing.telegramId ?? '').trim();
       const rawEreaderEmail = readAdminUserField(req.body, username, 'accountEreaderEmail')
         || readAdminUserField(req.body, username, 'ereaderEmail');
+      const scopedField = (base) => adminUserFieldKey(base, username);
       if (rawEreaderEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(rawEreaderEmail)) {
-        throw new Error('Invalid email');
+        return usersFieldRedirect(res, scopedField('accountEreaderEmail'), translateKnownErrorMessage('Invalid email'));
       }
       const rawAccountEmail = readAdminUserField(req.body, username, 'accountEmail');
-      assertAccountEmailAvailable(username, rawAccountEmail);
+      try {
+        assertAccountEmailAvailable(username, rawAccountEmail);
+      } catch (error) {
+        return usersFieldRedirect(res, scopedField('accountEmail'), translateKnownErrorMessage(error.message));
+      }
       if (rawTelegramId !== prevTelegramId && rawTelegramId) {
         const normalizedTg = normalizeTelegramId(rawTelegramId);
-        if (!normalizedTg) throw new Error('Invalid Telegram ID');
+        if (!normalizedTg) {
+          return usersFieldRedirect(res, scopedField('accountTelegramId'), translateKnownErrorMessage('Invalid Telegram ID'));
+        }
         const owner = getUserByTelegramId(normalizedTg);
         if (owner && owner.username !== username) {
-          throw new Error('This Telegram account is already linked to another user');
+          return usersFieldRedirect(res, scopedField('accountTelegramId'),
+            translateKnownErrorMessage('This Telegram account is already linked to another user'));
         }
       }
       updateUser({ username, password, role });
@@ -1914,7 +1945,12 @@ export function registerAdminRoutes(app, deps) {
       });
       res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashUpdated', { username })));
     } catch (error) {
-      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
+      const message = translateKnownErrorMessage(error.message);
+      const field = userErrorField(error.message);
+      if (field === 'password') {
+        return usersFieldRedirect(res, adminUserFieldKey('newPassword', readAdminAccountUsername(req.body)), message);
+      }
+      res.redirect('/admin/users?flash=' + encodeURIComponent(message));
     }
   });
 

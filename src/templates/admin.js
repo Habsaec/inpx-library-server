@@ -221,6 +221,7 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
   const content = `
     <div data-operations-dashboard>
       ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.operations.intro'))}</p>
 
       <div class="admin-status-bar">
         <span class="admin-chip"><strong data-operations-field="statsBooks">${escapeHtml(countLabel('book', Number(operations.totalBooks ?? stats.totalBooks) || 0))}</strong></span>
@@ -434,6 +435,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
           </td>
         </tr>`).join('');
   const content = `
+    <p class="admin-page-intro">${escapeHtml(t('admin.update.intro'))}</p>
     <details class="admin-card admin-card-collapsible" data-admin-collapse="portable-backup">
       <summary>
         <div class="admin-card-title">${escapeHtml(t('admin.portable.title'))}</div>
@@ -529,7 +531,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
   return pageShell({ title: t('admin.nav.backup'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.nav.backup') }], mode: 'admin', currentPath: '/admin/update', csrfToken });
 }
 
-export function renderAdminUsers({ user, stats, indexStatus, users = [], flash = '', adminCount = 0, registrationEnabled = false, registrationInviteToken = '', registrationInviteUrl = '', recaptchaSiteKey = '', recaptchaSecretKey = '', allowAnonymousBrowse = false, allowAnonymousDownload = false, allowAnonymousOpds = false, passwordResetEnabled = false, publicBaseUrl = '', oidc = null, csrfToken = '' }) {
+export function renderAdminUsers({ user, stats, indexStatus, users = [], flash = '', fieldError = '', errorField = '', adminCount = 0, registrationEnabled = false, registrationInviteToken = '', registrationInviteUrl = '', recaptchaSiteKey = '', recaptchaSecretKey = '', allowAnonymousBrowse = false, allowAnonymousDownload = false, allowAnonymousOpds = false, passwordResetEnabled = false, publicBaseUrl = '', oidc = null, csrfToken = '' }) {
   const admins = users.filter((account) => account.role === 'admin');
   const regularUsers = users.filter((account) => account.role !== 'admin');
   const fmtDate = (d) => formatLocaleDateShort(d);
@@ -537,6 +539,12 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
   const accountFlagOn = (value) => Number(value ?? 1) !== 0;
   const accountAutocompleteSection = (account) => `section-admin-${String(account.username).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
   const userField = (base, account) => `${base}__${String(account.username).replace(/[^\w.-]/g, '_')}`;
+  const userInputId = (base, account) => `user-${String(account.username).replace(/[^a-zA-Z0-9_-]/g, '_')}-${base}`;
+  /** Inline error under the input whose exact form name is given. */
+  const fieldErrorFor = (name) => (errorField === name && fieldError
+    ? `<span class="admin-field-error" role="alert">${escapeHtml(fieldError)}</span>`
+    : '');
+  const invalidAttr = (name) => (errorField === name ? ' aria-invalid="true"' : '');
   const renderUserRows = (items = []) => items.map((account) => `
     <details class="admin-user-row ${account.blocked ? 'admin-user-row-blocked' : ''}">
       <summary class="admin-user-row-summary">
@@ -558,30 +566,34 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
           <input type="hidden" name="${escapeHtml(userField('accountFieldsReady', account))}" value="0" data-admin-fields-ready>
           <div class="admin-form-grid">
             <div class="admin-field-group">
-              <label>${escapeHtml(t('admin.users.role'))}</label>
-              <select name="role">
+              <label for="${escapeHtml(userInputId('role', account))}">${escapeHtml(t('admin.users.role'))}</label>
+              <select id="${escapeHtml(userInputId('role', account))}" name="role">
                 <option value="user" ${account.role === 'user' ? 'selected' : ''}>user</option>
                 <option value="admin" ${account.role === 'admin' ? 'selected' : ''}>admin</option>
               </select>
             </div>
             <div class="admin-field-group">
-              <label>${escapeHtml(t('admin.users.newPassword'))}</label>
-              <input type="password" name="${escapeHtml(userField('newPassword', account))}" placeholder="${escapeHtml(t('admin.users.noChangePassword'))}" autocomplete="${escapeHtml(accountAutocompleteSection(account))} new-password" data-admin-no-autofill>
+              <label for="${escapeHtml(userInputId('newPassword', account))}">${escapeHtml(t('admin.users.newPassword'))}</label>
+              <input id="${escapeHtml(userInputId('newPassword', account))}" type="password" name="${escapeHtml(userField('newPassword', account))}" placeholder="${escapeHtml(t('admin.users.noChangePassword'))}" autocomplete="${escapeHtml(accountAutocompleteSection(account))} new-password" data-admin-no-autofill${invalidAttr(userField('newPassword', account))}>
+              ${fieldErrorFor(userField('newPassword', account))}
             </div>
             <div class="admin-field-group">
-              <label>${escapeHtml(t('admin.users.telegramId'))}</label>
-              <input type="text" name="${escapeHtml(userField('accountTelegramId', account))}" value="" placeholder="123456789" inputmode="numeric" pattern="\\d*" autocomplete="${escapeHtml(accountAutocompleteSection(account))} off" data-lpignore="true" data-1p-ignore="true" data-admin-no-autofill data-initial-telegram-id="${escapeHtml(account.telegramId || '')}">
+              <label for="${escapeHtml(userInputId('accountTelegramId', account))}">${escapeHtml(t('admin.users.telegramId'))}</label>
+              <input id="${escapeHtml(userInputId('accountTelegramId', account))}" type="text" name="${escapeHtml(userField('accountTelegramId', account))}" value="" placeholder="123456789" inputmode="numeric" pattern="\\d*" autocomplete="${escapeHtml(accountAutocompleteSection(account))} off" data-lpignore="true" data-1p-ignore="true" data-admin-no-autofill data-initial-telegram-id="${escapeHtml(account.telegramId || '')}"${invalidAttr(userField('accountTelegramId', account))}>
               <span class="admin-field-hint">${escapeHtml(t('admin.users.telegramIdHint'))}</span>
+              ${fieldErrorFor(userField('accountTelegramId', account))}
             </div>
             <div class="admin-field-group">
-              <label>${escapeHtml(t('admin.users.accountEmail'))}</label>
-              <input type="email" name="${escapeHtml(userField('accountEmail', account))}" value="" placeholder="name@example.com" autocomplete="${escapeHtml(accountAutocompleteSection(account))} off" data-lpignore="true" data-1p-ignore="true" data-admin-no-autofill data-initial-account-email="${escapeHtml(account.email || '')}">
+              <label for="${escapeHtml(userInputId('accountEmail', account))}">${escapeHtml(t('admin.users.accountEmail'))}</label>
+              <input id="${escapeHtml(userInputId('accountEmail', account))}" type="email" name="${escapeHtml(userField('accountEmail', account))}" value="" placeholder="name@example.com" autocomplete="${escapeHtml(accountAutocompleteSection(account))} off" data-lpignore="true" data-1p-ignore="true" data-admin-no-autofill data-initial-account-email="${escapeHtml(account.email || '')}"${invalidAttr(userField('accountEmail', account))}>
               <span class="admin-field-hint">${escapeHtml(t('admin.users.accountEmailHint'))}</span>
+              ${fieldErrorFor(userField('accountEmail', account))}
             </div>
             <div class="admin-field-group">
-              <label>${escapeHtml(t('admin.users.ereaderEmail'))}</label>
-              <input type="email" name="${escapeHtml(userField('accountEreaderEmail', account))}" value="" placeholder="kindle@kindle.com" autocomplete="${escapeHtml(accountAutocompleteSection(account))} off" data-lpignore="true" data-1p-ignore="true" data-admin-no-autofill data-initial-ereader-email="${escapeHtml(account.ereaderEmail || '')}">
+              <label for="${escapeHtml(userInputId('accountEreaderEmail', account))}">${escapeHtml(t('admin.users.ereaderEmail'))}</label>
+              <input id="${escapeHtml(userInputId('accountEreaderEmail', account))}" type="email" name="${escapeHtml(userField('accountEreaderEmail', account))}" value="" placeholder="kindle@kindle.com" autocomplete="${escapeHtml(accountAutocompleteSection(account))} off" data-lpignore="true" data-1p-ignore="true" data-admin-no-autofill data-initial-ereader-email="${escapeHtml(account.ereaderEmail || '')}"${invalidAttr(userField('accountEreaderEmail', account))}>
               <span class="admin-field-hint">${escapeHtml(t('admin.users.ereaderEmailHint'))}</span>
+              ${fieldErrorFor(userField('accountEreaderEmail', account))}
             </div>
             <div class="admin-field-group" style="flex-direction:row;align-items:center;gap:10px;">
               <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;">
@@ -621,6 +633,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
   `).join('');
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.users.intro'))}</p>
 
     ${renderAdminTabs('users', [
       { id: 'users', label: t('admin.users.tabUsers') },
@@ -655,11 +668,13 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
         <div class="admin-form-grid admin-form-grid--3">
           <div class="admin-field-group">
             <label for="new-username">${escapeHtml(t('login.username'))}</label>
-            <input id="new-username" name="username" autocomplete="off">
+            <input id="new-username" name="username" autocomplete="off"${invalidAttr('username')}>
+            ${fieldErrorFor('username')}
           </div>
           <div class="admin-field-group">
             <label for="new-password">${escapeHtml(t('login.password'))}</label>
-            <input id="new-password" type="password" name="password" autocomplete="new-password">
+            <input id="new-password" type="password" name="password" autocomplete="new-password"${invalidAttr('password')}>
+            ${fieldErrorFor('password')}
           </div>
           <div class="admin-field-group">
             <label for="new-role">${escapeHtml(t('admin.users.role'))}</label>
@@ -691,41 +706,41 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
         </div>
         <div class="admin-form-grid admin-form-grid--align-start">
           <div class="admin-field-group">
-            <label>${escapeHtml(t('admin.oidc.issuer'))}</label>
-            <input type="url" name="issuer" value="${escapeHtml(oidc?.issuer || '')}" placeholder="https://auth.example.com/application/o/inpx/" autocomplete="off">
+            <label for="admin-issuer">${escapeHtml(t('admin.oidc.issuer'))}</label>
+            <input id="admin-issuer" type="url" name="issuer" value="${escapeHtml(oidc?.issuer || '')}" placeholder="https://auth.example.com/application/o/inpx/" autocomplete="off">
             <span class="admin-field-hint">${escapeHtml(t('admin.oidc.issuerHint'))}</span>
           </div>
           <div class="admin-field-group">
-            <label>${escapeHtml(t('admin.oidc.clientId'))}</label>
-            <input type="text" name="clientId" value="${escapeHtml(oidc?.clientId || '')}" autocomplete="off">
+            <label for="admin-clientId">${escapeHtml(t('admin.oidc.clientId'))}</label>
+            <input id="admin-clientId" type="text" name="clientId" value="${escapeHtml(oidc?.clientId || '')}" autocomplete="off">
           </div>
           <div class="admin-field-group">
-            <label>${escapeHtml(t('admin.oidc.clientSecret'))}</label>
-            <input type="password" name="clientSecret" value="" placeholder="${oidc?.clientSecret ? '••••••••' : ''}" autocomplete="new-password">
+            <label for="admin-clientSecret">${escapeHtml(t('admin.oidc.clientSecret'))}</label>
+            <input id="admin-clientSecret" type="password" name="clientSecret" value="" placeholder="${oidc?.clientSecret ? '••••••••' : ''}" autocomplete="new-password">
             <span class="admin-field-hint">${escapeHtml(t('admin.oidc.clientSecretHint'))}</span>
           </div>
           <div class="admin-field-group">
-            <label>${escapeHtml(t('admin.oidc.redirectUri'))}</label>
-            <input type="url" name="redirectUri" value="${escapeHtml(oidc?.redirectUri || '')}" placeholder="${escapeHtml((publicBaseUrl || 'https://books.example.com').replace(/\/+$/, '') + '/auth/oidc/callback')}" autocomplete="off">
+            <label for="admin-redirectUri">${escapeHtml(t('admin.oidc.redirectUri'))}</label>
+            <input id="admin-redirectUri" type="url" name="redirectUri" value="${escapeHtml(oidc?.redirectUri || '')}" placeholder="${escapeHtml((publicBaseUrl || 'https://books.example.com').replace(/\/+$/, '') + '/auth/oidc/callback')}" autocomplete="off">
             <span class="admin-field-hint">${escapeHtml(t('admin.oidc.redirectUriHint'))}</span>
           </div>
           <div class="admin-field-group">
-            <label>${escapeHtml(t('admin.oidc.scopes'))}</label>
-            <input type="text" name="scopes" value="${escapeHtml(oidc?.scopes || 'openid profile email')}" autocomplete="off">
+            <label for="admin-scopes">${escapeHtml(t('admin.oidc.scopes'))}</label>
+            <input id="admin-scopes" type="text" name="scopes" value="${escapeHtml(oidc?.scopes || 'openid profile email')}" autocomplete="off">
           </div>
           <div class="admin-field-group">
-            <label>${escapeHtml(t('admin.oidc.usernameClaim'))}</label>
-            <input type="text" name="usernameClaim" value="${escapeHtml(oidc?.usernameClaim || '')}" placeholder="preferred_username" autocomplete="off">
+            <label for="admin-usernameClaim">${escapeHtml(t('admin.oidc.usernameClaim'))}</label>
+            <input id="admin-usernameClaim" type="text" name="usernameClaim" value="${escapeHtml(oidc?.usernameClaim || '')}" placeholder="preferred_username" autocomplete="off">
             <span class="admin-field-hint">${escapeHtml(t('admin.oidc.usernameClaimHint'))}</span>
           </div>
           <div class="admin-field-group">
-            <label>${escapeHtml(t('admin.oidc.adminClaim'))}</label>
-            <input type="text" name="adminClaim" value="${escapeHtml(oidc?.adminClaim || '')}" placeholder="groups" autocomplete="off">
+            <label for="admin-adminClaim">${escapeHtml(t('admin.oidc.adminClaim'))}</label>
+            <input id="admin-adminClaim" type="text" name="adminClaim" value="${escapeHtml(oidc?.adminClaim || '')}" placeholder="groups" autocomplete="off">
             <span class="admin-field-hint">${escapeHtml(t('admin.oidc.adminClaimHint'))}</span>
           </div>
           <div class="admin-field-group">
-            <label>${escapeHtml(t('admin.oidc.adminValue'))}</label>
-            <input type="text" name="adminValue" value="${escapeHtml(oidc?.adminValue || '')}" placeholder="inpx-admins" autocomplete="off">
+            <label for="admin-adminValue">${escapeHtml(t('admin.oidc.adminValue'))}</label>
+            <input id="admin-adminValue" type="text" name="adminValue" value="${escapeHtml(oidc?.adminValue || '')}" placeholder="inpx-admins" autocomplete="off">
           </div>
         </div>
         <div class="admin-field-group" style="flex-direction:row;align-items:center;gap:10px;margin-top:8px;">
@@ -825,12 +840,12 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
             ${csrfHiddenField(csrfToken)}
             <div class="admin-form-grid admin-form-grid--align-start">
               <div class="admin-field-group">
-                <label>Site Key</label>
-                <input name="siteKey" value="${escapeHtml(recaptchaSiteKey)}" placeholder="6Le..." autocomplete="off">
+                <label for="admin-siteKey">Site Key</label>
+                <input id="admin-siteKey" name="siteKey" value="${escapeHtml(recaptchaSiteKey)}" placeholder="6Le..." autocomplete="off">
               </div>
               <div class="admin-field-group">
-                <label>Secret Key</label>
-                <input name="secretKey" value="" placeholder="${recaptchaSecretKey ? '••••••••' + escapeHtml(recaptchaSecretKey.slice(-4)) : '6Le...'}" autocomplete="off">
+                <label for="admin-secretKey">Secret Key</label>
+                <input id="admin-secretKey" name="secretKey" value="" placeholder="${recaptchaSecretKey ? '••••••••' + escapeHtml(recaptchaSecretKey.slice(-4)) : '6Le...'}" autocomplete="off">
               </div>
             </div>
             <div class="admin-actions-row">
@@ -875,6 +890,7 @@ export function renderAdminEvents({ user, stats, indexStatus, events = [], total
     : `${renderEmptyState({ title: t('admin.events.empty'), compact: true })}`;
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.events.intro'))}</p>
 
     <div class="admin-card" data-admin-events-page>
       <div class="admin-events-bar">
@@ -1047,6 +1063,7 @@ export function renderAdminContent({
 
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.content.intro'))}</p>
     ${renderAdminTabs('content', [
     { id: 'catalog', label: t('admin.content.tabCatalog') },
     { id: 'collections', label: t('admin.content.tabCollections') }
@@ -1235,6 +1252,7 @@ export function renderAdminDuplicates({ user, stats, indexStatus, flash = '', cs
      (см. initDuplicatesPage в public/app.js). */
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.duplicates.intro'))}</p>
     <div data-duplicates-page data-page="1">
       <div id="dup-filter-wrap"></div>
       <div id="dup-results"></div>
@@ -1526,6 +1544,7 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
 
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.sources.intro'))}</p>
 
     <div class="admin-card" data-sources-card>
       <div class="admin-card-title">${escapeHtml(t('admin.sources.cardTitle'))}</div>
@@ -1606,19 +1625,20 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
 export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordResetEnabled = false, publicBaseUrl = '', flash = '', csrfToken = '' }) {
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.smtp.intro'))}</p>
     <div class="admin-card admin-card--form">
       <div class="admin-card-title">${escapeHtml(t('admin.smtp.cardTitle'))}</div>
       <div class="admin-card-subtitle">${escapeHtml(t('admin.smtp.cardSubtitle'))}</div>
       <form method="POST" action="/admin/smtp" data-track-dirty>
         ${csrfHiddenField(csrfToken)}
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.smtp.host'))}</label>
-          <input type="text" name="host" value="${escapeHtml(smtp.host || '')}" placeholder="smtp.gmail.com">
+          <label for="admin-host">${escapeHtml(t('admin.smtp.host'))}</label>
+          <input id="admin-host" type="text" name="host" value="${escapeHtml(smtp.host || '')}" placeholder="smtp.gmail.com">
         </div>
         <div class="admin-form-grid admin-form-grid--gap-12">
           <div class="admin-field-group">
-            <label>${escapeHtml(t('admin.smtp.port'))}</label>
-            <input type="number" name="port" value="${smtp.port || 587}" placeholder="587">
+            <label for="admin-port">${escapeHtml(t('admin.smtp.port'))}</label>
+            <input id="admin-port" type="number" name="port" value="${smtp.port || 587}" placeholder="587">
           </div>
           <div class="admin-field-group" style="justify-content:flex-end;">
             <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;">
@@ -1628,17 +1648,17 @@ export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordR
           </div>
         </div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.smtp.user'))}</label>
-          <input type="text" name="user" value="${escapeHtml(smtp.user || '')}" placeholder="your@gmail.com" autocomplete="off">
+          <label for="admin-user">${escapeHtml(t('admin.smtp.user'))}</label>
+          <input id="admin-user" type="text" name="user" value="${escapeHtml(smtp.user || '')}" placeholder="your@gmail.com" autocomplete="off">
         </div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.smtp.pass'))}</label>
-          <input type="password" name="pass" value="${escapeHtml(smtp.pass || '')}" placeholder="App Password" autocomplete="off">
+          <label for="admin-pass">${escapeHtml(t('admin.smtp.pass'))}</label>
+          <input id="admin-pass" type="password" name="pass" value="${escapeHtml(smtp.pass || '')}" placeholder="App Password" autocomplete="off">
           <span class="admin-field-hint">${escapeHtml(t('admin.smtp.passHint'))} <a href="https://myaccount.google.com/apppasswords" target="_blank" style="color:var(--accent);">App Password</a></span>
         </div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.smtp.from'))}</label>
-          <input type="email" name="from" value="${escapeHtml(smtp.from || '')}" placeholder="your@gmail.com">
+          <label for="admin-from">${escapeHtml(t('admin.smtp.from'))}</label>
+          <input id="admin-from" type="email" name="from" value="${escapeHtml(smtp.from || '')}" placeholder="your@gmail.com">
         </div>
         <div class="admin-actions-row">
           <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
@@ -1660,8 +1680,8 @@ export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordR
           </label>
         </div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.smtp.publicBaseUrl'))}</label>
-          <input type="url" name="publicBaseUrl" value="${escapeHtml(publicBaseUrl || '')}" placeholder="https://books.example.com" autocomplete="off">
+          <label for="admin-publicBaseUrl">${escapeHtml(t('admin.smtp.publicBaseUrl'))}</label>
+          <input id="admin-publicBaseUrl" type="url" name="publicBaseUrl" value="${escapeHtml(publicBaseUrl || '')}" placeholder="https://books.example.com" autocomplete="off">
           <span class="admin-field-hint">${escapeHtml(t('admin.smtp.publicBaseUrlHint'))}</span>
         </div>
         <div class="admin-actions-row">
@@ -1683,6 +1703,7 @@ export function renderAdminTelegram({ user, stats, indexStatus, tg = {}, botRunn
   const announceChatCount = Number(tg.announceChatCount) || 0;
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.telegram.intro'))}</p>
     <form method="POST" action="/admin/telegram" data-track-dirty>
       ${csrfHiddenField(csrfToken)}
       <div class="admin-card admin-card--form">
@@ -1700,26 +1721,26 @@ export function renderAdminTelegram({ user, stats, indexStatus, tg = {}, botRunn
           </label>
         </div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.telegram.token'))}</label>
-          <input type="password" name="token" value="" placeholder="${tokenSaved ? escapeHtml(t('admin.telegram.tokenSavedPlaceholder')) : '123456789:AAxxxxxx...'}" autocomplete="new-password">
+          <label for="admin-token">${escapeHtml(t('admin.telegram.token'))}</label>
+          <input id="admin-token" type="password" name="token" value="" placeholder="${tokenSaved ? escapeHtml(t('admin.telegram.tokenSavedPlaceholder')) : '123456789:AAxxxxxx...'}" autocomplete="new-password">
           <span class="admin-field-hint">${escapeHtml(t('admin.telegram.tokenHint'))} <a href="https://t.me/BotFather" target="_blank" rel="noopener" style="color:var(--accent);">@BotFather</a>${tokenSaved ? ` · ${escapeHtml(t('admin.telegram.tokenSavedHint'))}` : ''}</span>
         </div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.telegram.apiUrl'))}</label>
-          <input type="url" name="telegramApiUrl" value="${escapeHtml(tg.apiUrl || '')}" placeholder="${escapeHtml(tg.apiUrlDefault || 'https://api.telegram.org')}" autocomplete="off" spellcheck="false">
+          <label for="admin-telegramApiUrl">${escapeHtml(t('admin.telegram.apiUrl'))}</label>
+          <input id="admin-telegramApiUrl" type="url" name="telegramApiUrl" value="${escapeHtml(tg.apiUrl || '')}" placeholder="${escapeHtml(tg.apiUrlDefault || 'https://api.telegram.org')}" autocomplete="off" spellcheck="false">
           <span class="admin-field-hint">${escapeHtml(t('admin.telegram.apiUrlHint'))}</span>
         </div>
       </div>
       <div class="admin-card admin-card--form">
         <div class="admin-card-title">${escapeHtml(t('admin.telegram.accessTitle'))}</div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.telegram.allowedUsers'))}</label>
-          <input type="text" name="allowedUsers" value="${escapeHtml(tg.allowedUsers || '')}" placeholder="123456789, 987654321">
+          <label for="admin-allowedUsers">${escapeHtml(t('admin.telegram.allowedUsers'))}</label>
+          <input id="admin-allowedUsers" type="text" name="allowedUsers" value="${escapeHtml(tg.allowedUsers || '')}" placeholder="123456789, 987654321">
           <span class="admin-field-hint">${escapeHtml(t('admin.telegram.allowedUsersHint'))}</span>
         </div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.telegram.accessMode'))}</label>
-          <select name="accessMode">
+          <label for="admin-accessMode">${escapeHtml(t('admin.telegram.accessMode'))}</label>
+          <select id="admin-accessMode" name="accessMode">
             <option value="whitelist_or_linked" ${(tg.accessMode || 'whitelist_or_linked') === 'whitelist_or_linked' ? 'selected' : ''}>${escapeHtml(t('admin.telegram.accessModeWhitelistOrLinked'))}</option>
             <option value="linked_only" ${tg.accessMode === 'linked_only' ? 'selected' : ''}>${escapeHtml(t('admin.telegram.accessModeLinkedOnly'))}</option>
             <option value="open" ${tg.accessMode === 'open' ? 'selected' : ''}>${escapeHtml(t('admin.telegram.accessModeOpen'))}</option>
@@ -1730,23 +1751,23 @@ export function renderAdminTelegram({ user, stats, indexStatus, tg = {}, botRunn
       <div class="admin-card admin-card--form">
         <div class="admin-card-title">${escapeHtml(t('admin.telegram.textsTitle'))}</div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.telegram.profileDescription'))}</label>
-          <textarea name="profileDescription" rows="6">${escapeHtml(profileDescription)}</textarea>
+          <label for="admin-profileDescription">${escapeHtml(t('admin.telegram.profileDescription'))}</label>
+          <textarea id="admin-profileDescription" name="profileDescription" rows="6">${escapeHtml(profileDescription)}</textarea>
           <span class="admin-field-hint">${escapeHtml(t('admin.telegram.profileDescriptionHint'))}</span>
         </div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.telegram.profileShortDescription'))}</label>
-          <input type="text" name="profileShortDescription" value="${escapeHtml(profileShortDescription)}" maxlength="120">
+          <label for="admin-profileShortDescription">${escapeHtml(t('admin.telegram.profileShortDescription'))}</label>
+          <input id="admin-profileShortDescription" type="text" name="profileShortDescription" value="${escapeHtml(profileShortDescription)}" maxlength="120">
           <span class="admin-field-hint">${escapeHtml(t('admin.telegram.profileShortDescriptionHint'))}</span>
         </div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.telegram.welcomeMessage'))}</label>
-          <textarea name="welcomeMessage" rows="8">${escapeHtml(welcomeMessage)}</textarea>
+          <label for="admin-welcomeMessage">${escapeHtml(t('admin.telegram.welcomeMessage'))}</label>
+          <textarea id="admin-welcomeMessage" name="welcomeMessage" rows="8">${escapeHtml(welcomeMessage)}</textarea>
           <span class="admin-field-hint">${escapeHtml(t('admin.telegram.welcomeMessageHint'))}</span>
         </div>
         <div class="admin-field-group">
-          <label>${escapeHtml(t('admin.telegram.welcomeButtons'))}</label>
-          <textarea name="welcomeButtons" rows="5" placeholder="${escapeHtml(t('admin.telegram.buttonsPlaceholder'))}">${escapeHtml(tg.welcomeButtons || TELEGRAM_DEFAULT_WELCOME_BUTTONS)}</textarea>
+          <label for="admin-welcomeButtons">${escapeHtml(t('admin.telegram.welcomeButtons'))}</label>
+          <textarea id="admin-welcomeButtons" name="welcomeButtons" rows="5" placeholder="${escapeHtml(t('admin.telegram.buttonsPlaceholder'))}">${escapeHtml(tg.welcomeButtons || TELEGRAM_DEFAULT_WELCOME_BUTTONS)}</textarea>
           <span class="admin-field-hint">${escapeHtml(t('admin.telegram.buttonsHint'))}</span>
         </div>
       </div>
