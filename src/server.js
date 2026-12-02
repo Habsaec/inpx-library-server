@@ -115,6 +115,7 @@ import {
   renderAdminUpdate,
   renderAdminSources,
   renderAdminAppearance,
+  renderAdminAppearanceTheme,
   renderReader,
   renderMaintenance,
   setSiteName,

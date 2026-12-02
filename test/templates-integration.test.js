@@ -24,6 +24,7 @@ test('templates.js barrel exports all expected symbols', async () => {
     'renderOperations', 'renderAdminUpdate', 'renderAdminUsers',
     'renderAdminEvents', 'renderAdminContent', 'renderAdminDuplicates',
     'renderAdminSources', 'renderAdminSmtp',
+    'renderAdminAppearance', 'renderAdminAppearanceTheme',
     // opds
     'renderOpdsRoot', 'renderOpdsOpenSearch',
     'renderOpdsSectionFeed', 'renderOpdsBooksFeed', 'renderOpdsBookDetail'
@@ -31,6 +32,21 @@ test('templates.js barrel exports all expected symbols', async () => {
   for (const name of expected) {
     assert.strictEqual(typeof m[name], 'function', `Missing export: ${name}`);
   }
+});
+
+test('server.js imports every template it passes to the routes', async () => {
+  const fs = await import('node:fs');
+  const source = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  const importBlock = /import \{([^}]*)\} from '\.\/templates\.js';/.exec(source);
+  assert.ok(importBlock, 'server.js imports from templates.js');
+  const imported = new Set(importBlock[1].split(',').map((name) => name.trim()).filter(Boolean));
+  const passed = new Set();
+  for (const match of source.matchAll(/templates: \{([\s\S]*?)\}/g)) {
+    for (const name of match[1].split(',').map((entry) => entry.trim()).filter(Boolean)) passed.add(name);
+  }
+  assert.ok(passed.size > 10, 'template maps were found');
+  const missing = [...passed].filter((name) => !imported.has(name));
+  assert.deepEqual(missing, [], `templates used but not imported: ${missing.join(', ')}`);
 });
 
 // ── 2. Shared helpers ───────────────────────────────────────────────
