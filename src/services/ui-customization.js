@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { getSharp } from './sharp-loader.js';
 import { setSetting } from '../db.js';
-import { themeSetSetting, themeSetAssetPath } from './theme-sets.js';
+import { themeSetSetting, themeSetAssetPath, THEME_SET_UPLOAD_ASSETS } from './theme-sets.js';
 
 /* Every appearance read goes through the active theme set (src/services/theme-sets.js): a scheduled
    set overrides the keys it covers; admin appearance routes run in the base context and see the main
@@ -114,7 +114,8 @@ function overlayStrengthFromBgContrast(contrast) {
 }
 const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_FONT_BYTES = 2 * 1024 * 1024;
-const VALID_ASSETS = new Set(['logo', 'favicon', 'background', 'header', 'cover', 'font']);
+const HEADER_ASSETS = ['header', 'header-light', 'header-dark'];
+const VALID_ASSETS = new Set(['logo', 'favicon', 'background', ...HEADER_ASSETS, 'cover', 'font']);
 export const DEFAULT_HEADER_HEIGHT = 180;
 export const MIN_HEADER_HEIGHT = 80;
 export const MAX_HEADER_HEIGHT = 640;
@@ -135,7 +136,9 @@ const SERVE_MAP = {
   favicon: { file: 'favicon-32.png', type: 'image/png' },
   'favicon-192': { file: 'favicon-192.png', type: 'image/png' },
   background: { file: 'background.webp', type: 'image/webp' },
-  header: { file: 'header.webp', type: 'image/webp' },
+  ...Object.fromEntries(HEADER_ASSETS.map((asset) => [asset, {
+    file: THEME_SET_UPLOAD_ASSETS[asset], type: 'image/webp',
+  }])),
   cover: { file: 'cover.webp', type: 'image/webp' },
 };
 
@@ -913,6 +916,9 @@ export function getUiCustomization() {
   const backgroundUrl = fileMtimeUrl('/custom/ui/background', 'background.webp');
   const customHeaderUrl = fileMtimeUrl('/custom/ui/header', 'header.webp');
   const headerUrl = customHeaderUrl || bundledHeaderUrl();
+  const headerVariants = Object.fromEntries(['light', 'dark'].map((mode) => [
+    mode, fileMtimeUrl(`/custom/ui/header-${mode}`, THEME_SET_UPLOAD_ASSETS[`header-${mode}`]),
+  ]));
   const headerHeight = readHeaderHeight();
   const headerPosition = readHeaderPosition();
   const headerSize = readHeaderSize();
@@ -978,6 +984,7 @@ export function getUiCustomization() {
     faviconAppleUrl,
     backgroundUrl,
     headerUrl,
+    headerVariants,
     headerHeight,
     headerPosition,
     headerSize,
@@ -995,7 +1002,7 @@ export function getUiCustomization() {
     hasCustomManuscript: hasManuscriptSettingsConfigured(),
     hasBackground: Boolean(backgroundUrl),
     hasCustomHeader: Boolean(customHeaderUrl),
-    hasHeader: showHeader && Boolean(headerUrl),
+    hasHeader: showHeader && Boolean(headerUrl || headerVariants.light || headerVariants.dark),
     hasLogo: Boolean(logoUrl),
     radiusPreset,
     shadowPreset,
@@ -1203,7 +1210,7 @@ export function getThemePreviewFromDraft(draft = {}) {
   const showHeader = draft.showHeader !== undefined
     ? draftStr(draft.showHeader) !== '0'
     : saved.showHeader !== false;
-  const headerOn = showHeader && Boolean(saved.headerUrl);
+  const headerOn = showHeader && Boolean(saved.headerUrl || saved.headerVariants.light || saved.headerVariants.dark);
   if (headerOn) {
     vars.push(
       `--ui-header-image:url("${saved.headerUrl}")`,
@@ -1677,7 +1684,7 @@ export async function saveUiAsset(asset, buffer, options = {}) {
     if (forMainLook && hasUiDynamicThemeFromBg()) {
       await refreshBgThemePaletteFromFile();
     }
-  } else if (asset === 'header') {
+  } else if (HEADER_ASSETS.includes(asset)) {
     let pipeline = image.clone();
     try {
       pipeline = pipeline.trim({ threshold: 12 });
@@ -1688,7 +1695,7 @@ export async function saveUiAsset(asset, buffer, options = {}) {
       .resize(2560, 1400, { fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 84 })
       .toBuffer();
-    fs.writeFileSync(target('header.webp'), out);
+    fs.writeFileSync(target(THEME_SET_UPLOAD_ASSETS[asset]), out);
   } else if (asset === 'cover') {
     const out = await image
       .clone()
@@ -1737,7 +1744,7 @@ export function removeUiAsset(asset) {
     logo: ['logo.png'],
     favicon: ['favicon-32.png', 'favicon-192.png'],
     background: ['background.webp'],
-    header: ['header.webp'],
+    ...Object.fromEntries(HEADER_ASSETS.map((name) => [name, [THEME_SET_UPLOAD_ASSETS[name]]])),
     cover: ['cover.webp'],
   }[asset];
   for (const fileName of files) {
@@ -1805,6 +1812,7 @@ export function getUiAppearanceFormState() {
     hasHeader: ui.hasHeader,
     hasCustomHeader: ui.hasCustomHeader,
     headerUrl: ui.headerUrl,
+    headerVariants: ui.headerVariants,
     showHeader: ui.showHeader,
     showLogo: ui.showLogo,
     showLogoOnLogin: ui.showLogoOnLogin,

@@ -1816,11 +1816,13 @@ export function initDb() {
       FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
     );
 
-/* Retroactively mark books with 95%+ reading progress as read */
+/* Retroactively mark books with 99%+ reading progress as read.
+   Keep detached positions for reattachment after reindexing; only mark existing books. */
 INSERT OR IGNORE INTO read_books(username, book_id, created_at)
 SELECT rp.username, rp.book_id, rp.updated_at
 FROM reading_positions rp
 WHERE rp.progress >= 99
+  AND EXISTS (SELECT 1 FROM books b WHERE b.id = rp.book_id)
   AND NOT EXISTS (SELECT 1 FROM read_books rb WHERE rb.username = rp.username AND rb.book_id = rp.book_id);
 
     /* «Хочу прочитать»: a book leaves the list once it is opened or marked read. */
@@ -3722,6 +3724,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS settings (
 
 const _settingCache = new Map();
 
+export function invalidateSettingsCache() {
+  _settingCache.clear();
+}
+
 let _stmtGetSetting = null;
 export function getSetting(key) {
   const cached = _settingCache.get(key);
@@ -3751,7 +3757,7 @@ export function dryRunSettings(fn) {
   } catch (error) {
     if (error !== ROLLBACK) throw error;
   } finally {
-    _settingCache.clear();
+    invalidateSettingsCache();
   }
   return out;
 }

@@ -1802,28 +1802,41 @@ function renderThemeSetsPanel({ sets = [], schedule = {}, active = null, upcomin
     return `<span class="ui-preset-swatch" style="--preset-dark:${escapeHtml(dark)};--preset-light:${escapeHtml(light)};--preset-accent-dark:${escapeHtml(accentDark)};--preset-accent-light:${escapeHtml(accentLight)}"></span>`;
   };
   /* own header picture, else its background picture, else a note */
+  const pictureAssets = [
+    ['header-light', 'header-light.webp'],
+    ['header-dark', 'header-dark.webp'], ['background', 'background.webp'],
+  ];
+  const pictureUrl = (set, asset) => `/custom/ui/${asset}?s=${set.id}&v=${encodeURIComponent(set.updatedAt || set.createdAt)}`;
   const thumb = (set) => {
-    const asset = set.files.includes('header.webp') ? 'header' : (set.files.includes('background.webp') ? 'background' : '');
+    const [asset] = pictureAssets.find(([, file]) => set.files.includes(file)) || [];
     return asset
-      ? `<img class="ui-theme-set-thumb" data-set-thumb="${asset}" src="/custom/ui/${asset}?s=${escapeHtml(set.id)}&amp;v=${encodeURIComponent(set.updatedAt || set.createdAt)}" alt="" loading="lazy">`
+      ? `<img class="ui-theme-set-thumb" src="${escapeHtml(pictureUrl(set, asset))}" alt="" loading="lazy">`
       : `<span class="ui-theme-set-thumb ui-theme-set-thumb--empty">${escapeHtml(t('admin.ui.sets.noHeader'))}</span>`;
   };
   const action = (set, name, label, cls = 'button') => `
-    <form method="post" action="/admin/settings/ui/sets/${escapeHtml(set.id)}/${name}"${name === 'delete' ? ` data-confirm="${escapeHtml(tp('admin.ui.sets.confirmDelete', { name: set.name }))}"` : ''}${name === 'apply' ? ` data-confirm="${escapeHtml(t('admin.ui.sets.confirmApply'))}"` : ''}${name === 'replace' ? ` data-confirm="${escapeHtml(t('admin.ui.sets.confirmReplace'))}"` : ''}>
+    <form method="post" action="/admin/settings/ui/sets/${escapeHtml(set.id)}/${name}"${name === 'delete' ? ` data-confirm="${escapeHtml(tp('admin.ui.sets.confirmDelete', { name: set.name }))}"` : ''}${name === 'replace' ? ` data-confirm="${escapeHtml(t('admin.ui.sets.confirmReplace'))}"` : ''}>
       ${csrfHiddenField(csrfToken)}
       <button type="submit" class="${cls}">${escapeHtml(label)}</button>
     </form>`;
-  const rows = sets.map((set, index) => `
+  const rows = sets.map((set) => `
     <li class="ui-theme-set${active?.id === set.id ? ' is-active' : ''}">
       ${thumb(set)}
       <div class="ui-theme-set-body">
+        <div class="ui-theme-set-title">
+          ${swatch(set)} <strong>${escapeHtml(set.name)}</strong>
+          ${active?.id === set.id ? `<span class="ui-theme-set-badge">${escapeHtml(t('admin.ui.sets.activeBadge'))}</span>` : ''}
+        </div>
+        <div class="ui-theme-set-actions">
+          ${active?.id === set.id
+            ? action(set, 'deactivate', t('admin.ui.sets.deactivate'))
+            : action(set, 'activate', t('admin.ui.sets.activate'), 'button button-primary')}
+          <a class="button" href="/admin/settings/ui/sets/${escapeHtml(set.id)}/preview">${escapeHtml(t('admin.ui.sets.preview'))}</a>
+        </div>
         <form class="ui-theme-set-edit" method="post" action="/admin/settings/ui/sets/${escapeHtml(set.id)}/update">
           ${csrfHiddenField(csrfToken)}
-          <div class="ui-theme-set-title">
-            ${swatch(set)}
-            <input type="text" name="name" value="${escapeHtml(set.name)}" maxlength="60" aria-label="${escapeHtml(t('admin.ui.sets.name'))}" required>
-            ${active?.id === set.id ? `<span class="ui-theme-set-badge">${escapeHtml(t('admin.ui.sets.activeBadge'))}</span>` : ''}
-          </div>
+          <label>${escapeHtml(t('admin.ui.sets.name'))}
+            <input type="text" name="name" value="${escapeHtml(set.name)}" maxlength="60" required>
+          </label>
           <div class="ui-theme-set-decor">
             <input type="hidden" name="decorForm" value="1">
             <span>${escapeHtml(t('admin.ui.decor'))}:</span>
@@ -1834,28 +1847,23 @@ function renderThemeSetsPanel({ sets = [], schedule = {}, active = null, upcomin
   }).join('')}
           </div>
           <div class="ui-theme-set-dates">
-            <label>${escapeHtml(t('admin.ui.sets.from'))} <input type="text" name="from" value="${escapeHtml(md(set.from))}" placeholder="20.12" pattern="\\d{1,2}\\.\\d{1,2}" inputmode="decimal" size="5"></label>
-            <label>${escapeHtml(t('admin.ui.sets.to'))} <input type="text" name="to" value="${escapeHtml(md(set.to))}" placeholder="10.01" pattern="\\d{1,2}\\.\\d{1,2}" inputmode="decimal" size="5"></label>
+            <label>${escapeHtml(t('admin.ui.sets.from'))} <input type="text" name="from" value="${escapeHtml(md(set.from))}" placeholder="20.12" maxlength="5" size="5"></label>
+            <label>${escapeHtml(t('admin.ui.sets.to'))} <input type="text" name="to" value="${escapeHtml(md(set.to))}" placeholder="10.01" maxlength="5" size="5"></label>
             <button type="submit" class="button">${escapeHtml(t('admin.save'))}</button>
           </div>
           <span class="admin-field-hint">${escapeHtml(set.includeLogo ? t('admin.ui.sets.withLogo') : t('admin.ui.sets.withoutLogo'))}</span>
         </form>
         <div class="ui-theme-set-pics" data-set-pics="${escapeHtml(set.id)}">
-          ${[['background', 'background.webp'], ['header', 'header.webp']].map(([asset, file]) => {
+          ${pictureAssets.map(([asset, file]) => {
     const has = set.files.includes(file);
     return `<span class="ui-theme-set-pic">
-            <span>${escapeHtml(t(`admin.ui.sets.pic_${asset}`))}: <strong data-set-pic-state="${asset}">${escapeHtml(t(has ? 'admin.ui.sets.picOwn' : 'admin.ui.sets.picNone'))}</strong></span>
+            <span>${escapeHtml(t(`admin.ui.sets.pic_${asset}`))}: <strong data-set-pic-state="${asset}" data-set-pic-url="${has ? escapeHtml(pictureUrl(set, asset)) : ''}">${escapeHtml(t(has ? 'admin.ui.sets.picOwn' : 'admin.ui.sets.picNone'))}</strong></span>
             <label class="button">${escapeHtml(t('admin.ui.sets.picUpload'))}<input type="file" accept="image/*" hidden data-set-upload="${asset}"></label>
             <button type="button" class="button" data-set-remove="${asset}"${has ? '' : ' hidden'}>${escapeHtml(t('admin.ui.sets.picRemove'))}</button>
           </span>`;
   }).join('')}
         </div>
         <div class="ui-theme-set-actions">
-          ${index > 0 ? action(set, 'up', '↑') : ''}
-          ${index < sets.length - 1 ? action(set, 'down', '↓') : ''}
-          <a class="button" href="/admin/settings/ui/sets/${escapeHtml(set.id)}/preview">${escapeHtml(t('admin.ui.sets.preview'))}</a>
-          ${action(set, 'apply', t('admin.ui.sets.apply'))}
-          <button type="submit" class="button" form="ui-main-form" formaction="/admin/settings/ui/sets/${escapeHtml(set.id)}/replace" name="fromPreview" value="1" data-confirm="${escapeHtml(t('admin.ui.sets.confirmReplace'))}">${escapeHtml(t('admin.ui.sets.replace'))}</button>
           ${action(set, 'delete', t('admin.ui.sets.delete'), 'button-danger')}
         </div>
       </div>
@@ -1866,9 +1874,28 @@ function renderThemeSetsPanel({ sets = [], schedule = {}, active = null, upcomin
   return `
       <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="sets" role="tabpanel">
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sets.scheduleTitle'))}</div>
-        <p class="admin-card-subtitle">${escapeHtml(t('admin.ui.sets.intro'))}</p>
+        <div class="admin-card-title">${escapeHtml(tp('admin.ui.sets.listTitle', { n: sets.length }))}</div>
         <p><strong>${escapeHtml(t('admin.ui.sets.nowShown'))}</strong> ${escapeHtml(setName(active))}</p>
+        ${schedule.manual && schedule.mode !== 'off' ? `<form method="post" action="/admin/settings/ui/sets/resume">
+          ${csrfHiddenField(csrfToken)}
+          <p class="admin-field-hint">${escapeHtml(t('admin.ui.sets.manualHint'))}</p>
+          <button type="submit" class="button">${escapeHtml(t('admin.ui.sets.resume'))}</button>
+        </form>` : ''}
+        ${sets.length
+          ? `<ul class="ui-theme-set-list">${rows}</ul>`
+          : `<p class="muted">${escapeHtml(t('admin.ui.sets.empty'))}</p>`}
+      </div>
+      <details class="admin-card ui-set-options"${sets.length ? '' : ' open'}>
+        <summary>${escapeHtml(t('admin.ui.sets.createTitle'))}</summary>
+        <p class="admin-card-subtitle">${escapeHtml(t('admin.ui.sets.createHint'))}</p>
+        <!-- fields belong to #ui-main-form: the button posts the unsaved live preview to the set action -->
+        <div class="ui-theme-set-create">
+          <input type="text" name="setName" form="ui-main-form" maxlength="60" placeholder="${escapeHtml(t('admin.ui.sets.namePlaceholder'))}" aria-label="${escapeHtml(t('admin.ui.sets.name'))}">
+          <button type="submit" class="button button-primary" form="ui-main-form" formaction="/admin/settings/ui/sets/create" name="fromPreview" value="1">${escapeHtml(t('admin.ui.sets.create'))}</button>
+        </div>
+      </details>
+      <details class="admin-card ui-set-options">
+        <summary>${escapeHtml(t('admin.ui.sets.scheduleTitle'))}</summary>
         ${upcomingHtml}
         <form method="post" action="/admin/settings/ui/sets/schedule" class="ui-theme-set-schedule">
           ${csrfHiddenField(csrfToken)}
@@ -1896,31 +1923,7 @@ function renderThemeSetsPanel({ sets = [], schedule = {}, active = null, upcomin
           <span class="admin-field-hint ui-theme-set-calendar-only">${escapeHtml(t('admin.ui.sets.calendarHint'))}</span>
           <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </form>
-      </div>
-
-      <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sets.createTitle'))}</div>
-        <p class="admin-card-subtitle">${escapeHtml(t('admin.ui.sets.createHint'))}</p>
-        <!-- fields belong to #ui-main-form: the button posts the unsaved live preview to the set action -->
-        <div class="ui-theme-set-create">
-          <input type="text" name="setName" form="ui-main-form" maxlength="60" placeholder="${escapeHtml(t('admin.ui.sets.namePlaceholder'))}" aria-label="${escapeHtml(t('admin.ui.sets.name'))}">
-          <label>${escapeHtml(t('admin.ui.sets.from'))} <input type="text" name="setFrom" form="ui-main-form" placeholder="20.12" pattern="\\d{1,2}\\.\\d{1,2}" inputmode="decimal" size="5"></label>
-          <label>${escapeHtml(t('admin.ui.sets.to'))} <input type="text" name="setTo" form="ui-main-form" placeholder="10.01" pattern="\\d{1,2}\\.\\d{1,2}" inputmode="decimal" size="5"></label>
-          <label class="admin-checkbox-label">
-            <input type="checkbox" name="setIncludeLogo" form="ui-main-form" value="1">
-            ${escapeHtml(t('admin.ui.sets.includeLogo'))}
-          </label>
-          <button type="submit" class="button button-primary" form="ui-main-form" formaction="/admin/settings/ui/sets/create" name="fromPreview" value="1">${escapeHtml(t('admin.ui.sets.create'))}</button>
-        </div>
-        <span class="admin-field-hint">${escapeHtml(t('admin.ui.sets.logoHint'))}</span>
-      </div>
-
-      <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(tp('admin.ui.sets.listTitle', { n: sets.length }))}</div>
-        ${sets.length
-          ? `<p class="admin-card-subtitle">${escapeHtml(t('admin.ui.sets.listHint'))}</p><ul class="ui-theme-set-list">${rows}</ul>`
-          : `<p class="muted">${escapeHtml(t('admin.ui.sets.empty'))}</p>`}
-      </div>
+      </details>
       </div>`;
 }
 
@@ -1938,9 +1941,9 @@ export function renderAdminAppearance({
   const bgPreview = ui.backgroundUrl
     ? `<img src="${escapeHtml(ui.backgroundUrl)}" alt="" class="ui-asset-preview ui-asset-preview--bg">`
     : `<span class="muted">${escapeHtml(t('admin.ui.noBackground'))}</span>`;
-  const headerPreview = ui.headerUrl
-    ? `<img src="${escapeHtml(ui.headerUrl)}" alt="" class="ui-asset-preview ui-asset-preview--bg">`
-    : `<span class="muted">${escapeHtml(t('admin.ui.noHeader'))}</span>`;
+  const headerPreview = (url, emptyKey = 'admin.ui.noHeader') => url
+    ? `<img src="${escapeHtml(url)}" alt="" class="ui-asset-preview ui-asset-preview--bg">`
+    : `<span class="muted">${escapeHtml(t(emptyKey))}</span>`;
   const fontPreview = ui.hasCustomFont
     ? `<div class="ui-font-preview">${escapeHtml(t('admin.ui.fontPreviewSample'))}</div>`
     : `<span class="muted">${escapeHtml(t('admin.ui.fontCustomEmpty'))}</span>`;
@@ -2100,8 +2103,8 @@ export function renderAdminAppearance({
 
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
-    ${themeSets.active ? renderAlert('info', tp('admin.ui.sets.activeBanner', { name: themeSets.active.name })) : ''}
     <div class="admin-appearance-layout" data-ui-appearance-page>
+      ${themeSets.active ? `<div class="ui-base-look-info">${renderAlert('info', tp('admin.ui.sets.activeBanner', { name: themeSets.active.name }))}</div>` : ''}
       <div class="admin-appearance-preview-bar" data-ui-preview-bar hidden>
         <span class="admin-appearance-preview-dot"></span>
         <span>${escapeHtml(t('admin.ui.livePreviewActive'))}</span>
@@ -2153,11 +2156,15 @@ export function renderAdminAppearance({
       </div>
 
       <div class="admin-card">
-        ${assetBlock('header', t('admin.ui.headerTitle'), t('admin.ui.headerHint'), headerPreview, ui.hasCustomHeader, `
-          <label class="admin-checkbox-label ui-asset-checkbox">
-            <input type="checkbox" form="ui-main-form" name="showHeader" value="1" ${ui.showHeader !== false ? 'checked' : ''}>
-            ${escapeHtml(t('admin.ui.showHeader'))}
-          </label>`)}
+        <label class="admin-checkbox-label">
+          <input type="checkbox" form="ui-main-form" name="showHeader" value="1" ${ui.showHeader !== false ? 'checked' : ''}>
+          ${escapeHtml(t('admin.ui.showHeader'))}
+        </label>
+        ${['light', 'dark'].map((mode) => {
+    const url = ui.headerVariants?.[mode];
+    return `<hr class="admin-divider">${assetBlock(`header-${mode}`, t(`admin.ui.sets.pic_header-${mode}`), '',
+      headerPreview(url || ui.headerUrl), Boolean(url))}`;
+  }).join('')}
         ${`<div data-ui-header-section>`}
         <hr class="admin-divider">
         <div class="admin-form-grid admin-form-grid--gap-12">

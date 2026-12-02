@@ -49,7 +49,14 @@ export const THEME_SET_KEYS = Object.freeze([
 ]);
 /** Only with «включая логотип и иконку». */
 export const THEME_SET_LOGO_KEYS = Object.freeze(['ui_show_logo']);
-export const THEME_SET_FILES = Object.freeze(['background.webp', 'header.webp']);
+/** Pictures that can also be uploaded straight into a set. */
+export const THEME_SET_UPLOAD_ASSETS = Object.freeze({
+  background: 'background.webp',
+  header: 'header.webp',
+  'header-light': 'header-light.webp',
+  'header-dark': 'header-dark.webp',
+});
+export const THEME_SET_FILES = Object.freeze(Object.values(THEME_SET_UPLOAD_ASSETS));
 export const THEME_SET_LOGO_FILES = Object.freeze(['logo.png', 'favicon-32.png', 'favicon-192.png']);
 
 const SET_ID_RE = /^[a-f0-9]{8}$/;
@@ -127,6 +134,15 @@ export function formatMonthDay(md) {
   return m ? `${m[2]}.${m[1]}` : '';
 }
 
+function validateThemeSetDates(from, to) {
+  const start = normalizeMonthDay(from);
+  const end = normalizeMonthDay(to);
+  if ((!start && String(from ?? '').trim()) || (!end && String(to ?? '').trim()) || Boolean(start) !== Boolean(end)) {
+    throw new Error('admin.ui.sets.errorDates');
+  }
+  return { from: start, to: end };
+}
+
 function sanitizeSet(raw) {
   if (!raw || typeof raw !== 'object' || !SET_ID_RE.test(String(raw.id || ''))) return null;
   const includeLogo = raw.includeLogo === true;
@@ -173,6 +189,35 @@ function saveThemeSets(list) {
   setSetting(THEME_SETS_SETTING, list.length ? JSON.stringify(list) : '');
 }
 
+/** Convert the former single header into two independently editable pictures. */
+export function migrateLegacyHeaders() {
+  const copyHeader = (filePath) => {
+    const source = filePath('header.webp');
+    if (!fs.existsSync(source)) return false;
+    for (const mode of ['light', 'dark']) {
+      const target = filePath(`header-${mode}.webp`);
+      if (fs.existsSync(target)) continue;
+      try {
+        fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+      }
+    }
+    return true;
+  };
+  const mainPath = (file) => path.join(UI_DIR, file);
+  if (copyHeader(mainPath)) fs.rmSync(mainPath('header.webp'), { force: true });
+  const sets = listThemeSets();
+  for (const set of sets) {
+    if (!set.files.includes('header.webp')) continue;
+    const filePath = (file) => themeSetFilePath(set.id, file);
+    if (!copyHeader(filePath)) continue;
+    set.files = [...new Set([...set.files.filter((file) => file !== 'header.webp'), 'header-light.webp', 'header-dark.webp'])];
+    saveThemeSets(sets);
+    fs.rmSync(filePath('header.webp'), { force: true });
+  }
+}
+
 /* `offset` shifts the rotation so that adding / deleting / moving a set (which changes the cycle length)
    or changing the period never switches the look on the spot — see keepShownSet(). */
 export const DEFAULT_THEME_SCHEDULE = Object.freeze({ mode: 'off', every: 3, unit: 'days', includeBase: true, offset: 0 });
@@ -198,13 +243,21 @@ export function normalizeThemeSchedule(input = {}) {
   const includeBase = input.includeBase !== false && input.includeBase !== '0' && input.includeBase !== 0;
   const o = Math.trunc(Number(input.offset));
   const offset = Number.isFinite(o) && o > 0 ? Math.min(o, 100_000) : 0;
-  return Object.freeze({ mode, every, unit, includeBase, offset });
+  const manual = typeof input.manual === 'string' && (input.manual === 'main' || SET_ID_RE.test(input.manual))
+    ? input.manual : '';
+  return Object.freeze({ mode, every, unit, includeBase, offset, ...(manual ? { manual } : {}) });
 }
 
 function storeThemeSchedule(value) {
   setSetting(THEME_SCHEDULE_SETTING, value.mode === 'off' && value.every === DEFAULT_THEME_SCHEDULE.every
-    && value.unit === DEFAULT_THEME_SCHEDULE.unit && value.includeBase && !value.offset ? '' : JSON.stringify(value));
+    && value.unit === DEFAULT_THEME_SCHEDULE.unit && value.includeBase && !value.offset && !value.manual ? '' : JSON.stringify(value));
   return value;
+}
+
+/** An explicit site-wide look until the admin returns to the saved schedule. */
+export function setManualThemeLook(id = '') {
+  if (id && id !== 'main' && !getThemeSet(id)) throw new Error('admin.ui.sets.errorNotFound');
+  return storeThemeSchedule(normalizeThemeSchedule({ ...getThemeSchedule(), manual: id }));
 }
 
 /**
@@ -238,12 +291,12 @@ function anchoredSchedule(schedule, shown, date, sets) {
 function keepShownSet(mutate) {
   const now = new Date();
   const schedule = getThemeSchedule();
-  const shown = resolveThemeSetAt(now, schedule);
+  const shown = resolveThemeSetAt(now, { ...schedule, manual: undefined });
   const result = mutate();
-  if (schedule.mode === 'rotate') {
-    const next = anchoredSchedule(schedule, shown, now, listThemeSets());
-    if (next !== schedule) storeThemeSchedule(next);
-  }
+  const current = schedule.manual && schedule.manual !== 'main' && !getThemeSet(schedule.manual)
+    ? normalizeThemeSchedule({ ...schedule, manual: '' }) : schedule;
+  const next = anchoredSchedule(current, shown, now, listThemeSets());
+  if (next !== schedule) storeThemeSchedule(next);
   return result;
 }
 
@@ -282,6 +335,11 @@ function rotationSlot(schedule, date) {
  * stored list, `schedule` to the stored schedule.
  */
 export function resolveThemeSetAt(date = new Date(), schedule = getThemeSchedule(), sets = listThemeSets()) {
+  if (schedule.manual === 'main') return null;
+  if (schedule.manual) {
+    const selected = sets.find((set) => set.id === schedule.manual);
+    if (selected) return selected;
+  }
   if (!sets.length || schedule.mode === 'off') return null;
   if (schedule.mode === 'calendar') {
     const md = monthDayOf(date);
@@ -298,6 +356,7 @@ export function resolveThemeSetAt(date = new Date(), schedule = getThemeSchedule
  */
 export function upcomingThemeSetChanges(date = new Date(), count = 3, schedule = getThemeSchedule(), sets = listThemeSets()) {
   const out = [];
+  if (schedule.manual === 'main' || sets.some((set) => set.id === schedule.manual)) return out;
   if (!sets.length || schedule.mode === 'off') return out;
   if (schedule.mode === 'rotate') {
     const cycle = rotationCycle(schedule, sets);
@@ -430,12 +489,12 @@ function createThemeSetNow({ name, includeLogo, from, to, settings }) {
   const list = listThemeSets();
   if (list.length >= MAX_THEME_SETS) throw new Error('admin.ui.sets.errorLimit');
   const now = new Date().toISOString();
+  const dates = validateThemeSetDates(from, to);
   const set = snapshotInto({
     id: newSetId(list),
     name: String(name || '').trim().slice(0, MAX_THEME_SET_NAME),
     includeLogo: includeLogo === true,
-    from: normalizeMonthDay(from),
-    to: normalizeMonthDay(to),
+    ...dates,
     createdAt: now,
   }, settings);
   const clean = sanitizeSet(set);
@@ -453,8 +512,9 @@ export function updateThemeSet(id, { name, from, to, decor } = {}) {
   if (idx < 0) throw new Error('admin.ui.sets.errorNotFound');
   const next = { ...list[idx], updatedAt: new Date().toISOString() };
   if (name !== undefined) next.name = String(name || '').trim().slice(0, MAX_THEME_SET_NAME) || list[idx].name;
-  if (from !== undefined) next.from = normalizeMonthDay(from);
-  if (to !== undefined) next.to = normalizeMonthDay(to);
+  if (from !== undefined || to !== undefined) {
+    Object.assign(next, validateThemeSetDates(from ?? next.from, to ?? next.to));
+  }
   if (decor !== undefined) next.settings = { ...list[idx].settings, ui_decor: String(decor || '') };
   const updated = [...list];
   updated[idx] = sanitizeSet(next);
@@ -475,9 +535,6 @@ export function replaceThemeSetFromCurrent(id, { settings = null } = {}) {
   saveThemeSets(updated);
   return updated[idx];
 }
-
-/** Pictures a set can have its own of, uploaded straight into the set (never into the main look). */
-export const THEME_SET_UPLOAD_ASSETS = Object.freeze({ background: 'background.webp', header: 'header.webp' });
 
 /** Full path of a set's own copy of `fileName`. */
 export function themeSetFilePath(id, fileName) {

@@ -3825,18 +3825,29 @@ function attachThemeSetPictures() {
   for (const row of document.querySelectorAll('[data-set-pics]')) {
     const id = row.getAttribute('data-set-pics');
     const item = row.closest('.ui-theme-set');
+    const states = [...row.querySelectorAll('[data-set-pic-state]')];
     const setState = (asset, has, url) => {
       const state = row.querySelector(`[data-set-pic-state="${asset}"]`);
-      if (state) state.textContent = uiT(has ? 'admin.ui.sets.picOwn' : 'admin.ui.sets.picNone');
+      if (state) {
+        state.textContent = uiT(has ? 'admin.ui.sets.picOwn' : 'admin.ui.sets.picNone');
+        state.dataset.setPicUrl = url || '';
+      }
       const remove = row.querySelector(`[data-set-remove="${asset}"]`);
       if (remove) remove.hidden = !has;
       const thumb = item?.querySelector('.ui-theme-set-thumb');
-      if (has && url && thumb && (asset === 'header' || thumb.getAttribute('data-set-thumb') !== 'header')) {
+      if (!thumb) return;
+      const thumbUrl = states.find((element) => element.dataset.setPicUrl)?.dataset.setPicUrl;
+      if (thumbUrl) {
         const img = thumb.tagName === 'IMG' ? thumb : document.createElement('img');
         img.className = 'ui-theme-set-thumb';
-        img.setAttribute('data-set-thumb', asset);
-        img.src = url;
+        img.alt = '';
+        img.src = thumbUrl;
         if (img !== thumb) thumb.replaceWith(img);
+      } else if (thumb.tagName === 'IMG') {
+        const empty = document.createElement('span');
+        empty.className = 'ui-theme-set-thumb ui-theme-set-thumb--empty';
+        empty.textContent = uiT('admin.ui.sets.noHeader');
+        thumb.replaceWith(empty);
       }
     };
     const call = async (url, body, headers) => {
@@ -6271,13 +6282,16 @@ function attachUiAppearanceUpload() {
       schedulePreview();
       return;
     }
-    if (asset === 'header') {
+    if (asset === 'header' || asset === 'header-light' || asset === 'header-dark') {
+      const shared = asset === 'header';
+      const customUrl = shared ? ui.headerUrl : appearance?.headerVariants?.[asset.slice('header-'.length)];
+      const url = customUrl || ui.headerUrl;
       if (preview) {
-        preview.innerHTML = ui.headerUrl
-          ? `<img src="${escapeHtml(ui.headerUrl)}" alt="" class="ui-asset-preview ui-asset-preview--bg">`
+        preview.innerHTML = url
+          ? `<img src="${escapeHtml(url)}" alt="" class="ui-asset-preview ui-asset-preview--bg">`
           : `<span class="muted">${escapeHtml(uiT('admin.ui.noHeader'))}</span>`;
       }
-      if (removeForm) removeForm.hidden = !ui.hasCustomHeader;
+      if (removeForm) removeForm.hidden = !(shared ? ui.hasCustomHeader : customUrl);
       syncHeaderSections(true);
       schedulePreview();
       return;

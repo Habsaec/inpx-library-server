@@ -73,7 +73,7 @@
   "admin.ui.logoHint": "В боковой панели и опционально на страницах входа и регистрации (PNG, JPEG, WebP; до 5 МБ).",
   "admin.ui.faviconTitle": "Favicon",
   "admin.ui.faviconHint": "Иконка вкладки браузера; версии 32×32 и 192×192 создаются автоматически.",
-  "admin.ui.headerTitle": "Шапка сайта",
+  "admin.ui.headerTitle": "Общая шапка сайта",
   "admin.ui.headerHint": "Широкое изображение над верхней панелью на страницах библиотеки (PNG, JPEG, WebP, GIF; до 5 МБ).",
   "admin.ui.headerHeight": "Высота шапки",
   "admin.ui.headerHeightHint": "80–640 px. В режиме «Вписать» картинка масштабируется целиком в ширину колонки и этот потолок, без обрезки.",

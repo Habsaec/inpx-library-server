@@ -60,7 +60,7 @@
   "admin.ui.logoHint": "Shown in the sidebar and optionally on login/registration pages (PNG, JPEG, WebP; max 5 MB).",
   "admin.ui.faviconTitle": "Favicon",
   "admin.ui.faviconHint": "Browser tab icon; 32×32 and 192×192 versions are generated automatically.",
-  "admin.ui.headerTitle": "Site header",
+  "admin.ui.headerTitle": "Shared site header",
   "admin.ui.headerHint": "Wide image above the top bar on library pages (PNG, JPEG, WebP, GIF; max 5 MB).",
   "admin.ui.headerHeight": "Header height",
   "admin.ui.headerHeightHint": "80–640 px. In Contain mode the whole image scales to fit the column width and this cap, without cropping.",

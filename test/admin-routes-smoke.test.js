@@ -22,6 +22,7 @@ import { registerHealthRoutes } from '../src/routes/health.js';
 import { PORTABLE_BACKUP_FORMAT } from '../src/services/portable-backup.js';
 import * as templates from '../src/templates.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
+import { getPublicUiSettingsJson } from '../src/services/ui-customization.js';
 
 /* Shape copied from src/server.js (operationsState). */
 function operationsState() {
@@ -117,6 +118,29 @@ test('admin pages render on a minimal install', async (t) => {
 
   const users = await (await fetch(`${base}/admin/users`)).text();
   assert.ok(users.includes('smokeadmin'), 'the user list shows the admin account');
+
+  const postSet = (action, fields = {}) => fetch(`${base}/admin/settings/ui/sets/${action}`, {
+    method: 'POST', body: new URLSearchParams(fields), redirect: 'manual',
+  });
+  let appearance = await (await fetch(`${base}/admin/appearance`)).text();
+  for (const mode of ['light', 'dark']) assert.match(appearance, new RegExp(`data-ui-asset="header-${mode}"`));
+  assert.equal((await postSet('create', { name: 'Season', from: '01.01', to: '31.12' })).status, 302);
+  const [season] = JSON.parse(getSetting('ui_theme_sets'));
+  assert.equal(season.name, 'Season');
+  assert.equal((await postSet('schedule', { mode: 'calendar' })).status, 302);
+  appearance = await (await fetch(`${base}/admin/appearance`)).text();
+  assert.match(appearance, new RegExp(`/${season.id}/deactivate"`));
+  const calendarTheme = getPublicUiSettingsJson().themeVersion;
+  assert.equal((await postSet(`${season.id}/deactivate`)).status, 302);
+  appearance = await (await fetch(`${base}/admin/appearance`)).text();
+  assert.match(appearance, /\/sets\/resume"/);
+  assert.match(appearance, new RegExp(`/${season.id}/activate"`));
+  assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, 'main');
+  assert.equal((await postSet(`${season.id}/activate`)).status, 302);
+  assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, season.id);
+  assert.equal((await postSet('resume')).status, 302);
+  assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, undefined);
+  assert.equal(getPublicUiSettingsJson().themeVersion, calendarTheme);
 
   const header = JSON.stringify({ format: PORTABLE_BACKUP_FORMAT, version: 1 });
   const backupRows = Array.from({ length: 20_000 }, (_, i) =>

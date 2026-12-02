@@ -11334,6 +11334,11 @@ html[data-ui-logo="0"] .login-brand-logo {
   display: none;
 }
 
+html[data-theme="light"] .site-header-banner img[data-header-theme="dark"],
+html:not([data-theme="light"]) .site-header-banner img[data-header-theme="light"] {
+  display: none;
+}
+
 html[data-ui-header="1"] .site-header-banner {
   display: flex;
   justify-content: center;
@@ -11887,7 +11892,7 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
 
 /* ── Admin → Appearance → «Наборы» (theme sets) ── */
 /* The floating «Save» saves the main form; the sets tab has its own buttons. */
-.admin-appearance-layout:has([data-admin-tab-panel="sets"]:not([hidden])) .admin-appearance-save {
+.admin-appearance-layout:has([data-admin-tab-panel="sets"]:not([hidden])) :is(.admin-appearance-save, .admin-appearance-preview-bar, .ui-base-look-info) {
   display: none;
 }
 
@@ -11915,8 +11920,18 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
 }
 
 /* Fields of the other mode follow the chosen radio (without :has support everything stays visible). */
-.ui-theme-set-schedule:has(input[name="mode"]:not([value="rotate"]):checked) .ui-theme-set-rotate-only,
-.ui-theme-set-schedule:has(input[name="mode"]:not([value="calendar"]):checked) .ui-theme-set-calendar-only {
+.ui-set-options > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 4px;
+}
+
+.ui-set-options[open] > summary {
+  margin-bottom: 10px;
+}
+
+.ui-theme-set-schedule:has(input[name="mode"]:not([value="calendar"]):checked) .ui-theme-set-calendar-only,
+.ui-theme-set-schedule:has(input[name="mode"]:not([value="rotate"]):checked) .ui-theme-set-rotate-only {
   display: none;
 }
 
@@ -11950,6 +11965,10 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.ui-theme-set-pic [data-set-remove][hidden] {
+  display: none;
 }
 
 .ui-theme-set-decor {

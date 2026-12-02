@@ -230,7 +230,7 @@ Keep your books in [Calibre](https://calibre-ebook.com)? Add the library folder 
 | **Delivery** | FB2, FB2.ZIP; from FB2 via [fb2cng](https://github.com/rupor-github/fb2cng): EPUB 2/3, KEPUB, KFX, AZW8, AZW3, PDF, TXT, Markdown (no MOBI conversion — MOBI files are served as is) · batch ZIP · send to an e-reader by e-mail (Kindle, PocketBook, Kobo) and to Telegram |
 | **Clients** | Android app · OPDS 1.x / 2 with reading progress · KOReader progress sync (KOSync) · Telegram bot with search |
 | **Sources** | INPX collections (ZIP / 7z, including PPMd), Calibre libraries and plain folders · several sources at once · duplicate cleanup · folder watching · covers, illustrations (JPEG XL, WebP), reviews and author portraits from sidecar files |
-| **Admin** | Users and permissions, anonymous access, OIDC / SSO · SMTP and Telegram · look and feel (logo, header, background, palette) · monitoring, log, backup, update from ZIP |
+| **Admin** | Users and permissions, anonymous access, OIDC / SSO · SMTP and Telegram · look and feel (logo, light and dark headers, background, palette, seasonal sets) · monitoring, log, backup, update from ZIP |
 
 The interface is available in English and Russian, with light, dark and automatic themes. Rebuilding the index or removing a source never loses users' bookmarks, positions or shelves.
 

@@ -1911,7 +1911,7 @@ function renderReadProgressJson(user, isAdmin) {
 
 /**
  * Admin previewing a theme set (cookie, Admin → Appearance → Наборы → «Посмотреть»): a bar on top of
- * every page with «Применить» (make it the main look) and «Закрыть». Only the admin sees the set.
+ * every page with «Активировать сейчас» (show it to everyone) and «Закрыть». Only the admin sees the set.
  */
 function renderThemeSetPreviewBanner(user, csrfToken = '') {
   const set = currentThemeSetPreview();
@@ -1920,13 +1920,23 @@ function renderThemeSetPreviewBanner(user, csrfToken = '') {
   return `<div class="theme-set-preview-bar" role="status">
     <span class="theme-set-preview-bar-text">${escapeHtml(tp('admin.ui.sets.previewBanner', { name: set.name }))}</span>
     <span class="theme-set-preview-bar-actions">
-      <form method="post" action="/admin/settings/ui/sets/${escapeHtml(set.id)}/apply" data-confirm="${escapeHtml(t('admin.ui.sets.confirmApply'))}">
+      <form method="post" action="/admin/settings/ui/sets/${escapeHtml(set.id)}/activate">
         ${csrfHiddenField(token)}
-        <button type="submit" class="button button-primary">${escapeHtml(t('admin.ui.sets.apply'))}</button>
+        <button type="submit" class="button button-primary">${escapeHtml(t('admin.ui.sets.activate'))}</button>
       </form>
       <a class="button" href="/admin/settings/ui/sets/preview-stop">${escapeHtml(t('admin.ui.sets.previewClose'))}</a>
     </span>
   </div>`;
+}
+
+function renderSiteHeaderBanner(ui) {
+  const light = ui.headerVariants.light || ui.headerUrl;
+  const dark = ui.headerVariants.dark || ui.headerUrl;
+  const images = light === dark
+    ? `<img src="${escapeHtml(light)}" alt="">`
+    : [[light, 'light'], [dark, 'dark']].filter(([url]) => url).map(([url, theme]) =>
+      `<img src="${escapeHtml(url)}" data-header-theme="${theme}" alt="" loading="lazy">`).join('');
+  return `<div class="site-header-banner" aria-hidden="true">${images}</div>`;
 }
 
 export function pageShell({ title, content, user, query = '', field = 'all', stats, flash = '', indexStatus, breadcrumbs = [], mode = 'user', currentPath = '', csrfToken = '', readBookIds = null }) {
@@ -1975,9 +1985,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
       ? renderAdminSidebar(currentPath, { user, csrfToken })
       : renderUserSidebar({ query, field, stats, user, currentPath, canAccessAdmin, csrfToken })}
     <div class="main-wrap">
-      ${!isAdmin && pageUi.hasHeader && pageUi.headerUrl
-        ? `<div class="site-header-banner" aria-hidden="true"><img src="${escapeHtml(pageUi.headerUrl)}" alt=""></div>`
-        : ''}
+      ${!isAdmin && pageUi.hasHeader ? renderSiteHeaderBanner(pageUi) : ''}
       <header class="topbar ${isAdmin ? 'topbar-admin' : ''}" data-topbar>
         <button class="sidebar-toggle" type="button" aria-label="${escapeHtml(t('sidebarOpen'))}" data-sidebar-toggle aria-expanded="false">☰</button>
         ${topbarLogo ? `<a href="${isAdmin ? '/admin' : '/'}" class="topbar-brand" title="${escapeHtml(isAdmin ? t('nav.library') : t('nav.home'))}">

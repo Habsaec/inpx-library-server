@@ -59,7 +59,7 @@ import {
 import {
   baseAppearanceMiddleware, listThemeSets, getThemeSchedule, saveThemeSchedule,
   createThemeSetFromCurrent, updateThemeSet, replaceThemeSetFromCurrent, deleteThemeSet, moveThemeSet,
-  applyThemeSetToBase, resolveThemeSetAt, upcomingThemeSetChanges, getThemeSet,
+  applyThemeSetToBase, resolveThemeSetAt, upcomingThemeSetChanges, getThemeSet, setManualThemeLook,
   THEME_SET_ALL_KEYS, THEME_SET_PREVIEW_COOKIE, THEME_SET_UPLOAD_ASSETS, setThemeSetFile, themeSetFilePath,
 } from '../services/theme-sets.js';
 import {
@@ -296,6 +296,11 @@ export function registerAdminRoutes(app, deps) {
   /* Appearance admin sees and edits the main look, never the theme set the schedule shows right now
      (AsyncLocalStorage: safe across the awaits of an async handler). */
   app.use(['/admin/appearance', '/admin/settings/ui', '/api/admin/ui'], baseAppearanceMiddleware);
+  const afterAppearanceChange = () => {
+    invalidateUiCustomizationCache();
+    clearPageDataCache();
+    deps.broadcastAppearanceChange?.();
+  };
 
   // --- Settings (web form POSTs) ---
 
@@ -925,7 +930,7 @@ export function registerAdminRoutes(app, deps) {
         density: lastFormFieldValue(req.body.density),
         fontFamily: lastFormFieldValue(req.body.fontFamily),
       });
-      clearPageDataCache();
+      afterAppearanceChange();
       logSystemEvent('info', 'settings', 'ui appearance settings updated', {
         actor: req.user.username,
         siteName: name || '(default)',
@@ -941,7 +946,7 @@ export function registerAdminRoutes(app, deps) {
   const setsRedirect = (res, key) => res.redirect('/admin/appearance?flash=' + encodeURIComponent(t(key)) + '#sets');
   const setsError = (res, error) => res.redirect('/admin/appearance?flash=' + encodeURIComponent(uiAdminFlashMessage(error)) + '#sets');
   const afterSetsChange = (req, action, extra = {}) => {
-    clearPageDataCache();
+    afterAppearanceChange();
     logSystemEvent('info', 'settings', `ui theme set ${action}`, { actor: req.user.username, ...extra });
   };
 
@@ -955,6 +960,14 @@ export function registerAdminRoutes(app, deps) {
       });
       afterSetsChange(req, 'schedule', { mode: schedule.mode, every: schedule.every, unit: schedule.unit });
       setsRedirect(res, 'admin.ui.sets.flashSchedule');
+    } catch (error) { setsError(res, error); }
+  });
+
+  app.post('/admin/settings/ui/sets/resume', requireAdminWeb, (req, res) => {
+    try {
+      setManualThemeLook();
+      afterSetsChange(req, 'resume');
+      setsRedirect(res, 'admin.ui.sets.flashResume');
     } catch (error) { setsError(res, error); }
   });
 
@@ -1025,6 +1038,11 @@ export function registerAdminRoutes(app, deps) {
         });
       } else if (action === 'replace') {
         replaceThemeSetFromCurrent(id, { settings: await settingsFromPreview(req.body) });
+      } else if (action === 'activate' || action === 'deactivate') {
+        if (!getThemeSet(id)) throw new Error('admin.ui.sets.errorNotFound');
+        if (action === 'activate') setManualThemeLook(id);
+        else if (resolveThemeSetAt()?.id === id) setManualThemeLook('main');
+        res.clearCookie(THEME_SET_PREVIEW_COOKIE, previewCookieOptions);
       } else if (action === 'apply') {
         res.clearCookie(THEME_SET_PREVIEW_COOKIE, previewCookieOptions);
         const { logoChanged } = applyThemeSetToBase(id);
@@ -1049,7 +1067,7 @@ export function registerAdminRoutes(app, deps) {
     try {
       const asset = String(req.body.asset || '').trim();
       removeUiAsset(asset);
-      clearPageDataCache();
+      afterAppearanceChange();
       logSystemEvent('info', 'settings', 'ui asset removed', { actor: req.user.username, asset });
       if (asset === 'logo') {
         void syncTelegramBotProfilePhoto({ force: true }).catch((err) => {
@@ -1134,8 +1152,7 @@ export function registerAdminRoutes(app, deps) {
         if (palette) settings = { ui_bg_palette_dark: palette.dark, ui_bg_palette_light: palette.light };
       }
       const updated = setThemeSetFile(id, fileName, true, settings);
-      invalidateUiCustomizationCache();
-      clearPageDataCache();
+      afterAppearanceChange();
       logSystemEvent('info', 'settings', 'ui theme set picture uploaded', { actor: req.user.username, id, asset, size: buffer.length });
       res.json({ ok: true, url: `/custom/ui/${asset}?s=${id}&v=${encodeURIComponent(updated.updatedAt)}` });
     } catch (error) {
@@ -1149,8 +1166,7 @@ export function registerAdminRoutes(app, deps) {
     try {
       if (!fileName) throw new Error('admin.ui.errorUnknownAsset');
       setThemeSetFile(id, fileName, false);
-      invalidateUiCustomizationCache();
-      clearPageDataCache();
+      afterAppearanceChange();
       res.json({ ok: true });
     } catch (error) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
@@ -1163,7 +1179,7 @@ export function registerAdminRoutes(app, deps) {
       const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
       const originalName = readUiAssetOriginalName(req.headers['x-ui-asset-name'] || req.query.name);
       await saveUiAsset(asset, buffer, { originalName });
-      clearPageDataCache();
+      afterAppearanceChange();
       logSystemEvent('info', 'settings', 'ui asset uploaded', { actor: req.user.username, asset, size: buffer.length });
       if (asset === 'logo') {
         void syncTelegramBotProfilePhoto({ force: true }).catch((err) => {
@@ -1180,7 +1196,7 @@ export function registerAdminRoutes(app, deps) {
     const asset = String(req.body?.asset || '').trim();
     try {
       removeUiAsset(asset);
-      clearPageDataCache();
+      afterAppearanceChange();
       logSystemEvent('info', 'settings', 'ui asset removed', { actor: req.user.username, asset });
       if (asset === 'logo') {
         void syncTelegramBotProfilePhoto({ force: true }).catch((err) => {

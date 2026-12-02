@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
+import cluster from 'node:cluster';
 import { spawn } from 'node:child_process';
 import { brotliCompress, constants as zlibConstants } from 'node:zlib';
 import { precompressedStatic, warmPrecompressedStatic } from './services/static-precompress.js';
@@ -12,7 +13,7 @@ import { getClientI18nScript } from './i18n.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import { themeSetPreviewMiddleware } from './services/theme-sets.js';
+import { themeSetPreviewMiddleware, migrateLegacyHeaders } from './services/theme-sets.js';
 import compression from 'compression';
 
 import { config } from './config.js';
@@ -57,7 +58,7 @@ import {
 import { getOnlineUserCount, pruneOfflineUsers } from './services/online-tracker.js';
 import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests } from './services/perf-metrics.js';
 import { getCachedPageData, clearPageDataCache } from './services/cache.js';
-import { getPublicUiSettingsJson, serveUiAsset } from './services/ui-customization.js';
+import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset } from './services/ui-customization.js';
 import { logSystemEvent } from './services/system-events.js';
 
 import { mirrorIndexingLogsToDataFile, appendIndexDiaryLine } from './services/file-log.js';
@@ -69,7 +70,7 @@ import { startTelegramBot, stopTelegramBot, restartTelegramBot, isTelegramBotRun
 import {
   STATS_CACHE_TTL_MS, HOME_SECTIONS_CACHE_TTL_MS
 } from './constants.js';
-import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, analyzeDatabaseYielding, getSmtpSettings, getUserStats, getSetting, setSetting, getSources, decryptValue, getMeta, setMeta, rebuildBooksFtsFromContent, ensureBooksFtsTriggers, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getTelegramSettings, invalidateBooksFtsHealthCache, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady } from './db.js';
+import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, analyzeDatabaseYielding, getSmtpSettings, getUserStats, getSetting, setSetting, invalidateSettingsCache, getSources, decryptValue, getMeta, setMeta, rebuildBooksFtsFromContent, ensureBooksFtsTriggers, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getTelegramSettings, invalidateBooksFtsHealthCache, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady } from './db.js';
 import { runDbMaintenance, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess } from './services/db-maintenance.js';
 import {
   backfillCatalogSearchFields,
@@ -1143,6 +1144,14 @@ registerUserApiRoutes(app, { batchEmailLocks });
 registerSmartShelfRoutes(app);
 registerCollectionRoutes(app, { getCachedStats });
 registerNotesRoutes(app, { batchEmailLocks });
+if (cluster.isWorker) {
+  process.on('message', (message) => {
+    if (message?.type !== 'appearance-changed') return;
+    invalidateSettingsCache();
+    invalidateUiCustomizationCache();
+    clearPageDataCache();
+  });
+}
 registerAdminRoutes(app, {
   operationsState,
   getOperationsSnapshot,
@@ -1160,6 +1169,9 @@ registerAdminRoutes(app, {
   isTelegramBotRunning,
   testAnnounceNewBooksInTelegram,
   syncTelegramBotProfilePhoto,
+  broadcastAppearanceChange: () => {
+    if (cluster.isWorker && process.connected) process.send({ type: 'appearance-changed' }, () => {});
+  },
   templates: {
     renderOperations, renderAdminUsers, renderAdminUpdate, renderAdminSmtp,
     renderAdminTelegram, renderAdminEvents, renderAdminSources, renderAdminDuplicates, renderAdminContent,
@@ -1320,6 +1332,7 @@ function schedulePeriodicWalCheckpoint() {
 
 async function bootstrap() {
   initDb();
+  migrateLegacyHeaders();
   try {
     const mem = applyDbMemorySettings();
     console.log(`[perf] SQLite memory: cache ${mem.cacheMb} MB, mmap ${mem.mmapMb} MB`);

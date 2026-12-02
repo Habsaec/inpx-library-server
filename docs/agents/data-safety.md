@@ -17,6 +17,8 @@ Scope: what must never destroy a reader's data, and how the catalog is rebuilt a
 
 ## Index safety
 
+- Startup read-state backfill (`initDb` in `src/db.js`) marks positions with progress >= 99% as read only when their `book_id` exists in `books` (indexed primary-key lookup). Detached `reading_positions` are preserved for later reattachment; never delete them or disable foreign keys to make this backfill succeed. One missing book must not prevent startup. `test/db-read-backfill.test.js` covers restart with a detached completed position, the progress threshold, existing read timestamps, repeated initialization and a returning book. This is server maintenance; no API or Android changes.
+
 - Index safety: `indexFolder` aborts (throws, DB untouched) when the scan finds **zero** files but the source already has books — an unmounted volume looks like an empty folder and would otherwise purge books and cascade user data; delete the source if the files are gone on purpose. After an INPX import `checkInpxArchivesOnDisk()` (`src/inpx.js`) samples ≤50 archives (zip/7z, same lookup as downloads): none found → `warn` system event + index diary line («проверьте путь и монтирование»), some missing → `info` (partial collections are normal)
 
 - Portable restore validates gzip and JSONL in a disk-backed staging database before applying records. The apply phase uses one SQLite transaction (including book reattachment and revision updates) and rolls back changed appearance files if apply fails. The HTTP route stages and applies both preview and restore in a worker with its own SQLite connection. WAL readers such as the catalog can continue during the apply transaction. SQLite still serializes writers.
