@@ -26,7 +26,7 @@ function renderCollapsibleAdminCard({ id, title, subtitle = '', body, open = fal
 function renderAdminTabs(group, tabs, ariaLabel = '') {
   return `
     <nav class="admin-tabs" data-admin-tabs="${escapeHtml(group)}" role="tablist"${ariaLabel ? ` aria-label="${escapeHtml(ariaLabel)}"` : ''}>
-      ${tabs.map((tab, index) => `<button type="button" role="tab" class="button admin-tab${index === 0 ? ' is-active' : ''}" data-admin-tab="${escapeHtml(tab.id)}" aria-selected="${index === 0 ? 'true' : 'false'}">${escapeHtml(tab.label)}</button>`).join('')}
+      ${tabs.map((tab, index) => `<button type="button" role="tab" class="button admin-tab${index === 0 ? ' is-active' : ''}" data-admin-tab="${escapeHtml(tab.id)}" aria-selected="${index === 0 ? 'true' : 'false'}"${tab.title ? ` title="${escapeHtml(tab.title)}"` : ''}>${escapeHtml(tab.label)}</button>`).join('')}
     </nav>`;
 }
 
@@ -2200,7 +2200,7 @@ export function renderAdminAppearance({
       </div>
 
       ${renderAdminTabs('appearance', [
-        { id: 'theme', label: t('admin.ui.tabTheme') },
+        { id: 'theme', label: t('admin.ui.tabTheme'), title: t('admin.ui.tabThemeHint') },
         { id: 'background', label: t('admin.ui.tabBackground') },
         { id: 'brand', label: t('admin.ui.tabBrand') },
         { id: 'effects', label: t('admin.ui.tabEffects') },
@@ -2471,9 +2471,15 @@ export function renderAdminAppearance({
 
       </div>
       <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="theme" role="tabpanel">
+      <nav class="admin-subnav" aria-label="${escapeHtml(t('admin.ui.styleSections'))}">
+        <a href="#ui-appearance-colors">${escapeHtml(t('admin.ui.subnavColors'))}</a>
+        <a href="#ui-appearance-panels">${escapeHtml(t('admin.ui.subnavPanels'))}</a>
+        <a href="#ui-appearance-shape">${escapeHtml(t('admin.ui.subnavShape'))}</a>
+        <a href="#ui-appearance-typography">${escapeHtml(t('admin.ui.subnavTypography'))}</a>
+      </nav>
 
-      <!-- 4. Цвета темы -->
-      <div class="admin-card">
+      <!-- Цвета, панели, форма и шрифт набора -->
+      <div class="admin-card" id="ui-appearance-colors">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionColors'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.glassSectionHint'))}</div>
         <div class="admin-section-label">${escapeHtml(t('admin.ui.presetsTitle'))}</div>
@@ -2498,7 +2504,7 @@ export function renderAdminAppearance({
         ${`<div class="admin-card-reset" data-ui-reset-wrap="colors"${ui.hasCustomThemeColors ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="colors">${escapeHtml(t('admin.ui.resetColors'))}</button></div>`}
       </div>
 
-      <div class="admin-card">
+      <div class="admin-card" id="ui-appearance-panels">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionPanels'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionPanelsHint'))}</div>
 
@@ -2516,8 +2522,8 @@ export function renderAdminAppearance({
         </div>
       </div>
 
-      <!-- 5. Форма и тени -->
-      <div class="admin-card">
+      <!-- Форма и тени -->
+      <div class="admin-card" id="ui-appearance-shape">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionShape'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionShapeHint'))}</div>
         <div class="admin-form-grid admin-form-grid--gap-12">
@@ -2555,8 +2561,8 @@ export function renderAdminAppearance({
         ${`<div class="admin-card-reset" data-ui-reset-wrap="shape"${ui.hasCustomThemeShape ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="shape">${escapeHtml(t('admin.ui.resetShape'))}</button></div>`}
       </div>
 
-      <!-- 7. Типографика и плотность -->
-      <div class="admin-card">
+      <!-- Типографика и плотность -->
+      <div class="admin-card" id="ui-appearance-typography">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionTypography'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionTypographyHint'))}</div>
         <div class="admin-typography-fields">
