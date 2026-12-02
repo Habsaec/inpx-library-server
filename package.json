@@ -26,7 +26,8 @@
     "server:restart": "node scripts/server-control.js restart",
     "user:create": "node scripts/create-user.js",
     "repair:metadata": "node scripts/repair-metadata.js",
-    "install:linux": "sudo bash install.sh"
+    "install:linux": "sudo bash install.sh",
+    "ui:shots": "node scripts/ui-shots.mjs"
   },
   "dependencies": {
     "@jsquash/jxl": "^1.3.0",

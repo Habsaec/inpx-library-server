@@ -46,3 +46,21 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   input and sets `aria-invalid="true"` (see the users page). `focusFirstInvalidField()` focuses and reveals
   it on load. Errors that belong to no single field (connection failures, permissions) stay a flash.
 - **Icons** are inline SVG with `aria-hidden="true"`; an icon-only button needs `aria-label` and a title.
+
+## Visual check
+
+There is no browser tool in the agent session, so use `npm run ui:shots` — it starts the Edge/Chrome already
+installed on the host through the DevTools protocol (no npm dependencies), logs in with an admin account, walks
+the admin pages, and writes PNGs plus `report.json` with console errors to the OS temp directory
+(`inpx-ui-shots`). Start the server first.
+
+```
+UI_USER=admin UI_PASS=secret npm run ui:shots
+UI_USER=admin UI_PASS=secret UI_MOBILE=1 UI_PATHS=/admin/appearance,/admin/content npm run ui:shots
+```
+
+Useful variables: `UI_BASE` (default `http://127.0.0.1:8080`), `UI_WIDTH`/`UI_HEIGHT`, `UI_MOBILE`
+(also 390×844), `UI_PATHS`, `UI_OUT`, `UI_BROWSER` (explicit executable). The script never prints the
+password and removes its temporary browser profile. Open the PNGs with the image preview to check spacing,
+tabs, empty states and mobile card layout; a console error with its URL means a missing asset or a crashed
+client plugin, not a rendering quirk.
