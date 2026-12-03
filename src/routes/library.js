@@ -398,9 +398,18 @@ export function registerLibraryRoutes(app, deps) {
       renderHome, renderCatalog, renderLibraryView, renderBrowsePage,
       renderFacetBooks, renderAuthorFacetPage, renderAuthorOutsideSeriesPage,
       renderBook, renderFavorites, renderShelves, renderShelfDetail, renderReader,
-      renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage
+      renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage, renderOffline
     }
   } = deps;
+
+  app.get('/offline', (req, res) => {
+    res.set('Cache-Control', 'no-cache');
+    res.send(renderOffline({
+      user: req.user || null,
+      stats: getCachedStats(),
+      csrfToken: req.csrfToken || ''
+    }));
+  });
 
   // --- Home ---
   app.get('/', requireBrowseAuth, asyncHandler(async (req, res) => {
@@ -429,6 +438,14 @@ export function registerLibraryRoutes(app, deps) {
     const displaySections = { ...sections, newest: displayNewest };
     const hasContinueData = username ? hasContinueBooks(username) : false;
     const readBookIds = username ? getReadBookIdSet(username) : null;
+    let isNewUser = false;
+    if (username && !hasContinueData && !readBookIds?.size) {
+      const homeUserStats = getUserStats(username);
+      isNewUser = [
+        'readingCount', 'bookmarkCount', 'readBooksCount', 'favoriteAuthorsCount', 'favoriteSeriesCount',
+        'shelvesCount', 'smartShelvesCount', 'readerBookmarksCount', 'readerAnnotationsCount', 'wantCount', 'ratedCount'
+      ].every((key) => !homeUserStats[key]);
+    }
     const listView = isListBrowseView({ username, queryView: req.query.view, scope: 'home' });
     const canUseAnonymousHomeHtmlCache = !user && !listView && !indexStatus?.active && !indexStatus?.error;
     const csrfToken = req.csrfToken || '';
@@ -458,7 +475,7 @@ export function registerLibraryRoutes(app, deps) {
     }
     const html = canUseAnonymousHomeHtmlCache
       ? getCachedPageData(`page:home:anon:${getLocale()}`, () => renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken: '', hasContinueData: false, listView: false }), 1000 * 60 * 2)
-      : renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken, hasContinueData, readBookIds, listView, homeShelves, homeCollections, followingShelf, homeLayout });
+      : renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken, hasContinueData, readBookIds, listView, homeShelves, homeCollections, followingShelf, homeLayout, isNewUser });
     res.send(html);
     // Фоновый прогрев per-user кэшей для последующих переходов
     if (username) {

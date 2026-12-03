@@ -1,21 +1,63 @@
 {
+  "id": "/",
   "name": "INPX Library",
   "short_name": "Library",
   "description": "Self-hosted e-book library server",
+  "lang": "ru",
+  "dir": "ltr",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
   "background_color": "#1a1a2e",
   "theme_color": "#1a1a2e",
+  "categories": ["books", "education"],
+  "prefer_related_applications": false,
   "icons": [
     {
       "src": "/favicon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "/favicon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Каталог",
+      "short_name": "Каталог",
+      "description": "Открыть каталог книг",
+      "url": "/catalog"
+    },
+    {
+      "name": "Новинки",
+      "short_name": "Новинки",
+      "description": "Недавно добавленные книги",
+      "url": "/library/recent"
+    },
+    {
+      "name": "Избранное",
+      "short_name": "Избранное",
+      "description": "Избранные книги, авторы и серии",
+      "url": "/favorites"
     }
   ]
 }

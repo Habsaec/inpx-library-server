@@ -118,6 +118,7 @@ import {
   renderAdminAppearanceTheme,
   renderReader,
   renderMaintenance,
+  renderOffline,
   setSiteName,
   setAllowAnonymousDownload
 } from './templates.js';
@@ -1133,7 +1134,7 @@ registerLibraryRoutes(app, {
     renderHome, renderCatalog, renderSearchOverview, renderLibraryView, renderBrowsePage,
     renderFacetBooks, renderAuthorFacetPage, renderAuthorOutsideSeriesPage,
     renderBook, renderFavorites, renderShelves, renderShelfDetail, renderReader,
-    renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage
+    renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage, renderOffline
   }
 });
 

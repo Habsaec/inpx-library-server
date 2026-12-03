@@ -61,7 +61,7 @@ test('browser pages render on a minimal catalog', async (t) => {
       'renderHome', 'renderCatalog', 'renderLibraryView', 'renderBrowsePage', 'renderFacetBooks',
       'renderAuthorFacetPage', 'renderAuthorOutsideSeriesPage', 'renderBook', 'renderFavorites',
       'renderShelves', 'renderShelfDetail', 'renderReader', 'renderMyLibrary',
-      'renderReaderBookmarksPage', 'renderReaderNotesPage'
+      'renderReaderBookmarksPage', 'renderReaderNotesPage', 'renderOffline'
     ].map((name) => [name, templates[name]]))
   });
   const server = await new Promise((resolve) => {
@@ -91,7 +91,8 @@ test('browser pages render on a minimal catalog', async (t) => {
     '/shelves',
     '/library/my',
     '/library/bookmarks',
-    '/library/notes'
+    '/library/notes',
+    '/offline'
   ];
   for (const path of pages) {
     const res = await fetch(base + path, { redirect: 'manual' });

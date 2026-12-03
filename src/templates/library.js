@@ -41,7 +41,30 @@ function renderHideReadToggle(user) {
   return `<button type="button" class="button view-toggle hide-read-toggle${on ? ' is-active' : ''}" data-hide-read-toggle="${on ? '1' : '0'}" aria-pressed="${on ? 'true' : 'false'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${icon}</button>`;
 }
 
-export function renderHome({ user, stats, indexStatus, history = [], favoriteAuthors = [], favoriteSeries = [], sections = {}, recommendations = [], homeSubtitle = '', csrfToken = '', readBookIds = null, hasContinueData = false, listView = false, homeShelves = [], homeCollections = [], followingShelf = null, homeLayout = null }) {
+function renderHomeOnboarding({ guest }) {
+  const steps = guest
+    ? [t('home.onboardingStepSearch'), t('home.onboardingStepRead'), t('home.onboardingStepSave')]
+    : [t('home.onboardingStepSearch'), t('home.onboardingStepRead'), t('home.onboardingStepTune')];
+  return `<section class="home-onboarding" data-home-onboarding aria-labelledby="home-onboarding-title">
+    <div class="home-onboarding-body">
+      <h2 id="home-onboarding-title">${escapeHtml(guest ? t('home.onboardingGuestTitle') : t('home.onboardingUserTitle'))}</h2>
+      <p>${escapeHtml(guest ? t('home.onboardingGuestText') : t('home.onboardingUserText'))}</p>
+      <ol class="home-onboarding-steps">
+        ${steps.map((step, index) => `<li><span class="home-onboarding-step-num" aria-hidden="true">${index + 1}</span> ${escapeHtml(step)}</li>`).join('')}
+      </ol>
+    </div>
+    <div class="home-onboarding-actions">
+      <a class="button button-primary" href="/catalog">${escapeHtml(t('home.onboardingCatalog'))}</a>
+      ${guest
+        ? `<a class="button" href="/login">${escapeHtml(t('nav.login'))}</a>`
+        : `<a class="button" href="/profile/settings">${escapeHtml(t('home.onboardingSettings'))}</a>`}
+      <button type="button" class="button" data-pwa-install hidden>${escapeHtml(t('home.onboardingInstall'))}</button>
+    </div>
+    <button type="button" class="home-onboarding-close" data-home-onboarding-dismiss aria-label="${escapeHtml(t('home.onboardingDismiss'))}">×</button>
+  </section>`;
+}
+
+export function renderHome({ user, stats, indexStatus, history = [], favoriteAuthors = [], favoriteSeries = [], sections = {}, recommendations = [], homeSubtitle = '', csrfToken = '', readBookIds = null, hasContinueData = false, listView = false, homeShelves = [], homeCollections = [], followingShelf = null, homeLayout = null, isNewUser = false }) {
   const isAuthenticated = Boolean(user);
   // Profile → view «Главная страница»: order and hidden blocks (guests get the default layout).
   const layout = isAuthenticated && homeLayout ? homeLayout : normalizeHomeLayout('');
@@ -49,7 +72,6 @@ export function renderHome({ user, stats, indexStatus, history = [], favoriteAut
   const shelfOrder = layout.order.filter((id) => id !== 'continue' && WEB_HOME_SECTION_IDS.includes(id) && shown(id));
   // The grid/list toggle sits on the first shelf, whichever it is now.
   const toggleFor = (id) => (shelfOrder[0] === id ? viewToggle : '');
-  const loginHint = tp('home.loginHint', { login: `<a href="/login">${escapeHtml(t('nav.login'))}</a>` });
   const welcomeQuotePool = getHomeWelcomeQuotePool(getLocale());
   const welcomeQuote = pickHomeWelcomeQuote(getLocale());
   // The quote cover is the author's "book": same link as the author name under the quote.
@@ -118,7 +140,7 @@ export function renderHome({ user, stats, indexStatus, history = [], favoriteAut
     <h1 class="visually-hidden">${escapeHtml(siteTitleForDisplay())}</h1>
     ${subtitleText ? `<header class="home-page-intro"><p class="home-page-subtitle">${escapeHtml(subtitleText)}</p></header>` : ''}
     ${shelvesBeforeHero.length ? '' : heroHtml}
-    ${!isAuthenticated ? `<div class="home-inline-note">${loginHint}</div>` : ''}
+    ${!isAuthenticated || isNewUser ? renderHomeOnboarding({ guest: !isAuthenticated }) : ''}
     ${homeBatch ? `<div class="batch-select-scope">${renderBatchDownloadToolbar({ adhoc: true }, { user })}` : ''}
     ${renderBlocks(shelvesBeforeHero)}
     ${shelvesBeforeHero.length ? heroHtml : ''}

@@ -312,6 +312,8 @@ test('renderHome returns home page HTML', async () => {
     sections: {}
   });
   assert.ok(html.includes('<!doctype html>'));
+  assert.ok(html.includes('data-home-onboarding'));
+  assert.ok(html.includes('href="/login"'));
   assert.ok(!html.includes('data-home-continue'));
   assert.ok(!html.includes('data-home-recommendations'));
   const withContinue = renderHome({
@@ -333,6 +335,17 @@ test('renderHome returns home page HTML', async () => {
   assert.ok(loggedIn.includes('action="/profile/home-view"'));
   assert.ok(loggedIn.includes('name="view" value="grid"'));
   assert.ok(loggedIn.includes('name="_csrf" value="tok"'));
+  assert.ok(!loggedIn.includes('data-home-onboarding'));
+  const newUser = renderHome({ user: { username: 'tester' }, stats: {}, indexStatus: {}, sections: {}, isNewUser: true });
+  assert.ok(newUser.includes('data-home-onboarding'));
+  assert.ok(newUser.includes('href="/profile/settings"'));
+});
+
+test('renderOffline returns a cached offline page with a heading', async () => {
+  const { renderOffline } = await import('../src/templates/shared.js');
+  const html = renderOffline({ stats: {} });
+  assert.ok(html.includes('data-offline-page'));
+  assert.ok(html.includes('visually-hidden'));
 });
 
 test('reading page cards and rows get a remove button only with removeReading', async () => {

@@ -4,7 +4,7 @@
  */
 
 // Shared state & helpers (public API)
-export { setSiteName, getSiteName, setAllowAnonymousDownload, renderMaintenance } from './templates/shared.js';
+export { setSiteName, getSiteName, setAllowAnonymousDownload, renderMaintenance, renderOffline } from './templates/shared.js';
 
 // Auth templates
 export { renderLogin, renderAdminLogin, renderRegister, renderForgotPassword, renderResetPassword } from './templates/auth.js';

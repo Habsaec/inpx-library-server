@@ -3,7 +3,7 @@
  */
 // IMPORTANT: Bump this version when deploying new assets to invalidate browser caches
 const CACHE_VERSION = 4;
-const CACHE_NAME = `inpx-v1-625a1bd5`;
+const CACHE_NAME = `inpx-v1-921a251d`;
 const COVER_CACHE_NAME = 'inpx-covers-v1';
 const MAX_COVER_CACHE_ENTRIES = 500;
 
@@ -26,7 +26,8 @@ const STATIC_ASSETS = [
   '/favicon-192.png',
   '/favicon-512.png',
   '/book-fallback.png',
-  '/book-fallback-light.png'
+  '/book-fallback-light.png',
+  '/offline'
 ];
 
 // `cache: 'reload'` — мимо HTTP-кэша браузера. Старые версии сервера отдавали
@@ -67,6 +68,19 @@ self.addEventListener('fetch', (event) => {
 
   // Skip cross-origin requests (e.g. Google Fonts)
   if (url.origin !== self.location.origin) return;
+
+  // Full-page navigations: network-first; while offline show the cached offline page.
+  if (event.request.mode === 'navigate') {
+    event.respondWith((async () => {
+      try {
+        return await fetch(event.request);
+      } catch {
+        const cached = await caches.match(event.request, { ignoreSearch: true });
+        return cached || (await caches.match('/offline')) || Response.error();
+      }
+    })());
+    return;
+  }
 
   // Static assets: network-first (сервер отдаёт их с `no-cache` → дешёвый 304),
   // кэш SW — только офлайн-фолбэк. `cache: 'no-cache'` заставляет браузер

@@ -6883,6 +6883,61 @@ html[data-theme="light"] .page-link-active {
   text-decoration-color: color-mix(in srgb, var(--link-hover) 45%, transparent);
 }
 
+.home-onboarding {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 18px 0 8px;
+  padding: 18px 52px 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.home-onboarding-body { min-width: 0; }
+.home-onboarding h2 { margin: 0; font-size: 1rem; letter-spacing: -0.01em; }
+.home-onboarding p { max-width: 700px; margin: 5px 0 0; color: var(--muted); font-size: 0.86rem; line-height: 1.5; }
+.home-onboarding-steps { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 12px 0 0; padding: 0; list-style: none; }
+.home-onboarding-steps li { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 0.82rem; line-height: 1.35; }
+.home-onboarding-step-num {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--link) 16%, transparent);
+  color: var(--link);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.home-onboarding-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 2px; }
+.home-onboarding-actions .button[hidden] { display: none; }
+.home-onboarding-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.home-onboarding-close:hover { background: var(--hover, rgba(255,255,255,0.06)); color: var(--text); }
+
+@media (max-width: 760px) {
+  .home-onboarding { flex-direction: column; gap: 14px; padding: 16px 44px 16px 16px; }
+  .home-onboarding-actions { width: 100%; }
+}
+
 .hero-library-view {
   padding: 0;
   border: none;
@@ -15599,3 +15654,12 @@ html[data-ui-typography="1"] .admin-appearance-layout .admin-tab-panel {
   gap: 6px 18px;
   margin: 6px 0 4px;
 }
+
+@media (display-mode: standalone) {
+  .topbar { padding-top: env(safe-area-inset-top, 0px); }
+  .sidebar { padding-top: env(safe-area-inset-top, 0px); }
+}
+
+html {-webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;}
+button, a, [role="button"] {touch-action: manipulation;}
+button, [role="button"] {-webkit-touch-callout: none; user-select: none; -webkit-user-select: none;}
