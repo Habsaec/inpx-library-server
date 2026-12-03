@@ -3860,16 +3860,13 @@ html[data-eink="1"] .genre-swatch {
   display: block;
 }
 
-/* Each cover in the fan is its own hover target: it slides out of the stack, scales slightly,
-   and gets a glow that follows the rounded cover shape (the old fan-wide rectangle is gone). */
+/* Each cover in the fan is its own hover target. Hover adds only a glow: no lift, scale or
+   transition — the stack itself stays completely still. */
 .author-cover-fan-item {
   --mid: calc((var(--n) - 1) / 2);
   --off: calc(var(--i) - var(--mid));
   /* one cover nearly fills the box, a full fan of five leaves room for the tilt */
   --w: calc(86% - min(var(--n) - 1, 2) * 12%);
-  --fan-lift: 0px;
-  --fan-shift: 0px;
-  --fan-scale: 1;
   position: absolute;
   left: 50%;
   /* the box and the cover share the 2:3 shape, so width % and height % line up */
@@ -3880,8 +3877,7 @@ html[data-eink="1"] .genre-swatch {
   border-radius: var(--radius-sm, 4px);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.3);
   transform-origin: 50% 110%;
-  transform: translateX(calc(-50% + var(--off) * 11% + var(--fan-shift))) rotate(calc(var(--off) * 8deg)) translateY(var(--fan-lift)) scale(var(--fan-scale));
-  transition: transform 0.28s var(--ease-premium), box-shadow 0.28s var(--ease-premium), filter 0.28s var(--ease-premium);
+  transform: translateX(calc(-50% + var(--off) * 11%)) rotate(calc(var(--off) * 8deg));
   /* the middle card on top, the outer ones under it */
   z-index: calc(10 - max(var(--off), -1 * var(--off)) * 2);
   background-color: var(--surface-hover);
@@ -3898,37 +3894,21 @@ html[data-eink="1"] .author-cover-fan-item {
 
 @media (hover: hover) and (pointer: fine) {
   .author-cover-fan-item:hover {
-    --fan-lift: -10px;
-    --fan-shift: calc(var(--off) * 7px);
-    --fan-scale: 1.055;
-    z-index: 30;
-    filter: brightness(1.05) saturate(1.07);
     box-shadow:
-      0 10px 22px rgba(0, 0, 0, 0.38),
-      0 22px 40px -18px var(--magic-glow-strong);
+      0 6px 18px rgba(0, 0, 0, 0.35),
+      0 1px 3px rgba(0, 0, 0, 0.3),
+      0 0 20px 3px var(--magic-glow-strong);
   }
 
   html[data-theme="light"] .author-cover-fan-item:hover {
     box-shadow:
-      0 10px 22px rgba(55, 40, 24, 0.2),
-      0 22px 36px -18px var(--magic-glow-strong);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .author-cover-fan-item:hover {
-    --fan-lift: 0px;
-    --fan-shift: 0px;
-    --fan-scale: 1;
-    filter: none;
+      0 6px 16px rgba(55, 40, 24, 0.22),
+      0 1px 3px rgba(55, 40, 24, 0.2),
+      0 0 20px 3px var(--magic-glow-strong);
   }
 }
 
 html[data-eink="1"] .author-cover-fan-item:hover {
-  --fan-lift: 0px;
-  --fan-shift: 0px;
-  --fan-scale: 1;
-  filter: none;
   box-shadow: none;
 }
 
