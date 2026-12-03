@@ -1934,10 +1934,16 @@ function renderThemeSetPreviewBanner(user, csrfToken = '') {
 function renderSiteHeaderBanner(ui) {
   const light = ui.headerVariants.light || ui.headerUrl;
   const dark = ui.headerVariants.dark || ui.headerUrl;
-  const images = light === dark
-    ? `<img src="${escapeHtml(light)}" alt="">`
-    : [[light, 'light'], [dark, 'dark']].filter(([url]) => url).map(([url, theme]) =>
-      `<img src="${escapeHtml(url)}" data-header-theme="${theme}" alt="" loading="lazy">`).join('');
+  if (light === dark) {
+    const img = `<img src="${escapeHtml(light)}" alt="">`;
+    /* Bundled banner ships responsive WebP and an optimized PNG fallback; uploaded headers are WebP already. */
+    const picture = ui.headerBundledSrcset && light === ui.headerUrl
+      ? `<picture><source srcset="${escapeHtml(ui.headerBundledSrcset)}" sizes="(min-width: 1000px) 1240px, 100vw" type="image/webp">${img}</picture>`
+      : img;
+    return `<div class="site-header-banner" aria-hidden="true">${picture}</div>`;
+  }
+  const images = [[light, 'light'], [dark, 'dark']].filter(([url]) => url).map(([url, theme]) =>
+    `<img src="${escapeHtml(url)}" data-header-theme="${theme}" alt="" loading="lazy">`).join('');
   return `<div class="site-header-banner" aria-hidden="true">${images}</div>`;
 }
 

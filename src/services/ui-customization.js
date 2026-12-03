@@ -183,9 +183,8 @@ export const DEFAULT_MANUSCRIPT_TEXT = 'Не лѣпо ли ны бяшетъ, б
 
 const bundledCoverVersions = new Map();
 
-/** Content hash so a replaced file with the same name is not stuck behind immutable cache. */
-export function bundledCoverUrl(theme) {
-  const file = theme === 'light' ? 'book-fallback-light.png' : 'book-fallback.png';
+/** Immutable public URL for a bundled asset; `?v=` is the content hash. */
+function bundledAssetUrl(file) {
   let version = bundledCoverVersions.get(file);
   if (!version) {
     try {
@@ -199,19 +198,21 @@ export function bundledCoverUrl(theme) {
   return `/${file}?v=${version}`;
 }
 
+/** Content hash so a replaced file with the same name is not stuck behind immutable cache. */
+export function bundledCoverUrl(theme) {
+  return bundledAssetUrl(theme === 'light' ? 'book-fallback-light.png' : 'book-fallback.png');
+}
+
 export function bundledHeaderUrl() {
-  const file = 'header.png';
-  let version = bundledCoverVersions.get(file);
-  if (!version) {
-    try {
-      const buf = fs.readFileSync(path.join(config.publicDir, file));
-      version = crypto.createHash('md5').update(buf).digest('hex').slice(0, 8);
-    } catch {
-      return '';
-    }
-    bundledCoverVersions.set(file, version);
-  }
-  return `/${file}?v=${version}`;
+  return bundledAssetUrl('header.png');
+}
+
+/** Responsive WebP candidate list for the bundled banner (mobile downloads the 800px copy). */
+export function bundledHeaderSrcset() {
+  return [['header-800.webp', 800], ['header-1600.webp', 1600], ['header.webp', 2400]]
+    .filter(([file]) => fs.existsSync(path.join(config.publicDir, file)))
+    .map(([file, width]) => `${bundledAssetUrl(file)} ${width}w`)
+    .join(', ');
 }
 export const MIN_COVER_TITLE_SHADOW = 0;
 export const MAX_COVER_TITLE_SHADOW = 100;
@@ -989,6 +990,7 @@ export function getUiCustomization() {
     faviconAppleUrl,
     backgroundUrl,
     headerUrl,
+    headerBundledSrcset: customHeaderUrl ? '' : bundledHeaderSrcset(),
     headerVariants,
     headerHeight,
     headerPosition,

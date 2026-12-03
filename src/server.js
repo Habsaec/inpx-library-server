@@ -692,7 +692,7 @@ app.use(compression({
 function brotliCompressible(ct) {
   if (!ct) return false;
   if (ct.includes('event-stream')) return false;
-  return /text|json|xml|javascript|css|svg|html|atom/i.test(ct);
+  return /text|json|xml|javascript|css|svg|html|atom|font/i.test(ct);
 }
 app.use(function brotli(req, res, next) {
   const accept = req.headers['accept-encoding'] || '';

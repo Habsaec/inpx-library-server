@@ -11441,6 +11441,11 @@ html[data-ui-header="1"] .site-header-banner img {
   object-position: var(--ui-header-position, center);
 }
 
+/* <picture> is only a carrier for the WebP source; the image stays the flex item. */
+.site-header-banner picture {
+  display: contents;
+}
+
 /* Вписать: целиком в ширину колонки и потолок высоты, по центру, без полей-заглушек */
 html[data-ui-header="1"]:not([data-ui-header-fit="cover"]) .site-header-banner {
   padding: 16px 48px 12px;
