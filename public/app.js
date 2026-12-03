@@ -8402,52 +8402,6 @@ function initSortableLists() {
   });
 }
 
-const HOME_ONBOARDING_KEY = 'home-onboarding-dismissed-v1';
-
-function initHomeOnboarding() {
-  const card = document.querySelector('[data-home-onboarding]');
-  if (!card) return;
-  try {
-    if (localStorage.getItem(HOME_ONBOARDING_KEY) === '1') {
-      card.remove();
-      return;
-    }
-  } catch { /* private mode */ }
-  card.querySelector('[data-home-onboarding-dismiss]')?.addEventListener('click', () => {
-    try { localStorage.setItem(HOME_ONBOARDING_KEY, '1'); } catch { /* private mode */ }
-    card.remove();
-  });
-}
-
-let deferredPwaPrompt = null;
-
-function setPwaInstallVisible(visible) {
-  document.querySelectorAll('[data-pwa-install]').forEach((button) => { button.hidden = !visible; });
-}
-
-function initPwaInstall() {
-  window.addEventListener('beforeinstallprompt', (event) => {
-    event.preventDefault();
-    deferredPwaPrompt = event;
-    setPwaInstallVisible(true);
-  });
-  window.addEventListener('appinstalled', () => {
-    deferredPwaPrompt = null;
-    setPwaInstallVisible(false);
-  });
-  document.addEventListener('click', async (event) => {
-    const button = event.target instanceof Element ? event.target.closest('[data-pwa-install]') : null;
-    if (!button || !deferredPwaPrompt) return;
-    const prompt = deferredPwaPrompt;
-    deferredPwaPrompt = null;
-    setPwaInstallVisible(false);
-    try {
-      prompt.prompt();
-      await prompt.userChoice;
-    } catch { /* prompt dismissed */ }
-  });
-}
-
 function syncThemeColor() {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (!meta) return;
@@ -8461,8 +8415,6 @@ function initThemeColor() {
   new MutationObserver(syncThemeColor).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 }
 
-initHomeOnboarding();
-initPwaInstall();
 initThemeColor();
 initAppDownloadUi();
 initAppPairingUi();

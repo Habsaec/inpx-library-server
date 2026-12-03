@@ -438,14 +438,6 @@ export function registerLibraryRoutes(app, deps) {
     const displaySections = { ...sections, newest: displayNewest };
     const hasContinueData = username ? hasContinueBooks(username) : false;
     const readBookIds = username ? getReadBookIdSet(username) : null;
-    let isNewUser = false;
-    if (username && !hasContinueData && !readBookIds?.size) {
-      const homeUserStats = getUserStats(username);
-      isNewUser = [
-        'readingCount', 'bookmarkCount', 'readBooksCount', 'favoriteAuthorsCount', 'favoriteSeriesCount',
-        'shelvesCount', 'smartShelvesCount', 'readerBookmarksCount', 'readerAnnotationsCount', 'wantCount', 'ratedCount'
-      ].every((key) => !homeUserStats[key]);
-    }
     const listView = isListBrowseView({ username, queryView: req.query.view, scope: 'home' });
     const canUseAnonymousHomeHtmlCache = !user && !listView && !indexStatus?.active && !indexStatus?.error;
     const csrfToken = req.csrfToken || '';
@@ -475,7 +467,7 @@ export function registerLibraryRoutes(app, deps) {
     }
     const html = canUseAnonymousHomeHtmlCache
       ? getCachedPageData(`page:home:anon:${getLocale()}`, () => renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken: '', hasContinueData: false, listView: false }), 1000 * 60 * 2)
-      : renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken, hasContinueData, readBookIds, listView, homeShelves, homeCollections, followingShelf, homeLayout, isNewUser });
+      : renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken, hasContinueData, readBookIds, listView, homeShelves, homeCollections, followingShelf, homeLayout });
     res.send(html);
     // Фоновый прогрев per-user кэшей для последующих переходов
     if (username) {
