@@ -1636,6 +1636,26 @@ export function renderFaviconLinks() {
   <meta name="apple-mobile-web-app-title" content="${escapeHtml(appTitle)}">`;
 }
 
+/** Login has no app.js: keep its browser-chrome color in step with the boot-selected theme. */
+function renderThemeColorSyncScript() {
+  return `<script>
+    (() => {
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (!meta) return;
+      const apply = () => {
+        try {
+          const styles = getComputedStyle(document.documentElement);
+          const background = (styles.getPropertyValue('--bg-side') || styles.getPropertyValue('--bg')).trim();
+          if (/^#[0-9a-f]{3,6}$/i.test(background)) meta.setAttribute('content', background);
+        } catch { /* keep the static color */ }
+      };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply, { once: true });
+      else apply();
+      new MutationObserver(apply).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    })();
+  </script>`;
+}
+
 function renderWebFontLinks() {
   const ui = getUiCustomization();
   const families = [];
@@ -2140,6 +2160,7 @@ export function renderLoginScreen({
     html[data-theme="light"] .spinner{border-color:rgba(0,0,0,.12);border-top-color:var(--accent-hover,#a1671b);}
     @keyframes spin{to{transform:rotate(360deg);}}
   </style>
+  ${renderThemeColorSyncScript()}
   ${headExtra}
 </head>
 <body>

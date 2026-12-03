@@ -184,7 +184,7 @@ export const DEFAULT_MANUSCRIPT_TEXT = 'Не лѣпо ли ны бяшетъ, б
 const bundledCoverVersions = new Map();
 
 /** Immutable public URL for a bundled asset; `?v=` is the content hash. */
-function bundledAssetUrl(file) {
+export function bundledAssetUrl(file) {
   let version = bundledCoverVersions.get(file);
   if (!version) {
     try {

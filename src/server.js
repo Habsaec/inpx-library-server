@@ -58,7 +58,8 @@ import {
 import { getOnlineUserCount, pruneOfflineUsers } from './services/online-tracker.js';
 import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests } from './services/perf-metrics.js';
 import { getCachedPageData, clearPageDataCache } from './services/cache.js';
-import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset } from './services/ui-customization.js';
+import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset, bundledAssetUrl } from './services/ui-customization.js';
+import { versionManifestIcons } from './services/pwa-manifest.js';
 import { logSystemEvent } from './services/system-events.js';
 
 import { mirrorIndexingLogsToDataFile, appendIndexDiaryLine } from './services/file-log.js';
@@ -856,6 +857,20 @@ app.get('/i18n/:locale.js', (req, res) => {
   res.setHeader('ETag', `"i18n-${asset.version}"`);
   if (req.headers['if-none-match'] === `"i18n-${asset.version}"`) return res.status(304).end();
   res.send(asset.script);
+});
+
+/* The manifest names its icons; those files are immutable for a year, so the icon URLs must carry
+   the content hash. The manifest itself stays revalidated: a changed icon set or shortcut is picked
+   up by installed apps on the next visit. */
+app.get('/manifest.webmanifest', (req, res) => {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(config.publicDir, 'manifest.webmanifest'), 'utf8'));
+    res.type('application/manifest+json');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send(JSON.stringify(versionManifestIcons(manifest, bundledAssetUrl)));
+  } catch {
+    res.status(500).end();
+  }
 });
 
 app.use(precompressedStatic({
