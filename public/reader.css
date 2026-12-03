@@ -116,7 +116,19 @@ body.chrome-pinned.chrome-hidden .reader-book-pages{
   display:flex;align-items:center;gap:4px;min-width:0;
 }
 .tb-left{flex:1 1 0}
-.tb-center{flex:0 1 40%;justify-content:center}
+.reader-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+
 .tb-right{flex:1 1 0;justify-content:flex-end}
 
 .tb-btn{

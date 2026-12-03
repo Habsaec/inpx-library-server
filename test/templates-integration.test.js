@@ -496,7 +496,7 @@ test('renderReader lite mode sets e-ink attrs and lite boot', async () => {
 
 test('renderReader: tile menu and sectioned settings sheet', async () => {
   const { renderReader } = await import('../src/templates/library.js');
-  const html = renderReader({ book: { id: '42', ext: 'fb2' }, details: { title: 'Reader Book' }, user: null });
+  const html = renderReader({ book: { id: '42', ext: 'fb2' }, details: { title: 'Reader Book' }, user: { username: 'reader', role: 'user' } });
   for (const id of ['btn-toc', 'btn-search', 'btn-tts', 'btn-day-night', 'btn-fullscreen', 'btn-settings', 'btn-bookmark-add', 'rq-font-dec', 'rq-font-inc', 'panel-back', 'rs-root']) {
     assert.ok(html.includes(`id="${id}"`), id);
   }
@@ -510,6 +510,17 @@ test('renderReader: tile menu and sectioned settings sheet', async () => {
   assert.ok(!html.includes('data-tab="settings"'));
   /* the boot script applies «Режим E-Ink» before the first paint */
   assert.ok(html.includes('_d.dataset.eink'));
+
+  /* An anonymous reader can read the book but has no account-backed bookmarks/notes UI. */
+  const anon = renderReader({ book: { id: '42', ext: 'fb2' }, details: { title: 'Reader Book' }, user: null });
+  assert.ok(!anon.includes('id="btn-bookmark-add"'));
+  assert.ok(!anon.includes('data-quick-tab="bookmarks"'));
+  assert.ok(!anon.includes('data-quick-tab="notes"'));
+  assert.ok(!anon.includes('data-tab="bookmarks"'));
+  assert.ok(!anon.includes('data-tab="notes"'));
+  assert.ok(!anon.includes('id="rsm-note"'));
+  assert.ok(anon.includes('window.__READER_AUTH=false'));
+  assert.ok(anon.includes('reader-sr-only'), 'the reader keeps a document heading for assistive tech');
 });
 
 test('renderLiteHome shows logo in header and admin subtitle in hero', async () => {

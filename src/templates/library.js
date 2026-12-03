@@ -1846,7 +1846,7 @@ function renderShelfListRow(shelf, { sortable, csrfToken }) {
             <div class="table-row table-row-clickable account-list-row shelf-list-row${smart ? ' is-smart' : ''}"${smart ? '' : ` data-shelf-row="${shelf.id}"`} data-href="${escapeHtml(smart ? shelf.catalogUrl : `/shelves/${shelf.id}`)}" data-sort-key="${smart ? 'smart' : 'shelf'}:${shelf.id}">
               ${sortable ? renderSortHandle(shelf.name) : ''}
               <div class="account-list-row-main shelf-row-info">
-                <strong>${smart ? `<span class="shelf-smart-mark" title="${escapeHtml(t('smartShelves.badge'))}">${SMART_SHELF_ICON}<span class="visually-hidden">${escapeHtml(t('smartShelves.badge'))}: </span></span>` : ''}${escapeHtml(shelf.name)}</strong>
+                <strong><a class="shelf-row-link" href="${escapeHtml(smart ? shelf.catalogUrl : `/shelves/${shelf.id}`)}">${smart ? `<span class="shelf-smart-mark" title="${escapeHtml(t('smartShelves.badge'))}">${SMART_SHELF_ICON}<span class="visually-hidden">${escapeHtml(t('smartShelves.badge'))}: </span></span>` : ''}${escapeHtml(shelf.name)}</a></strong>
                 ${smart
                   ? `<br><span class="muted">${escapeHtml(summarizeSmartShelfQuery(shelf.query))}</span>`
                   : (shelf.description ? `<br><span class="muted">${escapeHtml(shelf.description)}</span>` : '')}
@@ -2035,6 +2035,7 @@ export function renderReader({ book, details, user, csrfToken = '', lite = false
   const title = details?.title || book.title || t('opds.noTitle');
   const authorLabel = formatAuthorLabel(book.authors) || '';
   const documentTitle = authorLabel ? `${title} \u2014 ${authorLabel}` : title;
+  const readerAuth = Boolean(user);
   const htmlLang = getLocale() === 'en' ? 'en' : 'ru';
   const backHref = lite ? liteBookPagePath(book.id) : bookPagePath(book.id);
   const readerBackClick = lite
@@ -2061,6 +2062,7 @@ ${renderFaviconLinks()}
 <script>${themeBoot}</script>
 </head>
 <body class="chrome-hidden${lite ? ' reader-lite' : ''}">
+<h1 class="reader-sr-only">${escapeHtml(documentTitle)}</h1>
 <script src="${clientI18nScriptUrl()}" defer></script>
 
 <div class="reader-toolbar reader-chrome" id="toolbar">
@@ -2073,16 +2075,16 @@ ${renderFaviconLinks()}
   </div>
   <div class="tb-right">
     <span class="tb-progress" id="progress-text">0%</span>
-    <button class="tb-btn" type="button" id="btn-bookmark-add" title="${escapeHtml(t('reader.bookmark'))}" aria-label="${escapeHtml(t('reader.addBookmark'))}">${READER_ICONS.bookmark}</button>
+    ${readerAuth ? `<button class="tb-btn" type="button" id="btn-bookmark-add" title="${escapeHtml(t('reader.bookmark'))}" aria-label="${escapeHtml(t('reader.addBookmark'))}">${READER_ICONS.bookmark}</button>` : ''}
   </div>
 </div>
 
-<div id="reader-body">
+<main id="reader-body">
   <div class="reader-loading" id="reader-loading">
     <div class="reader-spinner"></div>
     <div class="reader-loading-text">${escapeHtml(t('reader.loadingBook'))}</div>
   </div>
-</div>
+</main>
 
 <div class="reader-footer reader-chrome" id="reader-footer">
   <span class="ft-chapter" id="ft-chapter"></span>
@@ -2095,8 +2097,8 @@ ${renderFaviconLinks()}
 <div class="reader-quick reader-chrome" id="reader-quick" role="toolbar" aria-label="${escapeHtml(t('reader.quickMenu'))}">
   <div class="rq-tiles">
     ${readerQuickTile('btn-toc', 'toc', t('reader.panelToc'), t('reader.toc'))}
-    ${readerQuickTile('', 'bookmarks', t('reader.panelBookmarks'), '', 'data-quick-tab="bookmarks"')}
-    ${readerQuickTile('', 'notes', t('reader.panelNotes'), '', 'data-quick-tab="notes"')}
+    ${readerAuth ? readerQuickTile('', 'bookmarks', t('reader.panelBookmarks'), '', 'data-quick-tab="bookmarks"') : ''}
+    ${readerAuth ? readerQuickTile('', 'notes', t('reader.panelNotes'), '', 'data-quick-tab="notes"') : ''}
     ${readerQuickTile('btn-search', 'search', t('reader.panelSearch'), t('reader.searchBook'))}
     <button class="rq-tile" type="button" id="btn-tts" title="${escapeHtml(t('reader.ttsPlay'))}" aria-label="${escapeHtml(t('reader.tts'))}"><svg class="tts-main-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="tts-main-path" fill="currentColor" d="M8 5v14l11-7z"/></svg><span class="rq-label">${escapeHtml(t('reader.ttsShort'))}</span></button>
     ${readerQuickTile('btn-day-night', 'moon', t('reader.dayNight'), t('reader.dayModeToggle'))}
@@ -2121,14 +2123,14 @@ ${renderFaviconLinks()}
 </div>
 
 <div class="reader-sel-menu" id="reader-sel-menu" role="menu" aria-hidden="true">
-  <div class="rsm-colors">
+  ${readerAuth ? `<div class="rsm-colors">
     <button type="button" class="rsm-color" data-color="yellow" title="${escapeHtml(t('readerJs.highlight'))}" aria-label="${escapeHtml(t('readerJs.highlight'))}"></button>
     <button type="button" class="rsm-color" data-color="green" title="${escapeHtml(t('readerJs.highlight'))}" aria-label="${escapeHtml(t('readerJs.highlight'))}"></button>
     <button type="button" class="rsm-color" data-color="blue" title="${escapeHtml(t('readerJs.highlight'))}" aria-label="${escapeHtml(t('readerJs.highlight'))}"></button>
     <button type="button" class="rsm-color" data-color="pink" title="${escapeHtml(t('readerJs.highlight'))}" aria-label="${escapeHtml(t('readerJs.highlight'))}"></button>
   </div>
   <span class="rsm-sep"></span>
-  <button type="button" class="rsm-btn" id="rsm-note" title="${escapeHtml(t('readerJs.addNote'))}">${escapeHtml(t('readerJs.addNote'))}</button>
+  <button type="button" class="rsm-btn" id="rsm-note" title="${escapeHtml(t('readerJs.addNote'))}">${escapeHtml(t('readerJs.addNote'))}</button>` : ''}
   <button type="button" class="rsm-btn" id="rsm-copy" title="${escapeHtml(t('readerJs.copy'))}">${escapeHtml(t('readerJs.copy'))}</button>
   <button type="button" class="rsm-btn rsm-btn-danger" id="rsm-remove" title="${escapeHtml(t('readerJs.remove'))}" hidden>${escapeHtml(t('readerJs.remove'))}</button>
 </div>
@@ -2158,8 +2160,8 @@ ${renderFaviconLinks()}
     <div class="panel-tabs">
       <button class="panel-tab is-active" data-tab="toc">${escapeHtml(t('reader.panelToc'))}</button>
       <button class="panel-tab" data-tab="search">${escapeHtml(t('reader.panelSearch'))}</button>
-      <button class="panel-tab" data-tab="bookmarks">${escapeHtml(t('reader.panelBookmarks'))}</button>
-      <button class="panel-tab" data-tab="notes">${escapeHtml(t('reader.panelNotes'))}</button>
+      ${readerAuth ? `<button class="panel-tab" data-tab="bookmarks">${escapeHtml(t('reader.panelBookmarks'))}</button>` : ''}
+      ${readerAuth ? `<button class="panel-tab" data-tab="notes">${escapeHtml(t('reader.panelNotes'))}</button>` : ''}
     </div>
     <div class="panel-body" data-panel-tab="toc">
       <div class="toc-tools">
@@ -2829,7 +2831,7 @@ function renderProfileIdentityHeader(user, userStats) {
     <header class="profile-identity">
       <span class="profile-avatar" aria-hidden="true">${escapeHtml(initials)}</span>
       <div class="profile-identity-info">
-        <h2 class="profile-identity-name">${escapeHtml(user.username)}</h2>
+        <h1 class="profile-identity-name">${escapeHtml(user.username)}</h1>
         <div class="profile-identity-meta">
           <span class="profile-role-badge${user.role === 'admin' ? ' is-admin' : ''}">${escapeHtml(roleLabel)}</span>
           <span class="muted">${escapeHtml(memberSince)}</span>

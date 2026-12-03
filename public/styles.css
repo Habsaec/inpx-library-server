@@ -10743,6 +10743,18 @@ form[data-shelf-create].is-open input:focus {
   min-width: 0;
 }
 
+/* The row itself is a mouse shortcut; the title is the real keyboard/link target. */
+.shelf-row-info .shelf-row-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.shelf-row-info .shelf-row-link:hover,
+.shelf-row-info .shelf-row-link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .shelf-row-actions {
   display: flex;
   align-items: center;
@@ -13202,6 +13214,7 @@ html[data-eink="1"] .topbar-lang-link.is-active {
   .catalog-page-intro {
     flex-direction: row;
     align-items: center;
+    column-gap: 6px;
   }
 
   .catalog-page-intro > .page-intro-copy {
@@ -13210,9 +13223,9 @@ html[data-eink="1"] .topbar-lang-link.is-active {
   }
 
   .catalog-page-intro > .catalog-filter-panel {
-    flex: 1 1 100%;
+    flex: 0 0 auto;
     height: auto;
-    min-height: 36px;
+    min-height: 44px;
   }
 
   .catalog-page-intro > .browse-filter {
@@ -13229,9 +13242,25 @@ html[data-eink="1"] .topbar-lang-link.is-active {
   .catalog-page-intro > .actions {
     margin-left: auto;
     flex-wrap: wrap;
+    gap: 8px;
     height: auto;
-    min-height: 36px;
+    min-height: 44px;
     justify-content: flex-end;
+  }
+
+  /* Phone tap targets: keep the catalog controls at 44px without changing desktop density. */
+  .catalog-page-intro > .actions .button,
+  .catalog-page-intro > .actions select,
+  .catalog-page-intro > .actions .view-toggle,
+  .catalog-page-intro > .actions .sort-control-order,
+  .catalog-page-intro .catalog-filter-shell > .catalog-filter-summary,
+  .alpha-index-letters a {
+    min-height: 44px;
+  }
+
+  .catalog-page-intro > .actions .view-toggle,
+  .catalog-page-intro > .actions .sort-control-order {
+    min-width: 44px;
   }
 }
 
