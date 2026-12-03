@@ -1831,7 +1831,7 @@ function renderUserSidebar({
         <div class="brand">
           <a href="/" class="brand-home-link" title="${escapeHtml(t('nav.home'))}">
             ${renderBrandLogoImg()}
-            <h2>${escapeHtml(siteTitleForDisplay())}</h2>
+            <span class="brand-title">${escapeHtml(siteTitleForDisplay())}</span>
           </a>
         </div>
         ${renderSidebarNavigation(user, currentPath, stats)}
@@ -1861,7 +1861,7 @@ function renderAdminSidebar(currentPath = '/admin', { user = null, csrfToken = '
         <div class="brand">
           <a href="/" class="brand-home-link" title="${escapeHtml(t('nav.library'))}">
             ${renderBrandLogoImg()}
-            <h2>${escapeHtml(siteTitleForDisplay())}</h2>
+            <span class="brand-title">${escapeHtml(siteTitleForDisplay())}</span>
           </a>
           <p class="admin-sidebar-badge">${escapeHtml(t('admin.badge'))}</p>
         </div>
@@ -1990,7 +1990,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
       ${!isAdmin && pageUi.hasHeader ? renderSiteHeaderBanner(pageUi) : ''}
       <header class="topbar ${isAdmin ? 'topbar-admin' : ''}" data-topbar>
         <button class="sidebar-toggle" type="button" aria-label="${escapeHtml(t('sidebarOpen'))}" data-sidebar-toggle aria-expanded="false">☰</button>
-        ${topbarLogo ? `<a href="${isAdmin ? '/admin' : '/'}" class="topbar-brand" title="${escapeHtml(isAdmin ? t('nav.library') : t('nav.home'))}">
+        ${topbarLogo ? `<a href="${isAdmin ? '/admin' : '/'}" class="topbar-brand" title="${escapeHtml(isAdmin ? t('nav.library') : t('nav.home'))}" aria-label="${escapeHtml(isAdmin ? t('nav.library') : t('nav.home'))}">
           ${topbarLogo}
         </a>` : ''}
         ${isAdmin && title ? `<h1 class="topbar-page-title">${escapeHtml(title)}</h1>` : ''}
@@ -2116,7 +2116,7 @@ export function renderLoginScreen({
   ${headExtra}
 </head>
 <body>
-  <div class="login-shell">
+  <main class="login-shell">
     <${hideForm ? 'div' : 'form'} class="login-card"${hideForm ? '' : ` method="post" action="${action}"`}>
       ${renderLoginLogoBlock()}
       <div class="brand" style="margin-bottom:20px;">
@@ -2134,7 +2134,7 @@ export function renderLoginScreen({
         <a href="/set-lang?lang=en" class="topbar-lang-link${getLocale() === 'en' ? ' is-active' : ''}" hreflang="en">${escapeHtml(t('nav.langEn'))}</a>
       </div>
     </${hideForm ? 'div' : 'form'}>
-  </div>
+  </main>
   ${formFields && (!hidePasswordField || confirmPasswordField) ? PASSWORD_TOGGLE_SCRIPT : ''}
   <script>
     (function () {

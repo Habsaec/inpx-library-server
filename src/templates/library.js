@@ -660,7 +660,7 @@ export function renderCatalog({
     ${letter && !query ? `<div class="list-context-hint list-context-hint-spacious">${escapeHtml(tp('catalog.letterResults', { letter: letter.toUpperCase() }))}</div>` : ''}
     ${resultsMarkup}
     ${renderPagination(catalogPageBase, page, pageSize, total)}`;
-  return pageShell({ title: t('catalog.title'), content, user, query, field, stats, indexStatus, breadcrumbs: [{ label: t('nav.home'), href: '/' }, { label: t('catalog.title') }], currentPath: '/catalog', csrfToken, readBookIds });
+  return pageShell({ title: query ? t('catalog.resultsTitle') : t('catalog.title'), content, user, query, field, stats, indexStatus, breadcrumbs: [{ label: t('nav.home'), href: '/' }, { label: t('catalog.title') }], currentPath: '/catalog', csrfToken, readBookIds });
 }
 
 
@@ -1044,7 +1044,7 @@ export function renderBook({
       <div class="section-title">
         <h2>${escapeHtml(similar.title || t('book.similar'))}</h2>
       </div>
-      ${similar.items?.length ? renderBookGrid(similar.items, { isAuthenticated, batchSelect: false, user, readBookIds }) : renderEmptyState({ title: t('book.similarEmptyTitle'), text: t('book.similarEmptyText') })}
+      ${similar.items?.length ? renderBookGrid(similar.items, { isAuthenticated, batchSelect: false, user, readBookIds }) : renderEmptyState({ title: similar.emptyTitle || t('book.similarEmptyTitle'), text: similar.emptyText || t('book.similarEmptyText') })}
     </section>`;
   return pageShell({ title: book.title, content, user, stats, indexStatus, breadcrumbs: [{ label: t('nav.home'), href: '/' }, { label: parentLibraryLabel, href: parentLibraryHref }, { label: book.title }], currentPath: '', csrfToken, readBookIds });
 }
@@ -2396,7 +2396,7 @@ ${renderFaviconLinks()}
 
 <script src="/book-ref.js?v=${STATIC_ASSET_VERSION}" defer></script>
 ${liteBoot}
-<script>window.__READER_BOOK_ID=${JSON.stringify(book.id).replace(/</g, '\\u003c')};window.__READER_BOOK_EXT=${JSON.stringify(ext).replace(/</g, '\\u003c')}</script>
+<script>window.__READER_BOOK_ID=${JSON.stringify(book.id).replace(/</g, '\\u003c')};window.__READER_BOOK_EXT=${JSON.stringify(ext).replace(/</g, '\\u003c')};window.__READER_AUTH=${Boolean(user)}</script>
 <script type="module" src="/reader.js?v=${STATIC_ASSET_VERSION}"></script>
 </body>
 </html>`;

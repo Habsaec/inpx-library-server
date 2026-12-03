@@ -621,14 +621,24 @@ export function buildSimilarBooks(book) {
       [book.id]
     ).slice(0, MAX);
     if (seriesItems.length) {
-      return { title: t('book.otherInSeries'), items: seriesItems };
+      return {
+        title: t('book.otherInSeries'),
+        items: seriesItems,
+        emptyTitle: t('book.otherInSeriesEmptyTitle'),
+        emptyText: t('book.otherInSeriesEmptyText'),
+      };
     }
     /* Singleton / empty series → fall through to author (e.g. only this book in series). */
   }
   const author = pickFirstAuthor(book.authors);
   if (author) {
     const items = getBooksByFacetLight('authors', author, MAX + 1, 'recent');
-    return { title: t('book.otherByAuthor'), items: dedupeBooks(items, [book.id]).slice(0, MAX) };
+    return {
+      title: t('book.otherByAuthor'),
+      items: dedupeBooks(items, [book.id]).slice(0, MAX),
+      emptyTitle: t('book.otherByAuthorEmptyTitle'),
+      emptyText: t('book.otherByAuthorEmptyText'),
+    };
   }
   const genre = firstGenreValue(book.genres);
   if (genre) {

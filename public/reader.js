@@ -48,6 +48,8 @@ import {
 
 (function () {
   'use strict';
+  /* Anonymous readers may open the book; position/bookmarks/annotations need an account. */
+  const READER_AUTH = Boolean(window.__READER_AUTH);
 
   const _nativeFetch = window.fetch.bind(window);
   function readerCsrfToken() {
@@ -445,11 +447,13 @@ import {
   }
 
   /* ===== Settings ===== */
+  /* Justified text needs workable hyphenation; narrow phone columns space words out instead. */
+  const NARROW_READER = window.matchMedia('(max-width: 600px)').matches;
   const defaults = {
     theme: 'sepia', font: 'serif', fontSize: 18, lineHeight: 1.6,
     pageMargin: 32, verticalMargin: 32, columnGap: 7, maxWidth: 99999, maxBlockSize: 1440,
     layout: 'paginated', textColor: '', bgColor: '', linkColor: '',
-    justify: true, hyphenate: true,
+    justify: !NARROW_READER, hyphenate: true,
     usePublisherFont: false, fontWeight: 400,
     letterSpacing: 0, paragraphSpacing: 0.4, textIndent: 0,
     ...TTS_SETTING_DEFAULTS, chromePinned: false, einkMode: 'auto',
@@ -1670,6 +1674,7 @@ import {
   }
 
   async function postPositionPayload(body, changedAt, baseRevision, allowRetry = true) {
+    if (!READER_AUTH) return;
     const requestBody = { ...body, baseRevision };
     try {
       const response = await api('POST', '/position', requestBody);
@@ -1708,6 +1713,7 @@ import {
    * A save still waiting for its debounce is sent now, with `releaseSession`.
    */
   function releasePositionSessionOnLeave() {
+    if (!READER_AUTH) return;
     const base = globalThis.apiBookPath ? globalThis.apiBookPath(bookId) : `/api/books/${encodeURIComponent(bookId)}`;
     /* Not conditional on the debounce timer any more: an idle save is recorded without a timer,
        and it is exactly the case that used to be dropped on close (issue #39). */
@@ -1763,6 +1769,7 @@ import {
   }
 
   async function loadSavedPosition() {
+    if (!READER_AUTH) return null;
     try {
       const d = await api('GET', '/position');
       if (Number(d?.positionVersion) === POSITION_VERSION) return d;
@@ -1930,6 +1937,7 @@ import {
 
   /* ===== Bookmarks ===== */
   async function loadBookmarks() {
+    if (!READER_AUTH) { bookmarksData = []; return; }
     try { const d = await api('GET', '/bookmarks'); bookmarksData = Array.isArray(d) ? d : []; } catch { bookmarksData = []; }
   }
 
@@ -2059,6 +2067,7 @@ import {
   let pendingNote = null;
 
   async function loadAnnotations() {
+    if (!READER_AUTH) { annotationsData = []; return; }
     try { const d = await api('GET', '/annotations'); annotationsData = Array.isArray(d) ? d : []; } catch { annotationsData = []; }
   }
 

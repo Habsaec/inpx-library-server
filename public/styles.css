@@ -277,13 +277,15 @@ a.table-row-link:active {
 }
 
 .sidebar .brand h1,
-.sidebar .brand h2 {
+.sidebar .brand h2,
+.sidebar .brand .brand-title {
   font-family: var(--display-font);
   font-size: 0.9375rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text);
   text-align: center;
+  display: block;
 }
 
 .sidebar .brand p {
