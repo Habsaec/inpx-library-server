@@ -929,12 +929,12 @@ export function renderBook({
       ? tp('book.authorPrefix', { name: formatAuthorLabel(book.authors) })
       : t('nav.recent');
   const content = `
-    <section class="book-detail-shell${/^#[0-9a-f]{6}$/.test(String(book.coverColor || '')) ? ' has-cover-tone' : ''}" style="--detail-cover:url('${escapeHtml(apiBookPath(book.id, 'cover'))}')${/^#[0-9a-f]{6}$/.test(String(book.coverColor || '')) ? `;--cover-tone:${book.coverColor}` : ''}">
+    <section class="book-detail-shell${/^#[0-9a-f]{6}$/.test(String(book.coverColor || '')) ? ' has-cover-tone' : ''}" style="--detail-cover:url('${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}')${/^#[0-9a-f]{6}$/.test(String(book.coverColor || '')) ? `;--cover-tone:${book.coverColor}` : ''}">
       <div class="book-detail-main card-detail-panel">
         <div class="book-detail-cover book-3d" ${bookIdDataAttr(book.id)}><div class="book-3d-body">
           <div class="cover ${hasRealCover ? '' : 'cover-fallback-active'}">
             ${hasRealCover ? renderCoverLqip(book) : ''}
-            <img class="cover-image" src="${apiBookPath(book.id, 'cover')}" alt="${escapeHtml(book.title)}">
+            <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" data-full-cover-src="${apiBookPath(book.id, 'cover')}" alt="${escapeHtml(book.title)}">
             <span class="cover-fallback" ${hasRealCover ? 'hidden' : ''} aria-hidden="${hasRealCover ? 'true' : 'false'}">
               ${renderCoverFallbackImage()}
               <span class="cover-fallback-overlay"></span>
@@ -1452,11 +1452,11 @@ export function renderFacetBooks({ title, items, total, page, pageSize, user, st
   // Series: a hero like the book page (first volume cover, corner icons, progress); controls go in a row below.
   const seriesHeroBookId = facet === 'series' && !isEntityView ? (seriesProgress?.current?.id || seriesProgress?.next?.id || items[0]?.id || '') : '';
   const seriesHero = seriesHeroBookId ? `
-    <section class="book-detail-shell series-facet-hero" style="--detail-cover:url('${escapeHtml(apiBookPath(seriesHeroBookId, 'cover'))}')">
+    <section class="book-detail-shell series-facet-hero" style="--detail-cover:url('${escapeHtml(apiBookPath(seriesHeroBookId, 'cover-thumb'))}')">
       <div class="book-detail-main card-detail-panel">
         <div class="book-detail-cover">
           <div class="cover">
-            <img class="cover-image" src="${apiBookPath(seriesHeroBookId, 'cover')}" alt="${escapeHtml(title)}">
+            <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" src="${apiBookPath(seriesHeroBookId, 'cover-thumb')}" data-cover-src="${apiBookPath(seriesHeroBookId, 'cover-thumb')}" data-full-cover-src="${apiBookPath(seriesHeroBookId, 'cover')}" alt="${escapeHtml(title)}">
           </div>
         </div>
         <div class="book-detail-content">
@@ -1830,7 +1830,7 @@ function renderShelfListRow(shelf, { sortable, csrfToken }) {
   const smart = shelf.kind === 'smart';
   const covers = shelf.previewBookIds && shelf.previewBookIds.length ? `
                   <div class="shelf-covers-preview">
-                    ${shelf.previewBookIds.map((bookId) => `<img class="shelf-cover-thumb" src="${apiBookPath(bookId, 'cover')}" alt="" loading="lazy" onerror="this.style.display='none'">`).join('')}
+                    ${shelf.previewBookIds.map((bookId) => `<img class="shelf-cover-thumb" src="${apiBookPath(bookId, 'cover-thumb')}" alt="" loading="lazy" onerror="this.style.display='none'">`).join('')}
                   </div>` : '';
   const actions = smart
     ? `${renderShelfHomeForm(`/shelves/smart/${shelf.id}/home`, shelf.onHome, csrfToken)}
@@ -1914,7 +1914,7 @@ export function renderCollections({ collections = [], user, stats, indexStatus, 
                 <br><span class="muted">${escapeHtml(collectionFoundLine(c))}</span>
                 ${c.previewBookIds.length ? `
                   <div class="shelf-covers-preview">
-                    ${c.previewBookIds.map((bookId) => `<img class="shelf-cover-thumb" src="${apiBookPath(bookId, 'cover')}" alt="" loading="lazy" onerror="this.style.display='none'">`).join('')}
+                    ${c.previewBookIds.map((bookId) => `<img class="shelf-cover-thumb" src="${apiBookPath(bookId, 'cover-thumb')}" alt="" loading="lazy" onerror="this.style.display='none'">`).join('')}
                   </div>` : ''}
               </div>
               ${user ? `<div class="shelf-row-actions">${renderShelfHomeForm(`/collections/${encodeURIComponent(c.slug)}/home`, c.onHome, csrfToken, '/collections')}</div>` : ''}
@@ -2408,7 +2408,7 @@ ${liteBoot}
 }
 
 function profileCoverThumb(bookId) {
-  return `<span class="profile-cover"><img class="profile-cover-img" src="${apiBookPath(bookId, 'cover')}" alt="" loading="lazy" onerror="this.remove()"></span>`;
+  return `<span class="profile-cover"><img class="profile-cover-img" src="${apiBookPath(bookId, 'cover-thumb')}" alt="" loading="lazy" onerror="this.remove()"></span>`;
 }
 
 function renderReaderBookmarkRows(readerBookmarks = []) {

@@ -368,6 +368,8 @@ test('renderBook returns book detail page', async () => {
   });
   assert.ok(html.includes('Test Book'));
   assert.ok(html.includes('Test Author'));
+  assert.match(html, /class="cover-image"[^>]*src="[^"]*\/cover-thumb"/, 'the book page paints the cached thumbnail first');
+  assert.match(html, /data-full-cover-src="[^"]*\/cover"/, 'the full cover is upgraded in the background');
   const actionsStart = html.indexOf('class="actions actions-primary"');
   const actions = actionsStart >= 0 ? html.slice(actionsStart, actionsStart + 2500) : '';
   const readAt = actions.search(/class="button button-primary"[^>]*>(?:<svg[\s\S]*?<\/svg>)?[^<]*(Читать книгу|Read book)/);

@@ -903,6 +903,31 @@ function dropCoverLqip(img) {
   img.closest('.cover')?.querySelector('.cover-lqip')?.remove();
 }
 
+/**
+ * Book/series pages render the already-cached cover thumbnail first, then upgrade to the full cover
+ * in the background. Without this the detail page asked for a different URL than the catalog and
+ * showed the fallback plate until the server produced the full image.
+ */
+const fullCoverUpgrades = new WeakSet();
+
+function upgradeBookCoverQuality(scope = document) {
+  if (navigator.connection?.saveData) return;
+  scope.querySelectorAll('img[data-full-cover-src]').forEach((img) => {
+    if (fullCoverUpgrades.has(img)) return;
+    fullCoverUpgrades.add(img);
+    const full = img.getAttribute('data-full-cover-src');
+    if (!full) return;
+    const preload = new Image();
+    preload.decoding = 'async';
+    preload.onload = () => {
+      if (!img.isConnected) return;
+      img.src = full;
+      img.removeAttribute('data-full-cover-src');
+    };
+    preload.src = full;
+  });
+}
+
 /** Декоративная обложка в разметке; при error /cover-thumb (404 без обложки) и при coverAvailable=false не подменяем заглушкой с API. */
 function attachCoverErrorFallback(scope = document) {
   const root = scope && scope.querySelectorAll ? scope : document;
@@ -8428,6 +8453,7 @@ attachThemeToggle();
 attachCatalogFilters();
 attachDownloadMenus();
 attachCoverErrorFallback(document);
+setTimeout(() => upgradeBookCoverQuality(document), 250);
 loadCardDetails();
 loadBookPageReview();
 loadBookPagePublishInfo();

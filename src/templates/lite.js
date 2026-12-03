@@ -577,7 +577,7 @@ export function renderLiteBook({ book, details, user, isRead = false, csrfToken 
   const content = `
     <article class="lite-book-detail">
       <div class="lite-book-detail-head">
-        <img class="lite-book-detail-cover" src="${apiBookPath(book.id, 'cover')}" alt="" loading="eager" width="180" height="270">
+        <img class="lite-book-detail-cover" src="${apiBookPath(book.id, 'cover-thumb')}" alt="" loading="eager" width="180" height="270">
         <div>
           <h2 class="lite-book-detail-title">${escapeHtml(title)}</h2>
           <div class="lite-book-meta"><span class="lite-meta-k">${escapeHtml(t('lite.metaAuthors'))}</span> ${escapeHtml(authors)}</div>
