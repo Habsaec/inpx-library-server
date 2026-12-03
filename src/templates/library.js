@@ -16,7 +16,7 @@ import {
   browseTotalLine, canDownloadInUi, canSendToEmailInUi, renderAuthorLinks, renderSeriesLinks, renderWelcomeQuoteAuthor, isWelcomeQuoteAuthorLinkable,
   STATIC_ASSET_VERSION, siteTitleForDisplay, READ_CHECK_SVG, renderFaviconLinks, canOpenInWebReader,
   bookPagePath, readPagePath, apiBookPath, liteBookPagePath, liteReadPagePath,
-  renderCoverFallbackImage, renderCoverLqip,
+  renderCoverFallbackImage,
   t, tp, getLocale, plural, countLabel, formatLocaleInt,
   formatLocaleDateLong, clientI18nScriptUrl,
   formatAuthorLabel, authorInitials, formatLanguageLabel,
@@ -933,9 +933,8 @@ export function renderBook({
       <div class="book-detail-main card-detail-panel">
         <div class="book-detail-cover book-3d" ${bookIdDataAttr(book.id)}><div class="book-3d-body">
           <div class="cover ${hasRealCover ? '' : 'cover-fallback-active'}">
-            ${hasRealCover ? renderCoverLqip(book) : ''}
             <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" data-full-cover-src="${apiBookPath(book.id, 'cover')}" alt="${escapeHtml(book.title)}">
-            <span class="cover-fallback" ${hasRealCover ? 'hidden' : ''} aria-hidden="${hasRealCover ? 'true' : 'false'}">
+            <span class="cover-fallback" aria-hidden="${hasRealCover ? 'true' : 'false'}">
               ${renderCoverFallbackImage()}
               <span class="cover-fallback-overlay"></span>
               <span class="cover-fallback-copy">
@@ -1542,8 +1541,7 @@ export function renderAuthorCoverFan(books = []) {
   const n = picked.length;
   return `<span class="author-cover-fan" style="--n:${n}" aria-hidden="true">${picked.map((book, i) => {
     const tone = /^#[0-9a-f]{6}$/.test(String(book.coverColor || '')) ? `;background-color:${book.coverColor}` : '';
-    const lqip = /^data:image\/webp;base64,[A-Za-z0-9+/=]+$/.test(String(book.coverLqip || '')) ? `;background-image:url(${book.coverLqip});background-size:100% 100%` : '';
-    return `<img class="author-cover-fan-item" style="--i:${i}${tone}${lqip}" src="${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}" alt="" loading="lazy" draggable="false" onerror="this.remove()">`;
+    return `<img class="author-cover-fan-item" style="--i:${i}${tone}" src="${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}" alt="" loading="lazy" draggable="false" onerror="this.remove()">`;
   }).join('')}</span>`;
 }
 
@@ -2539,13 +2537,11 @@ export function renderReaderBookmarksPage({ items = [], total = 0, page = 1, pag
 }
 
 const YEAR_TONE_RE = /^#[0-9a-f]{6}$/;
-const YEAR_LQIP_RE = /^data:image\/webp;base64,[A-Za-z0-9+/=]+$/;
 
-/** One cover of the year mosaic: thumb over its tone / blurred placeholder, a link to the book. */
+/** One cover of the year mosaic: thumb over its tone, a link to the book. */
 function yearCoverTile(book, extraClass = '') {
   const tone = YEAR_TONE_RE.test(String(book.coverColor || '')) ? `background-color:${book.coverColor};` : '';
-  const lqip = YEAR_LQIP_RE.test(String(book.coverLqip || '')) ? `background-image:url(${book.coverLqip});` : '';
-  return `<a class="year-cover${extraClass}" href="${bookPagePath(book.id)}" title="${escapeHtml(book.title)}"${tone || lqip ? ` style="${tone}${lqip}"` : ''}><img src="${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}" alt="${escapeHtml(book.title)}" loading="lazy" draggable="false" onerror="this.remove()"></a>`;
+  return `<a class="year-cover${extraClass}" href="${bookPagePath(book.id)}" title="${escapeHtml(book.title)}"${tone ? ` style="${tone}"` : ''}><img src="${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}" alt="${escapeHtml(book.title)}" loading="lazy" draggable="false" onerror="this.remove()"></a>`;
 }
 
 export function renderReaderNotesPage({

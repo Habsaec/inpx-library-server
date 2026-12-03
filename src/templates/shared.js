@@ -185,21 +185,10 @@ export function renderCoverFallbackImage() {
 }
 
 const COVER_TONE_RE = /^#[0-9a-f]{6}$/;
-const COVER_LQIP_RE = /^data:image\/webp;base64,[A-Za-z0-9+/=]+$/;
 
 /** ` style="--cover-tone:#rrggbb"` when the cover's dominant color is known (src/services/cover-tones.js). */
 export function coverToneStyle(book) {
   return COVER_TONE_RE.test(String(book?.coverColor || '')) ? ` style="--cover-tone:${book.coverColor}"` : '';
-}
-
-/**
- * Blurred 8×12 placeholder shown while the real cover loads: it hides the leather plate with the title,
- * which only books with a known real cover have. The browser's smooth upscaling does the blur — no CSS
- * filter (dozens of filtered layers per page were costly on weak GPUs).
- */
-export function renderCoverLqip(book) {
-  const lqip = String(book?.coverLqip || '');
-  return COVER_LQIP_RE.test(lqip) ? `<span class="cover-lqip" style="background-image:url(${lqip})" aria-hidden="true"></span>` : '';
 }
 
 export function renderCover(book, { readBookIds = null } = {}) {
@@ -224,7 +213,6 @@ export function renderCover(book, { readBookIds = null } = {}) {
           <span class="cover-fallback-author">${escapeHtml(formatAuthorLabel(book.authors) || t('book.authorUnknown'))}</span>
         </span>
       </span>
-      ${renderCoverLqip(book)}
       <img class="cover-image" loading="lazy" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(book.title)}">
       ${readBadge}
       ${deletedBadge}

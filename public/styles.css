@@ -3917,22 +3917,8 @@ html[data-eink="1"] .author-cover-fan-item {
   animation-duration: 0.2s;
 }
 
-/* Blurred 8×12 placeholder (cover tones): above the leather plate, under the real image. The browser's
-   smooth upscaling is the blur; no `filter` — dozens of filtered layers per page cost weak GPUs. */
-.cover-lqip {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border-radius: inherit;
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  image-rendering: auto;
-  pointer-events: none;
-}
-
-html[data-eink="1"] .cover-lqip {
-  display: none;
-}
+/* Blurred 8×12 placeholder (cover tones) was removed: the leather fallback under the image already
+   fills the loading state, so a second placeholder only duplicated it. */
 
 /* Book page: a soft wash of the cover's vivid color from where the cover sits (centred on top on
    phones, on the left in the wide layout). */

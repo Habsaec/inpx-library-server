@@ -5,7 +5,7 @@ import { db, initDb } from '../src/db.js';
 import {
   computeCoverTone, setCoverTone, getCoverTones, attachCoverTones, deleteCoverTone, hasCoverTone,
 } from '../src/services/cover-tones.js';
-import { renderCover, renderCoverLqip, coverToneStyle } from '../src/templates/shared.js';
+import { renderCover, coverToneStyle } from '../src/templates/shared.js';
 
 async function sampleCover() {
   /* mostly deep red with a light band: the dominant color must be the red */
@@ -52,10 +52,9 @@ test('stored tones ride on book payloads and cover markup; invalidation drops th
 
   const html = renderCover(books[0]);
   assert.match(html, /--cover-tone:#[0-9a-f]{6}/);
-  assert.match(html, /class="cover-lqip"/);
-  assert.doesNotMatch(renderCover(books[1]), /cover-lqip|--cover-tone/);
-  /* only safe values reach the markup */
-  assert.equal(renderCoverLqip({ coverLqip: 'javascript:alert(1)' }), '');
+  assert.ok(html.includes('cover-fallback'), 'the leather fallback is the loading placeholder');
+  assert.doesNotMatch(html, /cover-lqip/);
+  assert.doesNotMatch(renderCover(books[1]), /--cover-tone|cover-lqip/);
   assert.equal(coverToneStyle({ coverColor: 'red;}' }), '');
 
   setCoverTone(id, 'not-a-color');
@@ -70,7 +69,6 @@ test('author cover fan: books with a known tone first, at most five, safe styles
   assert.equal(renderAuthorCoverFan([]), '');
   const books = Array.from({ length: 8 }, (_, i) => ({ id: `fan-${i}`, title: `B${i}` }));
   books[6].coverColor = '#336699';
-  books[6].coverLqip = 'data:image/webp;base64,AAAA';
   books[7].coverColor = 'red;}';
   const html = renderAuthorCoverFan(books);
   assert.equal((html.match(/author-cover-fan-item/g) || []).length, 5);
