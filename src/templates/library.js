@@ -598,7 +598,7 @@ export function renderCatalog({
     : booksList;
   const resultsMarkup = items.length
     ? isBookField
-      ? `${catalogHintBlock}${recoveryHints}${booksMarkup}`
+      ? `${catalogHintBlock}${recoveryHints}<h2 class="visually-hidden">${escapeHtml(t('catalog.booksHeading'))}</h2>${booksMarkup}`
       : `${catalogHintBlock}${recoveryHints}${renderEntityGrid(items, field === 'authors' ? '/facet/authors' : '/facet/series', t('browse.empty'))}`
     : `${catalogHintBlock}${catalogEmpty}${recoveryHints}`;
   const pageHeading = query ? t('catalog.resultsTitle') : t('catalog.title');
@@ -822,6 +822,7 @@ export function renderLibraryView({
   }
   const content = `
     ${pageIntro}
+    ${items.length && !isSeries ? `<h2 class="visually-hidden">${escapeHtml(t('catalog.booksHeading'))}</h2>` : ''}
     ${items.length
       ? `<div class="list-context-hint list-context-hint-spacious">${escapeHtml(countHintLabel)}: <strong>${totalNum}</strong> ${totalBookWord}${page > 1 ? ` ${escapeHtml(t('library.pageSep'))} <strong>${formatLocaleInt(page)}</strong>` : ''}</div>
       <section class="library-shelf library-shelf-primary">
@@ -1976,6 +1977,7 @@ export function renderCollection({ collection, listView = false, user, stats, in
     <div class="list-context-hint list-context-hint-spacious">${escapeHtml(summary)}</div>
     ${books.length ? `
     <section class="library-shelf library-shelf-primary">
+      <h2 class="visually-hidden">${escapeHtml(t('catalog.booksHeading'))}</h2>
       ${showBatch ? `<div class="batch-select-scope">${renderBatchDownloadToolbar({ adhoc: true }, { user })}${booksList}</div>` : booksList}
     </section>` : ''}
     ${missing.length ? `
@@ -2009,6 +2011,7 @@ export function renderShelfDetail({ shelf, books = [], user, stats, indexStatus,
     </section>
     ${shelfBatch ? renderBatchDownloadToolbar({ shelf: shelf.id }, { user }) : ''}
     ${uniqueBooks.length ? `
+      <h2 class="visually-hidden">${escapeHtml(t('catalog.booksHeading'))}</h2>
       <div class="grid">
         ${uniqueBooks.map((book) => `
           <article class="card" ${bookCardDataAttrs(book.id)}>
@@ -2062,10 +2065,10 @@ ${renderFaviconLinks()}
 <script>${themeBoot}</script>
 </head>
 <body class="chrome-hidden${lite ? ' reader-lite' : ''}">
-<h1 class="reader-sr-only">${escapeHtml(documentTitle)}</h1>
 <script src="${clientI18nScriptUrl()}" defer></script>
 
-<div class="reader-toolbar reader-chrome" id="toolbar">
+<header class="reader-toolbar reader-chrome" id="toolbar">
+  <h1 class="reader-sr-only">${escapeHtml(documentTitle)}</h1>
   <div class="tb-left">
     <a href="${backHref}" class="tb-btn"${readerBackClick} title="${escapeHtml(t('reader.back'))}" aria-label="${escapeHtml(t('reader.backToBook'))}"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></a>
     <div class="tb-meta">
@@ -2077,7 +2080,7 @@ ${renderFaviconLinks()}
     <span class="tb-progress" id="progress-text">0%</span>
     ${readerAuth ? `<button class="tb-btn" type="button" id="btn-bookmark-add" title="${escapeHtml(t('reader.bookmark'))}" aria-label="${escapeHtml(t('reader.addBookmark'))}">${READER_ICONS.bookmark}</button>` : ''}
   </div>
-</div>
+</header>
 
 <main id="reader-body">
   <div class="reader-loading" id="reader-loading">
@@ -2086,34 +2089,34 @@ ${renderFaviconLinks()}
   </div>
 </main>
 
-<div class="reader-footer reader-chrome" id="reader-footer">
+<footer class="reader-footer reader-chrome" id="reader-footer">
   <span class="ft-chapter" id="ft-chapter"></span>
   <div class="ft-seek-wrap">
-    <input type="range" class="ft-seek" id="ft-seek" name="readerSeek" min="0" max="1" step="0.001" value="0">
+    <input type="range" class="ft-seek" id="ft-seek" name="readerSeek" min="0" max="1" step="0.001" value="0" aria-label="${escapeHtml(t('reader.position'))}">
   </div>
   <span class="ft-pct" id="ft-pct">0%</span>
-</div>
+</footer>
 
-<div class="reader-quick reader-chrome" id="reader-quick" role="toolbar" aria-label="${escapeHtml(t('reader.quickMenu'))}">
+<nav class="reader-quick reader-chrome" id="reader-quick" aria-label="${escapeHtml(t('reader.quickMenu'))}">
   <div class="rq-tiles">
     ${readerQuickTile('btn-toc', 'toc', t('reader.panelToc'), t('reader.toc'))}
     ${readerAuth ? readerQuickTile('', 'bookmarks', t('reader.panelBookmarks'), '', 'data-quick-tab="bookmarks"') : ''}
     ${readerAuth ? readerQuickTile('', 'notes', t('reader.panelNotes'), '', 'data-quick-tab="notes"') : ''}
     ${readerQuickTile('btn-search', 'search', t('reader.panelSearch'), t('reader.searchBook'))}
-    <button class="rq-tile" type="button" id="btn-tts" title="${escapeHtml(t('reader.ttsPlay'))}" aria-label="${escapeHtml(t('reader.tts'))}"><svg class="tts-main-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="tts-main-path" fill="currentColor" d="M8 5v14l11-7z"/></svg><span class="rq-label">${escapeHtml(t('reader.ttsShort'))}</span></button>
+    <button class="rq-tile" type="button" id="btn-tts" title="${escapeHtml(t('reader.ttsPlay'))}" aria-label="${escapeHtml(t('reader.ttsShort'))}"><svg class="tts-main-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="tts-main-path" fill="currentColor" d="M8 5v14l11-7z"/></svg><span class="rq-label">${escapeHtml(t('reader.ttsShort'))}</span></button>
     ${readerQuickTile('btn-day-night', 'moon', t('reader.dayNight'), t('reader.dayModeToggle'))}
     ${readerQuickTile('btn-fullscreen', 'fullscreen', t('reader.fullscreenShort'), t('reader.fullscreen'))}
     ${readerQuickTile('btn-settings', 'settings', t('reader.panelSettings'), t('reader.settingsReading'))}
   </div>
   <div class="rq-row">
     <div class="rq-step" role="group" aria-label="${escapeHtml(t('reader.fontSize'))}">
-      <button type="button" class="rq-step-btn" id="rq-font-dec" aria-label="${escapeHtml(t('reader.fontSmaller'))}">A&minus;</button>
+      <button type="button" class="rq-step-btn" id="rq-font-dec" aria-label="${escapeHtml(t('reader.fontSmaller'))} A−">A&minus;</button>
       <span class="rq-step-val" id="rq-font-val">18</span>
-      <button type="button" class="rq-step-btn rq-step-btn-lg" id="rq-font-inc" aria-label="${escapeHtml(t('reader.fontLarger'))}">A+</button>
+      <button type="button" class="rq-step-btn rq-step-btn-lg" id="rq-font-inc" aria-label="${escapeHtml(t('reader.fontLarger'))} A+">A+</button>
     </div>
     ${quickThemes}
   </div>
-</div>
+</nav>
 
 <div class="reader-tts-dock" id="reader-tts-dock" role="region" aria-hidden="true" aria-label="${escapeHtml(t('reader.ttsBar'))}"></div>
 
@@ -2146,9 +2149,9 @@ ${renderFaviconLinks()}
   </div>
 </div>
 
-<div class="panel-overlay" id="panel-overlay">
+<div class="panel-overlay" id="panel-overlay" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('reader.panelNav'))}">
   <button type="button" class="panel-backdrop" id="panel-backdrop" tabindex="-1" aria-label="${escapeHtml(t('reader.closePanel'))}"></button>
-  <div class="panel">
+  <section class="panel" aria-label="${escapeHtml(t('reader.panelNav'))}">
     <div class="panel-header">
       <button type="button" class="panel-back" id="panel-back" hidden title="${escapeHtml(t('reader.back'))}" aria-label="${escapeHtml(t('reader.settingsBack'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
       <div class="panel-heading">
@@ -2165,7 +2168,7 @@ ${renderFaviconLinks()}
     </div>
     <div class="panel-body" data-panel-tab="toc">
       <div class="toc-tools">
-        <input type="search" id="toc-search-input" name="tocSearch" class="toc-search-input" placeholder="${escapeHtml(t('reader.findChapter'))}" autocomplete="off">
+        <input type="search" id="toc-search-input" name="tocSearch" class="toc-search-input" placeholder="${escapeHtml(t('reader.findChapter'))}" aria-label="${escapeHtml(t('reader.findChapter'))}" autocomplete="off">
         <div class="toc-actions">
           <button type="button" class="toc-action-btn" id="toc-prev-chapter">${escapeHtml(t('reader.prevChapter'))}</button>
           <button type="button" class="toc-action-btn" id="toc-next-chapter">${escapeHtml(t('reader.nextChapter'))}</button>
@@ -2175,7 +2178,7 @@ ${renderFaviconLinks()}
     </div>
     <div class="panel-body" data-panel-tab="search" hidden>
       <div class="toc-tools">
-        <input type="search" id="book-search-input" name="bookSearch" class="toc-search-input" placeholder="${escapeHtml(t('readerJs.searchPlaceholder'))}" autocomplete="off" enterkeyhint="search">
+        <input type="search" id="book-search-input" name="bookSearch" class="toc-search-input" placeholder="${escapeHtml(t('readerJs.searchPlaceholder'))}" aria-label="${escapeHtml(t('readerJs.searchPlaceholder'))}" autocomplete="off" enterkeyhint="search">
       </div>
       <div id="search-content"><div class="bm-empty">${escapeHtml(t('readerJs.searchHint'))}</div></div>
     </div>
@@ -2390,7 +2393,7 @@ ${renderFaviconLinks()}
           <div class="rs-hint">${escapeHtml(t('reader.einkMode.hint'))}</div>
         </div>
       </section>`}
-    </div>
+    </section>
   </div>
 </div>
 
@@ -2812,7 +2815,7 @@ export function renderProfile({ user, stats, indexStatus, userStats, review = nu
       ${renderYearReviewBody(r)}
       ${goalForm}
       <section class="profile-section profile-section-wide">
-        <div class="profile-section-head"><h3>${escapeHtml(t('profile.stats.collection'))}</h3></div>
+        <div class="profile-section-head"><h2>${escapeHtml(t('profile.stats.collection'))}</h2></div>
         <div class="profile-stat-grid">${tilesHtml}
         </div>
       </section>
@@ -2946,7 +2949,7 @@ export function renderProfileSettings({
           <strong>${escapeHtml(t('import.reading.title'))}</strong>
           <p class="muted" style="margin:4px 0 8px;font-size:12px;">${escapeHtml(t('import.reading.hint'))}</p>
           <form class="vertical-form" data-reading-import>
-            <div><input type="file" name="csv" accept=".csv,text/csv,text/plain" required></div>
+            <div><input type="file" name="csv" accept=".csv,text/csv,text/plain" aria-label="${escapeHtml(t('import.reading.title'))}" required></div>
             <div class="actions"><button type="submit" class="button-primary">${escapeHtml(t('import.reading.button'))}</button></div>
             <div class="import-report muted" data-reading-import-report hidden></div>
           </form>

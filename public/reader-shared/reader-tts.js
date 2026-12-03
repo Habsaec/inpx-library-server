@@ -1499,7 +1499,9 @@ export function createReaderTts(host) {
     if (tb) {
       tb.classList.toggle('is-active', playing);
       tb.title = mainLabel;
-      tb.setAttribute('aria-label', mainLabel);
+      /* The tile's visible label stays part of the accessible name. */
+      const visible = tb.querySelector('.rq-label')?.textContent?.trim() || '';
+      tb.setAttribute('aria-label', visible ? `${mainLabel} — ${visible}` : mainLabel);
       syncMainIcon(tb, playing);
     }
     document.querySelectorAll('.js-tts-prev, .js-tts-next').forEach((b) => { b.disabled = !active; });

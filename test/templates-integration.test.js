@@ -67,6 +67,13 @@ test('shared alerts and empty states carry the admin semantics', async () => {
   assert.doesNotMatch(renderEmptyState({ title: 'Empty' }), /empty-state--compact/, 'page-level empty state keeps the scene');
 });
 
+test('shared breadcrumbs are a labelled navigation landmark', async () => {
+  const { renderBreadcrumbs } = await import('../src/templates/shared.js');
+  const html = renderBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'Catalog' }]);
+  assert.match(html, /<nav class="breadcrumbs" aria-label="/);
+  assert.match(html, /href="\/">Home</);
+});
+
 test('shared.js setSiteName / getSiteName round-trip', async () => {
   const { setSiteName, getSiteName } = await import('../src/templates/shared.js');
   setSiteName('Test Library');
@@ -521,6 +528,10 @@ test('renderReader: tile menu and sectioned settings sheet', async () => {
   assert.ok(!anon.includes('id="rsm-note"'));
   assert.ok(anon.includes('window.__READER_AUTH=false'));
   assert.ok(anon.includes('reader-sr-only'), 'the reader keeps a document heading for assistive tech');
+  assert.match(anon, /<header class="reader-toolbar/);
+  assert.match(anon, /<footer class="reader-footer/);
+  assert.match(anon, /<main id="reader-body">/);
+  assert.match(anon, /id="ft-seek"[^>]*aria-label="/, 'the reading-position range has a name');
 });
 
 test('renderLiteHome shows logo in header and admin subtitle in hero', async () => {

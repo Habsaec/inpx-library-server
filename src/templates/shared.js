@@ -532,9 +532,9 @@ export function renderBreadcrumbs(items = []) {
   }
 
   return `
-    <div class="breadcrumbs">
+    <nav class="breadcrumbs" aria-label="${escapeHtml(t('aria.breadcrumbs'))}">
       ${items.map((item, index) => item.href ? `<a href="${item.href}">${escapeHtml(item.label)}</a>` : `<span>${escapeHtml(item.label)}</span>`).join('<span class="muted">/</span>')}
-    </div>`;
+    </nav>`;
 }
 
 const SORT_NATURAL_DIR = {
@@ -1784,7 +1784,7 @@ function renderAppDownloadWidget() {
   const url = escapeHtml(APP_DOWNLOAD_URL);
   return `
     <div class="sidebar-app-download">
-      <button type="button" class="sidebar-app-download-btn" data-app-download-open data-app-download-url="${url}" aria-label="${escapeHtml(t('profile.appDownload.sidebarAria'))}" title="${escapeHtml(t('profile.appDownload.title'))}">
+      <button type="button" class="sidebar-app-download-btn" data-app-download-open data-app-download-url="${url}" aria-label="${escapeHtml(t('profile.appDownload.label'))}: ${escapeHtml(t('profile.appDownload.sidebarAria'))}" title="${escapeHtml(t('profile.appDownload.title'))}">
         <span class="sidebar-app-download-qr" data-app-download-qr aria-hidden="true">${appDownloadQrSvg()}</span>
         <span class="sidebar-app-download-label">${escapeHtml(t('profile.appDownload.label'))}</span>
       </button>
@@ -1997,7 +1997,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
         ${!isAdmin ? `<div class="topbar-main">${renderTopbarSearch(query, field)}</div>` : ''}
         <div class="topbar-right">
           ${!isAdmin ? `<button type="button" class="topbar-search-toggle" data-topbar-search-toggle aria-label="${escapeHtml(t('topbar.searchToggle'))}" aria-expanded="false" aria-controls="global-search-input" title="${escapeHtml(t('topbar.searchToggle'))}">⌕</button>` : ''}
-          ${isAuthenticated && userLabel ? `<a class="topbar-user-chip${String(currentPath || '').startsWith('/profile') ? ' is-active' : ''}" href="/profile"${String(currentPath || '').startsWith('/profile') ? ' aria-current="page"' : ''} title="${escapeHtml(userLabel)}" aria-label="${escapeHtml(userLabel)}"><span class="topbar-user-initial" aria-hidden="true">${escapeHtml(Array.from(String(userLabel))[0]?.toUpperCase() || '?')}</span><span class="topbar-user-name">${escapeHtml(userLabel)}</span></a>` : ''}
+          ${isAuthenticated && userLabel ? `<a class="topbar-user-chip${String(currentPath || '').startsWith('/profile') ? ' is-active' : ''}" href="/profile"${String(currentPath || '').startsWith('/profile') ? ' aria-current="page"' : ''} title="${escapeHtml(userLabel)}" aria-label="${escapeHtml(`${Array.from(String(userLabel))[0]?.toUpperCase() || '?'} ${userLabel}`)}"><span class="topbar-user-initial" aria-hidden="true">${escapeHtml(Array.from(String(userLabel))[0]?.toUpperCase() || '?')}</span> <span class="topbar-user-name">${escapeHtml(userLabel)}</span></a>` : ''}
           ${renderChromeAccountTools({
         isAdmin,
         canAccessAdmin,

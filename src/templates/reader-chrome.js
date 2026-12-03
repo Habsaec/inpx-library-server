@@ -43,7 +43,9 @@ export const READER_EINK_UA_RE = /onyx|boox|pocketbook|kindle|kobo|tolino|bigme|
 /* Плитка нижнего меню читалки (тап в центр). id сохраняет старые кнопки тулбара для reader.js. */
 export function readerQuickTile(id, icon, label, title = '', extraAttrs = '') {
   const tip = esc(title || label);
-  return `<button class="rq-tile" type="button"${id ? ` id="${id}"` : ''} ${extraAttrs} title="${tip}" aria-label="${tip}"><span class="rq-ico">${READER_ICONS[icon]}</span><span class="rq-label">${esc(label)}</span></button>`;
+  /* The visible label must be part of the accessible name (axe label-content-name-mismatch). */
+  const name = title && title !== label ? `${esc(label)} — ${tip}` : tip;
+  return `<button class="rq-tile" type="button"${id ? ` id="${id}"` : ''} ${extraAttrs} title="${tip}" aria-label="${name}"><span class="rq-ico">${READER_ICONS[icon]}</span><span class="rq-label">${esc(label)}</span></button>`;
 }
 
 /* Строка корневого списка настроек: раздел + текущее значение (заполняет reader.js). */

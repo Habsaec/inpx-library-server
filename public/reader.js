@@ -771,7 +771,10 @@ import {
     if (!btn) return;
     const night = isNightReaderTheme();
     btn.title = night ? rt('readerJs.dayModeBtn') : rt('readerJs.nightModeBtn');
-    btn.setAttribute('aria-label', night ? rt('readerJs.enableDayMode') : rt('readerJs.enableNightMode'));
+    /* Keep the visible tile label inside the accessible name (axe label-content-name-mismatch). */
+    const visible = btn.querySelector('.rq-label')?.textContent?.trim() || '';
+    const action = night ? rt('readerJs.enableDayMode') : rt('readerJs.enableNightMode');
+    btn.setAttribute('aria-label', visible ? `${action} — ${visible}` : action);
     (btn.querySelector('.rq-ico') || btn).innerHTML = night ? svgSun : svgMoon;
   }
 
@@ -2322,7 +2325,7 @@ import {
     const items = q ? tocData.filter(i => (i.label || '').toLowerCase().includes(q)) : tocData;
     if (!items.length) { c.innerHTML = '<div class="bm-empty">' + esc(rt('readerJs.tocEmpty')) + '</div>'; updateTocBtnState(); return; }
     let h = '<ul class="toc-list">';
-    items.forEach(i => { h += '<li class="toc-item toc-item-depth-' + (i.depth || 1) + '" data-toc-href="' + esc(i.href) + '" tabindex="0" role="button">' + esc(i.label) + '</li>'; });
+    items.forEach(i => { h += '<li class="toc-item toc-item-depth-' + (i.depth || 1) + '" data-toc-href="' + esc(i.href) + '" tabindex="0">' + esc(i.label) + '</li>'; });
     h += '</ul>';
     c.innerHTML = h;
     c.querySelectorAll('.toc-item').forEach(el => {

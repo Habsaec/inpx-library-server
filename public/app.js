@@ -372,7 +372,7 @@ function renderHeroSlideInnerHtml(book, { eager = false, heading = 'h1', showKic
       <div class="hero-card-author">${book.authors ? uiRenderAuthorLinks(book.authorsList, book.authors, `hero-a-${safeDomIdPart(book.id)}`) : escapeHtml(uiT('book.authorUnknown'))}</div>
       <p class="hero-card-annotation" data-hero-annotation hidden></p>
       <div class="hero-card-progress">
-        <div class="hero-card-progress-bar" role="progressbar" aria-valuenow="${progress}" aria-valuemin="0" aria-valuemax="100"><div class="hero-card-progress-fill" style="width:${progress}%"></div></div>
+        <div class="hero-card-progress-bar" role="progressbar" aria-label="${escapeHtml(uiTp('home.heroProgress', { pct: progress }))}" aria-valuenow="${progress}" aria-valuemin="0" aria-valuemax="100"><div class="hero-card-progress-fill" style="width:${progress}%"></div></div>
         <span class="hero-card-progress-label">${escapeHtml(uiTp('home.heroProgress', { pct: progress }))}</span>
       </div>
       <div class="hero-card-actions">
