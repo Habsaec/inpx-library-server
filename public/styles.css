@@ -3860,27 +3860,11 @@ html[data-eink="1"] .genre-swatch {
   display: block;
 }
 
-/* The fan is decorative, but it should still answer the pointer like a cover. The spotlight is
-   placed in the same --mx/--my coordinate space as the parent .cover (both fill the same box). */
-.author-cover-fan::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  border-radius: inherit;
-  pointer-events: none;
-  background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), rgb(255 244 222 / 0.32), transparent 68%);
-  opacity: 0;
-  transition: opacity 0.3s var(--ease-premium);
-}
-
 .author-cover-fan-item {
   --mid: calc((var(--n) - 1) / 2);
   --off: calc(var(--i) - var(--mid));
   /* one cover nearly fills the box, a full fan of five leaves room for the tilt */
   --w: calc(86% - min(var(--n) - 1, 2) * 12%);
-  --fan-lift: 0px;
-  --fan-scale: 1;
   position: absolute;
   left: 50%;
   /* the box and the cover share the 2:3 shape, so width % and height % line up */
@@ -3891,8 +3875,7 @@ html[data-eink="1"] .genre-swatch {
   border-radius: var(--radius-sm, 4px);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.3);
   transform-origin: 50% 110%;
-  transform: translateX(calc(-50% + var(--off) * 11%)) rotate(calc(var(--off) * 8deg)) translateY(var(--fan-lift)) scale(var(--fan-scale));
-  transition: transform 0.28s var(--ease-premium), box-shadow 0.28s var(--ease-premium), filter 0.28s var(--ease-premium);
+  transform: translateX(calc(-50% + var(--off) * 11%)) rotate(calc(var(--off) * 8deg));
   /* the middle card on top, the outer ones under it */
   z-index: calc(10 - max(var(--off), -1 * var(--off)) * 2);
   background-color: var(--surface-hover);
@@ -3905,50 +3888,6 @@ html[data-theme="light"] .author-cover-fan-item {
 html[data-eink="1"] .author-cover-fan-item {
   box-shadow: none;
   border: 1px solid #000;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .book-detail-cover .cover:hover .author-cover-fan::after {
-    opacity: 1;
-  }
-
-  .book-detail-cover .cover:hover .author-cover-fan-item {
-    --fan-lift: -5px;
-    --fan-scale: 1.022;
-    filter: brightness(1.04) saturate(1.06);
-    box-shadow:
-      0 8px 18px rgba(0, 0, 0, 0.34),
-      0 20px 38px -18px var(--magic-glow-strong);
-  }
-
-  html[data-theme="light"] .book-detail-cover .cover:hover .author-cover-fan-item {
-    box-shadow:
-      0 8px 18px rgba(55, 40, 24, 0.18),
-      0 20px 34px -18px var(--magic-glow-strong);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .book-detail-cover .cover:hover .author-cover-fan-item {
-    --fan-lift: 0px;
-    --fan-scale: 1;
-    filter: none;
-  }
-
-  .author-cover-fan::after {
-    transition: none;
-  }
-}
-
-html[data-eink="1"] .author-cover-fan::after {
-  display: none;
-}
-
-html[data-eink="1"] .book-detail-cover .cover:hover .author-cover-fan-item {
-  --fan-lift: 0px;
-  --fan-scale: 1;
-  filter: none;
-  box-shadow: none;
 }
 
 /* ── Page transitions (cross-document View Transitions, Chrome 126+) ──
