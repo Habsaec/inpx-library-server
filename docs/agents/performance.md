@@ -32,4 +32,6 @@ Web static assets (`public/sw.js`): the Service Worker is **network-first** for 
 
 Author facet pages: the flat Flibusta book list is built only in list view; the default series view must not render 1,000–1,500 book rows and throw them away (that cost 380–890 ms per page). GitHub issue #43 is the same class of hidden full-catalog work in a request path.
 
+The boot-time `mergeSeriesQualifierDuplicates` pass is heavy: it scans all suffixed series and rewrites junction rows, and used to block the request loop for seconds per chunk. It now runs as a one-shot child process (`scripts/merge-series-qualifiers.js`, single-flight lock in `data/`, tracked and killed by `gracefulExit`), so HTTP stays responsive; the parent logs start/completion system events. The post-index path still waits for `ANALYZE` and retries `SQLITE_BUSY` in-process (`mergeSeriesQualifiersAfterIndex`), because it must finish before the next index pass uses the fingerprint. Both paths are server maintenance; no API changes.
+
 Portable restore uses a worker for validation and SQLite writes. The health and catalog routes have an admin smoke test that requests both while a 20,000-record restore is pending.

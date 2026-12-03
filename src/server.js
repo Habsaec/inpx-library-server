@@ -310,6 +310,8 @@ export function gracefulExit(code = 0) {
     postIndexMaintenanceTimer = null;
   }
   stopTelegramBot();
+  try { seriesQualifierMergeChild?.kill(); } catch { /* ignore */ }
+  seriesQualifierMergeChild = null;
   const server = app.get('httpServer');
   const closeDb = () => {
     stopDbMaintenance();
@@ -329,6 +331,10 @@ export function gracefulExit(code = 0) {
 let shuttingDown = false;
 let postIndexMaintenanceTimer = null;
 let postIndexMaintenanceRunning = false;
+/* The boot-time qualifier merge scans and rewrites tens of thousands of series rows. Running it in
+   this process blocked the event loop for seconds per chunk, so it runs as a one-shot child process
+   and the web UI stays responsive while it works. */
+let seriesQualifierMergeChild = null;
 
 /** Check if post-index maintenance (ANALYZE etc.) is currently running. */
 export function isPostIndexMaintenanceRunning() {
@@ -1380,8 +1386,35 @@ function schedulePeriodicWalCheckpoint() {
   if (typeof t.unref === 'function') t.unref();
 }
 
-async function bootstrap() {
-  initDb();
+function runSeriesQualifierMergeDetached() {
+  if (seriesQualifierMergeChild) return false;
+  try {
+    const child = spawn(process.execPath, ['scripts/merge-series-qualifiers.js'], {
+      cwd: config.rootDir,
+      stdio: 'ignore'
+    });
+    seriesQualifierMergeChild = child;
+    logSystemEvent('info', 'index', 'series qualifier merge started in background process');
+    child.on('exit', (code) => {
+      if (seriesQualifierMergeChild === child) seriesQualifierMergeChild = null;
+      if (code === 0) {
+        logSystemEvent('info', 'index', 'series qualifier merge completed in background process');
+      } else {
+        logSystemEvent('error', 'index', 'series qualifier merge process failed', { code });
+      }
+    });
+    child.on('error', (error) => {
+      if (seriesQualifierMergeChild === child) seriesQualifierMergeChild = null;
+      logSystemEvent('error', 'index', 'series qualifier merge process error', { message: error.message });
+    });
+    return true;
+  } catch (error) {
+    logSystemEvent('error', 'index', 'series qualifier merge spawn failed', { message: error.message });
+    return false;
+  }
+}
+
+async function bootstrap() {  initDb();
   migrateLegacyHeaders();
   migrateThemeSets();
   try {
@@ -1545,7 +1578,11 @@ async function bootstrap() {
     setTimeout(() => { prewarmBrowseTotals().catch(() => {}); }, 8000).unref?.();
     // pools of the users who opened recommendations recently, so the site / OPDS open them at once
     scheduleRecommendationPrewarm(120_000);
-    mergeSeriesCatalogByKey().then(() => mergeSeriesQualifierDuplicates()).catch((error) => {
+    mergeSeriesCatalogByKey().then(() => {
+      if (!runSeriesQualifierMergeDetached()) {
+        mergeSeriesQualifierDuplicates().catch((error) => console.error('[startup] series merge:', error.message));
+      }
+    }).catch((error) => {
       console.error('[startup] series merge:', error.message);
     });
 
