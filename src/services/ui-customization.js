@@ -214,6 +214,26 @@ export function bundledHeaderSrcset() {
     .map(([file, width]) => `${bundledAssetUrl(file)} ${width}w`)
     .join(', ');
 }
+
+/* Default logo / favicons / manifest are served by express.static with `immutable, max-age=1y`, so their
+   URLs must name the exact bytes: without `?v=` a replaced file sticks in clients for a year. Custom
+   uploads already get an mtime URL (fileMtimeUrl). */
+export function bundledLogoUrl() {
+  return bundledAssetUrl('logo.png');
+}
+
+export function bundledFaviconUrl() {
+  return bundledAssetUrl('favicon.png');
+}
+
+export function bundledFaviconAppleUrl() {
+  return bundledAssetUrl('favicon-192.png');
+}
+
+export function bundledManifestUrl() {
+  return bundledAssetUrl('manifest.webmanifest');
+}
+
 export const MIN_COVER_TITLE_SHADOW = 0;
 export const MAX_COVER_TITLE_SHADOW = 100;
 

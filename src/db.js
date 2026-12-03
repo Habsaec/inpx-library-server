@@ -3188,6 +3188,11 @@ export async function deleteSourceProgressive(
     db.prepare('DELETE FROM calibre_book_state WHERE source_id = ?').run(sid);
     db.prepare('DELETE FROM book_files WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
     db.prepare('DELETE FROM book_details_cache WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
+    /* cover_tones (src/services/cover-tones.js) is derived data with only an FK CASCADE: the books DELETE
+       below runs with foreign_keys=OFF to protect user data, so its rows would stay orphaned instead. */
+    if (db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cover_tones'`).get()) {
+      db.prepare('DELETE FROM cover_tones WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
+    }
     // Пользовательские данные (позиции, закладки, «прочитано» и т.д.) не удаляем:
     // запоминаем отпечаток книг и перепривязываем после повторной индексации.
     stashUserDataRefsForSource(sid);

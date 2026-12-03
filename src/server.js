@@ -334,10 +334,16 @@ export function isPostIndexMaintenanceRunning() {
   return postIndexMaintenanceRunning;
 }
 
-/** Wait until post-index maintenance finishes (max ~60s). */
-export async function waitForPostIndexMaintenance(maxMs = 60_000) {
-  if (!postIndexMaintenanceRunning) return;
+/**
+ * Wait until post-index maintenance finishes (max ~60s). `waitForStartMs` also waits while it is only
+ * scheduled: the ANALYZE starts 2 s after the 3 s index-status poll notices the pass has ended.
+ */
+export async function waitForPostIndexMaintenance(maxMs = 60_000, waitForStartMs = 0) {
   const start = Date.now();
+  while (!postIndexMaintenanceRunning && Date.now() - start < waitForStartMs) {
+    await new Promise(r => setTimeout(r, 250));
+  }
+  if (!postIndexMaintenanceRunning) return;
   while (postIndexMaintenanceRunning && Date.now() - start < maxMs) {
     await new Promise(r => setTimeout(r, 500));
   }
@@ -909,6 +915,9 @@ app.use((req, res, next) => {
     p.startsWith('/download/') ||
     p.startsWith('/health') ||
     p === '/set-lang' ||
+    /* The service worker precaches /offline during install; a 503 maintenance page would fail
+       cache.addAll and leave the client without the offline fallback. */
+    p === '/offline' ||
     p.startsWith('/lite') ||
     p === '/manifest.webmanifest' ||
     p === '/sw.js' ||
@@ -1295,6 +1304,30 @@ function schedulePostIndexMaintenance() {
   }, delayMs);
 }
 
+/**
+ * The indexers recreate the suffixed series rows, so the qualifier dedup has to run after every pass —
+ * but a pass also schedules post-index ANALYZE, and a merge started inside it used to fail with
+ * SQLITE_BUSY («database is locked») before the fingerprint was stored, so the dedup never applied.
+ * Wait for the maintenance (it may only be scheduled yet) and retry a busy attempt.
+ */
+async function mergeSeriesQualifiersAfterIndex() {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await waitForPostIndexMaintenance(60_000, 10_000);
+    try {
+      await mergeSeriesQualifierDuplicates();
+      return;
+    } catch (error) {
+      const busy = String(error?.code || '').startsWith('SQLITE_BUSY')
+        || /database is locked/i.test(String(error?.message || ''));
+      if (attempt === 3 || !busy) {
+        console.error('[series] qualifier merge:', error.message);
+        return;
+      }
+      console.warn(`[series] qualifier merge: database busy (attempt ${attempt}), retrying`);
+    }
+  }
+}
+
 function scheduleDeferredOptimize() {
   const delayMs = 45_000;
   const t = setTimeout(() => {
@@ -1351,7 +1384,7 @@ async function bootstrap() {
     if (unchanged) return;
     setTimeout(() => { prewarmBrowseTotals().catch(() => {}); }, 30_000).unref?.();
     setTimeout(() => {
-      mergeSeriesQualifierDuplicates().catch((err) => console.error('[series] qualifier merge:', err.message));
+      mergeSeriesQualifiersAfterIndex().catch((err) => console.error('[series] qualifier merge:', err.message));
     }, 5000);
   });
   onIndexComplete(({ newBooksCount }) => {

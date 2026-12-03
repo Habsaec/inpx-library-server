@@ -1,9 +1,9 @@
 /**
  * Service Worker — cache-first for static assets, network-first for everything else.
  */
-// IMPORTANT: Bump this version when deploying new assets to invalidate browser caches
-const CACHE_VERSION = 4;
-const CACHE_NAME = `inpx-v1-dfefe8d8`;
+// CACHE_NAME carries a content hash of the client bundles: `node scripts/build-assets.js`
+// rewrites this line on every build, so a deploy invalidates the old cache automatically.
+const CACHE_NAME = `inpx-v1-52c303fa`;
 const COVER_CACHE_NAME = 'inpx-covers-v1';
 const MAX_COVER_CACHE_ENTRIES = 500;
 
@@ -12,6 +12,8 @@ const STATIC_ASSETS = [
   '/styles.min.css',
   '/app.js',
   '/app.min.js',
+  '/book-ref.js',
+  '/decor.js',
   '/reader.css',
   '/reader.js',
   '/position-sync.js',

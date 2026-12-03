@@ -128,7 +128,7 @@ test('renderLogin shows default logo when enabled and no custom logo uploaded', 
   const html = renderLogin();
   assert.match(html, /class="login-brand-logo"/);
   assert.match(html, /class="login-logo-img"/);
-  assert.match(html, /src="\/logo\.png"/);
+  assert.match(html, /src="\/logo\.png\?v=[0-9a-f]{8}"/);
 });
 
 test('renderLogin hides logo block when showLogoOnLogin is disabled', async () => {
@@ -457,6 +457,69 @@ test('renderAuthorFacetPage: shows download-all for an author with books', async
   });
   assert.ok(html.includes('/download/batch?'));
   assert.ok(html.includes('facet=authors'));
+});
+
+test('renderAuthorFacetPage: flibusta list is built only for the list view', async () => {
+  const { renderAuthorFacetPage } = await import('../src/templates/library.js');
+  /* The counter getter is read by renderAuthorFlibustaBookRow only, so it proves whether the flat
+     list was built — the series view must not pay for rows it never renders (380–890 ms bug). */
+  let flibustaReads = 0;
+  const page = (view) => renderAuthorFacetPage({
+    title: 'Автор: Тест',
+    displayName: 'Тест',
+    series: [{
+      name: 'Цикл',
+      displayName: 'Цикл',
+      bookCount: 2,
+      books: [
+        { id: '101', title: 'Книга 1', ext: 'fb2', coverColor: '#123456', get libRate() { flibustaReads += 1; return 0; } },
+        { id: '102', title: 'Книга 2', ext: 'fb2', coverColor: '#654321', get libRate() { flibustaReads += 1; return 0; } }
+      ]
+    }],
+    standaloneBooks: [],
+    total: 2,
+    user: null,
+    stats: {},
+    facetPath: '/facet/authors/Тест',
+    indexStatus: {},
+    sort: 'series',
+    view,
+    breadcrumbs: [{ label: 'Home', href: '/' }],
+    facetValue: 'Тест'
+  });
+
+  const seriesView = page('series');
+  assert.equal(flibustaReads, 0, 'series view must not build the flat flibusta list');
+  assert.ok(!seriesView.includes('author-flibusta-list'));
+  assert.ok(seriesView.includes('author-facet-series-entity-list'));
+
+  const listView = page('list');
+  assert.ok(flibustaReads > 0, 'list view builds the flat flibusta list');
+  assert.ok(listView.includes('class="author-flibusta-list"'));
+});
+
+test('default logo, favicons and web app manifest are linked with a content hash', async () => {
+  const { renderFaviconLinks, renderSiteLogoImg } = await import('../src/templates/shared.js');
+  const { renderAuthorFacetPage } = await import('../src/templates/library.js');
+  const favicons = renderFaviconLinks();
+  assert.match(favicons, /href="\/favicon\.png\?v=[0-9a-f]{8}"/);
+  assert.match(favicons, /href="\/favicon-192\.png\?v=[0-9a-f]{8}"/);
+  assert.match(renderSiteLogoImg(), /src="\/logo\.png\?v=[0-9a-f]{8}"/);
+  const html = renderAuthorFacetPage({
+    title: 'Автор: Тест',
+    displayName: 'Тест',
+    series: [],
+    standaloneBooks: [],
+    total: 0,
+    user: null,
+    stats: {},
+    facetPath: '/facet/authors/Тест',
+    indexStatus: {},
+    sort: 'series',
+    breadcrumbs: [{ label: 'Home', href: '/' }],
+    facetValue: 'Тест'
+  });
+  assert.match(html, /rel="manifest" href="\/manifest\.webmanifest\?v=[0-9a-f]{8}"/);
 });
 
 test('renderFacetBooks: series page shows download-all when user can download', async () => {

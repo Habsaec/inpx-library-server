@@ -444,6 +444,7 @@ a.table-row-link:active {
   font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1.2;
+  color: var(--text);
 }
 
 .app-pair-hint {
@@ -2044,8 +2045,8 @@ form.is-dirty button[type="submit"]::after {
   display: none;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -2159,7 +2160,7 @@ form.is-dirty button[type="submit"]::after {
 .topbar-lang-link {
   color: var(--link);
   text-decoration: none;
-  opacity: 0.85;
+  opacity: 1;
   padding: 6px 8px;
   min-height: 32px;
   display: inline-flex;
@@ -4409,18 +4410,6 @@ html[data-theme="light"] .card-series {
   color: var(--text);
 }
 
-.author-popover-trigger,
-.series-popover-trigger {
-  position: relative;
-}
-
-.author-popover-trigger::after,
-.series-popover-trigger::after {
-  content: '';
-  position: absolute;
-  inset: -2px -5px;
-}
-
 .author-inline {
   display: inline;
   cursor: pointer;
@@ -4538,6 +4527,19 @@ html[data-theme="light"] .card-series {
 
 .series-popover-trigger:hover {
   color: var(--text);
+}
+
+/* WCAG 2.2 target size: the tiny inline «+N» triggers get an invisible ≥24×24 hit-area from
+   their own padding; the negative margins keep the glyph exactly where it was (verified: card
+   layout, author line and link rects do not move). */
+.author-popover-trigger,
+.series-popover-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding: 6px;
+  margin: -6px -6px -6px -4px;
 }
 
 .series-popover {
@@ -8780,9 +8782,12 @@ html[data-theme="light"] .alert-info {
 }
 
 .login-footer-link {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
   text-align: center;
-  margin-top: 16px;
+  margin-top: 6px;
   text-decoration: none;
   font-weight: 600;
 }
@@ -8806,6 +8811,12 @@ html[data-theme="light"] .alert-info {
   width: 100%;
   text-decoration: none;
   text-align: center;
+}
+
+/* Auth buttons share the 44px touch height of the auth inputs. */
+.login-card .button,
+.login-card .vertical-form>button {
+  min-height: 44px;
 }
 
 .login-sso-divider {

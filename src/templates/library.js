@@ -1663,13 +1663,17 @@ export function renderAuthorFacetPage({
   const listBatch = Boolean(isListView && canDownloadInUi(user) && (
     series.some((s) => Array.isArray(s.books) && s.books.length) || standaloneBooks.length
   ));
-  const flibustaListHtml = renderAuthorFlibustaList({
-    series,
-    standaloneBooks,
-    authorName: facetValue,
-    user,
-    batchSelect: listBatch
-  });
+  /* The flat list is the list-view body only: building it in the default series view rendered up to 1 500
+     book rows (download menus, author links) just to throw them away — 380–890 ms per author page. */
+  const flibustaListHtml = isListView
+    ? renderAuthorFlibustaList({
+      series,
+      standaloneBooks,
+      authorName: facetValue,
+      user,
+      batchSelect: listBatch
+    })
+    : '';
   const listsCombined = isListView
     ? (flibustaListHtml
       ? `<section class="library-shelf library-shelf-secondary author-facet-list-block">${

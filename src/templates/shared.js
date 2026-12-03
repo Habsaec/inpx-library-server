@@ -30,7 +30,7 @@ import {
 } from '../i18n.js';
 import { resolveIndexStageLine } from '../index-stage-i18n.js';
 import { canOpenInWebReader } from '../utils/book-format.js';
-import { getUiCustomization, getThemeCssVars, coverFallbackToCssVars, manuscriptToCssVars, hasUiThemeColorsConfigured, usesPanelGlass, hasUiThemeShapeConfigured, hasUiThemeTypographyConfigured, FONT_FAMILY_WEBFONT, DISPLAY_FONT_WEBFONT, COVER_TITLE_FONTS, bundledCoverUrl } from '../services/ui-customization.js';
+import { getUiCustomization, getThemeCssVars, coverFallbackToCssVars, manuscriptToCssVars, hasUiThemeColorsConfigured, usesPanelGlass, hasUiThemeShapeConfigured, hasUiThemeTypographyConfigured, FONT_FAMILY_WEBFONT, DISPLAY_FONT_WEBFONT, COVER_TITLE_FONTS, bundledCoverUrl, bundledLogoUrl, bundledFaviconUrl, bundledFaviconAppleUrl, bundledManifestUrl } from '../services/ui-customization.js';
 import { balanceHtmlFragment, stripFlibustaMediaPlaceholders, unwrapEscapedMarkup } from '../html-sanitize.js';
 import { APP_DOWNLOAD_URL, appDownloadQrSvg } from '../app-download-qr.js';
 import { currentThemeSetPreview } from '../services/theme-sets.js';
@@ -1614,8 +1614,9 @@ export function renderHomeShelf({ title, href, items, type = 'books', facetBaseP
 export function renderSiteLogoImg(className = 'brand-logo') {
   const ui = getUiCustomization();
   if (ui.showLogo === false) return '';
-  const src = ui.logoUrl || '/logo.png';
-  return `<img src="${escapeHtml(src)}" alt="" class="${className}" onerror="if(this.dataset.fallback!=='1'){this.dataset.fallback='1';this.src='/logo.png'}else{this.style.display='none'}">`;
+  const fallback = bundledLogoUrl();
+  const src = ui.logoUrl || fallback;
+  return `<img src="${escapeHtml(src)}" alt="" class="${className}" onerror="if(this.dataset.fallback!=='1'){this.dataset.fallback='1';this.src='${escapeHtml(fallback)}'}else{this.style.display='none'}">`;
 }
 
 function renderBrandLogoImg(className = 'brand-logo') {
@@ -1624,8 +1625,8 @@ function renderBrandLogoImg(className = 'brand-logo') {
 
 export function renderFaviconLinks() {
   const ui = getUiCustomization();
-  const icon = ui.faviconUrl || '/favicon.png';
-  const apple = ui.faviconAppleUrl || '/favicon-192.png';
+  const icon = ui.faviconUrl || bundledFaviconUrl();
+  const apple = ui.faviconAppleUrl || bundledFaviconAppleUrl();
   const appTitle = siteTitleForDisplay();
   return `<link rel="icon" href="${escapeHtml(icon)}" type="image/png">
   <link rel="apple-touch-icon" href="${escapeHtml(apple)}">
@@ -1768,8 +1769,9 @@ function renderBottomNav({ user = null, currentPath = '', isAdmin = false } = {}
 function renderLoginLogoBlock() {
   const ui = getUiCustomization();
   if (ui.showLogo === false || !ui.showLogoOnLogin) return '';
-  const src = ui.logoUrl || '/logo.png';
-  return `<div class="login-brand-logo"><img src="${escapeHtml(src)}" alt="" class="login-logo-img" onerror="if(this.dataset.fallback!=='1'){this.dataset.fallback='1';this.src='/logo.png'}else{this.parentElement.style.display='none'}"></div>`;
+  const fallback = bundledLogoUrl();
+  const src = ui.logoUrl || fallback;
+  return `<div class="login-brand-logo"><img src="${escapeHtml(src)}" alt="" class="login-logo-img" onerror="if(this.dataset.fallback!=='1'){this.dataset.fallback='1';this.src='${escapeHtml(fallback)}'}else{this.parentElement.style.display='none'}"></div>`;
 }
 
 /** Sidebar QR: phone camera opens the Android app download page. */
@@ -1958,7 +1960,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   <title>${title !== siteDisplay ? escapeHtml(siteDisplay) + ' \u2014 ' + escapeHtml(title) : escapeHtml(title)}</title>
   ${renderThemeBootScript()}
   ${renderFaviconLinks()}
-  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="manifest" href="${escapeHtml(bundledManifestUrl())}">
   <meta name="theme-color" content="#1a1a2e">
   ${renderWebFontLinks()}
   ${renderUiFontFaceStyle()}
@@ -2127,7 +2129,7 @@ export function renderLoginScreen({
   <title>${escapeHtml(siteDisplay)} \u2014 ${escapeHtml(title)}</title>
   ${renderThemeBootScript()}
   ${renderFaviconLinks()}
-  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="manifest" href="${escapeHtml(bundledManifestUrl())}">
   <meta name="theme-color" content="#1a1a2e">
   ${renderWebFontLinks()}
   ${renderUiFontFaceStyle()}

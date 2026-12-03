@@ -135,6 +135,10 @@ import {
   const $ = (s) => document.getElementById(s);
   const readerBody = $('reader-body');
   const toolbarChapter = $('toolbar-chapter');
+  /* Плейсхолдер «Загрузка…» из шаблона: это не название главы — не показываем его как данные
+     (панель «Закладки»/«Сейчас читаете» иначе оставалась с ним, если книга без TOC). */
+  const initialToolbarChapter = (toolbarChapter?.textContent || '').trim();
+  toolbarChapter?.setAttribute('aria-busy', 'true');
   const progressText = $('progress-text');
   const panelKickerEl = $('panel-kicker');
   const panelTitleEl = $('panel-title');
@@ -1181,9 +1185,22 @@ import {
   let currentFraction = 0;
   let fb2FlatToc = [];
 
+  /* FB2 <title> может состоять из нескольких <p> (автор + название, «Глава N» + заголовок):
+     общий конвертер (public/foliate/fb2.js) склеивает их textContent без разделителя —
+     «Глава 1В Альвидре все спокойно», «Сергей ПлотниковЧумной доктор». Разделяем по границам
+     «цифра→заглавная» и «строчная→заглавная»; только для FB2-пунктов с якорем (#), которые
+     строятся именно из таких многоабзацных title. */
+  function fb2TocLabel(label, href) {
+    const text = String(label || '').trim();
+    if (!text || !isFb2Active() || !String(href || '').includes('#')) return text;
+    return text
+      .replace(/(\d)([A-ZА-ЯЁ])/g, '$1 \u2014 $2')
+      .replace(/([a-zа-яё])([A-ZА-ЯЁ])/g, '$1 \u2014 $2');
+  }
+
   function flattenTocForSeek(toc, out = []) {
     for (const item of toc ?? []) {
-      if (item?.href != null && item.href !== '') out.push(item);
+      if (item?.href != null && item.href !== '') out.push({ ...item, label: fb2TocLabel(item.label, item.href) });
       if (item?.subitems?.length) flattenTocForSeek(item.subitems, out);
     }
     return out;
@@ -1331,9 +1348,10 @@ import {
       if (pctLabel) pctLabel.textContent = pctDisplay + '%';
       if (progressText) progressText.textContent = pctDisplay + '%';
     }
-    if (tocItem?.label) {
-      if (ftChapter) ftChapter.textContent = tocItem.label;
-      if (toolbarChapter) toolbarChapter.textContent = tocItem.label;
+    const chapterLabel = tocItem?.label ? fb2TocLabel(tocItem.label, tocItem.href) : '';
+    if (chapterLabel) {
+      if (ftChapter) ftChapter.textContent = chapterLabel;
+      if (toolbarChapter) toolbarChapter.textContent = chapterLabel;
     }
     currentTocHref = tocItem?.href || currentTocHref;
     updateTocHighlight();
@@ -1948,7 +1966,7 @@ import {
     if (!view?.lastLocation) return;
     const loc = view.lastLocation;
     const pos = loc.cfi || '';
-    const title = loc.tocItem?.label || rtp('readerJs.positionPct', { n: Math.round((loc.fraction ?? 0) * 100) });
+    const title = fb2TocLabel(loc.tocItem?.label, loc.tocItem?.href) || rtp('readerJs.positionPct', { n: Math.round((loc.fraction ?? 0) * 100) });
     api('POST', '/bookmarks', { position: pos, title }).then(r => {
       if (r.ok) { toast(rt('readerJs.bookmarkAdded')); loadBookmarks().then(renderBmTab); }
     }).catch(() => {});
@@ -1959,8 +1977,23 @@ import {
   function goToBookmark(bm) { if (!view || !bm.position) return; view.goTo(bm.position).catch(console.error); closePanel(); }
 
   function getSnapshot() {
-    const ch = (ftChapter?.textContent || toolbarChapter?.textContent || '').trim() || rt('readerJs.currentPos');
+    const rawChapter = (ftChapter?.textContent || toolbarChapter?.textContent || '').trim();
+    // Пока книга грузится (или в ней нет TOC), в тулбаре стоит плейсхолдер шаблона — это не глава.
+    const knownChapter = rawChapter && rawChapter !== initialToolbarChapter ? rawChapter : '';
+    const ch = knownChapter || rt('readerJs.currentPos');
     return { chapter: ch, percent: Math.round(fractionToProgress(currentFraction)) };
+  }
+
+  /* Плейсхолдер «Загрузка…» в тулбаре убираем, когда книга открылась; если глава так и не
+     определилась (книга без TOC), не оставляем его висеть ни в тулбаре, ни в «Сейчас читаете». */
+  function finishReaderLoading() {
+    toolbarChapter?.removeAttribute('aria-busy');
+    if (toolbarChapter && (toolbarChapter.textContent || '').trim() === initialToolbarChapter) {
+      toolbarChapter.textContent = '';
+    }
+    if (ftChapter && (ftChapter.textContent || '').trim() === initialToolbarChapter) {
+      ftChapter.textContent = '';
+    }
   }
 
   function updateBmCard() {
@@ -2398,6 +2431,7 @@ import {
     refreshTriggers();
     syncPanelChrome(tab);
     if (tab === 'settings') showSettingsPage('', { push: false });
+    if (tab === 'bookmarks') renderBmTab();
     if (tab === 'notes') renderNotesTab();
     if (tab === 'toc') scrollTocToCurrent();
     if (tab === 'search') {
@@ -3614,7 +3648,7 @@ import {
   function buildToc(toc, depth) {
     if (!toc) return;
     for (const item of toc) {
-      tocData.push({ href: item.href, label: (item.label || '').trim(), depth });
+      tocData.push({ href: item.href, label: fb2TocLabel(item.label, item.href), depth });
       if (item.subitems?.length) buildToc(item.subitems, depth + 1);
     }
   }
@@ -3881,8 +3915,10 @@ import {
       await loadAnnotations();
       await loadBook();
       applyAllAnnotations();
+      finishReaderLoading();
     } catch (e) {
       console.error(e);
+      finishReaderLoading();
       showError(e.message || rt('readerJs.loadBookFail'));
     }
   })();

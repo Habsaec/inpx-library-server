@@ -8,6 +8,8 @@
   --r-bg: #1e1a16; --r-fg: #e8e0d4; --r-link: #d4ac5c;
   --r-bar: rgba(24,20,16,.92); --r-border: rgba(180,145,80,.12);
   --r-hover: rgba(180,145,80,.06); --r-accent: #c4a159;
+  /* muted text in reader panels: ≥4.5:1 against the panel glass on every theme */
+  --r-muted: #9a8d7f;
   --r-shadow: 0 4px 24px rgba(0,0,0,.4);
   --r-safe-top: env(safe-area-inset-top, 0px);
   --r-safe-right: env(safe-area-inset-right, 0px);
@@ -22,24 +24,28 @@
   --r-bg: #faf6ef; --r-fg: #2c251e; --r-link: #88652d;
   --r-bar: rgba(250,246,239,.94); --r-border: rgba(97,78,55,.12);
   --r-hover: rgba(97,78,55,.04); --r-accent: #9a7842;
+  --r-muted: #6b5e50;
   --r-shadow: 0 4px 24px rgba(0,0,0,.08);
 }
 [data-reader-theme="sepia"] {
   --r-bg: #f4ecd8; --r-fg: #463b2f; --r-link: #88652d;
   --r-bar: rgba(244,236,216,.94); --r-border: rgba(97,78,55,.12);
   --r-hover: rgba(97,78,55,.04); --r-accent: #9a7842;
+  --r-muted: #6b5e50;
   --r-shadow: 0 4px 24px rgba(60,40,10,.1);
 }
 [data-reader-theme="night"] {
   --r-bg: #0d0b0a; --r-fg: #948b81; --r-link: #8a7a67;
   --r-bar: rgba(14,12,11,.96); --r-border: rgba(180,145,80,.05);
   --r-hover: rgba(180,145,80,.04); --r-accent: #786b59;
+  --r-muted: #8f857a;
   --r-shadow: 0 4px 24px rgba(0,0,0,.5);
 }
 [data-reader-theme="eink"] {
   --r-bg: #ffffff; --r-fg: #000000; --r-link: #000000;
   --r-bar: #ffffff; --r-border: #000000;
   --r-hover: #f0f0f0; --r-accent: #000000;
+  --r-muted: #5a5a5a;
   --r-shadow: none;
 }
 
@@ -1147,7 +1153,7 @@ body.chrome-pinned.quick-open .reader-tts-dock{
 .rs-root-ico{display:inline-flex;flex:0 0 auto;opacity:.75}
 .rs-root-ico svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .rs-root-label{flex:1 1 auto;min-width:0}
-.rs-root-val{flex:0 1 auto;min-width:0;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;opacity:.5}
+.rs-root-val{flex:0 1 auto;min-width:0;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--r-muted)}
 .rs-root-chev{flex:0 0 auto;font-size:20px;line-height:1;opacity:.35}
 .rs-root-reset{border-bottom:none;margin-top:8px;opacity:.75}
 .rs-page{padding-top:12px}
@@ -1554,3 +1560,22 @@ html[data-eink="1"] .rne-text {
   }
 }
 
+/* Touch targets: hit-area ≥44px on phones; the visible glyphs keep their size.
+   Theme dots use a transparent ::after instead of growing the 30/36px swatches, and the
+   extra 14px gap keeps the 44px hit-areas from overlapping a neighbour. */
+@media(max-width:640px){
+  .panel-close,
+  .panel-back{width:44px;height:44px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+  .panel-tab{padding:16px 10px;min-height:44px}
+  .tb-btn::after{
+    content:'';position:absolute;top:50%;left:50%;
+    width:44px;height:44px;transform:translate(-50%,-50%);
+  }
+  .rq-step-btn{min-height:44px}
+  .rq-themes{gap:14px}
+  .rq-themes .rs-theme-dot::after,
+  .rs-themes .rs-theme-dot::after{
+    content:'';position:absolute;top:50%;left:50%;
+    width:44px;height:44px;transform:translate(-50%,-50%);
+  }
+}
