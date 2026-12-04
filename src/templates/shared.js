@@ -654,7 +654,8 @@ export function renderAuthorLinks(authorsList = [], { limit = 1, bookAuthors = '
   }
   const id = escapeHtml(safeDomIdPart(popoverId));
   const anchorName = `--${id}`;
-  return `<span class="author-visible">${visibleHtml}</span><button type="button" class="author-popover-trigger" popovertarget="${id}" style="anchor-name:${anchorName}">+${rest.length}</button><div id="${id}" popover="auto" class="author-popover" style="position-anchor:${anchorName}"><div class="author-popover-inner">${restHtml}</div></div>`;
+  const moreLabel = tp('meta.moreAuthors', { n: rest.length });
+  return `<span class="author-visible">${visibleHtml}</span><button type="button" class="author-popover-trigger" popovertarget="${id}" style="anchor-name:${anchorName}" aria-label="${escapeHtml(moreLabel)}" title="${escapeHtml(moreLabel)}">+${rest.length}</button><div id="${id}" popover="auto" class="author-popover" style="position-anchor:${anchorName}"><div class="author-popover-inner">${restHtml}</div></div>`;
 }
 
 export function renderSeriesLinks(seriesList = [], { limit = 1, popoverId = '', firstAuthor = '' } = {}) {
@@ -674,7 +675,8 @@ export function renderSeriesLinks(seriesList = [], { limit = 1, popoverId = '', 
   }).join(', ');
   const id = escapeHtml(safeDomIdPart(popoverId));
   const anchorName = `--${id}`;
-  return `<span class="series-visible">${visibleHtml}</span><button type="button" class="series-popover-trigger" popovertarget="${id}" style="anchor-name:${anchorName}">+${rest.length}</button><div id="${id}" popover="auto" class="series-popover" style="position-anchor:${anchorName}"><div class="series-popover-inner">${restHtml}</div></div>`;
+  const moreLabel = tp('meta.moreSeries', { n: rest.length });
+  return `<span class="series-visible">${visibleHtml}</span><button type="button" class="series-popover-trigger" popovertarget="${id}" style="anchor-name:${anchorName}" aria-label="${escapeHtml(moreLabel)}" title="${escapeHtml(moreLabel)}">+${rest.length}</button><div id="${id}" popover="auto" class="series-popover" style="position-anchor:${anchorName}"><div class="series-popover-inner">${restHtml}</div></div>`;
 }
 
 /**
@@ -752,11 +754,21 @@ export function renderDownloadMenu(book, { compact = false, accent = false, user
   ].filter(Boolean).join(' ');
   const preferred = user?.username ? getUserDownloadFormat(user.username) : '';
   const preferredPair = formats.length > 1 ? formats.find(([f]) => f === preferred) : null;
+  /* Short hints for the two formats new users actually pick; other formats stay unannotated. */
+  const formatHint = (format) => (format === 'fb2'
+    ? t('download.formatHintFb2')
+    : (format === 'epub2' || format === 'epub3')
+      ? t('download.formatHintEpub')
+      : '');
+  const formatTitleAttr = (format) => {
+    const hint = formatHint(format);
+    return hint ? ` title="${escapeHtml(hint)}"` : '';
+  };
   if (preferredPair) {
     /* Profile → «Формат скачивания»: the button downloads that format, the caret opens the others. */
     const [format, label] = preferredPair;
     const text = compact ? t('download.label') : `${t('download.label')} ${label}`;
-    const others = formats.map(([f, l]) => `<a class="download-format-link${f === format ? ' is-preferred' : ''}" href="${downloadBookPath(book.id, `format=${encodeURIComponent(f)}`)}">${escapeHtml(l)}</a>`).join('');
+    const others = formats.map(([f, l]) => `<a class="download-format-link${f === format ? ' is-preferred' : ''}" href="${downloadBookPath(book.id, `format=${encodeURIComponent(f)}`)}"${formatTitleAttr(f)}>${escapeHtml(l)}</a>`).join('');
     return `<span class="download-split${compact ? ' download-split-compact' : ''}">
       <a class="${triggerClass} download-direct-link download-split-main" href="${downloadBookPath(book.id, `format=${encodeURIComponent(format)}`)}" title="${escapeHtml(`${t('download.label')} ${label}`)}">${escapeHtml(text)}</a>
       <details class="download-menu download-split-more">
@@ -775,7 +787,7 @@ export function renderDownloadMenu(book, { compact = false, accent = false, user
     <details class="download-menu ${compact ? 'download-menu-compact' : ''}">
       <summary class="${triggerClass}">${escapeHtml(t('download.label'))}</summary>
       <div class="download-menu-popover">
-        ${formats.map(([format, label]) => `<a class="download-format-link" href="${downloadBookPath(book.id, `format=${encodeURIComponent(format)}`)}">${escapeHtml(label)}</a>`).join('')}
+        ${formats.map(([format, label]) => `<a class="download-format-link" href="${downloadBookPath(book.id, `format=${encodeURIComponent(format)}`)}"${formatTitleAttr(format)}>${escapeHtml(label)}</a>`).join('')}
       </div>
     </details>`;
 }
@@ -1322,7 +1334,8 @@ function renderBookLangBadge(book) {
 function renderAuthorListRating(book) {
   const r = Math.max(0, Math.min(5, Math.floor(Number(book?.libRate) || 0)));
   if (!r) return '';
-  return `<span class="author-flibusta-rating" title="${escapeHtml(String(r))}">${'★'.repeat(r)}</span>`;
+  const label = tp('meta.ratingValue', { n: r });
+  return `<span class="author-flibusta-rating" role="img" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"><span aria-hidden="true">${'★'.repeat(r)}</span></span>`;
 }
 
 /** «Отправить» в строке списка (как на странице книги); при одном доступном способе — сразу кнопка. */
@@ -1386,7 +1399,8 @@ function renderAuthorFlibustaBookRow(book, {
     ? `<label class="author-flibusta-batch" title="${escapeHtml(t('batch.selectTitle'))}"><input type="checkbox" class="batch-select-cb" ${batchSelectInputAttrs(book.id)} ${batchBookIdDataAttr(book.id)} aria-label="${escapeHtml(t('batch.selectAria'))}"></label>`
     : '';
   // DJVU, CBR, TXT, RTF, DOCX: no reader — the row keeps download / send.
-  const readBtn = !canOpenInWebReader(book.ext) ? '' : `<a class="button author-flibusta-read" href="${readPagePath(book.id)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('book.read'))}</a>`;
+  const readBtnLabel = `${t('book.read')} ${t('common.newTab')}`;
+  const readBtn = !canOpenInWebReader(book.ext) ? '' : `<a class="button author-flibusta-read" href="${readPagePath(book.id)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(readBtnLabel)}" aria-label="${escapeHtml(readBtnLabel)}">${escapeHtml(t('book.read'))}</a>`;
   const dl = canDownloadInUi(user)
     ? `<span class="author-flibusta-dl">${renderDownloadMenu(book, { compact: true, user })}</span>`
     : '';

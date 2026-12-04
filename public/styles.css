@@ -1079,13 +1079,52 @@ html[data-theme="light"] .topbar-admin {
 }
 
 @media (max-width: 600px) {
+  /* Phone card view: the 4-column «сейчас / рекомендуется / новое значение» table is
+     unreadable at 390px, so rows stack and cells get their labels from data-label. */
+  .db-memory-table thead {
+    display: none;
+  }
+
+  .db-memory-table,
+  .db-memory-table tbody,
+  .db-memory-table tr,
+  .db-memory-table th,
+  .db-memory-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .db-memory-table tr {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
   .db-memory-table tbody th {
     width: auto;
+    padding: 0 0 6px;
+    border-bottom: none;
   }
 
   .db-memory-table th,
   .db-memory-table td {
-    padding: 6px 4px;
+    padding: 3px 0;
+  }
+
+  .db-memory-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: none;
+    text-align: right;
+  }
+
+  .db-memory-table td::before {
+    content: attr(data-label);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-align: left;
+    color: var(--muted);
   }
 
   .db-memory-input input {
@@ -3789,6 +3828,7 @@ html[data-eink="1"] .ui-decor {
   gap: 16px;
 }
 
+.year-top h2,
 .year-top h3 {
   margin: 0 0 8px;
   font-size: 1rem;
@@ -10954,6 +10994,15 @@ form[data-shelf-create].is-open input:focus {
        phone card view must win, so repeat !important here. */
     display: block !important;
     width: 100%;
+  }
+
+  /* «Изменить источник» на телефоне: JS (app.js attachSourceEdit) прячет строку через
+     inline display:none, но правила выше перебивают её своим !important. Возвращаем
+     inline-скрытие, чтобы «Изменить/Отмена» работали и форма не висела открытой.
+     Два варианта — серверный `display:none` и `display: none` после element.style. */
+  .sources-table tr.source-edit-row[style*="display:none"],
+  .sources-table tr.source-edit-row[style*="display: none"] {
+    display: none !important;
   }
 
   .sources-table tr,

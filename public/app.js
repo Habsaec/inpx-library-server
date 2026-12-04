@@ -2942,9 +2942,19 @@ async function pollOperationsDashboard() {
          без этого панель показывала бы значения, замороженные на момент server-side рендера. */
       const lastImported = Math.max(0, Math.floor(Number(operations.lastIndexImported) || 0));
       const lastUnique = Math.max(0, Math.floor(Number(operations.lastIndexUnique) || 0));
+      /* Дата последней индексации переживает рестарт — не сбрасываем чип в «нет данных». */
+      const lastIndexedDate = (() => {
+        const raw = String(operations.lastIndexedAt || '');
+        if (!raw) return '';
+        const d = new Date(raw);
+        if (Number.isNaN(d.getTime())) return '';
+        try { return d.toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return ''; }
+      })();
       const lastIndexText = (lastImported > 0 || lastUnique > 0)
         ? uiTp('admin.statsLastIndex', { imported: lastImported.toLocaleString(loc), unique: lastUnique.toLocaleString(loc) })
-        : uiT('admin.statsLastIndexEmpty');
+        : lastIndexedDate
+          ? uiTp('admin.statsLastIndexAt', { date: lastIndexedDate })
+          : uiT('admin.statsLastIndexEmpty');
       const ftsSnap = operations.ftsStatus || (indexStatus && indexStatus.ftsStatus) || {};
       let ftsSt = ftsSnap.status || '';
       if (operations.ftsRebuildRunning) ftsSt = 'rebuilding';

@@ -641,6 +641,9 @@ function getOperationsSnapshot() {
     lastIndexImported: Math.max(0, Math.floor(Number(idx?.importedBooks) || 0)),
     lastIndexUnique: Math.max(0, Math.floor(Number(idx?.uniqueBooks) || 0)),
     lastIndexArchives: Number(idx?.totalArchives) || 0,
+    /* Дата последней индексации переживает рестарт: дашборд не показывает «нет данных»,
+       когда на /admin/sources дата сканирования известна. */
+    lastIndexedAt: String(idx?.indexedAt || ''),
     ftsStatus: idx?.ftsStatus || (() => {
       try { return getBooksFtsStatus({ recover: false }); } catch { return null; }
     })()

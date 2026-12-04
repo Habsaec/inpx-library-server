@@ -656,3 +656,67 @@ test('renderAuthorFacetSeriesList: shared series go below own series and outside
   const shared = html.indexOf('Shared S');
   assert.ok(own > -1 && own < outside && outside < heading && heading < shared);
 });
+
+// ── 8. UX / a11y regressions ────────────────────────────────────────
+
+test('list rating stars get an accessible name and hidden glyphs', async () => {
+  const { runWithLocaleLang } = await import('../src/i18n.js');
+  const { renderBookFlibustaList } = await import('../src/templates/shared.js');
+  const html = runWithLocaleLang('ru', () => renderBookFlibustaList([
+    { id: 'ux-1', title: 'T', authors: 'A', authorsList: ['A'], ext: 'fb2', libRate: 3 }
+  ]));
+  assert.match(html, /class="author-flibusta-rating"[^>]*role="img"/, 'rating is exposed as an image role');
+  assert.match(html, /role="img"[^>]*aria-label="Рейтинг: 3 из 5"/, 'rating has a readable label');
+  assert.match(html, /<span class="author-flibusta-rating"[^>]*><span aria-hidden="true">/, 'star glyphs are hidden from AT');
+});
+
+test('catalog genre search input has an aria-label', async () => {
+  const { runWithLocaleLang } = await import('../src/i18n.js');
+  const { renderCatalog } = await import('../src/templates/library.js');
+  const html = runWithLocaleLang('en', () => renderCatalog({
+    items: [], total: 0, page: 1, pageSize: 20, query: '', field: 'books', sort: 'title',
+    user: null, stats: {}, indexStatus: {}
+  }));
+  assert.match(html, /class="catalog-genre-search"[^>]*aria-label="Search genres"/);
+  assert.match(html, /placeholder="Find genre…"/);
+});
+
+test('profile year-review top lists use h2, not h3', async () => {
+  const { renderYearReviewBody } = await import('../src/templates/library.js');
+  const html = renderYearReviewBody({ total: 3, year: 2026, topAuthors: [{ name: 'A', count: 2 }] });
+  assert.match(html, /<section class="year-top"><h2>/);
+  assert.ok(!/<section class="year-top"><h3>/.test(html));
+});
+
+test('mobile card-view tables keep inline-hidden rows hidden (sources edit row)', async () => {
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /\.sources-table tr\.source-edit-row\[style\*="display:none"\],\s*\.sources-table tr\.source-edit-row\[style\*="display: none"\]\s*\{\s*display:\s*none !important;/,
+    'the card-view display:block!important is overridden for the inline-hidden edit row (both inline serializations)'
+  );
+});
+
+test('db-memory table cells carry data-label and the dashboard falls back to lastIndexedAt', async () => {
+  const { runWithLocaleLang } = await import('../src/i18n.js');
+  const { renderOperations } = await import('../src/templates/admin.js');
+  const html = runWithLocaleLang('ru', () => renderOperations({
+    user: { username: 'admin', role: 'admin' },
+    stats: { totalBooks: 10, totalAuthors: 5, totalSeries: 3, totalGenres: 2, totalLanguages: 1 },
+    indexStatus: {},
+    operations: { lastIndexedAt: '2026-12-03T20:46:00.000Z' },
+    dbMemory: {
+      totalMemMb: 1024, dbSizeMb: 512, cacheMb: 512, mmapMb: 2048,
+      recommended: { cacheMb: 512, mmapMb: 1990 },
+      custom: true,
+      limits: { cacheMinMb: 64, cacheMaxMb: 2048, mmapMinMb: 0, mmapMaxMb: 2048 }
+    },
+    csrfToken: 'tok'
+  }));
+  assert.match(html, /class="db-memory-now"[^>]*data-label="Сейчас"/);
+  assert.match(html, /class="db-memory-rec[^"]*"[^>]*data-label="Рекомендуется"/);
+  assert.match(html, /data-label="Новое значение"/);
+  assert.ok(!html.includes('Нет данных о последней индексации'), 'the dashboard uses the persisted scan date');
+  assert.match(html, /data-operations-field="statsLastIndex"[^>]*>Последняя индексация: [^<]*2026/);
+});

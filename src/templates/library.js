@@ -366,7 +366,7 @@ function renderCatalogFilterPanel({
         <summary>${escapeHtml(t('catalog.filtersGenres'))}${genres.length ? ` (${genres.length})` : ''}</summary>
         <div class="catalog-genre-panel">
           <div class="catalog-genre-search-row">
-            <input type="search" class="catalog-genre-search" data-catalog-genre-search placeholder="${escapeHtml(t('catalog.filtersGenreSearch'))}" autocomplete="off">
+            <input type="search" class="catalog-genre-search" data-catalog-genre-search placeholder="${escapeHtml(t('catalog.filtersGenreSearch'))}" aria-label="${escapeHtml(t('catalog.filtersGenreSearchAria'))}" autocomplete="off">
             ${showGenreMode ? `<select class="catalog-genre-mode" name="genreMode" form="${filterFormId}" aria-label="${escapeHtml(t('catalog.filtersGenreMode'))}" title="${escapeHtml(t('catalog.filtersGenreMode'))}" onchange="this.form.submit()">
               <option value=""${genreMode === 'and' ? '' : ' selected'}>${escapeHtml(t('catalog.filtersGenreModeAny'))}</option>
               <option value="and"${genreMode === 'and' ? ' selected' : ''}>${escapeHtml(t('catalog.filtersGenreModeAll'))}</option>
@@ -928,6 +928,8 @@ export function renderBook({
     : primaryAuthor
       ? tp('book.authorPrefix', { name: formatAuthorLabel(book.authors) })
       : t('nav.recent');
+  /* The reader opens in a new tab; announce it in the accessible name (WCAG 3.2.5 / G201). */
+  const readBookLabel = `${readProgress > 0 && !isRead ? t('home.shelfContinue') : t('home.heroReadBook')} ${t('common.newTab')}`;
   const content = `
     <section class="book-detail-shell${/^#[0-9a-f]{6}$/.test(String(book.coverColor || '')) ? ' has-cover-tone' : ''}" style="--detail-cover:url('${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}')${/^#[0-9a-f]{6}$/.test(String(book.coverColor || '')) ? `;--cover-tone:${book.coverColor}` : ''}">
       <div class="book-detail-main card-detail-panel">
@@ -973,7 +975,7 @@ export function renderBook({
               : ''
           }
           <div class="actions actions-primary">
-            ${canOpenInWebReader(book.ext) ? `<a href="${readPagePath(book.id)}" class="button button-primary" target="_blank" rel="noopener noreferrer"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>${escapeHtml(readProgress > 0 && !isRead ? t('home.shelfContinue') : t('home.heroReadBook'))}</a>` : ''}
+            ${canOpenInWebReader(book.ext) ? `<a href="${readPagePath(book.id)}" class="button button-primary" target="_blank" rel="noopener noreferrer" title="${escapeHtml(readBookLabel)}" aria-label="${escapeHtml(readBookLabel)}"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>${escapeHtml(readProgress > 0 && !isRead ? t('home.shelfContinue') : t('home.heroReadBook'))}</a>` : ''}
             ${renderDownloadMenu(book, { accent: true, user })}
             ${(() => {
               const sendItems = [
@@ -1311,12 +1313,12 @@ function renderSeriesProgress(progress) {
       </div>
       <div class="series-progress-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${escapeHtml(label)}"><span style="width:${pct}%"></span></div>
       ${current ? `<div class="series-progress-next">
-        <a class="button button-primary" href="${readPagePath(current.id)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('series.continue'))}</a>
+        <a class="button button-primary" href="${readPagePath(current.id)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t('series.continue') + ' ' + t('common.newTab'))}" aria-label="${escapeHtml(t('series.continue') + ' ' + t('common.newTab'))}">${escapeHtml(t('series.continue'))}</a>
         <a class="series-progress-next-title" href="${bookPagePath(current.id)}">${escapeHtml(currentTitle)}</a>
         <span class="read-progress-label">${escapeHtml(`${Math.round(current.progress)}%`)}</span>
       </div>` : ''}
       ${showNext ? `<div class="series-progress-next">
-        <a class="button button-primary" href="${readPagePath(next.id)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('series.readNext'))}</a>
+        <a class="button button-primary" href="${readPagePath(next.id)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t('series.readNext') + ' ' + t('common.newTab'))}" aria-label="${escapeHtml(t('series.readNext') + ' ' + t('common.newTab'))}">${escapeHtml(t('series.readNext'))}</a>
         <a class="series-progress-next-title" href="${bookPagePath(next.id)}">${escapeHtml(nextTitle)}</a>
       </div>` : ''}
     </div>`;
@@ -2747,7 +2749,7 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
   ].filter(Boolean).join('');
 
   const topList = (heading, items, hrefOf, labelOf) => (items?.length
-    ? `<section class="year-top"><h3>${escapeHtml(heading)}</h3><ol>${items.map((it) => `<li><a href="${hrefOf(it)}">${escapeHtml(labelOf(it))}</a><span class="muted">${escapeHtml(count(it.count))}</span></li>`).join('')}</ol></section>`
+    ? `<section class="year-top"><h2>${escapeHtml(heading)}</h2><ol>${items.map((it) => `<li><a href="${hrefOf(it)}">${escapeHtml(labelOf(it))}</a><span class="muted">${escapeHtml(count(it.count))}</span></li>`).join('')}</ol></section>`
     : '');
   const tops = [
     topList(allTime ? t('profile.stats.topAuthors') : t('yearReview.topAuthors'), review.topAuthors, (a) => `/facet/authors/${encodeURIComponent(a.name)}`, (a) => formatAuthorLabel(a.displayName || a.name)),

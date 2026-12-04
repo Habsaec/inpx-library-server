@@ -34,7 +34,14 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   `td[data-label]::before` prints the column name) — add its class to the selector group in the
   `@media (max-width: 768px)` block of `public/styles.css` (sources / duplicates / languages / genre
   groups / collections use it). A small table without labels is wrapped in `.admin-table-scroll` instead
-  of being clipped.
+  of being clipped. The narrow "Память базы данных" table (`table.db-memory-table`) has its own
+  card-view block at `@media (max-width: 600px)` and needs `data-label` on every `<td>`.
+- **Inline-hidden rows in a card-view table**: the `display: block !important` of the phone card view
+  wins over an inline `style="display:none"`, so a JS-toggled row (e.g. `tr.source-edit-row` on
+  Sources) would be stuck visible. Keep the exception
+  `.sources-table tr.source-edit-row[style*="display:none"], .sources-table tr.source-edit-row[style*="display: none"] { display: none !important; }`
+  next to the card-view rules when adding a toggleable row to such a table (both inline spellings — the
+  server template writes `display:none`, `element.style.display` serializes as `display: none`).
 - **A page starts with one sentence**: `<p class="admin-page-intro">…</p>` right after the flash, before
   tabs/cards. It says what the page is for, not how to use every control; the topbar already carries the
   page title.
@@ -46,6 +53,9 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   input and sets `aria-invalid="true"` (see the users page). `focusFirstInvalidField()` focuses and reveals
   it on load. Errors that belong to no single field (connection failures, permissions) stay a flash.
 - **Icons** are inline SVG with `aria-hidden="true"`; an icon-only button needs `aria-label` and a title.
+- **Non-icon labels**: a star rating is `<span role="img" aria-label="Рейтинг: N из 5">` with the stars
+  `aria-hidden="true"`; a `+N` popover trigger carries `aria-label`/`title` ("Другие авторы: N"); links
+  that open the reader in a new tab append `t('common.newTab')` to `title` and `aria-label`.
 
 ## Visual check
 

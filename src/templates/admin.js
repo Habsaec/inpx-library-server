@@ -209,15 +209,19 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
   const srcCount = (operations.sources || []).length;
   const sourcesLine = srcCount ? countLabel('source', srcCount) : t('admin.sourcesNone');
   /* Сводка по последней (или текущей) индексации для чипа в верхней панели:
-     показываем только если есть что показать (после первой индексации). */
+     показываем итоги сессии, иначе дату последней индексации (переживает рестарт), иначе «нет данных». */
   const lastImported = Number(operations.lastIndexImported) || 0;
   const lastUnique = Number(operations.lastIndexUnique) || 0;
+  const lastIndexedAt = String(operations.lastIndexedAt || '');
+  const lastIndexedDate = lastIndexedAt ? formatLocaleDateShort(lastIndexedAt) : '';
   const lastIndexSummary = (lastImported > 0 || lastUnique > 0)
     ? tp('admin.statsLastIndex', {
         imported: lastImported.toLocaleString(loc),
         unique: lastUnique.toLocaleString(loc)
       })
-    : t('admin.statsLastIndexEmpty');
+    : lastIndexedDate
+      ? tp('admin.statsLastIndexAt', { date: lastIndexedDate })
+      : t('admin.statsLastIndexEmpty');
   const content = `
     <div data-operations-dashboard>
       ${flash ? renderAlert('success', flash) : ''}
@@ -388,9 +392,9 @@ function renderDbMemoryForm({ dbMemory, csrfToken }) {
   const row = ({ id, name, label, hint, now, rec, min, max, step }) => `
                 <tr>
                   <th scope="row"><label for="${id}">${escapeHtml(label)}</label><span class="db-memory-hint">${escapeHtml(hint)}</span></th>
-                  <td class="db-memory-now">${escapeHtml(mb(now))}</td>
-                  <td class="db-memory-rec${now === rec ? ' is-match' : ''}">${escapeHtml(mb(rec))}</td>
-                  <td><span class="db-memory-input"><input id="${id}" type="number" name="${name}" value="${now}" min="${min}" max="${max}" step="${step}"><span class="muted">${escapeHtml(t('common.unitMB'))}</span></span></td>
+                  <td class="db-memory-now" data-label="${escapeHtml(t('admin.dbMemory.colNow'))}">${escapeHtml(mb(now))}</td>
+                  <td class="db-memory-rec${now === rec ? ' is-match' : ''}" data-label="${escapeHtml(t('admin.dbMemory.colRecommended'))}">${escapeHtml(mb(rec))}</td>
+                  <td data-label="${escapeHtml(t('admin.dbMemory.colNew'))}"><span class="db-memory-input"><input id="${id}" type="number" name="${name}" value="${now}" min="${min}" max="${max}" step="${step}"><span class="muted">${escapeHtml(t('common.unitMB'))}</span></span></td>
                 </tr>`;
   return `
         <form action="/admin/settings/db-memory" method="post" data-track-dirty>
