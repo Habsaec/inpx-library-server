@@ -7,8 +7,9 @@ import { isKindleEmailAddress, isKindleEmailFormat } from '../utils/book-format.
 import {
   db, getUserShelves, getShelfById, createShelf, updateShelf, deleteShelf, setShelfOnHome,
   addBookToShelf, removeBookFromShelf, getShelfBooks, getBookShelves,
+  SHELF_NAME_MAX_LENGTH, SHELF_DESCRIPTION_MAX_LENGTH,
   getEreaderEmail, setEreaderEmail, setUserAccountEmail, getSmtpSettings, getUserByUsername, isEreaderEmailAllowedForUser,
-  getMeta, setMeta, createAppPairingToken, consumeAppPairingToken,
+  getMeta, setMeta, deleteMeta, countMetaByPrefix, createAppPairingToken, consumeAppPairingToken,
   resolveTelegramRuntimeConfig, isTelegramBotAllowedForUser,
   getUserReadingStats, getUserYearReview, setReadingGoal, setBookRating, removeBookRating, getBookRating,
 } from '../db.js';
@@ -56,6 +57,36 @@ export function registerUserApiRoutes(app, deps) {
     if (isEreaderEmailAllowedForUser(full)) return false;
     apiFail(res, 403, ApiErrorCode.EREADER_EMAIL_DENIED, t('profile.ereaderEmail.accessDenied'));
     return true;
+  }
+
+  /** 400 for an obviously bad shelf payload before the DB layer (which enforces the same limits). */
+  function validateShelfPayload(res, name, description) {
+    /* apiFail() returns undefined and the callers do `if (validateShelfPayload(...)) return;`:
+       return true explicitly, otherwise the route falls through to createShelf/updateShelf, throws
+       the same validation error again and sends a second response (ERR_HTTP_HEADERS_SENT + a bogus
+       "unhandled request error" in the journal). */
+    if (name !== null && typeof name === 'object') {
+      apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.shelf.nameInvalid'));
+      return true;
+    }
+    const trimmedName = String(name ?? '').trim();
+    if (!trimmedName) {
+      apiFail(res, 400, ApiErrorCode.VALIDATION, t('shelves.error.nameRequired'));
+      return true;
+    }
+    if (trimmedName.length > SHELF_NAME_MAX_LENGTH) {
+      apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.shelf.nameTooLong'));
+      return true;
+    }
+    if (description !== null && typeof description === 'object') {
+      apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.shelf.descriptionInvalid'));
+      return true;
+    }
+    if (String(description ?? '').trim().length > SHELF_DESCRIPTION_MAX_LENGTH) {
+      apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.shelf.descriptionTooLong'));
+      return true;
+    }
+    return false;
   }
 
   /* ── History & Favorites data ─────────────────────────────────── */
@@ -181,7 +212,7 @@ export function registerUserApiRoutes(app, deps) {
   app.get('/api/series-progress', requireApiAuth, (req, res) => {
     const name = String(req.query.name || '').trim();
     if (!name) {
-      return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.error.unknown'));
+      return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.error.nameRequired'));
     }
     const progress = getSeriesReadingProgress(req.user.username, name, { langs: effectiveContentLangs(req.user.username) });
     res.json(progress || { total: 0, read: 0, next: null, numbers: [] });
@@ -192,7 +223,7 @@ export function registerUserApiRoutes(app, deps) {
   app.get('/api/series-info', requireApiAuth, (req, res) => {
     const name = String(req.query.name || '').trim();
     if (!name) {
-      return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.error.unknown'));
+      return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.error.nameRequired'));
     }
     const info = getSeriesInfo(name, { langs: effectiveContentLangs(req.user.username) });
     res.json(info || {
@@ -437,6 +468,7 @@ export function registerUserApiRoutes(app, deps) {
   });
 
   app.post('/api/shelves', requireApiAuth, (req, res) => {
+    if (validateShelfPayload(res, req.body.name, req.body.description)) return;
     try {
       const id = createShelf(req.user.username, req.body.name, req.body.description);
       res.json({ ok: true, id });
@@ -449,6 +481,7 @@ export function registerUserApiRoutes(app, deps) {
   app.put('/api/shelves/:id', requireApiAuth, (req, res) => {
     const shelf = getShelfById(Number(req.params.id), req.user.username);
     if (!shelf) return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
+    if (validateShelfPayload(res, req.body.name, req.body.description)) return;
     try {
       updateShelf(shelf.id, req.user.username, req.body.name, req.body.description);
       res.json({ ok: true });
@@ -877,15 +910,24 @@ export function registerUserApiRoutes(app, deps) {
 
   /* ── Device tokens (Android reader) ───────────────────────────── */
 
+  /* A QR login / retry must not mint unlimited meta rows; the user can unlink old devices. */
+  const DEVICE_TOKEN_LIMIT = 10;
+
   function deviceTokenMetaKey(username, tokenId) {
     return `device_token:${username}:${tokenId}`;
+  }
+
+  function countActiveDeviceTokens(username) {
+    return countMetaByPrefix(`device_token:${username}:`);
   }
 
   function hashDeviceToken(token) {
     return crypto.createHash('sha256').update(String(token)).digest('hex');
   }
 
+  /** @returns {{token:string, tokenId:string, deviceName:string}|null} null when the per-user limit is hit. */
   function mintDeviceToken(username, deviceNameRaw) {
+    if (countActiveDeviceTokens(username) >= DEVICE_TOKEN_LIMIT) return null;
     const token = crypto.randomBytes(32).toString('hex');
     const tokenId = token.slice(0, 16);
     const deviceName = String(deviceNameRaw || 'INPX Reader').slice(0, 128);
@@ -901,6 +943,9 @@ export function registerUserApiRoutes(app, deps) {
 
   app.post('/api/auth/device', requireApiAuth, (req, res) => {
     const issued = mintDeviceToken(req.user.username, req.body?.deviceName);
+    if (!issued) {
+      return apiFail(res, 409, ApiErrorCode.CONFLICT, tp('api.auth.deviceLimit', { limit: DEVICE_TOKEN_LIMIT }));
+    }
     res.json({ ok: true, token: issued.token, tokenId: issued.tokenId, deviceName: issued.deviceName });
   });
 
@@ -914,10 +959,11 @@ export function registerUserApiRoutes(app, deps) {
     if (raw) {
       try {
         const meta = JSON.parse(raw);
-        if (meta.tokenHash) setMeta(`device_token_hash:${meta.tokenHash}`, '');
-      } catch { /* ignore */ }
+        /* Hard delete both keys: setMeta(key, '') left tombstones and the meta table grew forever. */
+        if (meta.tokenHash) deleteMeta(`device_token_hash:${meta.tokenHash}`);
+      } catch { /* ignore a broken row, the main key is still removed */ }
+      deleteMeta(metaKey);
     }
-    setMeta(metaKey, '');
     res.json({ ok: true });
   });
 
@@ -971,6 +1017,9 @@ export function registerUserApiRoutes(app, deps) {
       return apiFail(res, 400, ApiErrorCode.PAIRING_INVALID, t('profile.appPair.errorInvalid'));
     }
     const issued = mintDeviceToken(consumed.username, req.body?.deviceName || 'INPX Reader');
+    if (!issued) {
+      return apiFail(res, 409, ApiErrorCode.CONFLICT, tp('api.auth.deviceLimit', { limit: DEVICE_TOKEN_LIMIT }));
+    }
     const serverUrl = resolvePublicBaseUrl(req);
     res.json({
       ok: true,

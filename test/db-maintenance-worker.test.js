@@ -93,3 +93,14 @@ test('runDbMaintenance stats completes while the idle worker stays unrefed', asy
     stopDbMaintenance();
   }
 });
+
+test('shouldRefreshDbBreakdown: only on idle, stale cache and outside the retry cooldown', async () => {
+  const { shouldRefreshDbBreakdown } = await import('../src/services/db-maintenance.js');
+  const now = 5_000_000;
+  const base = { now, retryMs: 60_000 };
+  assert.equal(shouldRefreshDbBreakdown({ ...base, fresh: true, busy: false, lastAttemptAt: 0 }), false, 'fresh cache — no scan');
+  assert.equal(shouldRefreshDbBreakdown({ ...base, fresh: false, busy: true, lastAttemptAt: 0 }), false, 'requests/indexing running — no scan');
+  assert.equal(shouldRefreshDbBreakdown({ ...base, fresh: false, busy: false, lastAttemptAt: 0 }), true, 'first stale read scans');
+  assert.equal(shouldRefreshDbBreakdown({ ...base, fresh: false, busy: false, lastAttemptAt: now - 30_000 }), false, 'retry cooldown');
+  assert.equal(shouldRefreshDbBreakdown({ ...base, fresh: false, busy: false, lastAttemptAt: now - 60_000 }), true, 'cooldown passed');
+});

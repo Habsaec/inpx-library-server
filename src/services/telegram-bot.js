@@ -483,6 +483,21 @@ export async function syncTelegramBotProfilePhoto({ force = false, token: tokenO
 let _tgErrorStreak = 0;
 let _lastTgErrorLogAt = 0;
 
+/* 409 = тем же токеном опрашивает Telegram второй экземпляр бота; это может длиться часами.
+   Каждый конфликт не должен писать system_events (2 коммита в БД) и строку в лог каждую минуту:
+   после серии из 3 подряд пишем не чаще раза в 10 минут. Сам polling и sleep(5s) не меняются. */
+const TG_CONFLICT_LOG_INTERVAL_MS = 60_000;
+const TG_CONFLICT_LOG_INTERVAL_AFTER_STREAK_MS = 10 * 60_000;
+const TG_CONFLICT_STREAK_THRESHOLD = 3;
+let _tgConflictStreak = 0;
+
+/** Пауза между записями о 409-конфликте: 1 мин для первых конфликтов, 10 мин для затяжной серии. */
+export function telegramConflictLogIntervalMs(streak) {
+  return Number(streak) > TG_CONFLICT_STREAK_THRESHOLD
+    ? TG_CONFLICT_LOG_INTERVAL_AFTER_STREAK_MS
+    : TG_CONFLICT_LOG_INTERVAL_MS;
+}
+
 async function fetchUpdates(signal) {
   const params = new URLSearchParams({
     offset: String(_offset),
@@ -494,12 +509,14 @@ async function fetchUpdates(signal) {
   if (!data.ok) {
     const isConflict = data.error_code === 409;
     if (isConflict) {
+      _tgConflictStreak += 1;
       const now = Date.now();
-      if (now - _lastTgConflictLogAt > 60_000) {
+      if (now - _lastTgConflictLogAt > telegramConflictLogIntervalMs(_tgConflictStreak)) {
         _lastTgConflictLogAt = now;
         logSystemEvent('warn', 'telegram-bot', 'getUpdates конфликт: другой экземпляр бота уже опрашивает Telegram', {
           description: data.description || 'conflict',
           error_code: data.error_code,
+          streak: _tgConflictStreak,
         });
       }
       await sleep(5_000);
@@ -521,6 +538,7 @@ async function fetchUpdates(signal) {
     return [];
   }
   _tgErrorStreak = 0;
+  _tgConflictStreak = 0;
   touchClusterHeartbeat();
   return data.result ?? [];
 }

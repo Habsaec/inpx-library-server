@@ -1,7 +1,8 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import express from 'express';
-import { createUser, db, initDb } from '../src/db.js';
+import { createUser, db, getMeta, initDb } from '../src/db.js';
 import { registerUserApiRoutes } from '../src/routes/user-api.js';
 
 const USERNAME = 'pairing_user';
@@ -17,6 +18,8 @@ describe('app pairing API', () => {
       createUser({ username: USERNAME, password: PASSWORD });
     }
     db.prepare('DELETE FROM app_pairing_tokens WHERE username = ?').run(USERNAME);
+    db.prepare("DELETE FROM meta WHERE substr(key, 1, 13) = 'device_token:'").run();
+    db.prepare("DELETE FROM meta WHERE substr(key, 1, 18) = 'device_token_hash:'").run();
 
     const app = express();
     app.use(express.json());
@@ -108,5 +111,59 @@ describe('app pairing API', () => {
     const body = await res.json();
     assert.equal(body.ok, false);
     assert.equal(body.code, 'PAIRING_INVALID');
+  });
+
+  it('limits device tokens per user and hard-deletes both meta keys on revoke', async () => {
+    db.prepare("DELETE FROM meta WHERE substr(key, 1, 13) = 'device_token:'").run();
+    db.prepare("DELETE FROM meta WHERE substr(key, 1, 18) = 'device_token_hash:'").run();
+
+    const minted = [];
+    for (let i = 0; i < 10; i += 1) {
+      const res = await fetch(`${baseUrl}/api/auth/device`, {
+        method: 'POST',
+        headers: { authorization: authHeader(), 'content-type': 'application/json' },
+        body: JSON.stringify({ deviceName: `phone-${i}` }),
+      });
+      assert.equal(res.status, 200, `device ${i} -> ${res.status}`);
+      minted.push(await res.json());
+    }
+    const overLimit = await fetch(`${baseUrl}/api/auth/device`, {
+      method: 'POST',
+      headers: { authorization: authHeader(), 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceName: 'phone-overflow' }),
+    });
+    assert.equal(overLimit.status, 409, 'the 11th active device is refused');
+    const overBody = await overLimit.json();
+    assert.equal(overBody.code, 'CONFLICT');
+    assert.match(overBody.error, /limit|лимит/i);
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS n FROM meta WHERE value != '' AND substr(key, 1, 13) = 'device_token:'").get().n,
+      10,
+      'exactly 10 active device keys'
+    );
+
+    const revoked = minted[0];
+    const revokeRes = await fetch(`${baseUrl}/api/auth/device/${revoked.tokenId}`, {
+      method: 'DELETE',
+      headers: { authorization: authHeader() },
+    });
+    assert.equal(revokeRes.status, 200);
+    assert.equal(getMeta(`device_token:${USERNAME}:${revoked.tokenId}`), null, 'device_token key is gone');
+    const revokedHash = crypto.createHash('sha256').update(revoked.token).digest('hex');
+    assert.equal(getMeta(`device_token_hash:${revokedHash}`), null, 'device_token_hash key is gone');
+
+    const staleProbe = await fetch(`${baseUrl}/api/auth/device`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${revoked.token}`, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(staleProbe.status, 401, 'a revoked token no longer authenticates');
+
+    const liveProbe = await fetch(`${baseUrl}/api/auth/device`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${minted[1].token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceName: 'another' }),
+    });
+    assert.equal(liveProbe.status, 200, 'an active token still works (and one slot was freed)');
   });
 });

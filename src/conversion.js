@@ -19,6 +19,7 @@ import { getFb2WebpMode, convertFb2WebpBinariesToPng } from './fb2-webp-images.j
 import { downloadLimiter } from './services/heavy-task-limiter.js';
 import { getFb2cngOptionsHash, resolveFb2cngConfigForRun, getFb2cngVersion, ensureFb2cngBuiltinCss } from './fb2cng-options.js';
 import { getFb2cngBinaryPath } from './fb2cng-binary.js';
+import { converterTempEnv } from './utils/temp-dir.js';
 const MIME_TYPES = {
   fb2: 'application/octet-stream',
   fb2zip: 'application/zip',
@@ -296,9 +297,13 @@ async function runConverter(args, bookInfo = {}, configOverride = '') {
   // fbc resolves stylesheet url("fonts/…") against its working directory (not the stylesheet's, as documented):
   // a generated config sits next to its stylesheet and fonts/, so it runs from there
   const cwd = configPath && configPath !== config.fb2cngConfigPath ? path.dirname(configPath) : config.conversionTempDir;
+  /* fbc makes its own temp dirs (fbc-*, …). When the inherited OS temp is not writable (sandboxed
+     runtime on Windows) redirect TMPDIR/TMP/TEMP to the fallback; on Linux/Docker this is null. */
+  const tempEnv = converterTempEnv();
   await new Promise((resolve, reject) => {
     const child = spawn(fbcBin, fullArgs, {
       cwd,
+      ...(tempEnv ? { env: tempEnv } : {}),
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     });

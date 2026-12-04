@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import crypto from 'node:crypto';
 import unzipper from 'unzipper';
 import { listArchiveFiles, readArchiveEntryBuffer } from './archives.js';
 import { parseEnvTimeoutMs, promiseWithTimeout } from './utils/async-timeout.js';
+import { tempDirPath } from './utils/temp-dir.js';
 import { resolveIndexImportMode } from './index-import-mode.js';
 import iconv from 'iconv-lite';
 import {
@@ -611,7 +611,8 @@ async function readArchiveEntryForIndexer(archivePath, entryPath) {
 }
 
 async function parseEpubMetadataFromBuffer(buf) {
-  const tmpPath = path.join(os.tmpdir(), `epub-${Date.now()}-${Math.random().toString(36).slice(2)}.epub`);
+  /* A sandboxed runtime may not write to the OS temp dir; tempDirPath() falls back to data/tmp. */
+  const tmpPath = path.join(tempDirPath(), `epub-${Date.now()}-${Math.random().toString(36).slice(2)}.epub`);
   try {
     fs.writeFileSync(tmpPath, buf);
     return await parseEpubMetadata(tmpPath);

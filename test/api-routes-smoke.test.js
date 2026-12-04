@@ -138,6 +138,16 @@ test('read-only API endpoints answer on a minimal catalog', async (t) => {
   const info = await (await fetch(`${base}/api/series-info?name=${series}`, { headers: auth })).json();
   assert.equal(info.name, SERIES_NAME, 'series info resolves the series');
 
+  // Regression: a missing series name answered 400 with the useless "Unknown error" text.
+  for (const path of ['/api/series-progress', `/api/series-progress?series=${series}`, '/api/series-info']) {
+    const res = await fetch(base + path, { headers: auth });
+    assert.equal(res.status, 400, `${path} -> ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.code, 'VALIDATION', `${path}: validation code`);
+    assert.ok(body.error && !/unknown|неизвестн/i.test(body.error), `${path}: actionable message, got "${body.error}"`);
+    assert.match(body.error, /required|name|назван|сери/i, `${path}: message names the missing field, got "${body.error}"`);
+  }
+
   const unauthorized = await fetch(`${base}/api/catalog`);
   assert.equal(unauthorized.status, 401, 'without credentials the API answers 401, not 500');
 });

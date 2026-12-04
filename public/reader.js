@@ -3661,6 +3661,16 @@ import {
       '<a href="' + readerBookPagePath() + '" class="tb-btn" style="margin-top:12px;">' + esc(rt('readerJs.back')) + '</a></div>';
   }
 
+  /* foliate-js reports unreadable/odd book files with cryptic English messages ("Failed to load
+     container file", "No package document", "XML parsing error"). Show a clear localized text and
+     the way back to the book page (where another format can be downloaded). */
+  const DAMAGED_BOOK_ERROR_RE = /Failed to load container file|No package document|Failed to load package document|XML parsing error|invalid (?:epub|zip)|corrupt/i;
+  function showBookOpenError(error) {
+    const raw = String(error?.message || '');
+    if (DAMAGED_BOOK_ERROR_RE.test(raw)) showError(rt('readerJs.bookDamagedText'));
+    else showError(raw || rt('readerJs.loadBookFail'));
+  }
+
   /* ===== Reader ext classifier (kept in sync with server utils/book-format.js) ===== */
   function classifyExt(ext) {
     // Strip trailing `.zip` so composite exts like `pdf.zip` / `djvu.zip`
@@ -3919,7 +3929,7 @@ import {
     } catch (e) {
       console.error(e);
       finishReaderLoading();
-      showError(e.message || rt('readerJs.loadBookFail'));
+      showBookOpenError(e);
     }
   })();
 })();

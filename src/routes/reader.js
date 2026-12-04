@@ -298,7 +298,9 @@ export function registerReaderRoutes(app) {
     if (!Number.isInteger(bmId) || bmId < 1) {
       return apiFail(res, 400, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
-    deleteReaderBookmark(bmId, req.user.username);
+    if (!deleteReaderBookmark(bmId, req.user.username)) {
+      return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
+    }
     res.json({ ok: true });
   }));
 
@@ -323,7 +325,9 @@ export function registerReaderRoutes(app) {
     if (!Number.isInteger(bmId) || bmId < 1) {
       return apiFail(res, 400, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
-    deleteReaderBookmark(bmId, req.user.username);
+    if (!deleteReaderBookmark(bmId, req.user.username)) {
+      return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
+    }
     res.json({ ok: true });
   }));
 
@@ -386,7 +390,9 @@ export function registerReaderRoutes(app) {
       }
       patch.color = color;
     }
-    updateReaderAnnotation(aid, req.user.username, patch);
+    if (!updateReaderAnnotation(aid, req.user.username, patch)) {
+      return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
+    }
     res.json({ ok: true });
   }));
 
@@ -395,7 +401,9 @@ export function registerReaderRoutes(app) {
     if (!Number.isInteger(aid) || aid < 1) {
       return apiFail(res, 400, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
-    deleteReaderAnnotation(aid, req.user.username);
+    if (!deleteReaderAnnotation(aid, req.user.username)) {
+      return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
+    }
     res.json({ ok: true });
   }));
 

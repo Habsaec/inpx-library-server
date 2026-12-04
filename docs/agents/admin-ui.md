@@ -22,6 +22,11 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
 - **Empty lists inside a card** use `renderEmptyState({ title, compact: true })` from
   `src/templates/shared.js` — no second bordered box, no illustration. A page-level empty state
   (e.g. no users at all) may use the full version with the illustration and, optionally, action links.
+- **«Последняя индексация» on the dashboard** prefers the last successful source scan: the chip takes
+  `max(source.scanReport.lastSuccessAt, source.lastIndexedAt)` across `operations.sources`, then falls back
+  to the meta `indexed_at` (`operations.lastIndexedAt`), and only then prints «нет данных». The same rule
+  is duplicated in `public/app.js` (`pollOperationsDashboard`) — keep both in sync, otherwise the periodic
+  AJAX refresh rolls the chip back to a stale meta date.
 - **Feedback** is `renderAlert(type, text)`; it adds `role="alert"` for errors and `aria-live="polite"`
   otherwise. Do not hand-roll alert markup. Forms show the result as a redirect `?flash=` (web) or a JSON
   message (API); destructive actions confirm through `data-confirm` on the form (with `data-confirm-danger`
@@ -56,6 +61,10 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
 - **Non-icon labels**: a star rating is `<span role="img" aria-label="Рейтинг: N из 5">` with the stars
   `aria-hidden="true"`; a `+N` popover trigger carries `aria-label`/`title` ("Другие авторы: N"); links
   that open the reader in a new tab append `t('common.newTab')` to `title` and `aria-label`.
+- **Standalone admin pages** (e.g. `/admin/live-logs`, rendered inline in `src/server.js`, not through
+  `pageShell`) still use `t()` for every visible label and start with an `<h1>`; strings substituted by
+  the page's own inline script are passed as a JSON i18n block
+  (`<script type="application/json" id="live-logs-i18n">`) instead of hardcoded English.
 
 ## Visual check
 

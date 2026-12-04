@@ -2499,7 +2499,8 @@ async function attachOperationActions() {
       }
 
       if (action === 'events-retain') {
-        if (!await confirmAction(uiT('admin.events.retainConfirm'), { danger: true })) return;
+        const retainN = button.dataset.retainCount || '';
+        if (!await confirmAction(uiTp('admin.events.retainConfirm', { n: retainN }), { danger: true })) return;
       }
 
       if (action === 'reindex' && button.dataset.operationMode === 'full') {
@@ -2942,13 +2943,17 @@ async function pollOperationsDashboard() {
          без этого панель показывала бы значения, замороженные на момент server-side рендера. */
       const lastImported = Math.max(0, Math.floor(Number(operations.lastIndexImported) || 0));
       const lastUnique = Math.max(0, Math.floor(Number(operations.lastIndexUnique) || 0));
-      /* Дата последней индексации переживает рестарт — не сбрасываем чип в «нет данных». */
+      /* Дата последней индексации переживает рестарт. Источники важнее meta indexed_at:
+         max по scanReport.lastSuccessAt (как на /admin/sources) → lastIndexedAt источника → meta. */
       const lastIndexedDate = (() => {
-        const raw = String(operations.lastIndexedAt || '');
-        if (!raw) return '';
-        const d = new Date(raw);
-        if (Number.isNaN(d.getTime())) return '';
-        try { return d.toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return ''; }
+        const parseTs = (value) => { const ts = Date.parse(String(value || '')); return Number.isFinite(ts) ? ts : 0; };
+        const sourceScanTs = (operations.sources || []).reduce((max, source) => {
+          const ts = parseTs(source?.scanReport?.lastSuccessAt || source?.lastIndexedAt || '');
+          return ts > max ? ts : max;
+        }, 0);
+        const ts = Math.max(sourceScanTs, parseTs(operations.lastIndexedAt));
+        if (!ts) return '';
+        try { return new Date(ts).toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return ''; }
       })();
       const lastIndexText = (lastImported > 0 || lastUnique > 0)
         ? uiTp('admin.statsLastIndex', { imported: lastImported.toLocaleString(loc), unique: lastUnique.toLocaleString(loc) })

@@ -79,6 +79,17 @@ export function runDbMaintenance(op) {
   return run;
 }
 
+/**
+ * Пора ли пересчитывать разбивку БД через dbstat (полный скан файла — секунды на 1.8 ГБ).
+ * Только когда нет HTTP-трафика и фоновой перестройки каталога, не чаще, чем раз в `retryMs`
+ * (после неудачной попытки), и только если кэш уже несвежий.
+ */
+export function shouldRefreshDbBreakdown({ fresh, busy, lastAttemptAt, now = Date.now(), retryMs }) {
+  if (fresh) return false;
+  if (busy) return false;
+  return now - (Number(lastAttemptAt) || 0) >= Number(retryMs) || Number(lastAttemptAt) === 0;
+}
+
 export function stopDbMaintenance() {
   stopping = true;
   const current = worker;

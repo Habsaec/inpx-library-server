@@ -85,7 +85,8 @@ if (appliedTimeout !== 30000) {
 }
 db.pragma('synchronous = NORMAL');
 db.pragma('foreign_keys = ON');
-db.pragma('wal_autocheckpoint = 1000');
+/* 0 = autocheckpoint выключен; периодический PASSIVE checkpoint в worker остаётся. */
+db.pragma(`wal_autocheckpoint = ${config.sqliteWalAutocheckpoint}`);
 /* Startup values from env / perf profile; Admin → Dashboard can override them at runtime
    (applyDbMemorySettings). Code that temporarily drops mmap restores _mmapSize. */
 let _cacheSizeKb = config.sqliteCacheSizeMb * 1024;
@@ -650,6 +651,28 @@ function ensureCatalogSchema(tableName) {
     db.exec(`UPDATE ${tableName} SET display_name = COALESCE(display_name, name) WHERE display_name IS NULL`);
     db.exec(`UPDATE ${tableName} SET sort_name = COALESCE(sort_name, LOWER(name)) WHERE sort_name IS NULL`);
     db.exec(`UPDATE ${tableName} SET search_name = COALESCE(search_name, LOWER(name)) WHERE search_name IS NULL`);
+  }
+}
+
+/**
+ * Boot hygiene: authors written by old versions (or restored from a DB created before the
+ * `search_name` migration) may carry a NULL or empty `search_name`. The OPDS author navigation
+ * (authors prefix list, `/opds/author`, `/opds/v2/authors`) and the alphabet index key off it, so a
+ * single such row used to make the whole feed fail. The OPDS queries are NULL-tolerant now; this
+ * pass makes the rows addressable again. Idempotent and index-assisted (`idx_authors_search_name`).
+ * @returns {number} rows changed (0 on a clean DB)
+ */
+export function backfillAuthorSearchNames() {
+  try {
+    const result = db.prepare(
+      `UPDATE authors SET search_name = LOWER(name) WHERE search_name IS NULL OR search_name = ''`
+    ).run();
+    const changed = Number(result.changes) || 0;
+    if (changed > 0) console.log(`[db] authors.search_name backfilled for ${changed} row(s)`);
+    return changed;
+  } catch (error) {
+    console.warn('[db] authors.search_name backfill failed:', error.message);
+    return 0;
   }
 }
 
@@ -1274,8 +1297,9 @@ export function getActiveOperation() {
 
 /**
  * На время массового импорта: synchronous=OFF (быстрее, при сбое питания возможна порча БД).
- * wal_autocheckpoint не трогаем: завышенное значение откладывает checkpoint в «одну огромную»
- * операцию и даёт минутные паузы; при нормальных 1000 страницах паузы короче и предсказуемее.
+ * wal_autocheckpoint по умолчанию 1000 страниц (SQLITE_WAL_AUTOCHECKPOINT); завышенное значение
+ * откладывает checkpoint в «одну огромную» операцию и даёт минутные паузы; 0 — off, тогда WAL
+ * сдерживает только периодический checkpoint в worker.
  * busy_timeout увеличиваем: при конкурирующих читателях (HTTP) не ронять писатель коротким 5 с.
  * Вызывать парно с endFastSqliteImport() из finally; допускается вложенность (refcount).
  */
@@ -1636,6 +1660,11 @@ function projectionBackgroundBusy() {
   const pid = Number(getMeta('index_pid'));
   if (!pid || !Number.isFinite(heartbeat) || Date.now() - heartbeat > 10 * 60_000) return false;
   try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+/** true, пока идёт HTTP-трафик или фоновая перестройка каталога: тяжёлый dbstat сейчас не нужен. */
+export function isBackgroundMaintenanceBusy() {
+  return projectionBackgroundBusy();
 }
 
 /**
@@ -2059,6 +2088,10 @@ WHERE rp.progress >= 99
   ensureCatalogSchema('authors');
   ensureCatalogSchema('series_catalog');
   ensureCatalogSchema('genres_catalog');
+  /* Legacy/restored author rows may have no search_name: OPDS navigation reads it (NULL-tolerant
+     there), this pass makes those authors addressable again. Cheap: the search_name index exists
+     on upgraded DBs, and a fresh DB has no rows. */
+  backfillAuthorSearchNames();
   ensureFlibustaSidecarSchema();
   migrateBookSeriesJunction();
   ensureBookSeriesNoColumn();
@@ -3541,6 +3574,23 @@ export function setMeta(key, value) {
   _stmtSetMeta.run(key, value);
 }
 
+let _stmtDeleteMeta = null;
+/** Hard-remove a meta row (unlike setMeta(key, '') it leaves no tombstone). */
+export function deleteMeta(key) {
+  _stmtDeleteMeta ??= db.prepare('DELETE FROM meta WHERE key = ?');
+  return _stmtDeleteMeta.run(key).changes;
+}
+
+let _stmtCountMetaByPrefix = null;
+/** Count non-empty meta rows whose key starts with `prefix` (device tokens per user). */
+export function countMetaByPrefix(prefix) {
+  const p = String(prefix || '');
+  if (!p) return 0;
+  // substr, not LIKE: a username may contain `%` / `_` and must not turn into a pattern.
+  _stmtCountMetaByPrefix ??= db.prepare(`SELECT COUNT(*) AS n FROM meta WHERE value != '' AND substr(key, 1, ?) = ?`);
+  return Number(_stmtCountMetaByPrefix.get(p.length, p)?.n) || 0;
+}
+
 const LIBRARY_STATS_META_KEY = 'library_stats_snapshot';
 let _stmtLibraryStats = null;
 
@@ -3663,27 +3713,46 @@ export function getShelfById(shelfId, username) {
 
 let _stmtCreateShelfDup = null;
 let _stmtCreateShelfInsert = null;
-export function createShelf(username, name, description = '') {
-  const trimmed = String(name || '').trim();
+/* API/web guard rails: a 100 KB JSON body could otherwise store a 5 000-char name or "[object Object]". */
+export const SHELF_NAME_MAX_LENGTH = 200;
+export const SHELF_DESCRIPTION_MAX_LENGTH = 2000;
+
+function normalizeShelfName(name) {
+  if (name !== null && typeof name === 'object') throw new Error('Название полки должно быть строкой');
+  const trimmed = String(name ?? '').trim();
   if (!trimmed) throw new Error('Название полки не указано');
+  if (trimmed.length > SHELF_NAME_MAX_LENGTH) throw new Error('Слишком длинное название полки');
+  return trimmed;
+}
+
+function normalizeShelfDescription(description) {
+  if (description !== null && typeof description === 'object') throw new Error('Описание полки должно быть строкой');
+  const text = String(description ?? '').trim();
+  if (text.length > SHELF_DESCRIPTION_MAX_LENGTH) throw new Error('Слишком длинное описание полки');
+  return text;
+}
+
+export function createShelf(username, name, description = '') {
+  const trimmed = normalizeShelfName(name);
+  const normalizedDescription = normalizeShelfDescription(description);
   _stmtCreateShelfDup ??= db.prepare('SELECT id FROM shelves WHERE username = ? AND name = ?');
   const existing = _stmtCreateShelfDup.get(username, trimmed);
   if (existing) throw new Error('Полка с таким названием уже существует');
   _stmtCreateShelfInsert ??= db.prepare('INSERT INTO shelves(username, name, description) VALUES(?, ?, ?)');
-  const result = _stmtCreateShelfInsert.run(username, trimmed, String(description || '').trim());
+  const result = _stmtCreateShelfInsert.run(username, trimmed, normalizedDescription);
   return result.lastInsertRowid;
 }
 
 let _stmtUpdateShelfDup = null;
 let _stmtUpdateShelf = null;
 export function updateShelf(shelfId, username, name, description) {
-  const trimmed = String(name || '').trim();
-  if (!trimmed) throw new Error('Название полки не указано');
+  const trimmed = normalizeShelfName(name);
+  const normalizedDescription = normalizeShelfDescription(description);
   _stmtUpdateShelfDup ??= db.prepare('SELECT id FROM shelves WHERE username = ? AND name = ? AND id != ?');
   const dup = _stmtUpdateShelfDup.get(username, trimmed, shelfId);
   if (dup) throw new Error('Полка с таким названием уже существует');
   _stmtUpdateShelf ??= db.prepare('UPDATE shelves SET name = ?, description = ? WHERE id = ? AND username = ?');
-  return _stmtUpdateShelf.run(trimmed, String(description || '').trim(), shelfId, username).changes;
+  return _stmtUpdateShelf.run(trimmed, normalizedDescription, shelfId, username).changes;
 }
 
 export function setShelfOnHome(shelfId, username, onHome) {
@@ -4880,8 +4949,19 @@ export function deleteReadingHistoryEntry(username, bookId) {
 
 /** Восстановление строки истории (для отмены удаления в профиле). */
 let _stmtUpsertReadHistory = null;
+
+/** ISO timestamp only: Android may post garbage, and a junk string sorted above real dates in the history. */
+function normalizeLastOpenedAt(value) {
+  if (typeof value !== 'string') return new Date().toISOString();
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(trimmed) || !Number.isFinite(Date.parse(trimmed))) {
+    return new Date().toISOString();
+  }
+  return trimmed;
+}
+
 export function upsertReadingHistoryEntry(username, bookId, lastOpenedAt, openCount) {
-  const opened = String(lastOpenedAt || '').trim() || new Date().toISOString();
+  const opened = normalizeLastOpenedAt(lastOpenedAt);
   const count = Math.max(1, Number(openCount) || 1);
   _stmtUpsertReadHistory ??= db.prepare(`
     INSERT INTO reading_history(username, book_id, last_opened_at, open_count)
@@ -4943,19 +5023,35 @@ export function getAllReaderBookmarksPage(username, { page = 1, pageSize = 100 }
 }
 
 let _stmtAddReaderBm = null;
+let _stmtFindReaderBmByPosition = null;
+/** A double tap / retried POST with the same position is idempotent: one row, the same id back. */
 export function addReaderBookmark(username, bookId, position, title) {
-  _stmtAddReaderBm ??= db.prepare('INSERT INTO reader_bookmarks (username, book_id, position, title) VALUES (?, ?, ?, ?)');
-  const info = _stmtAddReaderBm.run(username, bookId, String(position), String(title || ''));
-  touchReaderBookRevision(username, bookId, 'bookmarks_rev');
-  return info.lastInsertRowid;
+  const anchor = String(position);
+  _stmtAddReaderBm ??= db.prepare(`
+    INSERT INTO reader_bookmarks (username, book_id, position, title)
+    SELECT ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM reader_bookmarks WHERE username = ? AND book_id = ? AND position = ?)
+  `);
+  const info = _stmtAddReaderBm.run(username, bookId, anchor, String(title || ''), username, bookId, anchor);
+  if (info.changes > 0) {
+    touchReaderBookRevision(username, bookId, 'bookmarks_rev');
+    return info.lastInsertRowid;
+  }
+  _stmtFindReaderBmByPosition ??= db.prepare(
+    'SELECT id FROM reader_bookmarks WHERE username = ? AND book_id = ? AND position = ? ORDER BY id LIMIT 1'
+  );
+  return _stmtFindReaderBmByPosition.get(username, bookId, anchor)?.id ?? null;
 }
 
 let _stmtDelReaderBm = null;
+/** @returns {boolean} true when a row was actually deleted (routes answer 404 otherwise). */
 export function deleteReaderBookmark(id, username) {
   _stmtDelReaderBm ??= db.prepare('DELETE FROM reader_bookmarks WHERE id = ? AND username = ?');
   const row = db.prepare('SELECT book_id FROM reader_bookmarks WHERE id = ? AND username = ?').get(id, username);
-  _stmtDelReaderBm.run(id, username);
-  if (row?.book_id) touchReaderBookRevision(username, row.book_id, 'bookmarks_rev');
+  if (!row) return false;
+  const changes = _stmtDelReaderBm.run(id, username).changes;
+  if (changes > 0 && row.book_id) touchReaderBookRevision(username, row.book_id, 'bookmarks_rev');
+  return changes > 0;
 }
 
 export function updateReaderBookmarkTitle(id, username, title) {
@@ -5162,17 +5258,36 @@ export const setReaderAnnotationsColorBulk = db.transaction((username, ids, colo
 });
 
 let _stmtAddReaderAnnotation = null;
+let _stmtFindReaderAnnotationByCfi = null;
+/** A retried POST with the same (book, cfi) is idempotent: one row, the same id back. */
 export function addReaderAnnotation(username, bookId, cfi, text, note, color) {
-  _stmtAddReaderAnnotation ??= db.prepare('INSERT INTO reader_annotations (username, book_id, cfi, text, note, color) VALUES (?, ?, ?, ?, ?, ?)');
-  const info = _stmtAddReaderAnnotation.run(username, bookId, String(cfi), String(text || ''), String(note || ''), String(color || 'yellow'));
-  touchReaderBookRevision(username, bookId, 'annotations_rev');
-  return info.lastInsertRowid;
+  const anchor = String(cfi);
+  _stmtAddReaderAnnotation ??= db.prepare(`
+    INSERT INTO reader_annotations (username, book_id, cfi, text, note, color)
+    SELECT ?, ?, ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM reader_annotations WHERE username = ? AND book_id = ? AND cfi = ?)
+  `);
+  const info = _stmtAddReaderAnnotation.run(
+    username, bookId, anchor, String(text || ''), String(note || ''), String(color || 'yellow'),
+    username, bookId, anchor
+  );
+  if (info.changes > 0) {
+    touchReaderBookRevision(username, bookId, 'annotations_rev');
+    return info.lastInsertRowid;
+  }
+  _stmtFindReaderAnnotationByCfi ??= db.prepare(
+    'SELECT id FROM reader_annotations WHERE username = ? AND book_id = ? AND cfi = ? ORDER BY id LIMIT 1'
+  );
+  return _stmtFindReaderAnnotationByCfi.get(username, bookId, anchor)?.id ?? null;
 }
 
 let _stmtUpdReaderAnnotationNote = null;
 let _stmtUpdReaderAnnotationColor = null;
 let _stmtUpdReaderAnnotationBoth = null;
+/** @returns {boolean} false when the annotation does not exist for this user (routes answer 404). */
 export function updateReaderAnnotation(id, username, { note, color } = {}) {
+  const row = db.prepare('SELECT book_id FROM reader_annotations WHERE id = ? AND username = ?').get(id, username);
+  if (!row) return false;
   const hasNote = note !== undefined;
   const hasColor = color !== undefined;
   if (hasNote && hasColor) {
@@ -5185,18 +5300,21 @@ export function updateReaderAnnotation(id, username, { note, color } = {}) {
     _stmtUpdReaderAnnotationColor ??= db.prepare('UPDATE reader_annotations SET color = ? WHERE id = ? AND username = ?');
     _stmtUpdReaderAnnotationColor.run(String(color), id, username);
   }
-  if (hasNote || hasColor) {
-    const row = db.prepare('SELECT book_id FROM reader_annotations WHERE id = ? AND username = ?').get(id, username);
-    if (row?.book_id) touchReaderBookRevision(username, row.book_id, 'annotations_rev');
+  if ((hasNote || hasColor) && row.book_id) {
+    touchReaderBookRevision(username, row.book_id, 'annotations_rev');
   }
+  return true;
 }
 
 let _stmtDelReaderAnnotation = null;
+/** @returns {boolean} true when a row was actually deleted (routes answer 404 otherwise). */
 export function deleteReaderAnnotation(id, username) {
   _stmtDelReaderAnnotation ??= db.prepare('DELETE FROM reader_annotations WHERE id = ? AND username = ?');
   const row = db.prepare('SELECT book_id FROM reader_annotations WHERE id = ? AND username = ?').get(id, username);
-  _stmtDelReaderAnnotation.run(id, username);
-  if (row?.book_id) touchReaderBookRevision(username, row.book_id, 'annotations_rev');
+  if (!row) return false;
+  const changes = _stmtDelReaderAnnotation.run(id, username).changes;
+  if (changes > 0 && row.book_id) touchReaderBookRevision(username, row.book_id, 'annotations_rev');
+  return changes > 0;
 }
 
 function normalizeUiBrowseView(value) {
@@ -6223,7 +6341,9 @@ function classifyDbObject(name) {
 let _dbBreakdownCache = null;
 let _stmtDbStat = null;
 let _dbStatSupported = null;
-const DB_BREAKDOWN_TTL_MS = 10 * 60_000;
+/* dbstat читает все страницы 1.8 ГБ БД: разбивка обновляется раз в час и только на простое
+   (см. shouldRefreshDbBreakdown в services/db-maintenance.js); остальное время показываем кэш. */
+const DB_BREAKDOWN_TTL_MS = 60 * 60_000;
 const DB_CATEGORY_ORDER = ['books', 'catalogs', 'covers', 'sidecar', 'activity', 'other'];
 
 /**

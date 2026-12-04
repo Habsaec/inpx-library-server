@@ -1,9 +1,9 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ZipArchive } from 'archiver';
 import { config } from './config.js';
+import { tempDirPath } from './utils/temp-dir.js';
 import { listSevenZipEntries, readSevenZipEntry } from './seven-zip.js';
 import { detectImageMimeFromBuffer } from './services/cover.js';
 import { getSharp } from './services/sharp-loader.js';
@@ -286,7 +286,8 @@ async function packEpubEntries(relEntries, mimetypeEntry, mimetypeData) {
 }
 
 async function unpackSevenZipEpubEntries(buffer, binOverride) {
-  const tmpPath = path.join(os.tmpdir(), `epub7z-${Date.now()}-${Math.random().toString(36).slice(2)}.7z`);
+  /* The OS temp dir may be blocked (runtime\node.exe on Windows): tempDirPath() falls back to data/tmp. */
+  const tmpPath = path.join(tempDirPath(), `epub7z-${Date.now()}-${Math.random().toString(36).slice(2)}.7z`);
   await fs.promises.writeFile(tmpPath, buffer);
   try {
     const listed = await listSevenZipEntries(tmpPath, binOverride);

@@ -209,11 +209,21 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
   const srcCount = (operations.sources || []).length;
   const sourcesLine = srcCount ? countLabel('source', srcCount) : t('admin.sourcesNone');
   /* Сводка по последней (или текущей) индексации для чипа в верхней панели:
-     показываем итоги сессии, иначе дату последней индексации (переживает рестарт), иначе «нет данных». */
+     итоги live-сессии → дата последнего успешного сканирования источника (как на
+     /admin/sources: scanReport.lastSuccessAt, иначе sources.lastIndexedAt) → meta
+     indexed_at (operations.lastIndexedAt). Иначе «нет данных». */
   const lastImported = Number(operations.lastIndexImported) || 0;
   const lastUnique = Number(operations.lastIndexUnique) || 0;
-  const lastIndexedAt = String(operations.lastIndexedAt || '');
-  const lastIndexedDate = lastIndexedAt ? formatLocaleDateShort(lastIndexedAt) : '';
+  const parseTs = (value) => {
+    const ts = Date.parse(String(value || ''));
+    return Number.isFinite(ts) ? ts : 0;
+  };
+  const sourceScanTs = (operations.sources || []).reduce((max, source) => {
+    const ts = parseTs(source?.scanReport?.lastSuccessAt || source?.lastIndexedAt || '');
+    return ts > max ? ts : max;
+  }, 0);
+  const lastIndexedTs = Math.max(parseTs(operations.lastIndexedAt), sourceScanTs);
+  const lastIndexedDate = lastIndexedTs ? formatLocaleDateShort(new Date(lastIndexedTs).toISOString()) : '';
   const lastIndexSummary = (lastImported > 0 || lastUnique > 0)
     ? tp('admin.statsLastIndex', {
         imported: lastImported.toLocaleString(loc),
@@ -919,8 +929,8 @@ export function renderAdminEvents({ user, stats, indexStatus, events = [], total
         <span class="admin-events-bar-spacer"></span>
         <div class="admin-events-actions">
           <span class="muted admin-compact-btn" style="align-self:center;" data-admin-events-total>${countLabel('record', total)}</span>
-          <a class="button" href="/admin/live-logs" target="_blank" rel="noopener noreferrer">${escapeHtml(t('admin.nav.liveLogs'))}</a>
-          <button type="button" data-operation-action="events-retain" data-operation-label="${escapeHtml(tp('admin.events.retain', { n: retainCount }))}">${escapeHtml(tp('admin.events.retain', { n: retainCount }))}</button>
+          <a class="button" href="/admin/live-logs" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t('admin.nav.liveLogs') + ' ' + t('common.newTab'))}" aria-label="${escapeHtml(t('admin.nav.liveLogs') + ' ' + t('common.newTab'))}">${escapeHtml(t('admin.nav.liveLogs'))}</a>
+          <button type="button" data-operation-action="events-retain" data-retain-count="${retainCount}" data-operation-label="${escapeHtml(tp('admin.events.retain', { n: retainCount }))}">${escapeHtml(tp('admin.events.retain', { n: retainCount }))}</button>
           <form action="/admin/events/clear" method="post" class="admin-events-clear-form" data-confirm="${escapeHtml(t('admin.events.clearConfirm'))}" data-confirm-danger>
             ${csrfHiddenField(csrfToken)}
             <button type="submit" class="button-danger">${escapeHtml(t('admin.events.clear'))}</button>

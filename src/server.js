@@ -17,7 +17,7 @@ import { themeSetPreviewMiddleware, migrateLegacyHeaders, migrateThemeSets } fro
 import compression from 'compression';
 
 import { config } from './config.js';
-import { runWithLocale, t, setDefaultLocale } from './i18n.js';
+import { runWithLocale, t, getLocale, setDefaultLocale } from './i18n.js';
 import { ApiErrorCode, apiFail } from './api-errors.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerBrowseApiRoutes } from './routes/browse-api.js';
@@ -46,6 +46,7 @@ import { registerLiteRoutes } from './routes/lite.js';
 import { securityHeaders } from './middleware/security-headers.js';
 import { browseLimiter } from './middleware/rate-limiter-browse.js';
 import { bookRefUrlRewrite } from './middleware/book-ref-rewrite.js';
+import { sendClientRequestError } from './middleware/request-errors.js';
 import {
   attachSessionUser, csrfGuard,
   requireAdminWeb
@@ -56,7 +57,7 @@ import {
   getClientKey, pruneExpiredEntries as pruneLoginAttempts
 } from './services/rate-limiter.js';
 import { getOnlineUserCount, pruneOfflineUsers } from './services/online-tracker.js';
-import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests } from './services/perf-metrics.js';
+import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests } from './services/perf-metrics.js';
 import { getCachedPageData, clearPageDataCache } from './services/cache.js';
 import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset, bundledAssetUrl } from './services/ui-customization.js';
 import { versionManifestIcons } from './services/pwa-manifest.js';
@@ -71,8 +72,8 @@ import { startTelegramBot, stopTelegramBot, restartTelegramBot, isTelegramBotRun
 import {
   STATS_CACHE_TTL_MS, HOME_SECTIONS_CACHE_TTL_MS
 } from './constants.js';
-import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, analyzeDatabaseYielding, getSmtpSettings, getUserStats, getSetting, setSetting, invalidateSettingsCache, getSources, decryptValue, getMeta, setMeta, rebuildBooksFtsFromContent, ensureBooksFtsTriggers, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getTelegramSettings, invalidateBooksFtsHealthCache, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady } from './db.js';
-import { runDbMaintenance, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess } from './services/db-maintenance.js';
+import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, analyzeDatabaseYielding, getSmtpSettings, getUserStats, getSetting, setSetting, invalidateSettingsCache, getSources, decryptValue, getMeta, setMeta, rebuildBooksFtsFromContent, ensureBooksFtsTriggers, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getTelegramSettings, invalidateBooksFtsHealthCache, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
+import { runDbMaintenance, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess, shouldRefreshDbBreakdown } from './services/db-maintenance.js';
 import {
   backfillCatalogSearchFields,
   refreshGenreSearchNames,
@@ -510,9 +511,36 @@ let _stmtTotalUsers;
 let _opsCountsCache = { at: 0, value: null };
 const OPS_COUNTS_TTL_MS = 30_000;
 let _dbBreakdownRefresh = null;
+let _dbBreakdownRetryTimer = null;
+let _dbBreakdownLastAttemptAt = 0;
+/* dbstat сканирует все страницы файла (секунды на 1.8 ГБ): считаем разбивку только когда нет
+   HTTP-трафика/индексации и не чаще раза в час (кэш живёт столько же). Отложенную попытку
+   повторяем через 5 минут, чтобы дашборд не запускал скан на каждом заходе. */
+const DB_BREAKDOWN_REFRESH_RETRY_MS = 5 * 60_000;
 
-function refreshDbBreakdownInBackground() {
+function scheduleDbBreakdownRefresh() {
+  if (_dbBreakdownRetryTimer || _dbBreakdownRefresh || isDbBreakdownFresh()) return;
+  _dbBreakdownRetryTimer = setTimeout(() => {
+    _dbBreakdownRetryTimer = null;
+    requestDbBreakdownRefresh();
+  }, DB_BREAKDOWN_REFRESH_RETRY_MS);
+  if (typeof _dbBreakdownRetryTimer.unref === 'function') _dbBreakdownRetryTimer.unref();
+}
+
+/** Запускает dbstat в worker'е, только если сервер простаивает; дашборд тем временем видит кэш. */
+function requestDbBreakdownRefresh() {
   if (_dbBreakdownRefresh) return;
+  const busy = hasActiveRequests() || getIndexStatus().active || isBackgroundMaintenanceBusy();
+  if (!shouldRefreshDbBreakdown({
+    fresh: isDbBreakdownFresh(),
+    busy,
+    lastAttemptAt: _dbBreakdownLastAttemptAt,
+    retryMs: DB_BREAKDOWN_REFRESH_RETRY_MS
+  })) {
+    scheduleDbBreakdownRefresh();
+    return;
+  }
+  _dbBreakdownLastAttemptAt = Date.now();
   _dbBreakdownRefresh = runDbMaintenance('dbstat').then((result) => {
     if (result?.supported === false) markDbBreakdownUnsupported();
     else storeDbBreakdownFromStatRows(result?.rows || []);
@@ -523,6 +551,7 @@ function refreshDbBreakdownInBackground() {
     console.warn('[ops snapshot] db breakdown worker failed:', err.message);
   }).finally(() => {
     _dbBreakdownRefresh = null;
+    if (!isDbBreakdownFresh()) scheduleDbBreakdownRefresh();
   });
 }
 
@@ -578,7 +607,7 @@ function getOperationsSnapshot() {
   let dbBreakdown = null;
   try {
     dbBreakdown = getDbBreakdown({ compute: false });
-    if (!isDbBreakdownFresh()) refreshDbBreakdownInBackground();
+    if (!isDbBreakdownFresh()) requestDbBreakdownRefresh();
   } catch (err) {
     console.warn('[ops snapshot] getDbBreakdown failed:', err.message);
   }
@@ -959,10 +988,24 @@ app.use((req, res, next) => {
 });
 
 app.get('/admin/live-logs', requireAdminWeb, (req, res) => {
-  const title = 'Live Logs';
+  const title = t('admin.liveLogs.title');
   const csrf = req.csrfToken || '';
+  const htmlLang = getLocale() === 'en' ? 'en' : 'ru';
+  /* Строки для клиентского скрипта; JSON экранируем от «</script>». */
+  const liveLogsI18n = JSON.stringify({
+    pause: t('admin.liveLogs.pause'),
+    resume: t('admin.liveLogs.resume'),
+    connecting: t('admin.liveLogs.connecting'),
+    live: t('admin.liveLogs.live'),
+    snapshot: t('admin.liveLogs.snapshot'),
+    reconnecting: t('admin.liveLogs.reconnecting'),
+    lines: t('admin.liveLogs.lines'),
+    filtered: t('admin.liveLogs.filtered'),
+    snapshotFailed: t('admin.liveLogs.snapshotFailed'),
+    context: t('admin.liveLogs.context')
+  }).replace(/</g, '\\u003c');
   const html = `<!doctype html>
-<html lang="ru">
+<html lang="${htmlLang}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -973,6 +1016,7 @@ app.get('/admin/live-logs', requireAdminWeb, (req, res) => {
     * { box-sizing:border-box; }
     body { margin:0; font:13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:var(--bg); color:var(--fg); }
     .bar { position:sticky; top:0; z-index:10; display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 12px; border-bottom:1px solid var(--border); background:var(--panel); }
+    .ll-title { margin:0 8px 0 0; font:600 14px/1.2 inherit; color:var(--fg); }
     .bar a,.bar button { color:var(--fg); background:#1d2733; border:1px solid var(--border); border-radius:6px; padding:6px 10px; text-decoration:none; cursor:pointer; font:inherit; }
     .bar button:hover,.bar a:hover { background:#233142; }
     .bar label { color:var(--muted); font-size:12px; display:flex; align-items:center; gap:4px; }
@@ -1000,17 +1044,22 @@ app.get('/admin/live-logs', requireAdminWeb, (req, res) => {
 </head>
 <body>
   <div class="bar">
-    <a href="/admin">← Dashboard</a>
-    <a href="/api/admin/runtime-logs/download" target="_blank" rel="noopener noreferrer">Download log</a>
-    <label>Level <select id="levelF" aria-label="Filter by level"><option value="">all</option><option value="error">error</option><option value="warn">warn</option><option value="info">info</option><option value="debug">debug</option></select></label>
-    <label>Source <input type="search" id="srcF" placeholder="substring" autocomplete="off"></label>
-    <label>Message <input type="search" id="msgF" placeholder="substring" autocomplete="off"></label>
-    <button id="pauseBtn" type="button">Pause autoscroll</button>
-    <button id="clearBtn" type="button">Clear view</button>
-    <span class="meta" id="meta">connecting…</span>
+    <h1 class="ll-title">${title}</h1>
+    <a href="/admin">${t('admin.liveLogs.back')}</a>
+    <a href="/api/admin/runtime-logs/download" target="_blank" rel="noopener noreferrer" title="${t('admin.liveLogs.download') + ' ' + t('common.newTab')}" aria-label="${t('admin.liveLogs.download') + ' ' + t('common.newTab')}">${t('admin.liveLogs.download')}</a>
+    <label>${t('admin.liveLogs.level')} <select id="levelF" aria-label="${t('admin.liveLogs.levelFilterAria')}"><option value="">${t('admin.liveLogs.levelAll')}</option><option value="error">error</option><option value="warn">warn</option><option value="info">info</option><option value="debug">debug</option></select></label>
+    <label>${t('admin.liveLogs.source')} <input type="search" id="srcF" placeholder="${t('admin.liveLogs.filterPlaceholder')}" autocomplete="off"></label>
+    <label>${t('admin.liveLogs.message')} <input type="search" id="msgF" placeholder="${t('admin.liveLogs.filterPlaceholder')}" autocomplete="off"></label>
+    <button id="pauseBtn" type="button">${t('admin.liveLogs.pause')}</button>
+    <button id="clearBtn" type="button">${t('admin.liveLogs.clear')}</button>
+    <span class="meta" id="meta">${t('admin.liveLogs.connecting')}</span>
   </div>
   <div id="logs"></div>
+  <script type="application/json" id="live-logs-i18n">${liveLogsI18n}</script>
   <script>
+    const LL = JSON.parse(document.getElementById('live-logs-i18n').textContent || '{}');
+    /* {{key}}-подстановка без regex: inline-скрипт живёт в template literal сервера, где '\w' съедается. */
+    const llFmt = (tpl, vars) => Object.keys(vars).reduce((acc, key) => acc.split('{{' + key + '}}').join(String(vars[key])), String(tpl || ''));
     const logsEl = document.getElementById('logs');
     const metaEl = document.getElementById('meta');
     const pauseBtn = document.getElementById('pauseBtn');
@@ -1022,7 +1071,7 @@ app.get('/admin/live-logs', requireAdminWeb, (req, res) => {
     const maxBuffer = 5000;
     const maxDomLines = 5000;
     let buffer = [];
-    let streamState = 'connecting';
+    let streamState = LL.connecting || 'connecting';
     function matches(entry) {
       const lv = levelF.value;
       const ns = (srcF.value || '').trim().toLowerCase();
@@ -1095,7 +1144,7 @@ app.get('/admin/live-logs', requireAdminWeb, (req, res) => {
           const det = document.createElement('details');
           det.className = 'ctx';
           const sum = document.createElement('summary');
-          sum.textContent = 'Context / structured fields';
+          sum.textContent = LL.context || 'Context';
           det.appendChild(sum);
           const pre = document.createElement('pre');
           pre.textContent = json;
@@ -1114,7 +1163,7 @@ app.get('/admin/live-logs', requireAdminWeb, (req, res) => {
       }
       const total = buffer.length;
       const hasF = !!(levelF.value || srcF.value.trim() || msgF.value.trim());
-      const cnt = hasF ? matched + ' of ' + total + ' (filter)' : matched + ' lines';
+      const cnt = hasF ? llFmt(LL.filtered, { matched, total }) : llFmt(LL.lines, { n: matched });
       metaEl.textContent = streamState + ' · ' + cnt;
     }
     function renderAll() {
@@ -1136,17 +1185,17 @@ app.get('/admin/live-logs', requireAdminWeb, (req, res) => {
     }
     pauseBtn.addEventListener('click', () => {
       autoscroll = !autoscroll;
-      pauseBtn.textContent = autoscroll ? 'Pause autoscroll' : 'Resume autoscroll';
+      pauseBtn.textContent = autoscroll ? LL.pause : LL.resume;
     });
     clearBtn.addEventListener('click', () => { buffer = []; logsEl.innerHTML = ''; renderMeta(); });
     [levelF, srcF, msgF].forEach((el) => el.addEventListener('input', renderAll));
     [levelF, srcF, msgF].forEach((el) => el.addEventListener('change', renderAll));
     fetch('/api/admin/runtime-logs?limit=800', { credentials: 'same-origin' })
       .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
-      .then(data => { streamState = 'snapshot'; hydrate(data.logs); })
-      .catch(err => { metaEl.textContent = 'snapshot failed: ' + err.message; });
+      .then(data => { streamState = LL.snapshot || 'snapshot'; hydrate(data.logs); })
+      .catch(err => { metaEl.textContent = llFmt(LL.snapshotFailed, { error: err.message }); });
     const es = new EventSource('/api/admin/runtime-logs/stream?limit=800');
-    es.onopen = () => { streamState = 'live'; renderMeta(); };
+    es.onopen = () => { streamState = LL.live || 'live'; renderMeta(); };
     es.onmessage = (e) => {
       try {
         const payload = JSON.parse(e.data || '{}');
@@ -1154,7 +1203,7 @@ app.get('/admin/live-logs', requireAdminWeb, (req, res) => {
         else if (payload.type === 'log' && payload.entry) pushEntry(payload.entry);
       } catch (err) {}
     };
-    es.onerror = () => { streamState = 'reconnecting'; renderMeta(); };
+    es.onerror = () => { streamState = LL.reconnecting || 'reconnecting'; renderMeta(); };
   </script>
 </body>
 </html>`;
@@ -1246,6 +1295,13 @@ app.use((error, req, res, next) => {
     return res.status(404).json({ ok: false, code: ApiErrorCode.BOOK_FILE_MISSING, error: t('errors.bookFileMissing') });
   }
   return res.status(404).type('text/plain').send(t('errors.bookFileMissing'));
+});
+
+/* Malformed / oversized / unsupported-charset request bodies are the caller's fault: answer
+   400/413/415 and do NOT report them as unhandled (anyone can trigger those anonymously — the
+   parsers run before auth; the final handler below would answer 500 and write an ERROR event). */
+app.use((error, req, res, next) => {
+  if (!sendClientRequestError(req, res, error)) return next(error);
 });
 
 app.use((error, req, res, next) => {
@@ -1366,12 +1422,21 @@ function scheduleDeferredOptimize() {
   if (typeof t.unref === 'function') t.unref();
 }
 
-/** Периодический PASSIVE checkpoint в отдельном потоке; TRUNCATE только если читателей нет. */
-function schedulePeriodicWalCheckpoint() {
-  const delayMs = 2 * 60 * 1000;
+/**
+ * Периодический PASSIVE checkpoint в отдельном потоке; TRUNCATE только если читателей нет.
+ * На медленном диске checkpoint занимает 0.5–3.5 с и держит writer-lock SQLite, из-за чего
+ * коммит system_events в main thread может ждать его секундами. Поэтому под HTTP-нагрузкой
+ * тик переносится: фоновая уборка WAL не конкурирует с запросами пользователей.
+ */
+function schedulePeriodicWalCheckpoint(delayMs = 2 * 60 * 1000) {
   const t = setTimeout(() => {
+    let nextDelay = 2 * 60 * 1000;
     (async () => {
       if (!shouldRunDbMaintenanceInThisProcess() || getIndexStatus().active) return;
+      if (hasActiveRequests()) {
+        nextDelay = 30_000; // повторим, когда запросы закончатся
+        return;
+      }
       try {
         const result = await runDbMaintenance('checkpoint');
         if ((result.ms || 0) >= 500) {
@@ -1384,7 +1449,9 @@ function schedulePeriodicWalCheckpoint() {
       } catch (err) {
         console.warn('[db] WAL checkpoint не удался:', err.message);
       }
-    })().finally(() => schedulePeriodicWalCheckpoint());
+    })().catch((err) => {
+      console.warn('[db] WAL checkpoint:', err.message);
+    }).finally(() => schedulePeriodicWalCheckpoint(nextDelay));
   }, delayMs);
   if (typeof t.unref === 'function') t.unref();
 }
@@ -1671,6 +1738,9 @@ async function bootstrap() {  initDb();
   // Периодический PASSIVE checkpoint — сдерживает рост WAL без блокировки читателей
   schedulePeriodicWalCheckpoint();
   schedulePeriodicCacheWarm();
+  /* Дашборду нужна разбивка БД, но dbstat читает весь файл: заполняем кэш один раз после
+     старта, когда утихнет boot-нагрузка; дальше — только на простое и не чаще раза в час. */
+  setTimeout(() => requestDbBreakdownRefresh(), 30_000).unref?.();
 
   setInterval(() => {
     pruneLoginAttempts();

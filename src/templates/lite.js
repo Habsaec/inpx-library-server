@@ -312,11 +312,14 @@ export function renderLiteCatalog({
   const totalLine = query || field !== 'books'
     ? `<p class="lite-hint">${escapeHtml(t('browse.total'))}: <strong>${formatLocaleInt(total)}</strong></p>`
     : '';
+  /* Pager only when a list is actually rendered: the default (no q/letter, books) shows a hint
+     while searchCatalog may still return the first page items under the hood. */
+  const listRendered = (!(!query && !letter && field === 'books')) && items.length > 0;
   const content = `
     ${renderLiteSearchForm({ action: litePath('catalog'), query, field, sort, extraHidden: letter ? { letter } : {} })}
     ${totalLine}
     ${body}
-    ${renderPagination(paginationBase, page, pageSize, total, query)}`;
+    ${listRendered ? renderPagination(paginationBase, page, pageSize, total, query) : ''}`;
   return litePageShell({ title: t('catalog.title'), content, user, csrfToken, headerSearch: false });
 }
 
@@ -579,7 +582,7 @@ export function renderLiteBook({ book, details, user, isRead = false, csrfToken 
       <div class="lite-book-detail-head">
         <img class="lite-book-detail-cover" src="${apiBookPath(book.id, 'cover-thumb')}" alt="" loading="eager" width="180" height="270">
         <div>
-          <h2 class="lite-book-detail-title">${escapeHtml(title)}</h2>
+          <div class="lite-book-detail-title">${escapeHtml(title)}</div>
           <div class="lite-book-meta"><span class="lite-meta-k">${escapeHtml(t('lite.metaAuthors'))}</span> ${escapeHtml(authors)}</div>
           ${genres ? `<div class="lite-book-meta"><span class="lite-meta-k">${escapeHtml(t('lite.metaGenres'))}</span> ${escapeHtml(genres)}</div>` : ''}
           ${series ? `<div class="lite-book-meta"><span class="lite-meta-k">${escapeHtml(t('lite.metaSeries'))}</span> ${escapeHtml(series)}</div>` : ''}

@@ -720,3 +720,124 @@ test('db-memory table cells carry data-label and the dashboard falls back to las
   assert.ok(!html.includes('Нет данных о последней индексации'), 'the dashboard uses the persisted scan date');
   assert.match(html, /data-operations-field="statsLastIndex"[^>]*>Последняя индексация: [^<]*2026/);
 });
+
+test('dashboard chip prefers the source scan date over a stale meta indexed_at', async () => {
+  const { runWithLocaleLang } = await import('../src/i18n.js');
+  const { renderOperations } = await import('../src/templates/admin.js');
+  const html = runWithLocaleLang('ru', () => renderOperations({
+    user: { username: 'admin', role: 'admin' },
+    stats: { totalBooks: 10, totalAuthors: 5, totalSeries: 3, totalGenres: 2, totalLanguages: 1 },
+    indexStatus: {},
+    operations: {
+      /* meta indexed_at переживает рестарт, но отстаёт от инкрементальных сканов */
+      lastIndexedAt: '2026-09-07T00:00:00.000Z',
+      sources: [
+        { id: 1, lastIndexedAt: '2026-10-01T10:00:00.000Z', scanReport: { lastSuccessAt: '2026-12-03T21:46:00+03:00' } }
+      ]
+    },
+    csrfToken: 'tok'
+  }));
+  const chip = html.match(/data-operations-field="statsLastIndex"[^>]*>([^<]*)</);
+  assert.ok(chip, 'the dashboard renders the last-index chip');
+  assert.match(chip[1], /Последняя индексация: /);
+  assert.match(chip[1], /дек/, 'the source scan date wins over the stale meta date');
+  assert.ok(!/сент|окт/.test(chip[1]), 'a stale meta/source date is not shown');
+});
+
+test('dashboard chip falls back to a source lastIndexedAt when scanReport is absent', async () => {
+  const { runWithLocaleLang } = await import('../src/i18n.js');
+  const { renderOperations } = await import('../src/templates/admin.js');
+  const html = runWithLocaleLang('en', () => renderOperations({
+    user: { username: 'admin', role: 'admin' },
+    stats: { totalBooks: 10, totalAuthors: 5, totalSeries: 3, totalGenres: 2, totalLanguages: 1 },
+    indexStatus: {},
+    operations: {
+      lastIndexedAt: '',
+      sources: [{ id: 1, lastIndexedAt: '2026-12-03T21:46:00+03:00' }]
+    },
+    csrfToken: 'tok'
+  }));
+  const chip = html.match(/data-operations-field="statsLastIndex"[^>]*>([^<]*)</);
+  assert.ok(chip, 'the dashboard renders the last-index chip');
+  assert.match(chip[1], /Last indexed: /);
+  assert.ok(!chip[1].includes('No data'), 'a source date is used instead of "No data"');
+});
+
+// ── 9. Admin live logs / events wording / lite round-3 ─────────────
+
+test('live-logs page is localized, has an h1 and the same keys in bundle + json', async () => {
+  const fs = await import('node:fs');
+  const serverSource = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  assert.match(serverSource, /const title = t\('admin\.liveLogs\.title'\)/, 'page title uses i18n');
+  assert.match(serverSource, /<h1 class="ll-title">\$\{title\}<\/h1>/, 'the page has an h1');
+  assert.match(serverSource, /t\('admin\.liveLogs\.pause'\)/, 'bar labels use i18n');
+  assert.match(serverSource, /live-logs-i18n/, 'client-side strings are passed through i18n JSON');
+  assert.match(serverSource, /llFmt = \(tpl, vars\) => Object\.keys\(vars\)\.reduce/, 'the inline {{var}} formatter avoids template-literal-unsafe regex escapes');
+  assert.ok(!serverSource.includes('\\w+'), 'no escaped regex survives in the inline template literal');
+  const { LOCALE_BUNDLES } = await import('../src/locale-bundles.js');
+  const keys = [
+    'admin.liveLogs.title', 'admin.liveLogs.back', 'admin.liveLogs.download', 'admin.liveLogs.level',
+    'admin.liveLogs.levelAll', 'admin.liveLogs.levelFilterAria', 'admin.liveLogs.source', 'admin.liveLogs.message',
+    'admin.liveLogs.filterPlaceholder', 'admin.liveLogs.pause', 'admin.liveLogs.resume', 'admin.liveLogs.clear',
+    'admin.liveLogs.connecting', 'admin.liveLogs.live', 'admin.liveLogs.snapshot', 'admin.liveLogs.reconnecting',
+    'admin.liveLogs.lines', 'admin.liveLogs.filtered', 'admin.liveLogs.snapshotFailed', 'admin.liveLogs.context'
+  ];
+  for (const loc of ['ru', 'en']) {
+    const json = JSON.parse(fs.readFileSync(new URL(`../src/locales/${loc}.json`, import.meta.url), 'utf8'));
+    for (const key of keys) {
+      assert.ok(LOCALE_BUNDLES[loc][key], `${loc} bundle misses ${key}`);
+      assert.ok(json[key], `${loc}.json misses ${key}`);
+    }
+  }
+});
+
+test('admin events: retain button warns about deletion and live-logs link announces the new tab', async () => {
+  const { runWithLocaleLang } = await import('../src/i18n.js');
+  const { renderAdminEvents } = await import('../src/templates/admin.js');
+  const html = runWithLocaleLang('ru', () => renderAdminEvents({
+    user: { username: 'admin', role: 'admin' },
+    stats: {}, indexStatus: {}, events: [], total: 0, categories: [], filters: {},
+    retainCount: 200, csrfToken: 'tok'
+  }));
+  assert.ok(html.includes('Оставить последние 200'), 'the retain button says what it keeps');
+  assert.match(html, /data-retain-count="200"/, 'the client confirm gets the retention count');
+  const live = html.match(/<a class="button" href="\/admin\/live-logs"[^>]*>/);
+  assert.ok(live, 'live logs link is rendered');
+  assert.match(live[0], /title="[^"]*откроется в новой вкладке/);
+  assert.match(live[0], /aria-label="[^"]*откроется в новой вкладке/);
+  const { LOCALE_BUNDLES } = await import('../src/locale-bundles.js');
+  assert.ok(LOCALE_BUNDLES.ru['admin.events.retainConfirm'].includes('{{n}}'), 'confirm interpolates the count');
+  assert.ok(LOCALE_BUNDLES.en['admin.events.retainConfirm'].includes('{{n}}'));
+  assert.ok(LOCALE_BUNDLES.ru['admin.events.retain'].includes('{{n}}'));
+});
+
+test('lite catalog hides the pager when there is nothing to paginate', async () => {
+  const { runWithLocaleLang } = await import('../src/i18n.js');
+  const { renderLiteCatalog } = await import('../src/templates/lite.js');
+  const base = { total: 0, page: 1, pageSize: 24, field: 'books', sort: 'title', user: null };
+  const empty = runWithLocaleLang('ru', () => renderLiteCatalog({ ...base, items: [], query: '' }));
+  assert.match(empty, /lite-hint/, 'the empty catalog keeps the search hint');
+  assert.ok(!/class="pagination/.test(empty), 'no pager when the list is empty');
+  /* Live regression: the default page (no q) shows a hint, but searchCatalog still returns page
+     items under the hood — the pager must follow the rendered list, not the raw items array. */
+  const defaultPage = runWithLocaleLang('ru', () => renderLiteCatalog({
+    ...base, total: 622733, items: [{ id: '1', title: 'Книга', authors: 'Автор', ext: 'fb2' }], query: ''
+  }));
+  assert.match(defaultPage, /lite-hint/, 'the default page keeps the hint');
+  assert.ok(!/class="pagination/.test(defaultPage), 'no pager on the default hint page');
+  const withQuery = runWithLocaleLang('ru', () => renderLiteCatalog({
+    ...base, items: [{ id: '1', title: 'Книга', authors: 'Автор', ext: 'fb2' }], total: 1000, query: 'книга'
+  }));
+  assert.match(withQuery, /class="pagination/, 'the pager stays for non-empty search results');
+});
+
+test('lite book page has a single h1 and a non-heading detail title', async () => {
+  const { renderLiteBook } = await import('../src/templates/lite.js');
+  const html = renderLiteBook({
+    book: { id: '12:1', title: 'Тестовая книга', authors: 'Автор', ext: 'fb2', lang: 'ru' },
+    details: {}, user: { username: 'u' }, csrfToken: 'tok'
+  });
+  assert.strictEqual((html.match(/<h1\b/g) || []).length, 1, 'exactly one h1 on the page');
+  assert.match(html, /<div class="lite-book-detail-title">Тестовая книга<\/div>/);
+  assert.ok(!/<h2 class="lite-book-detail-title">/.test(html), 'the detail title is no longer a heading');
+});
