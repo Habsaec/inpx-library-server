@@ -1,5 +1,6 @@
 import os from 'node:os';
 import cluster from 'node:cluster';
+import { installAsyncStdout } from './utils/async-stdout.js';
 
 /* ── Глобальная защита от необработанных ошибок ── */
 // Ленивая ссылка: устанавливается после загрузки server.js,
@@ -29,6 +30,11 @@ if (!process.env.UV_THREADPOOL_SIZE) {
     : Math.max(16, Math.min(32, cpuCount * 2));
   process.env.UV_THREADPOOL_SIZE = String(tuned);
 }
+
+/* stdout/stderr, перенаправленные в файл (scripts/server-control.js → data/server.log),
+   Node пишет синхронно — это блокирует event loop на медленном I/O. Обёртка делает запись
+   асинхронной; TTY и pipe (Docker) не затрагиваются. Ставится до первых console.*. */
+installAsyncStdout();
 
 /* ── Cluster-режим: CLUSTER_WORKERS=N форкает N воркеров ── */
 const requestedWorkers = Number(process.env.CLUSTER_WORKERS) || 0;
