@@ -335,13 +335,6 @@ test('renderHome returns home page HTML', async () => {
   assert.ok(loggedIn.includes('name="_csrf" value="tok"'));
 });
 
-test('renderOffline returns a cached offline page with a heading', async () => {
-  const { renderOffline } = await import('../src/templates/shared.js');
-  const html = renderOffline({ stats: {} });
-  assert.ok(html.includes('data-offline-page'));
-  assert.ok(html.includes('visually-hidden'));
-});
-
 test('reading page cards and rows get a remove button only with removeReading', async () => {
   const { renderBookGrid, renderBookFlibustaList } = await import('../src/templates/shared.js');
   const book = { id: 'rr-1', title: 'T', authors: 'A', ext: 'fb2', lastOpenedAt: '2026-10-01 10:00:00', openCount: 3 };

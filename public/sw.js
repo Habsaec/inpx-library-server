@@ -1,5 +1,5 @@
 /**
- * Service Worker — cache-first for static assets, network-first for everything else.
+ * The service worker caches static assets and book covers. Page navigation belongs to the browser.
  */
 // CACHE_NAME carries a content hash of the client bundles: `node scripts/build-assets.js`
 // rewrites this line on every build, so a deploy invalidates the old cache automatically.
@@ -28,8 +28,7 @@ const STATIC_ASSETS = [
   '/favicon-192.png',
   '/favicon-512.png',
   '/book-fallback.png',
-  '/book-fallback-light.png',
-  '/offline'
+  '/book-fallback-light.png'
 ];
 
 // `cache: 'reload'` — мимо HTTP-кэша браузера. Старые версии сервера отдавали
@@ -65,24 +64,10 @@ async function trimCache(cacheName, maxEntries) {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Skip non-GET
-  if (event.request.method !== 'GET') return;
+  if (event.request.method !== 'GET' || event.request.mode === 'navigate') return;
 
   // Skip cross-origin requests (e.g. Google Fonts)
   if (url.origin !== self.location.origin) return;
-
-  // Full-page navigations: network-first; while offline show the cached offline page.
-  if (event.request.mode === 'navigate') {
-    event.respondWith((async () => {
-      try {
-        return await fetch(event.request);
-      } catch {
-        const cached = await caches.match(event.request, { ignoreSearch: true });
-        return cached || (await caches.match('/offline')) || Response.error();
-      }
-    })());
-    return;
-  }
 
   // Static assets: network-first (сервер отдаёт их с `no-cache` → дешёвый 304),
   // кэш SW — только офлайн-фолбэк. `cache: 'no-cache'` заставляет браузер
@@ -126,11 +111,5 @@ self.addEventListener('fetch', (event) => {
         return resp;
       }))
     );
-    return;
   }
-
-  // Everything else: network-first
-  event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
-  );
 });

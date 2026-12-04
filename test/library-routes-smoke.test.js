@@ -61,7 +61,7 @@ test('browser pages render on a minimal catalog', async (t) => {
       'renderHome', 'renderCatalog', 'renderLibraryView', 'renderBrowsePage', 'renderFacetBooks',
       'renderAuthorFacetPage', 'renderAuthorOutsideSeriesPage', 'renderBook', 'renderFavorites',
       'renderShelves', 'renderShelfDetail', 'renderReader', 'renderMyLibrary',
-      'renderReaderBookmarksPage', 'renderReaderNotesPage', 'renderOffline'
+      'renderReaderBookmarksPage', 'renderReaderNotesPage'
     ].map((name) => [name, templates[name]]))
   });
   const server = await new Promise((resolve) => {
@@ -91,8 +91,7 @@ test('browser pages render on a minimal catalog', async (t) => {
     '/shelves',
     '/library/my',
     '/library/bookmarks',
-    '/library/notes',
-    '/offline'
+    '/library/notes'
   ];
   for (const path of pages) {
     const res = await fetch(base + path, { redirect: 'manual' });
@@ -101,6 +100,8 @@ test('browser pages render on a minimal catalog', async (t) => {
     assert.ok(body.length > 200, `${path}: page looks empty (${body.length} bytes)`);
     assert.doesNotMatch(body, /Cannot read propert|is not a function|SQLITE_/i, `${path}: leaked internals`);
   }
+
+  assert.equal((await fetch(base + '/offline')).status, 404);
 
   /* assert.ok + includes instead of assert.match: a failed match dumps the whole page (14 KB of
      markup) into the report, which buries the actual message. */

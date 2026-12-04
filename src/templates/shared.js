@@ -2083,30 +2083,6 @@ export function renderMaintenance({ user, stats, csrfToken = '' }) {
   });
 }
 
-/** Cached by the service worker and shown for any navigation while the server is unreachable. */
-export function renderOffline({ user = null, stats = {}, indexStatus = {}, csrfToken = '' } = {}) {
-  const content = `
-    <h1 class="visually-hidden">${escapeHtml(t('offline.title'))}</h1>
-    <div class="empty-state" data-offline-page style="min-height:50vh;display:flex;flex-direction:column;align-items:center;justify-content:center">
-      <strong style="font-size:20px">${escapeHtml(t('offline.title'))}</strong>
-      <span class="muted" style="margin-top:8px;max-width:440px;text-align:center">${escapeHtml(t('offline.text'))}</span>
-      <div class="actions" style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
-        <button type="button" class="button button-primary" onclick="location.reload()">${escapeHtml(t('offline.retry'))}</button>
-        <a class="button" href="/">${escapeHtml(t('offline.home'))}</a>
-      </div>
-    </div>`;
-  return pageShell({
-    title: t('offline.title'),
-    content,
-    user,
-    stats,
-    indexStatus,
-    breadcrumbs: [{ label: t('nav.home'), href: '/' }, { label: t('offline.title') }],
-    csrfToken,
-    currentPath: '/'
-  });
-}
-
 export function renderLoginScreen({
   title,
   subtitle,

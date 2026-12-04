@@ -398,18 +398,9 @@ export function registerLibraryRoutes(app, deps) {
       renderHome, renderCatalog, renderLibraryView, renderBrowsePage,
       renderFacetBooks, renderAuthorFacetPage, renderAuthorOutsideSeriesPage,
       renderBook, renderFavorites, renderShelves, renderShelfDetail, renderReader,
-      renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage, renderOffline
+      renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage
     }
   } = deps;
-
-  app.get('/offline', (req, res) => {
-    res.set('Cache-Control', 'no-cache');
-    res.send(renderOffline({
-      user: req.user || null,
-      stats: getCachedStats(),
-      csrfToken: req.csrfToken || ''
-    }));
-  });
 
   // --- Home ---
   app.get('/', requireBrowseAuth, asyncHandler(async (req, res) => {

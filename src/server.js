@@ -120,7 +120,6 @@ import {
   renderAdminAppearanceTheme,
   renderReader,
   renderMaintenance,
-  renderOffline,
   setSiteName,
   setAllowAnonymousDownload
 } from './templates.js';
@@ -968,9 +967,6 @@ app.use((req, res, next) => {
     p.startsWith('/download/') ||
     p.startsWith('/health') ||
     p === '/set-lang' ||
-    /* The service worker precaches /offline during install; a 503 maintenance page would fail
-       cache.addAll and leave the client without the offline fallback. */
-    p === '/offline' ||
     p.startsWith('/lite') ||
     p === '/manifest.webmanifest' ||
     p === '/sw.js' ||
@@ -1216,7 +1212,7 @@ registerLibraryRoutes(app, {
     renderHome, renderCatalog, renderSearchOverview, renderLibraryView, renderBrowsePage,
     renderFacetBooks, renderAuthorFacetPage, renderAuthorOutsideSeriesPage,
     renderBook, renderFavorites, renderShelves, renderShelfDetail, renderReader,
-    renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage, renderOffline
+    renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage
   }
 });
 
