@@ -36,6 +36,17 @@ test('OPDS v1 / v2 feeds answer 200 with well-formed output', async (t) => {
   db.prepare('INSERT INTO book_authors (book_id, author_id) VALUES (?, ?), (?, ?)').run('s1:1', aid, 's1:2', aid);
   db.prepare('INSERT INTO book_series (book_id, series_id, series_no) VALUES (?, ?, ?)').run('s1:1', sid, '1');
 
+  /* Regression: a NULL/empty search_name row used to turn the Authors navigation into a 500 —
+     SUBSTR() returns NULL, and the Cyrillic-first prefix sorter called .charAt(0) on it. The extra
+     filler authors keep the prefix count above the short-list fallback, so the sorting branch runs. */
+  db.prepare(`INSERT INTO authors (name, display_name, sort_name, search_name, book_count)
+    VALUES ('null-author', 'Null Author', NULL, NULL, 1)`).run();
+  db.prepare(`INSERT INTO authors (name, display_name, sort_name, search_name, book_count)
+    VALUES ('empty-author', 'Empty Author', '', '', 1)`).run();
+  const insertFillerAuthor = db.prepare(`INSERT INTO authors (name, display_name, sort_name, search_name, book_count)
+    VALUES (?, ?, ?, ?, 1)`);
+  for (let i = 0; i < 60; i += 1) insertFillerAuthor.run(`filler,${i}`, `Filler ${i}`, `filler ${i}`, `filler ${i}`);
+
   const app = express();
   registerOpdsRoutes(app, { baseUrl: () => 'http://x' });
   registerOpdsV2Routes(app, { baseUrl: () => 'http://x' });
@@ -47,6 +58,7 @@ test('OPDS v1 / v2 feeds answer 200 with well-formed output', async (t) => {
   const v1 = [
     '/opds', '/opds/new', '/opds/new?sort=title', '/opds/new?lang=ru', '/opds/collections', '/opds/user',
     '/opds/user/continue', '/opds/user/read', '/opds/user/rated', '/opds/user/shelves', '/opds/user/favorite-series',
+    '/opds/author', '/opds/series', '/opds/title',
     `/opds/author?author=${encodeURIComponent('=Автор,Имя')}`, `/opds/series?series=${encodeURIComponent('=серия')}`,
     '/opds/book?uid=s1:1', '/opds/genre',
   ];
@@ -61,8 +73,20 @@ test('OPDS v1 / v2 feeds answer 200 with well-formed output', async (t) => {
   assert.match(authorFeed, /Серия/);
   assert.match(authorFeed, /Вторая/);
 
+  /* Root author navigation (both OPDS versions) must skip NULL/empty search_name rows, not crash. */
+  const rootAuthors = await fetch(base + '/opds/author', { headers: auth });
+  const rootAuthorsBody = await rootAuthors.text();
+  assert.equal(rootAuthors.status, 200, `/opds/author root -> ${rootAuthors.status} ${rootAuthorsBody.slice(0, 200)}`);
+  assert.match(rootAuthorsBody, /^<\?xml/, '/opds/author root is XML');
+  assert.doesNotMatch(rootAuthorsBody, /null-author|empty-author/i, 'NULL/empty search_name rows are not listed');
+  const rootAuthorsV2 = await fetch(base + '/opds/v2/authors', { headers: auth });
+  const rootAuthorsV2Body = await rootAuthorsV2.text();
+  assert.equal(rootAuthorsV2.status, 200, `/opds/v2/authors root -> ${rootAuthorsV2.status} ${rootAuthorsV2Body.slice(0, 200)}`);
+  assert.doesNotThrow(() => JSON.parse(rootAuthorsV2Body), '/opds/v2/authors root is JSON');
+
   const v2 = ['/opds/v2', '/opds/v2/new', '/opds/v2/collections', '/opds/v2/user', '/opds/v2/user/continue',
-    '/opds/v2/user/read', '/opds/v2/user/rated', `/opds/v2/series?prefix=${encodeURIComponent('=серия')}`, '/opds/v2/genres'];
+    '/opds/v2/user/read', '/opds/v2/user/rated', '/opds/v2/authors',
+    `/opds/v2/series?prefix=${encodeURIComponent('=серия')}`, '/opds/v2/genres'];
   for (const path of v2) {
     const res = await fetch(base + path, { headers: auth });
     const body = await res.text();

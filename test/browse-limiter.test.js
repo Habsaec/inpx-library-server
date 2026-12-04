@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 // Бьём лимитер в лоб > BROWSE_MAX_HITS раз и проверяем, что health/диагностика
 // не получают 429.
-const { browseLimiter } = await import('../src/middleware/rate-limiter-browse.js');
+const { browseLimiter, BROWSE_MAX_HITS, BROWSE_MAX_HITS_AUTH } = await import('../src/middleware/rate-limiter-browse.js');
 
 function makeReq(path, ip = '203.0.113.1') {
   return { path, ip, headers: {}, get() { return undefined; } };
@@ -16,6 +16,13 @@ function makeRes() {
     status(code) { this.statusCode = code; return this; },
     json(_body) { this.body = _body; return this; }
   };
+}
+
+function runLimiter(req) {
+  const res = makeRes();
+  let nextCalled = false;
+  browseLimiter(req, res, () => { nextCalled = true; });
+  return { nextCalled, res };
 }
 
 test('browseLimiter: /health освобождён от лимита', () => {
@@ -92,4 +99,48 @@ test('browseLimiter: авторизованный клиент имеет бол
     browseLimiter(authReq, authRes, () => { authOk++; });
   }
   assert.ok(authOk > anonOk, `auth (${authOk}) должен пропускать больше, чем anon (${anonOk})`);
+});
+
+test('browseLimiter: анонимный клиент получает 429 ровно после анонимного лимита', () => {
+  const ip = '198.51.100.31';
+  for (let i = 0; i < BROWSE_MAX_HITS; i++) {
+    const { nextCalled } = runLimiter(makeReq('/catalog', ip));
+    assert.equal(nextCalled, true, `анонимный запрос ${i + 1} должен пройти`);
+  }
+  const blocked = runLimiter(makeReq('/catalog', ip));
+  assert.equal(blocked.nextCalled, false, 'запрос после анонимного лимита должен быть ограничен');
+  assert.equal(blocked.res.statusCode, 429);
+});
+
+test('browseLimiter: cookie-сессия не упирается в анонимный лимит', () => {
+  // attachSessionUser выполняется до лимитера, поэтому браузерная сессия приходит как req.user.
+  const ip = '198.51.100.32';
+  const sessionReq = () => {
+    const req = makeReq('/catalog', ip);
+    req.user = { username: 'reader' };
+    return req;
+  };
+  assert.ok(BROWSE_MAX_HITS_AUTH > BROWSE_MAX_HITS, 'лимит сессии должен быть больше анонимного');
+  // Регрессия: 181-й запрос залогиненного пользователя получал 429 как у гостя.
+  for (let i = 0; i < BROWSE_MAX_HITS + 1; i++) {
+    const { nextCalled, res } = runLimiter(sessionReq());
+    assert.equal(nextCalled, true, `запрос сессии ${i + 1} должен пройти (status ${res.statusCode})`);
+  }
+});
+
+test('browseLimiter: статические ассеты не расходуют токены', () => {
+  const ip = '198.51.100.33';
+  const assets = [
+    '/styles.css', '/styles.min.css', '/app.js', '/app.min.js', '/i18n/ru.js', '/i18n/en.js',
+    '/reader.js', '/reader-shared/reader-tts.js', '/logo.png', '/favicon-192.png',
+    '/book-fallback.webp', '/header-800.webp', '/custom/ui/logo-abcdef12.webp',
+    '/fonts/manuscript.woff2', '/sw.js', '/manifest.webmanifest'
+  ];
+  // Одна страница каталога тянет десяток таких файлов; раньше они опустошали ведро.
+  for (let i = 0; i < 400; i++) {
+    const path = assets[i % assets.length];
+    const { nextCalled } = runLimiter(makeReq(path, ip));
+    assert.equal(nextCalled, true, `${path} — статический ассет, он не должен ограничиваться`);
+  }
+  assert.equal(runLimiter(makeReq('/catalog', ip)).nextCalled, true, 'статика не должна опустошить ведро');
 });

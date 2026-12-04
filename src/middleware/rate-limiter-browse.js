@@ -16,8 +16,8 @@ import {
 
 const envLimit = Number(process.env.BROWSE_RATE_LIMIT);
 const envAuthLimit = Number(process.env.BROWSE_RATE_LIMIT_AUTH);
-const BROWSE_MAX_HITS = Number.isFinite(envLimit) && envLimit > 0 ? Math.floor(envLimit) : BROWSE_MAX_HITS_DEFAULT;
-const BROWSE_MAX_HITS_AUTH = Number.isFinite(envAuthLimit) && envAuthLimit > 0
+export const BROWSE_MAX_HITS = Number.isFinite(envLimit) && envLimit > 0 ? Math.floor(envLimit) : BROWSE_MAX_HITS_DEFAULT;
+export const BROWSE_MAX_HITS_AUTH = Number.isFinite(envAuthLimit) && envAuthLimit > 0
   ? Math.floor(envAuthLimit)
   : BROWSE_MAX_HITS_AUTH_DEFAULT;
 const STALE_RECORD_MS = BROWSE_WINDOW_MS * 2;
@@ -26,9 +26,19 @@ const hits = new Map(); // ip -> { tokens: number, lastRefillAt: number, lastSee
 
 const EXEMPT_PATHS = new Set(['/health', '/health/perf', '/ready', '/api/index-status']);
 
+/* Browser assets (bundles, styles, i18n scripts, images, fonts, manifest, service worker) are
+   fetched by every page load; counting them drained the token bucket of a normal reader. Only
+   catalog/search work is protected here, matches the comment at the top of the file. */
+const STATIC_ASSET_RE = /\.(?:js|mjs|css|map|png|jpe?g|webp|avif|gif|svg|ico|woff2?|ttf|otf|eot|webmanifest)$/i;
+
+function isStaticAssetPath(pathname = '') {
+  return STATIC_ASSET_RE.test(String(pathname || ''));
+}
+
 function isExemptPath(pathname = '') {
   const path = String(pathname || '');
   if (EXEMPT_PATHS.has(path)) return true;
+  if (isStaticAssetPath(path)) return true;
   if (path === '/api/authors/portrait') return true;
   // /api/books/:id/cover|cover-thumb and b64 variants
   if (path.endsWith('/cover') || path.endsWith('/cover-thumb')) return true;
@@ -36,6 +46,9 @@ function isExemptPath(pathname = '') {
 }
 
 function isAuthenticatedRequest(req) {
+  /* `attachSessionUser` (src/server.js) runs before this middleware, so a browser cookie already
+     resolved to `req.user` here. Without this a logged-in web user was limited like a guest. */
+  if (req.user?.username) return true;
   const auth = req.get?.('authorization') || req.headers?.authorization || '';
   return Boolean(String(auth).trim());
 }

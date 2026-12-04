@@ -9278,17 +9278,19 @@ function opdsQueryUncached(facet, prefix = '', depth = 0, genre = '') {
            JOIN active_books b ON b.id = j.book_id
            JOIN book_genres bg ON bg.book_id = b.id
            JOIN genres_catalog gc ON gc.id = bg.genre_id AND gc.name IN (${genre.split(',').map(() => '?').join(',')})
-           WHERE 1=1 ${prefixCond}
+           WHERE c.search_name IS NOT NULL AND c.search_name <> '' ${prefixCond}
            GROUP BY prefix_val
            ORDER BY prefix_val`;
     const genreParams = genre.split(',').map(g => g.trim());
     params = [effectiveDepth, ...genreParams, ...prefixParams];
   } else {
     /* book_count > 0 = «has a visible book» (refreshCatalogBookCounts / adjustCatalogCountsForBook). The old
-       join author × book_authors × active_books grouped over ~1.5M links took 1.8–3.5 s on every request. */
+       join author × book_authors × active_books grouped over ~1.5M links took 1.8–3.5 s on every request.
+       A NULL/empty search_name (legacy or test rows) has no first letter: SUBSTR returns NULL and the
+       Cyrillic-first sorter below crashed with «Cannot read properties of null (reading 'charAt')». */
     sql = `SELECT SUBSTR(c.search_name, 1, ?) AS prefix_val, COUNT(*) AS cnt
            FROM ${conf.table} c
-           WHERE c.book_count > 0 ${prefixCond}
+           WHERE c.book_count > 0 AND c.search_name IS NOT NULL AND c.search_name <> '' ${prefixCond}
            GROUP BY prefix_val
            ORDER BY prefix_val`;
     params = [effectiveDepth, ...prefixParams];
@@ -9307,13 +9309,18 @@ function opdsQueryUncached(facet, prefix = '', depth = 0, genre = '') {
     return opdsQueryUncached(facet, prefix, effectiveDepth + 1, genre);
   }
 
-  return sortOpdsPrefixRows(rows).map(r => ({
+  return sortOpdsPrefixRows(rows.filter(hasOpdsPrefixValue)).map(r => ({
     id: r.prefix_val,
     title: r.prefix_val.toUpperCase().replace(/ /g, '·'),
     prefix: r.prefix_val,
     count: r.cnt,
     isNav: true
   }));
+}
+
+/** A prefix row from a `SUBSTR(...) GROUP BY`: a NULL/empty source value yields no addressable letter. */
+function hasOpdsPrefixValue(row) {
+  return row?.prefix_val != null && String(row.prefix_val) !== '';
 }
 
 function isCyrillicChar(c) {
@@ -9328,15 +9335,18 @@ function isLatinChar(c) {
 
 function sortOpdsPrefixRows(rows) {
   return rows.slice().sort((a, b) => {
-    const ca = a.prefix_val.charAt(0);
-    const cb = b.prefix_val.charAt(0);
+    /* Defensive: a NULL prefix_val can still reach a caller that built rows without the SQL guard. */
+    const aValue = String(a?.prefix_val ?? '');
+    const bValue = String(b?.prefix_val ?? '');
+    const ca = aValue.charAt(0);
+    const cb = bValue.charAt(0);
     const cyrA = isCyrillicChar(ca);
     const cyrB = isCyrillicChar(cb);
     if (cyrA !== cyrB) return cyrA ? -1 : 1;
     const latA = !cyrA && isLatinChar(ca);
     const latB = !cyrB && isLatinChar(cb);
     if (latA !== latB) return latA ? -1 : 1;
-    return a.prefix_val.localeCompare(b.prefix_val, 'ru');
+    return aValue.localeCompare(bValue, 'ru');
   });
 }
 
@@ -9418,7 +9428,7 @@ function opdsTitleQuery(prefix = '', depth = 0, genre = '') {
     return opdsTitleQuery(prefix, effectiveDepth + 1, genre);
   }
 
-  return sortOpdsPrefixRows(rows).map(r => ({
+  return sortOpdsPrefixRows(rows.filter(hasOpdsPrefixValue)).map(r => ({
     id: r.prefix_val,
     title: r.prefix_val.toUpperCase().replace(/ /g, '·'),
     prefix: r.prefix_val,

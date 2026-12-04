@@ -125,6 +125,13 @@ test('read-only API endpoints answer on a minimal catalog', async (t) => {
   assert.ok(Array.isArray(catalog.items) && catalog.items.length >= 1, 'catalog search returns the book');
   assert.ok(catalog.items.some((book) => book.title === 'Книга вне серий'), 'the right book is found');
 
+  // Regression: a huge (but finite) page number used to overflow the SQLite OFFSET binding and answer 500.
+  const overflow = await fetch(`${base}/api/catalog?page=1e21`, { headers: auth });
+  assert.equal(overflow.status, 200, `/api/catalog?page=1e21 -> ${overflow.status}`);
+  const overflowJson = await overflow.json();
+  assert.deepEqual(overflowJson.items, [], 'a page past the end is an empty page, not an error');
+  assert.ok(Number.isFinite(overflowJson.page), 'the clamped page number is still reported');
+
   const meta = await (await fetch(`${base}/api/books/s1:1/meta`, { headers: auth })).json();
   assert.ok(meta.id || meta.bookId || meta.title, 'book meta carries an identity');
 
