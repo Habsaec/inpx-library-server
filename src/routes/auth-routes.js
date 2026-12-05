@@ -41,6 +41,7 @@ import { logSystemEvent } from '../services/system-events.js';
 import { resolvePublicBaseUrl, sendPasswordResetEmail } from '../services/password-reset.js';
 import { createKosyncPassword, hasKosyncPassword, revokeKosyncPassword } from '../kosync.js';
 import { getUserHomeLayout, setUserHomeLayout, moveHomeSection, reorderHomeSections, WEB_HOME_SECTION_IDS } from '../home-layout.js';
+import { DEVICE_TOKEN_LIMIT, listDeviceTokens, revokeDeviceToken } from '../services/device-tokens.js';
 
 /** Only the current catalog URL, without a view override, so the saved preference applies. */
 function safeCatalogViewReturn(value) {
@@ -162,6 +163,8 @@ export function registerAuthRoutes(app, deps) {
         .map((format) => [format, FORMAT_LABELS[format] || format.toUpperCase()]),
       telegramDigest: getUserTelegramDigest(user.username),
       homeLayout: getUserHomeLayout(user.username),
+      devices: listDeviceTokens(user.username),
+      deviceLimit: DEVICE_TOKEN_LIMIT,
       flash,
       csrfToken,
       ...extra
@@ -476,6 +479,12 @@ export function registerAuthRoutes(app, deps) {
   app.post('/profile/kosync-password/revoke', requireWebAuth, (req, res) => {
     revokeKosyncPassword(req.user.username);
     res.send(renderSettingsPage(req, t('profile.kosync.revoked'), req.csrfToken || '', 'account'));
+  });
+
+  /* A lost Android reader kept one of the ten device slots: revoke it from the profile. */
+  app.post('/profile/devices/:tokenId/revoke', requireWebAuth, (req, res) => {
+    revokeDeviceToken(req.user.username, req.params.tokenId);
+    res.send(renderSettingsPage(req, t('profile.devices.revoked'), req.csrfToken || '', 'account'));
   });
 
   app.post('/profile/content-langs', requireWebAuth, (req, res) => {

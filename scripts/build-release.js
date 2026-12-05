@@ -79,6 +79,7 @@ const EXCLUDED_NAMES = new Set([
   'Thumbs.db',
   'desktop.ini',
   'build-release.js',   // don't include this script itself
+  'deepseek-headless.yml', // development-only review settings
 ]);
 
 console.log(`\n  Building release archive: ${archiveName}`);

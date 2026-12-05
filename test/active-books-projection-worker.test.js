@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
-import { db, initDb, ensureActiveBooksProjection, isActiveBooksProjectionFresh,
+import { db, initDb, ensureActiveBooksProjection, isActiveBooksProjectionFresh, isBackgroundMaintenanceBusy,
   getActiveBooksProjectionFingerprint, scheduleActiveBooksProjection, setSetting, setMeta, rebuildActiveBooksView } from '../src/db.js';
 import { config } from '../src/config.js';
 import { createPerfMetricsMiddleware } from '../src/services/perf-metrics.js';
@@ -64,14 +64,18 @@ test('a rowid move during a full scan invalidates that pass', async () => {
   dirty();
   let raced = false;
   let passes = 0;
+  const maintenanceStates = [];
   await ensureActiveBooksProjection({ onProgress: () => {
     passes += 1;
+    maintenanceStates.push(isBackgroundMaintenanceBusy());
     if (raced) return;
     raced = true;
     db.prepare("UPDATE books SET rowid = rowid + 100 WHERE id = 'projection-a'").run();
     assert.equal(state().dirty, 1);
   } });
   assert.equal(passes, 2);
+  assert.deepEqual(maintenanceStates, [true, true]);
+  assert.equal(isBackgroundMaintenanceBusy(), false);
   assert.equal(visible('projection-a'), true);
 });
 

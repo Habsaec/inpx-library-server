@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { installAsyncStream, installAsyncStdout } from '../src/utils/async-stdout.js';
+import { drainAsyncStdout, installAsyncStream, installAsyncStdout } from '../src/utils/async-stdout.js';
 
 const MODULE_URL = new URL('../src/utils/async-stdout.js', import.meta.url).href;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -133,6 +133,40 @@ test('installAsyncStream refuses non-files and TTY streams', () => {
   }
 });
 
+test('overflow during an active write keeps earlier records in order and reports the dropped write', async (t) => {
+  const dir = makeTempDir();
+  const file = path.join(dir, 'active.log');
+  const fd = fs.openSync(file, 'a');
+  const stream = () => ({ write(chunk) { fs.writeSync(fd, chunk); return true; } });
+  let release;
+  let started;
+  const entered = new Promise((resolve) => { started = resolve; });
+  const originalWrite = fs.write;
+  t.mock.method(fs, 'write', (...args) => {
+    if (release) return originalWrite(...args);
+    release = () => originalWrite(...args);
+    started();
+  });
+  try {
+    const stdout = stream();
+    const stderr = stream();
+    installAsyncStream(stdout, fd);
+    installAsyncStream(stderr, fd);
+    stdout.write('out-1\n');
+    await entered;
+    stderr.write('err-2\n');
+    stdout.write(Buffer.alloc(4 * 1024 * 1024, 120));
+    const drained = drainAsyncStdout();
+    release();
+    await drained;
+    assert.equal(fs.readFileSync(file, 'utf8'),
+      'out-1\nerr-2\n[log] dropped 1 stdout/stderr writes (log backlog limit)\n');
+  } finally {
+    fs.closeSync(fd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('installAsyncStdout is idempotent and a no-op for the test runner stream', () => {
   /* Тест-раннер держит stdout тестового процесса трубой, а не файлом: обёртка не ставится. */
   assert.equal(installAsyncStdout(), false);
@@ -159,6 +193,29 @@ test('installAsyncStdout leaves a pipe (Docker/test runner) untouched', () => {
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /PIPE-OK/);
     assert.deepEqual(JSON.parse(fs.readFileSync(marker, 'utf8')), { wrapped: false, same: true });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('installAsyncStdout keeps the interleaved stdout/stderr order in one shared file', () => {
+  const dir = makeTempDir();
+  const file = path.join(dir, 'order.log');
+  const marker = path.join(dir, 'marker.json');
+  try {
+    /* One file behind two fds (server-control.js): the log must follow the call order, not the
+       threadpool completion order of two independent queues. */
+    const code = `${CHILD_PRELUDE}
+  m.installAsyncStdout();
+  fs.writeFileSync(marker, '1');
+  process.stdout.write('out-1\\n');
+  process.stderr.write('err-2\\n');
+  process.stdout.write('out-3\\n');
+  process.exit(0);
+});`;
+    const result = runWithFileRedirect(code, { file, marker });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'out-1\nerr-2\nout-3\n');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

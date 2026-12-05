@@ -19,7 +19,8 @@ import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
 import Database from 'better-sqlite3';
 import {
-  db, runWithForeignKeysOff, reattachDetachedUserData, touchUserReaderRevision, encryptValue, decryptValue
+  db, runWithForeignKeysOff, reattachDetachedUserData, touchUserReaderRevision, encryptValue, decryptValue,
+  normalizeReadingHistoryTimestamp
 } from '../db.js';
 import { config } from '../config.js';
 import { createEncryptTransform, openBackupSource } from './portable-backup-crypto.js';
@@ -505,6 +506,7 @@ export async function importPortableBackup(filePath, {
           summary.bookRows += 1;
           if (dryRun) break;
           const row = { ...r, book_id: id };
+          if (t === 'reading_history') row.last_opened_at = normalizeReadingHistoryTimestamp(row.last_opened_at);
           if (t === 'reader_book_revisions') {
             const now = new Date().toISOString();
             row.bookmarks_rev = now;

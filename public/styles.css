@@ -5760,6 +5760,23 @@ html[data-theme="light"] .page-link-active {
   min-width: 0;
 }
 
+/* Profile → Android devices: one row per issued reader token. */
+.profile-device-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.profile-device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 /* ?? Profile: identity hero ?? */
 .profile-identity {
   display: flex;

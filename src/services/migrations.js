@@ -40,6 +40,20 @@ export const MIGRATIONS = [
       `);
     }
   },
+  {
+    version: 2,
+    name: 'reading_history_utc_sort_order',
+    up(db) {
+      db.exec(`
+        UPDATE reading_history
+        SET last_opened_at = CASE
+          WHEN strftime('%f', last_opened_at) LIKE '%.000' THEN datetime(last_opened_at)
+          ELSE strftime('%Y-%m-%d %H:%M:%f', last_opened_at)
+        END
+        WHERE substr(last_opened_at, 11, 1) = 'T' AND julianday(last_opened_at) IS NOT NULL
+      `);
+    }
+  },
 ];
 
 export function getCurrentSchemaVersion(db) {

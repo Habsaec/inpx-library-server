@@ -11,6 +11,7 @@ import { appendIndexDiaryLine } from './services/file-log.js';
 import { hashPassword } from './auth.js';
 import { runMigrations } from './services/migrations.js';
 import { resolveIndexImportMode } from './index-import-mode.js';
+import { createSortKey } from './text-normalize.js';
 import { IDLE_MS, sessionStatusFromActivityAt } from '../public/position-sync.js';
 import { queryAsync } from './services/query-pool.js';
 import { hasActiveRequests } from './services/perf-metrics.js';
@@ -648,30 +649,66 @@ function ensureCatalogSchema(tableName) {
 
   const needsBackfill = !columnNames.has('display_name') || !columnNames.has('sort_name') || !columnNames.has('search_name');
   if (needsBackfill) {
-    db.exec(`UPDATE ${tableName} SET display_name = COALESCE(display_name, name) WHERE display_name IS NULL`);
-    db.exec(`UPDATE ${tableName} SET sort_name = COALESCE(sort_name, LOWER(name)) WHERE sort_name IS NULL`);
-    db.exec(`UPDATE ${tableName} SET search_name = COALESCE(search_name, LOWER(name)) WHERE search_name IS NULL`);
+    backfillCatalogNames(tableName, true);
   }
 }
 
 /**
- * Boot hygiene: authors written by old versions (or restored from a DB created before the
- * `search_name` migration) may carry a NULL or empty `search_name`. The OPDS author navigation
- * (authors prefix list, `/opds/author`, `/opds/v2/authors`) and the alphabet index key off it, so a
- * single such row used to make the whole feed fail. The OPDS queries are NULL-tolerant now; this
- * pass makes the rows addressable again. Idempotent and index-assisted (`idx_authors_search_name`).
- * @returns {number} rows changed (0 on a clean DB)
+ * The old SQLite LOWER() migration left Cyrillic search keys partly uppercase. Backfill in
+ * bounded primary-key batches so even a large catalog fits in memory and releases its write lock.
  */
-export function backfillAuthorSearchNames() {
+function backfillCatalogNames(tableName, repairLegacyKeys) {
+  const select = db.prepare(`
+    SELECT id, name, display_name AS displayName, sort_name AS sortName, search_name AS searchName
+    FROM ${tableName}
+    WHERE id > ? ${repairLegacyKeys ? '' : "AND (search_name IS NULL OR search_name = '')"}
+    ORDER BY id LIMIT 512
+  `);
+  const update = db.prepare(`
+    UPDATE ${tableName}
+    SET display_name = COALESCE(NULLIF(display_name, ''), ?),
+        sort_name = COALESCE(NULLIF(sort_name, ''), ?), search_name = ?
+    WHERE id = ? AND search_name IS ?
+  `);
+  const write = db.transaction((changes) => {
+    let updated = 0;
+    for (const fields of changes) updated += update.run(...fields).changes;
+    return updated;
+  });
+  let total = 0;
+  for (let cursor = 0; ; ) {
+    const rows = select.all(cursor);
+    if (!rows.length) return total;
+    cursor = rows.at(-1).id;
+    const changes = [];
+    for (const row of rows) {
+      const displayName = row.displayName || row.name;
+      const key = !row.sortName || !row.searchName ? createSortKey(row.name) : '';
+      const sortName = row.sortName || key;
+      const existing = row.searchName;
+      const searchName = repairLegacyKeys && existing
+        ? existing.split(' | ').map(createSortKey).filter(Boolean).join(' | ') || createSortKey(row.name)
+        : existing || key;
+      if (displayName === row.displayName && sortName === row.sortName && searchName === row.searchName) continue;
+      changes.push([displayName, sortName, searchName, row.id, existing]);
+    }
+    if (!changes.length) continue;
+    total += write.immediate(changes);
+  }
+}
+
+const CATALOG_SEARCH_KEY_META = 'catalog_search_name_sort_key_v2';
+
+export function backfillCatalogSearchNames() {
   try {
-    const result = db.prepare(
-      `UPDATE authors SET search_name = LOWER(name) WHERE search_name IS NULL OR search_name = ''`
-    ).run();
-    const changed = Number(result.changes) || 0;
-    if (changed > 0) console.log(`[db] authors.search_name backfilled for ${changed} row(s)`);
+    const repairLegacyKeys = getMeta(CATALOG_SEARCH_KEY_META) !== 'done';
+    let changed = 0;
+    for (const table of ALLOWED_CATALOG_TABLES) changed += backfillCatalogNames(table, repairLegacyKeys);
+    if (repairLegacyKeys) setMeta(CATALOG_SEARCH_KEY_META, 'done');
+    if (changed > 0) console.log(`[db] catalog.search_name backfilled for ${changed} row(s)`);
     return changed;
   } catch (error) {
-    console.warn('[db] authors.search_name backfill failed:', error.message);
+    console.warn('[db] catalog.search_name backfill failed:', error.message);
     return 0;
   }
 }
@@ -846,9 +883,10 @@ export function createAppPairingToken(username) {
 }
 
 /**
- * Consume a one-time app pairing token. Returns `{ username }` or null.
+ * Issue a device and consume its one-time QR code in the same transaction.
+ * A valid code with no free device slot remains available until its normal expiration.
  */
-export function consumeAppPairingToken(token) {
+export function consumeAppPairingToken(token, issueDevice) {
   const normalizedToken = String(token || '').trim();
   if (!normalizedToken) return null;
 
@@ -865,10 +903,14 @@ export function consumeAppPairingToken(token) {
     }
 
     const user = getUserByUsername(row.username);
-    db.prepare('DELETE FROM app_pairing_tokens WHERE token = ?').run(normalizedToken);
-    if (!user || user.blocked) return null;
-    return { username: row.username };
-  })();
+    if (!user || user.blocked) {
+      db.prepare('DELETE FROM app_pairing_tokens WHERE token = ?').run(normalizedToken);
+      return null;
+    }
+    const device = issueDevice?.(row.username);
+    if (!issueDevice || device) db.prepare('DELETE FROM app_pairing_tokens WHERE token = ?').run(normalizedToken);
+    return issueDevice ? { username: row.username, device } : { username: row.username };
+  }).immediate();
 }
 
 const PASSWORD_RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
@@ -1664,7 +1706,9 @@ function projectionBackgroundBusy() {
 
 /** true, пока идёт HTTP-трафик или фоновая перестройка каталога: тяжёлый dbstat сейчас не нужен. */
 export function isBackgroundMaintenanceBusy() {
-  return projectionBackgroundBusy();
+  return Boolean(_activeBooksProjectionJob)
+    || projectionBackgroundBusy()
+    || db.prepare('SELECT dirty FROM active_books_projection_state WHERE id = 1').get()?.dirty === 2;
 }
 
 /**
@@ -2091,7 +2135,7 @@ WHERE rp.progress >= 99
   /* Legacy/restored author rows may have no search_name: OPDS navigation reads it (NULL-tolerant
      there), this pass makes those authors addressable again. Cheap: the search_name index exists
      on upgraded DBs, and a fresh DB has no rows. */
-  backfillAuthorSearchNames();
+  backfillCatalogSearchNames();
   ensureFlibustaSidecarSchema();
   migrateBookSeriesJunction();
   ensureBookSeriesNoColumn();
@@ -3221,11 +3265,6 @@ export async function deleteSourceProgressive(
     db.prepare('DELETE FROM calibre_book_state WHERE source_id = ?').run(sid);
     db.prepare('DELETE FROM book_files WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
     db.prepare('DELETE FROM book_details_cache WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
-    /* cover_tones (src/services/cover-tones.js) is derived data with only an FK CASCADE: the books DELETE
-       below runs with foreign_keys=OFF to protect user data, so its rows would stay orphaned instead. */
-    if (db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cover_tones'`).get()) {
-      db.prepare('DELETE FROM cover_tones WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
-    }
     // Пользовательские данные (позиции, закладки, «прочитано» и т.д.) не удаляем:
     // запоминаем отпечаток книг и перепривязываем после повторной индексации.
     stashUserDataRefsForSource(sid);
@@ -3253,6 +3292,10 @@ export async function deleteSourceProgressive(
           db.prepare('DELETE FROM book_authors WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
           db.prepare('DELETE FROM book_series  WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
           db.prepare('DELETE FROM book_genres  WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
+          // A cover may finish processing during the yield above. Delete its derived row with the book.
+          if (db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cover_tones'`).get()) {
+            db.prepare('DELETE FROM cover_tones WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
+          }
           deleted = db.prepare('DELETE FROM books WHERE source_id = ?').run(sid).changes;
         })();
       } finally {
@@ -3589,6 +3632,17 @@ export function countMetaByPrefix(prefix) {
   // substr, not LIKE: a username may contain `%` / `_` and must not turn into a pattern.
   _stmtCountMetaByPrefix ??= db.prepare(`SELECT COUNT(*) AS n FROM meta WHERE value != '' AND substr(key, 1, ?) = ?`);
   return Number(_stmtCountMetaByPrefix.get(p.length, p)?.n) || 0;
+}
+
+let _stmtListMetaByPrefix = null;
+/** Non-empty meta rows whose key starts with `prefix`, for small per-user lists (device tokens). */
+export function listMetaByPrefix(prefix) {
+  const p = String(prefix || '');
+  if (!p) return [];
+  _stmtListMetaByPrefix ??= db.prepare(
+    `SELECT key, value FROM meta WHERE value != '' AND substr(key, 1, ?) = ? ORDER BY key`
+  );
+  return _stmtListMetaByPrefix.all(p.length, p);
 }
 
 const LIBRARY_STATS_META_KEY = 'library_stats_snapshot';
@@ -4950,18 +5004,21 @@ export function deleteReadingHistoryEntry(username, bookId) {
 /** Восстановление строки истории (для отмены удаления в профиле). */
 let _stmtUpsertReadHistory = null;
 
-/** ISO timestamp only: Android may post garbage, and a junk string sorted above real dates in the history. */
-function normalizeLastOpenedAt(value) {
-  if (typeof value !== 'string') return new Date().toISOString();
-  const trimmed = value.trim();
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(trimmed) || !Number.isFinite(Date.parse(trimmed))) {
-    return new Date().toISOString();
-  }
-  return trimmed;
+/**
+ * The history index sorts timestamp text. Store UTC with a space, as SQLite's CURRENT_TIMESTAMP does,
+ * so a restored morning entry cannot sort ahead of a normal evening entry on the same day.
+ */
+export function normalizeReadingHistoryTimestamp(value) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  const sqliteUtc = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/.exec(trimmed);
+  const iso = sqliteUtc ? `${sqliteUtc[1]}T${sqliteUtc[2]}Z` : trimmed;
+  const parsed = /^\d{4}-\d{2}-\d{2}T/.test(iso) ? Date.parse(iso) : NaN;
+  return new Date(Number.isFinite(parsed) ? parsed : Date.now())
+    .toISOString().replace('T', ' ').replace(/(?:\.000)?Z$/, '');
 }
 
 export function upsertReadingHistoryEntry(username, bookId, lastOpenedAt, openCount) {
-  const opened = normalizeLastOpenedAt(lastOpenedAt);
+  const opened = normalizeReadingHistoryTimestamp(lastOpenedAt);
   const count = Math.max(1, Number(openCount) || 1);
   _stmtUpsertReadHistory ??= db.prepare(`
     INSERT INTO reading_history(username, book_id, last_opened_at, open_count)
@@ -5045,19 +5102,25 @@ export function addReaderBookmark(username, bookId, position, title) {
 
 let _stmtDelReaderBm = null;
 /** @returns {boolean} true when a row was actually deleted (routes answer 404 otherwise). */
-export function deleteReaderBookmark(id, username) {
-  _stmtDelReaderBm ??= db.prepare('DELETE FROM reader_bookmarks WHERE id = ? AND username = ?');
-  const row = db.prepare('SELECT book_id FROM reader_bookmarks WHERE id = ? AND username = ?').get(id, username);
+export function deleteReaderBookmark(id, username, bookId = null) {
+  _stmtDelReaderBm ??= db.prepare(`
+    DELETE FROM reader_bookmarks
+    WHERE id = ? AND username = ? AND (? IS NULL OR book_id = ?)
+    RETURNING book_id
+  `);
+  const row = _stmtDelReaderBm.get(id, username, bookId, bookId);
   if (!row) return false;
-  const changes = _stmtDelReaderBm.run(id, username).changes;
-  if (changes > 0 && row.book_id) touchReaderBookRevision(username, row.book_id, 'bookmarks_rev');
-  return changes > 0;
+  if (row.book_id) touchReaderBookRevision(username, row.book_id, 'bookmarks_rev');
+  return true;
 }
 
-export function updateReaderBookmarkTitle(id, username, title) {
-  const row = db.prepare('SELECT book_id FROM reader_bookmarks WHERE id = ? AND username = ?').get(id, username);
+export function updateReaderBookmarkTitle(id, username, title, bookId = null) {
+  const row = db.prepare(`
+    UPDATE reader_bookmarks SET title = ?
+    WHERE id = ? AND username = ? AND (? IS NULL OR book_id = ?)
+    RETURNING book_id
+  `).get(String(title || ''), id, username, bookId, bookId);
   if (!row) return false;
-  db.prepare('UPDATE reader_bookmarks SET title = ? WHERE id = ? AND username = ?').run(String(title || ''), id, username);
   touchReaderBookRevision(username, row.book_id, 'bookmarks_rev');
   return true;
 }
@@ -5281,40 +5344,39 @@ export function addReaderAnnotation(username, bookId, cfi, text, note, color) {
   return _stmtFindReaderAnnotationByCfi.get(username, bookId, anchor)?.id ?? null;
 }
 
-let _stmtUpdReaderAnnotationNote = null;
-let _stmtUpdReaderAnnotationColor = null;
-let _stmtUpdReaderAnnotationBoth = null;
+let _stmtUpdateReaderAnnotation = null;
 /** @returns {boolean} false when the annotation does not exist for this user (routes answer 404). */
-export function updateReaderAnnotation(id, username, { note, color } = {}) {
-  const row = db.prepare('SELECT book_id FROM reader_annotations WHERE id = ? AND username = ?').get(id, username);
+export function updateReaderAnnotation(id, username, { note, color } = {}, bookId = null) {
+  if (note === undefined && color === undefined) {
+    return Boolean(db.prepare('SELECT 1 FROM reader_annotations WHERE id = ? AND username = ? AND (? IS NULL OR book_id = ?)')
+      .get(id, username, bookId, bookId));
+  }
+  _stmtUpdateReaderAnnotation ??= db.prepare(`
+    UPDATE reader_annotations SET note = COALESCE(?, note), color = COALESCE(?, color)
+    WHERE id = ? AND username = ? AND (? IS NULL OR book_id = ?)
+    RETURNING book_id
+  `);
+  const row = _stmtUpdateReaderAnnotation.get(
+    note === undefined ? null : String(note), color === undefined ? null : String(color),
+    id, username, bookId, bookId
+  );
   if (!row) return false;
-  const hasNote = note !== undefined;
-  const hasColor = color !== undefined;
-  if (hasNote && hasColor) {
-    _stmtUpdReaderAnnotationBoth ??= db.prepare('UPDATE reader_annotations SET note = ?, color = ? WHERE id = ? AND username = ?');
-    _stmtUpdReaderAnnotationBoth.run(String(note), String(color), id, username);
-  } else if (hasNote) {
-    _stmtUpdReaderAnnotationNote ??= db.prepare('UPDATE reader_annotations SET note = ? WHERE id = ? AND username = ?');
-    _stmtUpdReaderAnnotationNote.run(String(note), id, username);
-  } else if (hasColor) {
-    _stmtUpdReaderAnnotationColor ??= db.prepare('UPDATE reader_annotations SET color = ? WHERE id = ? AND username = ?');
-    _stmtUpdReaderAnnotationColor.run(String(color), id, username);
-  }
-  if ((hasNote || hasColor) && row.book_id) {
-    touchReaderBookRevision(username, row.book_id, 'annotations_rev');
-  }
+  if (row.book_id) touchReaderBookRevision(username, row.book_id, 'annotations_rev');
   return true;
 }
 
 let _stmtDelReaderAnnotation = null;
 /** @returns {boolean} true when a row was actually deleted (routes answer 404 otherwise). */
-export function deleteReaderAnnotation(id, username) {
-  _stmtDelReaderAnnotation ??= db.prepare('DELETE FROM reader_annotations WHERE id = ? AND username = ?');
-  const row = db.prepare('SELECT book_id FROM reader_annotations WHERE id = ? AND username = ?').get(id, username);
+export function deleteReaderAnnotation(id, username, bookId = null) {
+  _stmtDelReaderAnnotation ??= db.prepare(`
+    DELETE FROM reader_annotations
+    WHERE id = ? AND username = ? AND (? IS NULL OR book_id = ?)
+    RETURNING book_id
+  `);
+  const row = _stmtDelReaderAnnotation.get(id, username, bookId, bookId);
   if (!row) return false;
-  const changes = _stmtDelReaderAnnotation.run(id, username).changes;
-  if (changes > 0 && row.book_id) touchReaderBookRevision(username, row.book_id, 'annotations_rev');
-  return changes > 0;
+  if (row.book_id) touchReaderBookRevision(username, row.book_id, 'annotations_rev');
+  return true;
 }
 
 function normalizeUiBrowseView(value) {

@@ -1972,7 +1972,15 @@ import {
     }).catch(() => {});
   }
 
-  async function removeBookmark(id) { try { await api('DELETE', '/bookmarks/' + id); await loadBookmarks(); renderBmTab(); } catch {} }
+  async function removeBookmark(id) {
+    try {
+      await api('DELETE', '/bookmarks/' + id);
+    } catch (error) {
+      if (error.status !== 404 || error.data?.code !== 'BOOKMARK_INVALID_ID') return;
+    }
+    await loadBookmarks();
+    renderBmTab();
+  }
 
   function goToBookmark(bm) { if (!view || !bm.position) return; view.goTo(bm.position).catch(console.error); closePanel(); }
 

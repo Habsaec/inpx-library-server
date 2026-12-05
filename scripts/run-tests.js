@@ -16,38 +16,57 @@ const testFiles = fs.readdirSync(testDir, { withFileTypes: true })
  * Prefer the bundled runtime (it matches the native modules), but a Node
  * binary that lives inside the workspace can be denied writes outside it by
  * a host sandbox (observed on Windows: mkdtemp in %TEMP% returns EPERM even
- * for a signed node.exe). Probe once; fall back to the system Node, or to a
- * copy of the bundled binary in the temp directory, instead of failing every
- * test file with EPERM.
+ * for a signed node.exe). Try an installed Node with a matching module ABI.
+ * When neither can use OS temp, give the bundled runtime an isolated temp
+ * folder inside the workspace so it can still load matching native modules.
  */
-function canWriteTemp(nodePath) {
+function canWriteTemp(nodePath, env = process.env, moduleAbi = '') {
   const probe = spawnSync(nodePath, ['-e',
     "const fs=require('fs'),os=require('os'),path=require('path');"
+    + 'if(process.argv[1] && process.versions.modules!==process.argv[1]) process.exit(1);'
     + "const d=fs.mkdtempSync(path.join(os.tmpdir(),'inpx-test-node-'));"
-    + 'fs.rmSync(d,{recursive:true,force:true});'
-  ], { stdio: 'ignore', windowsHide: true, timeout: 20000 });
+    + 'fs.rmSync(d,{recursive:true,force:true});',
+    moduleAbi
+  ], { stdio: 'ignore', windowsHide: true, timeout: 20000, env });
   return probe.status === 0;
 }
 
+function findCompatibleNode(nodeBin) {
+  const moduleAbi = spawnSync(nodeBin, ['-p', 'process.versions.modules'], {
+    encoding: 'utf8', windowsHide: true, timeout: 20000,
+  }).stdout?.trim();
+  if (!moduleAbi) return null;
+
+  const installed = process.platform === 'win32'
+    ? spawnSync('where.exe', ['node.exe'], { encoding: 'utf8', windowsHide: true, timeout: 20000 })
+      .stdout?.trim().split(/\r?\n/).filter(Boolean) || []
+    : [];
+  const candidates = new Set([process.execPath, ...installed]);
+  candidates.delete(nodeBin);
+  return [...candidates].find((candidate) => canWriteTemp(candidate, process.env, moduleAbi));
+}
+
 let nodeBin = fs.existsSync(bundledNode) ? bundledNode : process.execPath;
-let cleanupNodeCopy = null;
+let testEnv = process.env;
+let testTempDir = null;
 if (!canWriteTemp(nodeBin)) {
-  if (nodeBin !== process.execPath && canWriteTemp(process.execPath)) {
-    nodeBin = process.execPath;
+  const compatibleNode = findCompatibleNode(nodeBin);
+  if (compatibleNode) {
+    nodeBin = compatibleNode;
+    console.log(`[test] the bundled runtime cannot use the temp directory here; running tests with ${nodeBin}`);
   } else {
     try {
-      const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-test-node-'));
-      const copyPath = path.join(copyDir, process.platform === 'win32' ? 'node.exe' : 'node');
-      fs.copyFileSync(nodeBin, copyPath);
-      if (process.platform !== 'win32') fs.chmodSync(copyPath, 0o755);
-      nodeBin = copyPath;
-      cleanupNodeCopy = () => fs.rmSync(copyDir, { recursive: true, force: true });
+      const workspaceTemp = path.join(rootDir, 'tmp');
+      fs.mkdirSync(workspaceTemp, { recursive: true });
+      testTempDir = fs.mkdtempSync(path.join(workspaceTemp, 'test-run-'));
+      testEnv = { ...process.env, TMPDIR: testTempDir, TMP: testTempDir, TEMP: testTempDir };
+      if (!canWriteTemp(nodeBin, testEnv)) throw new Error('test runtime cannot write to the workspace temp directory');
+      console.log('[test] using an isolated temp directory inside the workspace');
     } catch (error) {
-      console.warn(`[test] could not prepare a temp copy of ${nodeBin}: ${error.message}`);
+      if (testTempDir) fs.rmSync(testTempDir, { recursive: true, force: true });
+      console.error(`[test] could not prepare temporary storage: ${error.message}`);
+      process.exit(1);
     }
-  }
-  if (nodeBin !== bundledNode) {
-    console.log(`[test] the bundled runtime cannot use the temp directory here; running tests with ${nodeBin}`);
   }
 }
 
@@ -60,11 +79,11 @@ const result = spawnSync(
     ...coverageArgs(),
     ...testFiles,
   ],
-  { cwd: rootDir, stdio: 'inherit' }
+  { cwd: rootDir, stdio: 'inherit', env: testEnv }
 );
 
-if (cleanupNodeCopy) {
-  try { cleanupNodeCopy(); } catch { /* best effort */ }
+if (testTempDir) {
+  try { fs.rmSync(testTempDir, { recursive: true, force: true }); } catch { /* best effort */ }
 }
 process.exit(result.status ?? 1);
 

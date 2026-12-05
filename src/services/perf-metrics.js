@@ -12,6 +12,19 @@ let inFlight = 0;
 
 /** Cheap idle check for background database maintenance; no route aggregation. */
 export function hasActiveRequests() { return inFlight > 0; }
+
+const streamingResponses = new WeakSet();
+
+/**
+ * A live-log SSE response stays open for the whole admin session. Counting it as an in-flight
+ * request kept `hasActiveRequests()` true forever, so the periodic WAL checkpoint was postponed
+ * indefinitely (fatal with SQLITE_WAL_AUTOCHECKPOINT=0). Stop counting it once it becomes a stream.
+ */
+export function markStreamingResponse(res) {
+  if (!res || streamingResponses.has(res)) return;
+  streamingResponses.add(res);
+  inFlight = Math.max(0, inFlight - 1);
+}
 let lastEventLoopLagMs = 0;
 const eventLoopLagSamples = [];
 const slowRequestRing = [];
@@ -70,7 +83,8 @@ export function createPerfMetricsMiddleware() {
     const finalize = () => {
       if (done) return;
       done = true;
-      inFlight = Math.max(0, inFlight - 1);
+      /* An SSE response already released its slot when it became a stream. */
+      if (!streamingResponses.delete(res)) inFlight = Math.max(0, inFlight - 1);
       const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
       const label = normalizeRouteLabel(req);
       const stats = getOrCreateRouteStats(label);

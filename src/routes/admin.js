@@ -38,6 +38,7 @@ import {
   getRecentSystemEvents, retainRecentSystemEvents, clearSystemEventsTable, subscribeSystemEvents
 } from '../services/system-events.js';
 import { getRecentRuntimeLogs, subscribeRuntimeLogs, getRuntimeLogFilePath } from '../services/runtime-logs.js';
+import { markStreamingResponse } from '../services/perf-metrics.js';
 import { restartScanScheduler, getSchedulerIntervalHours, getScheduleConfig, getNextRunAt, parseScheduleForm } from '../services/scheduler.js';
 import { getFolderWatchConfig, readFolderWatchStatus, reconcileFolderWatchers } from '../services/folder-watcher.js';
 import {
@@ -60,7 +61,7 @@ import {
   baseAppearanceMiddleware, listThemeSets, getThemeSchedule, saveThemeSchedule,
   createThemeSet, duplicateThemeSet, resetThemeSetToMainLook, updateThemeSet, updateThemeSetSettings, syncThemeSetFiles,
   deleteThemeSet, moveThemeSet, resolveThemeSetAt, upcomingThemeSetChanges, getThemeSet, setManualThemeLook,
-  runWithThemeEdit, currentThemeEditDraft, migrateThemeSets, THEME_SET_PREVIEW_COOKIE,
+  runWithThemeEdit, currentThemeEditChanges, migrateAppearanceSettings, THEME_SET_PREVIEW_COOKIE,
 } from '../services/theme-sets.js';
 import {
   setSetting, getSetting, invalidateSettingsCache, encryptValue, decryptValue, getSources, getSourceById,
@@ -652,6 +653,7 @@ export function registerAdminRoutes(app, deps) {
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
+    markStreamingResponse(res);
     const initial = getRecentSystemEvents({
       page: 1, pageSize: SYSTEM_EVENTS_MAX_COUNT,
       level: filters.level, category: filters.category
@@ -699,6 +701,7 @@ export function registerAdminRoutes(app, deps) {
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
+    markStreamingResponse(res);
 
     let unsubscribe = null;
     let heartbeat = null;
@@ -887,9 +890,6 @@ export function registerAdminRoutes(app, deps) {
 
   const previewCookieOptions = { httpOnly: true, sameSite: 'lax', path: '/' };
 
-  /** The theme the appearance editor edits (`?theme=<id>` on GET, `theme` field on POST), or null. */
-  const editedThemeFrom = (source = {}) => getThemeSet(String(lastFormFieldValue(source.theme) || '').trim());
-
   /**
    * The appearance write target: `{ theme, error }`. A stale theme id (deleted in another tab) must
    * not silently turn «Сохранить» into a write to the main look.
@@ -920,10 +920,18 @@ export function registerAdminRoutes(app, deps) {
     }))
     : { ui: getUiCustomization(), appearance: getUiAppearanceFormState() });
 
+  /**
+   * Only the keys this request changed in the theme draft. The draft is a snapshot taken when the
+   * edit started; an upload awaits image processing for hundreds of ms, and committing the whole
+   * snapshot afterwards overwrote a setting saved meanwhile (e.g. the header height) with its old
+   * value.
+   */
+  const themeDraftChanges = (theme) => currentThemeEditChanges(theme?.settings || {});
+
   /** Writes the theme editor's draft into the theme's stored settings. */
   const commitThemeDraft = (theme) => {
-    const draft = currentThemeEditDraft();
-    if (draft) updateThemeSetSettings(theme.id, draft);
+    const changes = themeDraftChanges(theme);
+    if (changes && Object.keys(changes).length) updateThemeSetSettings(theme.id, changes);
     return getThemeSet(theme.id) || theme;
   };
 
@@ -962,8 +970,9 @@ export function registerAdminRoutes(app, deps) {
 
   /* Page 2: the editor of one theme (or of the main look, without ?theme=). */
   app.get('/admin/appearance/theme', requireAdminWeb, (req, res) => {
+    const { theme: editedTheme, error } = editTargetFrom(req.query);
+    if (error) return res.redirect(listPath(t(error), '#themes'));
     const now = new Date();
-    const editedTheme = getThemeSet(String(req.query.theme || ''));
     const ui = editedTheme
       ? runWithThemeEdit(editedTheme, () => getUiCustomization())
       : getUiCustomization();
@@ -1215,7 +1224,7 @@ export function registerAdminRoutes(app, deps) {
       if (theme) {
         runWithThemeEdit(theme, () => {
           removeUiAsset(asset);
-          syncThemeSetFiles(theme.id, currentThemeEditDraft());
+          syncThemeSetFiles(theme.id, themeDraftChanges(theme));
         });
       } else {
         removeUiAsset(asset);
@@ -1296,7 +1305,7 @@ export function registerAdminRoutes(app, deps) {
       if (theme) {
         await runWithThemeEdit(theme, async () => {
           await saveUiAsset(asset, buffer, { originalName });
-          syncThemeSetFiles(theme.id, currentThemeEditDraft());
+          syncThemeSetFiles(theme.id, themeDraftChanges(theme));
         });
       } else {
         await saveUiAsset(asset, buffer, { originalName });
@@ -1325,7 +1334,7 @@ export function registerAdminRoutes(app, deps) {
       if (theme) {
         runWithThemeEdit(theme, () => {
           removeUiAsset(asset);
-          syncThemeSetFiles(theme.id, currentThemeEditDraft());
+          syncThemeSetFiles(theme.id, themeDraftChanges(theme));
         });
       } else {
         removeUiAsset(asset);
@@ -1391,7 +1400,7 @@ export function registerAdminRoutes(app, deps) {
       if (theme) {
         runWithThemeEdit(theme, () => {
           spec.fn();
-          syncThemeSetFiles(theme.id, currentThemeEditDraft());
+          syncThemeSetFiles(theme.id, themeDraftChanges(theme));
         });
       } else {
         spec.fn();
@@ -2094,10 +2103,9 @@ export function registerAdminRoutes(app, deps) {
         includeSources: !('includeSources' in req.query) || flag('includeSources')
       });
       if (!dryRun) {
-        /* Restored settings are written by the worker: drop the settings cache, then upgrade old
-           partial theme snapshots right away instead of waiting for the next boot. */
+        /* Restored settings are written by the worker. Apply the same appearance upgrades as at boot. */
         invalidateSettingsCache();
-        migrateThemeSets();
+        migrateAppearanceSettings();
         invalidateUiCustomizationCache();
         clearPageDataCache();
         logSystemEvent('info', 'operations', 'portable backup restored', { user: req.user.username, ...summary, header: undefined });

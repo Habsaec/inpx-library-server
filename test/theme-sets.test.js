@@ -10,6 +10,7 @@ import {
   normalizeThemeSchedule,
   saveThemeSchedule,
   migrateLegacyHeaders,
+  migrateAppearanceSettings,
   migrateThemeSets,
   setManualThemeLook,
   resolveThemeSetAt,
@@ -28,6 +29,7 @@ import {
   runWithThemeEdit,
   runWithThemeSetPreview,
   currentThemeEditDraft,
+  currentThemeEditChanges,
   currentThemeSetPreview,
   themeSetSetting,
   uiSetSetting,
@@ -245,6 +247,22 @@ test('theme pictures and the custom font are written into the theme and served b
   resetAll();
 });
 
+test('an upload commits only its own draft changes, not the stale snapshot', async () => {
+  resetAll();
+  setSetting('ui_header_height', '70');
+  const theme = createThemeSet({ name: 'Race' });
+  await runWithThemeEdit(theme, async () => {
+    /* This request changes the accent; meanwhile another save changes the header height. */
+    uiSetSetting('ui_accent_dark', '#123456');
+    updateThemeSetSettings(theme.id, { ui_header_height: '120' });
+    syncThemeSetFiles(theme.id, currentThemeEditChanges(theme.settings));
+  });
+  const saved = getThemeSet(theme.id);
+  assert.equal(saved.settings.ui_header_height, '120', 'the concurrent save is not rolled back');
+  assert.equal(saved.settings.ui_accent_dark, '#123456', 'the upload change is applied');
+  resetAll();
+});
+
 test('create, duplicate, rename, move and delete', () => {
   resetAll();
   setSetting('ui_accent_dark', '#00aa55');
@@ -322,14 +340,16 @@ test('one-time migration turns former partial snapshots into full themes without
     from: '12-20',
     to: '01-10',
     settings: { ui_glass_color_dark: '#223344', ui_accent_dark: '#00ff00', ui_decor: 'snow', ui_show_logo: '0' },
-    files: ['header-light.webp', 'header-dark.webp'],
+    files: ['header.webp'],
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
   };
   const logoSet = { ...legacy, id: 'abcd5678', name: 'Own logo', includeLogo: true, files: ['logo.png'] };
+  fs.writeFileSync(themeSetFilePath(legacy.id, 'header.webp'), 'old shared header');
+  fs.writeFileSync(themeSetFilePath(logoSet.id, 'logo.png'), 'own logo');
   setSetting(THEME_SETS_SETTING, JSON.stringify([legacy, logoSet]));
 
-  migrateThemeSets();
+  migrateAppearanceSettings();
   const [migrated, ownLogo] = listThemeSets();
   assert.equal(migrated.settings.ui_glass_color_dark, '#223344', 'former own values stay');
   assert.equal(migrated.settings.ui_accent_dark, '#00ff00');
@@ -343,7 +363,12 @@ test('one-time migration turns former partial snapshots into full themes without
   }
   assert.ok(!migrated.files.includes('background.webp'), 'the snapshot had no background → it keeps none');
   assert.ok(ownLogo.files.includes('logo.png'));
+  assert.equal(fs.readFileSync(themeSetFilePath(ownLogo.id, 'logo.png'), 'utf8'), 'own logo');
   assert.ok(!ownLogo.files.includes('favicon-32.png'), 'an own-logo snapshot never showed the main favicon');
+  for (const mode of ['light', 'dark']) {
+    assert.ok(migrated.files.includes(`header-${mode}.webp`));
+    assert.equal(fs.readFileSync(themeSetFilePath(migrated.id, `header-${mode}.webp`), 'utf8'), 'old shared header');
+  }
   assert.equal(getSetting(THEME_SETS_SCHEMA_SETTING), '2');
 
   /* the look does not change at the moment of the upgrade */
@@ -384,6 +409,21 @@ test('manual activation and deactivation pause the calendar without changing sav
   resetAll();
 });
 
+test('saving the schedule preserves a manual look until the admin resumes it', () => {
+  resetAll();
+  const chosen = createThemeSet({ name: 'Manual' });
+  const scheduled = createThemeSet({ name: 'Scheduled', from: '01-01', to: '12-31' });
+  setManualThemeLook(chosen.id);
+  saveThemeSchedule({ mode: 'calendar' });
+  assert.equal(resolveThemeSetAt(new Date())?.id, chosen.id);
+  setManualThemeLook('main');
+  saveThemeSchedule({ mode: 'calendar', every: 2 });
+  assert.equal(resolveThemeSetAt(new Date()), null);
+  setManualThemeLook();
+  assert.equal(resolveThemeSetAt(new Date())?.id, scheduled.id);
+  resetAll();
+});
+
 test('light and dark header files are captured, served and migrated independently', () => {
   resetAll();
   for (const mode of ['light', 'dark']) fs.writeFileSync(path.join(uiDir, `header-${mode}.webp`), `set-${mode}`);
@@ -402,6 +442,10 @@ test('light and dark header files are captured, served and migrated independentl
     };
     assert.equal(serveUiAsset(`header-${mode}`, res, theme.id), true);
   }
+  const publicUi = getPublicUiSettingsJson();
+  assert.equal(publicUi.hasCustomHeader, true);
+  assert.deepEqual(publicUi.headerVariants, getUiCustomization().headerVariants);
+  assert.equal(publicUi.headerUrl, publicUi.headerVariants.dark);
   resetAll();
 });
 
@@ -409,6 +453,11 @@ test('former shared headers become two independent pictures without replacing ex
   resetAll();
   fs.writeFileSync(path.join(uiDir, 'header.webp'), 'old shared');
   fs.writeFileSync(path.join(uiDir, 'header-dark.webp'), 'own dark');
+  migrateLegacyHeaders();
+  assert.equal(fs.readFileSync(path.join(uiDir, 'header-light.webp'), 'utf8'), 'old shared');
+  assert.equal(fs.readFileSync(path.join(uiDir, 'header-dark.webp'), 'utf8'), 'own dark');
+  assert.equal(fs.existsSync(path.join(uiDir, 'header.webp')), false);
+  fs.writeFileSync(path.join(uiDir, 'header.webp'), 'left over after a partial migration');
   migrateLegacyHeaders();
   assert.equal(fs.readFileSync(path.join(uiDir, 'header-light.webp'), 'utf8'), 'old shared');
   assert.equal(fs.readFileSync(path.join(uiDir, 'header-dark.webp'), 'utf8'), 'own dark');

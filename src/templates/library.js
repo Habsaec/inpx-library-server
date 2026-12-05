@@ -2518,9 +2518,9 @@ function renderNoteGroups(items, group) {
 
 function renderReaderListPage({ title, subtitle, total, rows, basePath, page, pageSize, user, stats, indexStatus, csrfToken }) {
   const content = `
-    <section class="page-intro page-intro-slim">
+    <section class="page-intro page-intro-slim" data-profile-page-stats data-reader-bm-total="${total}">
       <div class="page-intro-copy">
-        <h1>${escapeHtml(title)} <span class="profile-section-count">(${formatLocaleInt(total)})</span></h1>
+        <h1>${escapeHtml(title)} <span class="profile-section-count">(<span data-profile-reader-bm-count>${formatLocaleInt(total)}</span>)</span></h1>
         <p>${escapeHtml(subtitle)}</p>
       </div>
     </section>
@@ -2906,7 +2906,7 @@ export function renderProfileSettings({
   contentLangOptions = [], contentLangs = [],
   kosyncUrl = '', kosyncHasPassword = false,
   hideRead = false, downloadFormat = '', downloadFormatOptions = [], telegramDigest = false,
-  homeLayout = null,
+  homeLayout = null, devices = [], deviceLimit = 10,
   section = 'account'
 } = {}) {
   const fmtDate = (d) => formatLocaleDateLong(d);
@@ -2918,6 +2918,24 @@ export function renderProfileSettings({
       <div class="table-row table-row-stack profile-form-row">
         <div>
           ${renderAppPairWidget()}
+        </div>
+      </div>
+      <div class="table-row table-row-stack profile-form-row">
+        <div>
+          <strong>${escapeHtml(t('profile.devices.title'))}</strong>
+          <p class="muted" style="margin:4px 0 8px;font-size:12px;">${escapeHtml(tp('profile.devices.hint', { limit: deviceLimit }))}</p>
+          ${devices.length
+            ? `<ul class="profile-device-list">
+                ${devices.map((device) => `
+                  <li class="profile-device">
+                    <span>${escapeHtml(device.deviceName)}${device.current ? ` · <span class="muted">${escapeHtml(t('profile.devices.current'))}</span>` : ''}${device.createdAt ? ` <span class="muted">· ${escapeHtml(fmtDate(device.createdAt))}</span>` : ''}</span>
+                    <form method="post" action="/profile/devices/${encodeURIComponent(device.tokenId)}/revoke" class="admin-inline-form" data-confirm="${escapeHtml(t('profile.devices.revokeConfirm'))}">
+                      ${csrfHiddenField(csrfToken)}
+                      <button type="submit" class="button-danger">${escapeHtml(t('profile.devices.revoke'))}</button>
+                    </form>
+                  </li>`).join('')}
+              </ul>`
+            : `<p class="muted" style="margin:0;">${escapeHtml(t('profile.devices.empty'))}</p>`}
         </div>
       </div>
       <div class="table-row table-row-stack profile-form-row">

@@ -1941,6 +1941,10 @@ function renderThemeCardsSection({ sets = [], schedule = {}, active = null, main
         <div class="ui-theme-card-meta">${escapeHtml(t('admin.ui.sets.mainCardHint'))}</div>
         <div class="ui-theme-card-actions">
           <a class="button button-primary" href="/admin/appearance/theme#theme">${escapeHtml(t('admin.ui.sets.editMain'))}</a>
+          ${mainActive ? '' : `<form method="post" action="/admin/settings/ui/sets/main" data-confirm="${escapeHtml(t('admin.ui.sets.confirmShowMain'))}">
+            ${csrfHiddenField(csrfToken)}
+            <button type="submit" class="button">${escapeHtml(t('admin.ui.sets.showMain'))}</button>
+          </form>`}
         </div>
       </div>
     </li>`;
@@ -1986,7 +1990,7 @@ function renderThemeCardsSection({ sets = [], schedule = {}, active = null, main
         <div class="ui-theme-card-actions">
           <a class="button" href="/admin/appearance/theme?theme=${escapeHtml(set.id)}#theme">${escapeHtml(t('admin.ui.sets.edit'))}</a>
           ${isActive
-    ? post(set, 'deactivate', t('admin.ui.sets.showMain'), 'button', t('admin.ui.sets.confirmShowMain'), t('admin.ui.sets.showMainHint'))
+    ? ''
     : post(set, 'activate', t('admin.ui.sets.activate'), 'button button-primary', t('admin.ui.sets.confirmActivate'), t('admin.ui.sets.activateHint'))}
           <a class="button" href="/admin/settings/ui/sets/${escapeHtml(set.id)}/preview" title="${escapeHtml(t('admin.ui.sets.previewHint'))}">${escapeHtml(t('admin.ui.sets.preview'))}</a>
         </div>
@@ -2015,16 +2019,12 @@ function renderThemeCardsSection({ sets = [], schedule = {}, active = null, main
         <p class="admin-card-subtitle">${escapeHtml(t('admin.ui.sets.listHint'))}</p>
         <p class="admin-field-hint">${escapeHtml(t('admin.ui.sets.actionsHint'))}</p>
         <p><strong>${escapeHtml(t('admin.ui.sets.nowShown'))}</strong> ${escapeHtml(activeName)}${activeReason ? ` <span class="muted">— ${escapeHtml(activeReason)}</span>` : ''}</p>
-        ${schedule.manual ? `<p class="admin-field-hint">${escapeHtml(t('admin.ui.sets.manualHint'))}</p>
+        ${schedule.manual && schedule.mode !== 'off' ? `<p class="admin-field-hint">${escapeHtml(t('admin.ui.sets.manualHint'))}</p>
         <div class="ui-theme-card-actions">
-          ${schedule.mode === 'off' ? '' : `<form method="post" action="/admin/settings/ui/sets/resume">
+          <form method="post" action="/admin/settings/ui/sets/resume">
             ${csrfHiddenField(csrfToken)}
             <button type="submit" class="button">${escapeHtml(t('admin.ui.sets.resume'))}</button>
-          </form>`}
-          ${schedule.manual !== 'main' ? `<form method="post" action="/admin/settings/ui/sets/main">
-            ${csrfHiddenField(csrfToken)}
-            <button type="submit" class="button">${escapeHtml(t('admin.ui.sets.showMain'))}</button>
-          </form>` : ''}
+          </form>
         </div>` : ''}
         <ul class="ui-theme-cards">${mainCard}${rows}</ul>
       </div>`;
@@ -2097,8 +2097,9 @@ export function renderAdminAppearance({
   homeNewestCountDefault = 12, mainLook = {}, flash = '', csrfToken = '',
   themeSets = { sets: [], schedule: { mode: 'off' }, active: null, upcoming: [] },
 }) {
+  const flashType = flash === t('admin.ui.sets.errorNotFound') ? 'error' : 'success';
   const content = `
-    ${flash ? renderAlert('success', flash) : ''}
+    ${flash ? renderAlert(flashType, flash) : ''}
     <div class="admin-appearance-layout">
       <p class="admin-page-intro">${escapeHtml(t('admin.ui.sets.listIntro'))}</p>
       ${renderSiteSettingsCard({ siteName, homeSubtitle, homeNewestCount, homeNewestCountDefault, csrfToken })}

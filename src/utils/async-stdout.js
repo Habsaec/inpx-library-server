@@ -8,20 +8,31 @@
  * запись, main thread (event loop) встаёт на 2–4 с — те самые `[perf] event loop stalled`.
  * `aa24d56` уже сделал асинхронной запись в `runtime.log`/`index.log`, но stdout-поток остался
  * синхронным. Здесь строки копятся в памяти и уходят в fd через асинхронный `fs.write`
- * (threadpool): порядок сохраняется, на выходе процесса очередь дописывается синхронно.
+ * (threadpool): штатное завершение ждёт, пока очередь допишется.
+ *
+ * Очередь одна на все обёрнутые потоки. Раньше stdout и stderr имели каждая свою очередь и
+ * два `fs.write` в threadpool могли завершиться в любом порядке: строки 1 (stdout), 2 (stderr),
+ * 3 (stdout) попадали в общий `server.log` как 1, 3, 2. Один писатель и FIFO сохраняют
+ * последовательность вызовов, даже когда оба fd указывают на один файл.
  *
  * TTY и pipe (Docker, терминал) не трогаем: там запись либо уже неблокирующая (Linux pipe),
  * либо нужна интерактивность, а менять поведение логирования без нужды нельзя.
  *
- * Очередь ограничена `MAX_PENDING_BYTES` на поток: если диск завис надолго, вместо роста памяти
- * очередь дописывается синхронно и новые данные пишутся как раньше (деградация, не потеря).
+ * При переполнении без активной записи можно дописать очередь синхронно.
+ * Если асинхронная запись уже идёт, пропускаем лишние записи и отмечаем это в журнале.
  */
 import fs from 'node:fs';
 
 const MAX_PENDING_BYTES = 4 * 1024 * 1024;
+const MAX_PENDING_RECORDS = 4096;
 
-/** fd → состояние очереди (по одному писателю на поток). */
-const queues = new Map();
+/** FIFO записей всех обёрнутых потоков: `{ fd, buffer, origWrite }`. */
+let pending = [];
+let pendingBytes = 0;
+let writing = false;
+let scheduled = false;
+let dropped = null;
+const drainWaiters = [];
 /** Потоки, которые уже обёрнуты (fd может переиспользоваться между тестами). */
 const installedStreams = new WeakSet();
 let installed = false;
@@ -59,54 +70,56 @@ function writeAll(fd, data, done) {
   step();
 }
 
-function flushQueueSync(queue) {
-  if (!queue.chunks.length) return;
-  const data = Buffer.concat(queue.chunks);
-  queue.chunks = [];
-  queue.bytes = 0;
-  try {
-    queue.origWrite(data);
-  } catch {
-    /* best-effort, как и асинхронная запись */
+function flushNext() {
+  if (writing) return;
+  if (!pending.length && dropped) {
+    const { fd, count } = dropped;
+    dropped = null;
+    const buffer = Buffer.from(`[log] dropped ${count} stdout/stderr writes (log backlog limit)\n`);
+    pending.push({ fd, buffer });
+    pendingBytes += buffer.length;
   }
-}
-
-function flushQueue(queue) {
-  if (queue.writing || !queue.chunks.length) return;
-  queue.writing = true;
-  const data = Buffer.concat(queue.chunks);
-  queue.chunks = [];
-  queue.bytes = 0;
-  writeAll(queue.fd, data, () => {
-    queue.writing = false;
-    if (queue.chunks.length) flushQueue(queue);
+  if (!pending.length) {
+    for (const resolve of drainWaiters.splice(0)) resolve();
+    return;
+  }
+  writing = true;
+  const record = pending.shift();
+  writeAll(record.fd, record.buffer, () => {
+    pendingBytes -= record.buffer.length;
+    writing = false;
+    flushNext();
   });
 }
 
-function scheduleQueue(queue) {
-  if (queue.scheduled || queue.writing) return;
-  queue.scheduled = true;
+function scheduleFlush() {
+  if (scheduled || writing) return;
+  scheduled = true;
   setImmediate(() => {
-    queue.scheduled = false;
-    flushQueue(queue);
+    scheduled = false;
+    flushNext();
   });
 }
 
-function enqueue(queue, buffer) {
-  if (queue.bytes + buffer.length > MAX_PENDING_BYTES) {
-    /* Диск завис: не растим память бесконечно — дописываем накопленное синхронно,
-       дальше ведём себя как прежний синхронный stdout. Порядок строк сохраняется. */
-    flushQueueSync(queue);
+function enqueue(record) {
+  if (!record.buffer.length) return;
+  if (pendingBytes + record.buffer.length > MAX_PENDING_BYTES || pending.length >= MAX_PENDING_RECORDS) {
+    if (writing) {
+      dropped ??= { fd: record.fd, count: 0 };
+      dropped.count += 1;
+      return;
+    }
+    flushAllSync();
     try {
-      queue.origWrite(buffer);
+      record.origWrite(record.buffer);
     } catch {
       /* best-effort */
     }
     return;
   }
-  queue.chunks.push(buffer);
-  queue.bytes += buffer.length;
-  scheduleQueue(queue);
+  pending.push(record);
+  pendingBytes += record.buffer.length;
+  scheduleFlush();
 }
 
 /**
@@ -125,23 +138,17 @@ export function installAsyncStream(stream, fd) {
   /* TTY, pipe и сокеты не трогаем: там поведение прежнее. */
   if (!stat.isFile() || stream.isTTY) return false;
 
-  const queue = {
-    fd,
-    chunks: [],
-    bytes: 0,
-    writing: false,
-    scheduled: false,
-    origWrite: stream.write.bind(stream)
-  };
+  const origWrite = stream.write.bind(stream);
   installedStreams.add(stream);
-  queues.set(fd, queue);
 
   stream.write = (chunk, encoding, callback) => {
     if (typeof encoding === 'function') {
       callback = encoding;
       encoding = undefined;
     }
-    if (chunk !== null && chunk !== undefined) enqueue(queue, normalizeChunk(chunk, encoding));
+    if (chunk !== null && chunk !== undefined) {
+      enqueue({ fd, buffer: normalizeChunk(chunk, encoding), origWrite });
+    }
     if (typeof callback === 'function') process.nextTick(callback);
     /* Синхронный stdout всегда возвращал true; контракт Writable сохраняем. */
     return true;
@@ -149,9 +156,26 @@ export function installAsyncStream(stream, fd) {
   return true;
 }
 
-/** Досинхронизирует всё, что осталось в очередях (вешается на `process.exit`). */
+/** Точка принудительного выхода. Активную запись нельзя обогнать синхронным сбросом. */
 function flushAllSync() {
-  for (const queue of queues.values()) flushQueueSync(queue);
+  if (writing || !pending.length) return;
+  const rest = pending;
+  pending = [];
+  pendingBytes = 0;
+  for (const record of rest) {
+    try {
+      record.origWrite(record.buffer);
+    } catch {
+      /* best-effort, как и асинхронная запись */
+    }
+  }
+}
+
+export function drainAsyncStdout() {
+  return new Promise((resolve) => {
+    drainWaiters.push(resolve);
+    flushNext();
+  });
 }
 
 /**

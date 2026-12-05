@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {
+  MIGRATIONS,
   runMigrations,
   getCurrentSchemaVersion,
   setSchemaVersion
@@ -10,6 +11,28 @@ import {
 function makeDb() {
   return new Database(':memory:');
 }
+
+test('migration aligns old ISO reading-history dates with SQLite UTC ordering', () => {
+  const db = makeDb();
+  try {
+    db.exec(`
+      CREATE TABLE reading_history (book_id TEXT, last_opened_at TEXT);
+      INSERT INTO reading_history VALUES
+        ('morning', '2026-02-03T11:05:06.123+07:00'),
+        ('evening', '2026-02-03 20:00:00'),
+        ('previous-day', '2026-02-03T01:02:03.000+03:00');
+    `);
+    setSchemaVersion(db, 1);
+    assert.deepEqual(runMigrations(db, MIGRATIONS).applied, [2]);
+    assert.deepEqual(db.prepare('SELECT * FROM reading_history ORDER BY last_opened_at DESC').all(), [
+      { book_id: 'evening', last_opened_at: '2026-02-03 20:00:00' },
+      { book_id: 'morning', last_opened_at: '2026-02-03 04:05:06.123' },
+      { book_id: 'previous-day', last_opened_at: '2026-02-02 22:02:03' },
+    ]);
+  } finally {
+    db.close();
+  }
+});
 
 test('runMigrations applies pending migrations in order', () => {
   const db = makeDb();

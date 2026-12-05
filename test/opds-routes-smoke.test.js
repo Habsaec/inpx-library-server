@@ -5,6 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import express from 'express';
 import { initDb, db } from '../src/db.js';
 import { registerOpdsRoutes } from '../src/routes/opds.js';
@@ -18,15 +20,24 @@ function insertBook(id, title, authors, series = '') {
       series_sort, series_index, title_search, authors_search, series_search,
       genres_search, keywords_search, file_name, archive_name, size, lib_id, deleted,
       ext, date, lang, keywords, lib_rate, source_id
-    ) VALUES (?, ?, ?, 'sf', ?, '1', ?, '', '', 1, ?, '', '', '', '', ?, 'a.zip', 1000, ?, 0, 'fb2', '2026-11-01', 'ru', '', 0, 1)
-  `).run(id, title, authors, series, title.toLowerCase(), title.toLowerCase(), `${id}.fb2`, id);
+    ) VALUES (?, ?, ?, 'sf', ?, '1', ?, '', '', 1, ?, '', '', '', '', ?, '', 1000, ?, 0, 'fb2', '2026-11-01', 'ru', '', 0, 1)
+  `).run(id, title, authors, series, title.toLowerCase(), title.toLowerCase(), id.replace(':', '-'), id);
 }
 
 test('OPDS v1 / v2 feeds answer 200 with well-formed output', async (t) => {
   initDb();
+  const booksDir = path.join(process.env.DATA_DIR, 'books');
+  await fs.mkdir(booksDir);
+  await fs.writeFile(path.join(booksDir, 's1-1.fb2'), `<?xml version="1.0" encoding="UTF-8"?>
+    <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+      <description><title-info><book-title>Первая &amp; книга</book-title>
+        <annotation><p>Описание тестовой книги</p></annotation>
+      </title-info></description>
+      <body><section><p>Текст тестовой книги</p></section></body>
+    </FictionBook>`);
   for (const table of ['book_series', 'book_authors', 'books', 'authors', 'series_catalog']) db.exec(`DELETE FROM ${table}`);
   db.exec('DELETE FROM sources WHERE id = 1');
-  db.prepare(`INSERT INTO sources (id, name, type, path, enabled) VALUES (1, 'src', 'folder', '/', 1)`).run();
+  db.prepare(`INSERT INTO sources (id, name, type, path, enabled) VALUES (1, 'src', 'folder', ?, 1)`).run(booksDir);
   db.prepare(`INSERT INTO authors (name, display_name, sort_name, search_name, book_count) VALUES ('автор,имя', 'Автор Имя', 'автор имя', 'автор имя', 2)`).run();
   db.prepare(`INSERT INTO series_catalog (name, display_name, sort_name, search_name, book_count) VALUES ('серия', 'Серия', 'серия', 'серия', 1)`).run();
   insertBook('s1:1', 'Первая & книга', 'Автор,Имя', 'Серия');
@@ -68,6 +79,7 @@ test('OPDS v1 / v2 feeds answer 200 with well-formed output', async (t) => {
     assert.equal(res.status, 200, `${path} → ${res.status} ${body.slice(0, 200)}`);
     assert.match(body, /^<\?xml/, path);
     assert.doesNotMatch(body, /&(?!amp;|lt;|gt;|quot;|#)/, `${path}: stray &`);
+    if (path === '/opds/book?uid=s1:1') assert.match(body, /Описание тестовой книги/);
   }
   const authorFeed = await (await fetch(base + `/opds/author?author=${encodeURIComponent('=Автор,Имя')}`, { headers: auth })).text();
   assert.match(authorFeed, /Серия/);

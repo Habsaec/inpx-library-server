@@ -135,6 +135,21 @@ export function currentThemeEditDraft() {
   return store ? { ...store.draft } : null;
 }
 
+/**
+ * Only the keys the current edit changed relative to `baseSettings` (null outside an edit).
+ * The draft is a snapshot from the start of the request: committing all of it after an awaited
+ * upload would write old values back over a setting saved meanwhile (e.g. the header height).
+ */
+export function currentThemeEditChanges(baseSettings = {}) {
+  const store = editStore.getStore();
+  if (!store) return null;
+  const changed = {};
+  for (const [key, value] of Object.entries(store.draft)) {
+    if (value !== baseSettings[key]) changed[key] = value;
+  }
+  return changed;
+}
+
 /* ── Admin preview of one theme on the real site ── */
 
 export const THEME_SET_PREVIEW_COOKIE = 'inpx_ui_preview';
@@ -255,24 +270,22 @@ function copyBaseFileIntoSet(setId, fileName) {
 
 /**
  * Convert the former single header into two independently editable pictures (main look and themes).
- * Idempotent; runs at boot before `migrateThemeSets()`.
+ * Idempotent. Convert partial theme records first so their inheritance metadata is preserved.
  */
 export function migrateLegacyHeaders() {
   const copyHeader = (filePath) => {
     const source = filePath('header.webp');
     if (!fs.existsSync(source)) return false;
-    let copied = false;
     for (const mode of ['light', 'dark']) {
       const target = filePath(`header-${mode}.webp`);
       if (fs.existsSync(target)) continue;
       try {
         fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
-        copied = true;
       } catch (error) {
         if (error.code !== 'EEXIST') throw error;
       }
     }
-    return copied;
+    return true;
   };
   const mainPath = (file) => path.join(UI_DIR, file);
   if (copyHeader(mainPath)) fs.rmSync(mainPath('header.webp'), { force: true });
@@ -341,6 +354,12 @@ export function migrateThemeSets() {
   setSetting(THEME_SETS_SCHEMA_SETTING, THEME_SETS_SCHEMA_VERSION);
 }
 
+/** Runs the same appearance upgrades at startup and after restoring an older backup. */
+export function migrateAppearanceSettings() {
+  migrateThemeSets();
+  migrateLegacyHeaders();
+}
+
 /* ── Schedule ── */
 
 /* `offset` shifts the rotation so that adding / deleting / moving a theme (which changes the cycle
@@ -392,8 +411,9 @@ export function setManualThemeLook(id = '') {
  */
 export function saveThemeSchedule(input) {
   const now = new Date();
-  const shown = resolveThemeSetAt(now);
-  const value = normalizeThemeSchedule({ ...input, offset: 0 });
+  const previous = getThemeSchedule();
+  const shown = resolveThemeSetAt(now, { ...previous, manual: undefined });
+  const value = normalizeThemeSchedule({ ...input, offset: 0, manual: previous.manual });
   return storeThemeSchedule(anchoredSchedule(value, shown, now, listThemeSets()));
 }
 

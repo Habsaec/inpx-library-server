@@ -182,7 +182,8 @@ test('admin pages render on a minimal install', async (t) => {
 
   assert.equal((await postSet('schedule', { mode: 'calendar' })).status, 302);
   list = await pageHtml('/admin/appearance');
-  assert.match(list, new RegExp(`/${season.id}/deactivate"`));
+  assert.equal((list.match(/action="\/admin\/settings\/ui\/sets\/main"/g) || []).length, 1);
+  assert.doesNotMatch(list, new RegExp(`/${season.id}/deactivate"`));
   assert.ok(list.includes('Season'), 'the set card shows its name');
   const calendarTheme = getPublicUiSettingsJson().themeVersion;
 
@@ -203,6 +204,10 @@ test('admin pages render on a minimal install', async (t) => {
   assert.ok(editor.includes('value="#123456"'), 'the editor shows the set colours');
 
   /* A stale theme id must not turn «Сохранить» into a main-look write. */
+  const staleEditor = await fetch(`${base}/admin/appearance/theme?theme=deadbeef`, { redirect: 'manual' });
+  assert.equal(staleEditor.status, 302);
+  assert.match(staleEditor.headers.get('location') ?? '', /^\/admin\/appearance\?flash=.+#themes$/);
+  assert.match(await pageHtml(staleEditor.headers.get('location')), /class="alert alert-error"/);
   const staleSave = await fetch(`${base}/admin/settings/ui`, {
     method: 'POST',
     body: new URLSearchParams({ theme: 'deadbeef', accentDark: '#ff0000' }),
@@ -236,6 +241,11 @@ test('admin pages render on a minimal install', async (t) => {
   assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, 'main');
   assert.equal((await postSet(`${season.id}/activate`)).status, 302);
   assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, season.id);
+  list = await pageHtml('/admin/appearance');
+  assert.equal((list.match(/action="\/admin\/settings\/ui\/sets\/main"/g) || []).length, 1);
+  assert.match(list, /\/sets\/resume"/);
+  assert.equal((await postSet('main')).status, 302);
+  assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, 'main');
   assert.equal((await postSet('resume')).status, 302);
   assert.equal(JSON.parse(getSetting('ui_theme_schedule')).manual, undefined);
 

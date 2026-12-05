@@ -287,9 +287,10 @@ async function packEpubEntries(relEntries, mimetypeEntry, mimetypeData) {
 
 async function unpackSevenZipEpubEntries(buffer, binOverride) {
   /* The OS temp dir may be blocked (runtime\node.exe on Windows): tempDirPath() falls back to data/tmp. */
-  const tmpPath = path.join(tempDirPath(), `epub7z-${Date.now()}-${Math.random().toString(36).slice(2)}.7z`);
-  await fs.promises.writeFile(tmpPath, buffer);
+  const tmpDir = await fs.promises.mkdtemp(path.join(tempDirPath(), 'job-'));
+  const tmpPath = path.join(tmpDir, 'book.7z');
   try {
+    await fs.promises.writeFile(tmpPath, buffer);
     const listed = await listSevenZipEntries(tmpPath, binOverride);
     const { mimetypeEntry, relEntries } = normalizeEpubEntryList(listed);
     const withData = [];
@@ -300,7 +301,7 @@ async function unpackSevenZipEpubEntries(buffer, binOverride) {
     const mime = withData.find((e) => e.path === mimetypeEntry.path);
     return packEpubEntries(withData, mimetypeEntry, mime?.data || Buffer.from('application/epub+zip'));
   } finally {
-    await fs.promises.unlink(tmpPath).catch(() => {});
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 

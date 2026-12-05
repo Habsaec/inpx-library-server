@@ -16,6 +16,8 @@ Optional OpenID Connect login (Authentik-compatible): Authorization Code + PKCE,
 
 - `POST /api/auth/pairing` — authenticated; creates a one-time 10-minute QR pairing code (`payload` JSON + `svg`) for Android app sign-in; does not include the password
 - `POST /api/auth/pairing/redeem` — public + rate-limited; exchanges pairing `code` for a device Bearer token (`deviceToken`, `deviceTokenId`, `username`, `serverUrl`)
+- Device tokens (`src/services/device-tokens.js`, one `meta` row per token): `POST /api/auth/device` mints one (409 `CONFLICT` at `DEVICE_TOKEN_LIMIT` = 10), `GET /api/auth/devices` lists the user's active tokens (`tokenId`, `deviceName`, `createdAt`, `current` for the calling Bearer), `DELETE /api/auth/device/:tokenId` revokes one (idempotent, 200 even when already gone). Web Profile → settings shows «Устройства Android» with an «Отвязать» button per token (`POST /profile/devices/:tokenId/revoke`), and the Android app's Profile → settings → connection lists the same tokens and revokes a lost one — the limit message points at a real screen in both clients
+- A pairing QR is consumed only after the token and its hash index are saved. If all slots are occupied, redeem returns 409 and the same unexpired QR can be used after removing a device.
 
 ## Android HTTPS
 

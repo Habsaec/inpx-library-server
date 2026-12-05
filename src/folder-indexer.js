@@ -612,12 +612,13 @@ async function readArchiveEntryForIndexer(archivePath, entryPath) {
 
 async function parseEpubMetadataFromBuffer(buf) {
   /* A sandboxed runtime may not write to the OS temp dir; tempDirPath() falls back to data/tmp. */
-  const tmpPath = path.join(tempDirPath(), `epub-${Date.now()}-${Math.random().toString(36).slice(2)}.epub`);
+  const tmpDir = await fs.promises.mkdtemp(path.join(tempDirPath(), 'job-'));
+  const tmpPath = path.join(tmpDir, 'book.epub');
   try {
-    fs.writeFileSync(tmpPath, buf);
+    await fs.promises.writeFile(tmpPath, buf);
     return await parseEpubMetadata(tmpPath);
   } finally {
-    try { fs.unlinkSync(tmpPath); } catch {}
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 

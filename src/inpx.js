@@ -55,6 +55,9 @@ import { languageFilterClause, resolveContentLangFilter } from './user-content-l
 import { queryAsync } from './services/query-pool.js';
 import { appendStemmedSearchTokens, expandSearchTokenVariants } from './search-stem.js';
 import { filterSearchContentTokens, normalizeLookalikeSortKey } from './search-normalize.js';
+import { createSortKey, normalizeText, normalizeYo } from './text-normalize.js';
+
+export { createSortKey, normalizeText };
 import {
   applyDidYouMeanToQuery,
   buildOrderedTitleLikePattern,
@@ -548,18 +551,6 @@ function* iterateInpTextLines(text) {
   }
 }
 
-function normalizeYo(value = '') {
-  return String(value).replace(/ё/g, 'е').replace(/Ё/g, 'Е').replace(/ъ/g, 'ь').replace(/Ъ/g, 'Ь');
-}
-
-export function createSortKey(value = '') {
-  return normalizeYo(normalizeText(value))
-    .toLowerCase()
-    .replace(/["'`«»()\[\]{}!?.,:;\/\\]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 function parseSearchOperator(value = '') {
   const raw = String(value || '').trim();
   if (!raw) {
@@ -941,6 +932,16 @@ let _qualifierMergeRunning = false;
  * (the indexers recreate the suffixed row); links and favorites move before the row is deleted.
  */
 const QUALIFIER_MERGE_FP_KEY = 'series_qualifier_merge_fp';
+const QUALIFIER_MERGE_PID_KEY = 'series_qualifier_merge_pid';
+
+function claimQualifierMerge() {
+  return db.transaction(() => {
+    const owner = Number(getMeta(QUALIFIER_MERGE_PID_KEY));
+    if (owner !== process.pid && isProcessAlive(owner)) return false;
+    setMeta(QUALIFIER_MERGE_PID_KEY, String(process.pid));
+    return true;
+  }).immediate();
+}
 
 /** What the merge decisions depend on: the last index pass and the set of series rows. */
 function qualifierMergeFingerprint() {
@@ -948,11 +949,21 @@ function qualifierMergeFingerprint() {
   return `v1|${getMeta('indexed_at') || ''}|${row.n}|${row.maxId}`;
 }
 
+/**
+ * Whether an index pass holds the catalog right now. `indexState.active` is process-local, so the
+ * boot merge in `scripts/merge-series-qualifiers.js` also has to read the cluster lock in `meta`:
+ * without it a child process merged series while the server was indexing the same catalog.
+ */
+function indexRunActive() {
+  return indexState.active || isClusterIndexActive();
+}
+
 export async function mergeSeriesQualifierDuplicates() {
-  if (_qualifierMergeRunning || indexState.active) return 0;
+  if (_qualifierMergeRunning || indexRunActive()) return 0;
   /* Nothing indexed and no series row added or removed since the last full pass: the ~17k author lookups below
      would give the same answers. They used to run at every boot (≈ 60 s of event-loop stalls on a cold disk). */
   if (getMeta(QUALIFIER_MERGE_FP_KEY) === qualifierMergeFingerprint()) return 0;
+  if (!claimQualifierMerge()) return 0;
   _qualifierMergeRunning = true;
   try {
     const candidates = [];
@@ -1011,7 +1022,7 @@ export async function mergeSeriesQualifierDuplicates() {
         await new Promise((resolve) => setTimeout(resolve, 15));
         sliceEnd = Date.now() + 40;
       }
-      if (indexState.active) { interrupted = true; break; }
+      if (indexRunActive()) { interrupted = true; break; }
       const loser = candidates[i];
       let base = selectBase.get(loser.base);
       if (!base || base.id === loser.id) continue;
@@ -1021,7 +1032,7 @@ export async function mergeSeriesQualifierDuplicates() {
         const theirs = await surnamesOf(base.id);
         ok = seriesQualifierMatchesSurnames(loser.qualifier, mine)
           && seriesQualifierMatchesSurnames(loser.qualifier, theirs);
-        if (indexState.active) { interrupted = true; break; }
+        if (indexRunActive()) { interrupted = true; break; }
         // the awaits above let other code run: take the base row as it is now
         base = selectBase.get(loser.base);
         if (!base || base.id === loser.id) continue;
@@ -1040,6 +1051,7 @@ export async function mergeSeriesQualifierDuplicates() {
     return merged;
   } finally {
     _qualifierMergeRunning = false;
+    db.prepare('DELETE FROM meta WHERE key = ? AND value = ?').run(QUALIFIER_MERGE_PID_KEY, String(process.pid));
   }
 }
 
@@ -1635,29 +1647,6 @@ export function requestIndexStop() {
     return true;
   }
   return false;
-}
-
-function repairMojibake(value) {
-  const input = String(value || '');
-  if (!/[ÐÑРС]/.test(input)) {
-    return input;
-  }
-
-  const repaired = iconv.encode(input, 'win1251').toString('utf8');
-  return repaired.includes('�') ? input : repaired;
-}
-
-function normalizeWhitespace(value = '') {
-  return String(value || '')
-    .replace(/\u0000/g, '')
-    .replace(/[\u00A0\u2000-\u200D\u202F\u205F\u3000]/g, ' ')
-    .replace(/[\t\r\n]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-export function normalizeText(value) {
-  return normalizeWhitespace(repairMojibake(value));
 }
 
 function normalizeAuthorToken(value = '') {

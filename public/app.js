@@ -915,6 +915,16 @@ function upgradeBookCoverQuality(scope = document) {
     preload.decoding = 'async';
     preload.onload = () => {
       if (!img.isConnected) return;
+      const thumbnail = img.getAttribute('src');
+      if (thumbnail && thumbnail !== full) {
+        const restoreThumbnail = (event) => {
+          if (img.getAttribute('src') !== full) return;
+          event.stopImmediatePropagation();
+          img.src = thumbnail;
+        };
+        img.addEventListener('error', restoreThumbnail, { capture: true, once: true });
+        img.addEventListener('load', () => img.removeEventListener('error', restoreThumbnail, true), { once: true });
+      }
       img.src = full;
       img.removeAttribute('data-full-cover-src');
     };
@@ -7159,6 +7169,13 @@ function attachProfileRemoveActions() {
       try {
         const r = await fetch(`/api/reader-bookmarks/${encodeURIComponent(bmId)}`, { method: 'DELETE', credentials: 'same-origin' });
         if (await handleAuthRequired(r)) return;
+        if (r.status === 404) {
+          const error = await r.json().catch(() => null);
+          if (error?.code === 'BOOKMARK_INVALID_ID') {
+            window.location.reload();
+            return;
+          }
+        }
         if (!r.ok) {
           showToast(uiT('app.readerBmDeleteFail'), 'error');
           return;

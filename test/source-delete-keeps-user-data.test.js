@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { registerHooks } from 'node:module';
 import {
-  initDb, db, addSource, stashUserDataRefsForSource, reattachDetachedUserData
+  initDb, db, addSource, stashUserDataRefsForSource, reattachDetachedUserData, deleteSourceProgressive
 } from '../src/db.js';
 import { indexFolder } from '../src/folder-indexer.js';
+import { setCoverTone } from '../src/services/cover-tones.js';
+import { stopQueryWorker } from '../src/services/query-pool.js';
 
 initDb();
 
@@ -109,4 +112,35 @@ test('re-attach leaves unmatched refs for a later index', () => {
   assert.equal(reattachDetachedUserData(999999), 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS c FROM detached_book_refs WHERE old_book_id = 'nomatch'").get().c, 1, 'unmatched ref stays for a later index');
   db.prepare("DELETE FROM detached_book_refs WHERE old_book_id = 'nomatch'").run();
+});
+
+test('deleting a source removes a cover tone written just before its book is deleted', async (t) => {
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === './server.js' && context.parentURL === new URL('../src/db.js', import.meta.url).href) {
+        return { url: 'data:text/javascript,export async function waitForPostIndexMaintenance() {}', shortCircuit: true };
+      }
+      return next(specifier, context);
+    },
+  });
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'delete-cover-tone-'));
+  t.after(() => {
+    hook.deregister();
+    stopQueryWorker();
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  const source = addSource({ type: 'folder', name: 'Cover source', path: folder });
+  const id = 'source-delete-racing-cover-tone';
+  db.prepare('INSERT INTO books (id, source_id, title, ext) VALUES (?, ?, ?, ?)').run(id, source.id, 'Book', 'fb2');
+  let inserted;
+  await deleteSourceProgressive(source.id, {
+    onProgress({ stage }) {
+      if (stage === 'cleanup') {
+        inserted = new Promise((resolve) => setImmediate(() => resolve(setCoverTone(id, '#445566'))));
+      }
+    },
+  });
+  await inserted;
+  assert.equal(db.prepare('SELECT 1 FROM cover_tones WHERE book_id = ?').get(id), undefined);
+  assert.deepEqual(db.pragma('foreign_key_check(cover_tones)'), []);
 });

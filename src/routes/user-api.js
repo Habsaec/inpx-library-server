@@ -1,5 +1,4 @@
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { t, tp, translateKnownErrorMessage, countLabel } from '../i18n.js';
 import { requireApiAuth } from '../middleware/auth.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
@@ -9,11 +8,14 @@ import {
   addBookToShelf, removeBookFromShelf, getShelfBooks, getBookShelves,
   SHELF_NAME_MAX_LENGTH, SHELF_DESCRIPTION_MAX_LENGTH,
   getEreaderEmail, setEreaderEmail, setUserAccountEmail, getSmtpSettings, getUserByUsername, isEreaderEmailAllowedForUser,
-  getMeta, setMeta, deleteMeta, countMetaByPrefix, createAppPairingToken, consumeAppPairingToken,
+  createAppPairingToken, consumeAppPairingToken,
   resolveTelegramRuntimeConfig, isTelegramBotAllowedForUser,
   getUserReadingStats, getUserYearReview, setReadingGoal, setBookRating, removeBookRating, getBookRating,
 } from '../db.js';
 import { resolvePublicBaseUrl } from '../services/password-reset.js';
+import {
+  DEVICE_TOKEN_LIMIT, mintDeviceToken, revokeDeviceToken, listDeviceTokens, currentDeviceTokenId,
+} from '../services/device-tokens.js';
 import { isPairingRedeemRateLimited, registerPairingRedeemAttempt } from '../services/rate-limiter.js';
 import QRCode from 'qrcode';
 import {
@@ -910,36 +912,19 @@ export function registerUserApiRoutes(app, deps) {
 
   /* ── Device tokens (Android reader) ───────────────────────────── */
 
-  /* A QR login / retry must not mint unlimited meta rows; the user can unlink old devices. */
-  const DEVICE_TOKEN_LIMIT = 10;
-
-  function deviceTokenMetaKey(username, tokenId) {
-    return `device_token:${username}:${tokenId}`;
-  }
-
-  function countActiveDeviceTokens(username) {
-    return countMetaByPrefix(`device_token:${username}:`);
-  }
-
-  function hashDeviceToken(token) {
-    return crypto.createHash('sha256').update(String(token)).digest('hex');
-  }
-
-  /** @returns {{token:string, tokenId:string, deviceName:string}|null} null when the per-user limit is hit. */
-  function mintDeviceToken(username, deviceNameRaw) {
-    if (countActiveDeviceTokens(username) >= DEVICE_TOKEN_LIMIT) return null;
-    const token = crypto.randomBytes(32).toString('hex');
-    const tokenId = token.slice(0, 16);
-    const deviceName = String(deviceNameRaw || 'INPX Reader').slice(0, 128);
-    setMeta(deviceTokenMetaKey(username, tokenId), JSON.stringify({
-      user: username,
-      tokenHash: hashDeviceToken(token),
-      deviceName,
-      createdAt: new Date().toISOString(),
-    }));
-    setMeta(`device_token_hash:${hashDeviceToken(token)}`, `${username}:${tokenId}`);
-    return { token, tokenId, deviceName };
-  }
+  /* The issued tokens live in `meta` (device-tokens.js): the limit stops a QR retry loop from
+     growing the table, and the profile lists the devices so a lost one can be revoked. */
+  app.get('/api/auth/devices', requireApiAuth, (req, res) => {
+    const current = currentDeviceTokenId(req);
+    res.json({
+      ok: true,
+      limit: DEVICE_TOKEN_LIMIT,
+      devices: listDeviceTokens(req.user.username).map((device) => ({
+        ...device,
+        current: Boolean(current) && device.tokenId === current,
+      })),
+    });
+  });
 
   app.post('/api/auth/device', requireApiAuth, (req, res) => {
     const issued = mintDeviceToken(req.user.username, req.body?.deviceName);
@@ -950,20 +935,7 @@ export function registerUserApiRoutes(app, deps) {
   });
 
   app.delete('/api/auth/device/:tokenId', requireApiAuth, (req, res) => {
-    const tokenId = String(req.params.tokenId || '').slice(0, 32);
-    if (!tokenId) {
-      return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.error.unknown'));
-    }
-    const metaKey = deviceTokenMetaKey(req.user.username, tokenId);
-    const raw = getMeta(metaKey);
-    if (raw) {
-      try {
-        const meta = JSON.parse(raw);
-        /* Hard delete both keys: setMeta(key, '') left tombstones and the meta table grew forever. */
-        if (meta.tokenHash) deleteMeta(`device_token_hash:${meta.tokenHash}`);
-      } catch { /* ignore a broken row, the main key is still removed */ }
-      deleteMeta(metaKey);
-    }
+    revokeDeviceToken(req.user.username, req.params.tokenId);
     res.json({ ok: true });
   });
 
@@ -1011,12 +983,12 @@ export function registerUserApiRoutes(app, deps) {
       registerPairingRedeemAttempt(req);
       return apiFail(res, 400, ApiErrorCode.PAIRING_INVALID, t('profile.appPair.errorInvalid'));
     }
-    const consumed = consumeAppPairingToken(code);
+    const consumed = consumeAppPairingToken(code, (username) => mintDeviceToken(username, req.body?.deviceName || 'INPX Reader'));
     if (!consumed) {
       registerPairingRedeemAttempt(req);
       return apiFail(res, 400, ApiErrorCode.PAIRING_INVALID, t('profile.appPair.errorInvalid'));
     }
-    const issued = mintDeviceToken(consumed.username, req.body?.deviceName || 'INPX Reader');
+    const issued = consumed.device;
     if (!issued) {
       return apiFail(res, 409, ApiErrorCode.CONFLICT, tp('api.auth.deviceLimit', { limit: DEVICE_TOKEN_LIMIT }));
     }

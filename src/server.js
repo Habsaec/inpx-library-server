@@ -13,7 +13,7 @@ import { getClientI18nScript } from './i18n.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import { themeSetPreviewMiddleware, migrateLegacyHeaders, migrateThemeSets } from './services/theme-sets.js';
+import { themeSetPreviewMiddleware, migrateAppearanceSettings } from './services/theme-sets.js';
 import compression from 'compression';
 
 import { config } from './config.js';
@@ -47,6 +47,7 @@ import { securityHeaders } from './middleware/security-headers.js';
 import { browseLimiter } from './middleware/rate-limiter-browse.js';
 import { bookRefUrlRewrite } from './middleware/book-ref-rewrite.js';
 import { sendClientRequestError } from './middleware/request-errors.js';
+import { drainAsyncStdout } from './utils/async-stdout.js';
 import {
   attachSessionUser, csrfGuard,
   requireAdminWeb
@@ -318,13 +319,22 @@ export function gracefulExit(code = 0) {
     try { tryIdleWalTruncate(); } catch { /* ignore */ }
     try { db.close(); } catch {}
   };
-  if (server) {
-    server.close(() => { closeDb(); process.exit(code); });
-    setTimeout(() => { closeDb(); process.exit(code); }, SHUTDOWN_TIMEOUT_MS);
-  } else {
-    closeDb();
+  let closing = false;
+  const deadline = setTimeout(() => {
+    if (!closing) closeDb();
     process.exit(code);
-  }
+  }, SHUTDOWN_TIMEOUT_MS);
+  const finish = () => {
+    if (closing) return;
+    closing = true;
+    closeDb();
+    drainAsyncStdout().then(() => {
+      clearTimeout(deadline);
+      process.exit(code);
+    });
+  };
+  if (server) server.close(finish);
+  else finish();
 }
 
 // --- Graceful shutdown on SIGTERM/SIGINT ---
@@ -1480,9 +1490,9 @@ function runSeriesQualifierMergeDetached() {
   }
 }
 
-async function bootstrap() {  initDb();
-  migrateLegacyHeaders();
-  migrateThemeSets();
+async function bootstrap() {
+  initDb();
+  migrateAppearanceSettings();
   try {
     const mem = applyDbMemorySettings();
     console.log(`[perf] SQLite memory: cache ${mem.cacheMb} MB, mmap ${mem.mmapMb} MB`);

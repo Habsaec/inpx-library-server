@@ -49,6 +49,7 @@ in `docs/agents/<topic>.md` plus one row in the table below.
 - Product priority: web UI and Android reader are **equal clients** — a user-facing feature is done only when it works in both (see «Feature parity» above). Admin and server-maintenance features stay web-only
 
 FB2 position and bookmark compatibility across section layouts is specified in `docs/agents/reader-sync.md`.
+Book-scoped bookmark and annotation mutations require the matching book id. An already absent row returns 404, which both clients treat as a completed deletion.
 
 TTS player/voice selection and speech errors are shared by web and Android in `public/reader-shared/reader-tts.js`. Android screen-off playback, media volume keys and foreground-service lifecycle are native-only; see `docs/agents/android-app.md`. These require no server API.
 
@@ -420,12 +421,20 @@ After a logical chunk of work (or when the user ends a session), offer to commit
 
 Do **not** modify `install.cmd`, `start-server.cmd`, or other Windows launcher scripts unless the user explicitly requests it or the task is specifically about startup/install.
 
+### Delegating large tasks to DeepSeek Harness
+
+- When the user has authorized DeepSeek, give it large code searches, independent investigations, bulk edits, or test work. Codex sets the scope, acceptance criteria, and checks. Ask Harness to use its subagents for independent parts and report the changed files, commands, exit codes, and any unverified behavior.
+- Prepare an isolated copy with the task's files and applicable instructions. Keep real data, credentials, and unrelated work out of the copy and prompt. Use `read-only` for investigation and `workspace-write` for implementation, with one writer per file. Keep the primary checkout and Git metadata out of the worker's write scope.
+- On Windows use `dsh` or the Desktop install's bundled `%USERPROFILE%\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd`. Set `DSH_HOME` to a separate writable task directory and `DSH_TELEMETRY_MODE=DISABLED` for the process. From the isolated copy, pass the UTF-8 task on stdin to `dsh --profile headless --patch <absolute path to scripts/deepseek-headless.yml> --permission-mode <preset> --approval-policy never --json -`. The overlay uses the DeepSeek account already signed in to Desktop. Use Codex's normal network approval when the session requires it.
+- Check the exit code and the `final` event's `reason.kind` (`completed`). If needed, send a revision with `--session-id` from the same directory and Harness home. Codex reviews the actual diff, independently checks the affected scenario, and applies the verified changes. Commits, pushes, releases, and restarts follow the normal authorization rules above.
+
 ### Native modules (Windows)
 
 Production startup uses **`runtime\node.exe`** (Node 24) via `start-server.cmd` / `install.cmd`.
 
 * Do not run `npm rebuild` with a different Node (e.g. Cursor’s system Node 22) without telling the user to run `install.cmd` afterward
 * If tests fail with `better-sqlite3` / `NODE_MODULE_VERSION`, the fix is rebuild under the same Node as `runtime\node.exe` — usually by running **`install.cmd`**, not by inventing new rebuild scripts
+* If the Windows runtime cannot write to OS temp, the test runner tries an installed Node with the same native module ABI. Otherwise it uses a temporary folder inside the checkout and removes it after the run.
 
 ### Recovering work
 

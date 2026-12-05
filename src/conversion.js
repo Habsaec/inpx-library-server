@@ -300,10 +300,11 @@ async function runConverter(args, bookInfo = {}, configOverride = '') {
   /* fbc makes its own temp dirs (fbc-*, …). When the inherited OS temp is not writable (sandboxed
      runtime on Windows) redirect TMPDIR/TMP/TEMP to the fallback; on Linux/Docker this is null. */
   const tempEnv = converterTempEnv();
+  const fallbackJobDir = tempEnv ? await fs.promises.mkdtemp(path.join(tempEnv.TMP, 'job-')) : '';
   await new Promise((resolve, reject) => {
     const child = spawn(fbcBin, fullArgs, {
       cwd,
-      ...(tempEnv ? { env: tempEnv } : {}),
+      ...(tempEnv ? { env: { ...tempEnv, TMPDIR: fallbackJobDir, TMP: fallbackJobDir, TEMP: fallbackJobDir } } : {}),
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     });
@@ -342,6 +343,8 @@ async function runConverter(args, bookInfo = {}, configOverride = '') {
       }
       reject(new Error(`fb2cng failed with code ${code}: ${(stderr || stdout).trim().slice(0, 500) || 'unknown error'}`));
     });
+  }).finally(async () => {
+    if (fallbackJobDir) await fs.promises.rm(fallbackJobDir, { recursive: true, force: true }).catch(() => {});
   });
 }
 

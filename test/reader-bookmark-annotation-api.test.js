@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import { createUser, db, initDb, addReaderBookmark, addReaderAnnotation } from '../src/db.js';
 import { registerReaderRoutes } from '../src/routes/reader.js';
+import { getReadingHistory } from '../src/inpx.js';
 
 const USER = 'reader_mut_user';
 const OTHER = 'reader_mut_other';
@@ -132,21 +133,55 @@ describe('reader bookmarks and annotations mutations', () => {
     assert.equal(db.prepare('SELECT 1 FROM reader_annotations WHERE id = ?').get(aid), undefined);
   });
 
+  it('a bookmark or annotation is only modified through the path for its own book', async () => {
+    const bmId = addReaderBookmark(USER, BOOK, 'book-scoped-pos', 'kept title');
+    const aid = addReaderAnnotation(USER, BOOK, '/book/scoped/cfi', 'text', 'kept note', 'yellow');
+    for (const [resource, id, patch] of [
+      ['bookmarks', bmId, { title: 'changed title' }],
+      ['annotations', aid, { note: 'changed note' }],
+    ]) {
+      const wrongPath = `/api/books/${OTHER_BOOK}/${resource}/${id}`;
+      assert.equal((await api('PATCH', wrongPath, patch)).status, 404);
+      assert.equal((await api('DELETE', wrongPath)).status, 404);
+    }
+    assert.equal(db.prepare('SELECT title FROM reader_bookmarks WHERE id = ?').get(bmId)?.title, 'kept title');
+    assert.equal(db.prepare('SELECT note FROM reader_annotations WHERE id = ?').get(aid)?.note, 'kept note');
+  });
+
   it('a garbage lastOpenedAt does not reach the reading history', async () => {
     const garbage = await api('POST', `/api/reading-history/${BOOK}`, { lastOpenedAt: 'zzz-garbage', openCount: 3 });
     assert.equal(garbage.status, 200);
     const row = db.prepare('SELECT last_opened_at AS lastOpenedAt FROM reading_history WHERE username = ? AND book_id = ?').get(USER, BOOK);
     assert.ok(row, 'history row exists');
     assert.notEqual(row.lastOpenedAt, 'zzz-garbage');
-    assert.match(row.lastOpenedAt, /^\d{4}-\d{2}-\d{2}T/, 'stored value is an ISO timestamp');
+    assert.match(row.lastOpenedAt, /^\d{4}-\d{2}-\d{2} /, 'stored value is a UTC SQL timestamp');
 
     const iso = '2026-01-02T03:04:05.000Z';
     const valid = await api('POST', `/api/reading-history/${BOOK}`, { lastOpenedAt: iso, openCount: 3 });
     assert.equal(valid.status, 200);
     assert.equal(
       db.prepare('SELECT last_opened_at AS lastOpenedAt FROM reading_history WHERE username = ? AND book_id = ?').get(USER, BOOK).lastOpenedAt,
-      iso,
-      'a valid ISO timestamp is kept'
+      '2026-01-02 03:04:05',
+      'a valid ISO timestamp keeps the same moment in UTC'
     );
+
+    /* The profile undo posts back the row exactly as SQLite returned it (`YYYY-MM-DD HH:MM:SS`, UTC). */
+    const sqliteUtc = '2026-02-03 04:05:06';
+    const restored = await api('POST', `/api/reading-history/${BOOK}`, { lastOpenedAt: sqliteUtc, openCount: 7 });
+    assert.equal(restored.status, 200);
+    assert.equal(
+      db.prepare('SELECT last_opened_at AS lastOpenedAt FROM reading_history WHERE username = ? AND book_id = ?').get(USER, BOOK).lastOpenedAt,
+      sqliteUtc,
+      'a SQLite UTC timestamp keeps its moment instead of becoming today'
+    );
+
+    await api('DELETE', `/api/reading-history/${BOOK}`);
+    db.prepare(`INSERT INTO reading_history (username, book_id, last_opened_at)
+      VALUES (?, ?, '2026-02-03 20:00:00')`).run(USER, OTHER_BOOK);
+    await api('POST', `/api/reading-history/${BOOK}`, { lastOpenedAt: '2026-02-03T11:05:06.123+07:00', openCount: 7 });
+    assert.deepEqual(getReadingHistory(USER).map((book) => [book.id, book.lastOpenedAt]), [
+      [OTHER_BOOK, '2026-02-03 20:00:00'],
+      [BOOK, '2026-02-03 04:05:06.123'],
+    ]);
   });
 });
