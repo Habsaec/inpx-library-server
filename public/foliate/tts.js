@@ -279,15 +279,45 @@ export class TTS {
     }
     from(range) {
         this.#lastMark = null
-        const [doc] = this.#list.find(range_ =>
-            range.compareBoundaryPoints(Range.END_TO_START, range_) <= 0)
+        // Start at the block *containing* the position. The old test
+        // (`range.compareBoundaryPoints(END_TO_START, range_) <= 0`) also accepted a
+        // block that merely ends where the position starts, and the paginator breaks
+        // pages between paragraphs — so the voice began one paragraph above the
+        // visible page.
+        //
+        // The relocate range starts at the caret above the first visible line, which
+        // often lands on the *last* character of the previous paragraph, so a block
+        // whose remaining text is whitespace belongs to the page above: skip it and
+        // start with the block that actually begins the visible text.
+        const { startContainer, startOffset } = range
+        const point = this.doc.createRange()
+        point.setStart(startContainer, startOffset)
+        const holds = range_ => range_.compareBoundaryPoints(Range.START_TO_END, point) > 0
+        const startsHere = range_ => {
+            // -1 / 0: the block ends before the position; 1: it still contains it.
+            if (!holds(range_)) return false
+            try {
+                const tail = this.doc.createRange()
+                tail.setStart(startContainer, startOffset)
+                tail.setEnd(range_.endContainer, range_.endOffset)
+                return Boolean(tail.toString().trim())
+            } catch {
+                return true
+            }
+        }
+        // Only whitespace after the position in *every* remaining block (a chapter tail): keep the
+        // block it points into instead of letting the caller fall back to the chapter start.
+        const [doc] = this.#list.find(startsHere) ?? this.#list.find(holds)
         let mark
-        for (const [name, range_] of this.#ranges.entries())
-            if (range.compareBoundaryPoints(Range.START_TO_START, range_) <= 0) {
+        let lastMark
+        for (const [name, range_] of this.#ranges.entries()) {
+            lastMark = name
+            if (range_.compareBoundaryPoints(Range.START_TO_END, point) > 0) {
                 mark = name
                 break
             }
-        return this.#speak(doc, ssml => this.#getMarkElement(ssml, mark))
+        }
+        return this.#speak(doc, ssml => this.#getMarkElement(ssml, mark ?? lastMark))
     }
     setMark(mark) {
         const range = this.#ranges.get(mark)

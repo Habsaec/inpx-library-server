@@ -532,6 +532,8 @@ export function createReaderTts(host) {
   let paused = false;
   /** Invalidates utterance callbacks on skip / pause / stop. */
   let token = 0;
+  /** Invalidates an in-flight start() (double tap on «Озвучка», stop while it awaits voices). */
+  let startSeq = 0;
   /**
    * Blocks (paragraphs) of the current section, keyed by their offset from the block the reading
    * started in; Foliate's iterator is at `iterAt`. `pos` = { b, i } is the sentence being spoken
@@ -556,6 +558,9 @@ export function createReaderTts(host) {
   let menu = null;
   let motionOn = false;
   let motionStop = null;
+  /** When the last phrase was handed to the engine, and how many times a stalled one was retried. */
+  let lastSpeakAt = 0;
+  let stallTries = 0;
   const watchedDocs = new WeakSet();
 
   const dockEl = document.getElementById('reader-tts-dock');
@@ -687,7 +692,12 @@ export function createReaderTts(host) {
     return PARA_PAUSE_MS[S().ttsParaPause] || 0;
   }
 
-  function speakLater(delay = 30) {
+  /**
+   * `cancel()` + `speak()` in the same task makes some engines (Chromium local voices, the Android
+   * bridge right after `stopTts`) drop the phrase: no `onstart`, no `onend`, speech stalls. Give
+   * the engine a moment to flush its queue before handing it the next phrase.
+   */
+  function speakLater(delay = 100) {
     const tk = token;
     setTimeout(() => { if (tk === token) speakStep(); }, delay);
   }
@@ -717,6 +727,7 @@ export function createReaderTts(host) {
       if (!pos) { void finishSection(); return; }
     }
     inflight = [];
+    lastSpeakAt = Date.now();
     markSegment(segAt(pos));
     renderTitle();
     if (enqueue(pos)) fillAhead();
@@ -741,9 +752,11 @@ export function createReaderTts(host) {
     const u = new U(seg.text);
     applyUtterance(u);
     const tk = token;
-    const item = { u, pos: p, seg };
+    const item = { u, pos: p, seg, at: Date.now(), started: false };
     u.onstart = () => {
       if (tk !== token || !active) return;
+      item.started = true;
+      stallTries = 0;
       if (host.canAdvance && !host.canAdvance()) return;
       if (pos?.b !== p.b || pos?.i !== p.i) {
         pos = p;
@@ -831,45 +844,52 @@ export function createReaderTts(host) {
 
   /** End of the section: open the next one and continue there. */
   async function advanceSection() {
-    for (let depth = 0; depth < 15; depth++) {
-      const v = view();
-      if (!active || !v) return false;
-      const before = v.renderer?.getContents?.()?.[0]?.index;
-      advancing = true;
-      try {
-        const loaded = waitForLoad(v, 1500);
-        if (typeof v.renderer?.nextSection === 'function') await v.renderer.nextSection();
-        else await v.goRight();
-        await loaded;
-      } catch (e) {
-        console.warn('[reader TTS]', e);
-        advancing = false;
-        return false;
+    // Held for the whole call, not only around nextSection(): a second tap after the load but
+    // before the new section is prepared must not open another one.
+    advancing = true;
+    try {
+      for (let depth = 0; depth < 15; depth++) {
+        const v = view();
+        if (!active || !v) return false;
+        const before = v.renderer?.getContents?.()?.[0]?.index;
+        try {
+          const loaded = waitForLoad(v, 1500);
+          if (typeof v.renderer?.nextSection === 'function') await v.renderer.nextSection();
+          else await v.goRight();
+          await loaded;
+        } catch (e) {
+          console.warn('[reader TTS]', e);
+          return false;
+        }
+        if (!active) return false;
+        const c = v.renderer?.getContents?.()?.[0];
+        if (!c?.doc?.body || c.index === before) return false;
+        try {
+          await v.initTTS('sentence', true);
+        } catch (e) {
+          console.warn('[reader TTS]', e);
+          continue;
+        }
+        if (!v.tts) return false;
+        installHighlighter(v);
+        let first = null;
+        try { first = v.tts.start(); } catch (e) { console.warn('[reader TTS]', e); }
+        if (!first) continue;
+        resetBlocks(first);
+        pos = firstPosFrom(0);
+        if (!pos) continue;
+        return true;
       }
+      return false;
+    } finally {
       advancing = false;
-      if (!active) return false;
-      const c = v.renderer?.getContents?.()?.[0];
-      if (!c?.doc?.body || c.index === before) return false;
-      try {
-        await v.initTTS('sentence', true);
-      } catch (e) {
-        console.warn('[reader TTS]', e);
-        continue;
-      }
-      if (!v.tts) return false;
-      installHighlighter(v);
-      let first = null;
-      try { first = v.tts.start(); } catch (e) { console.warn('[reader TTS]', e); }
-      if (!first) continue;
-      resetBlocks(first);
-      pos = firstPosFrom(0);
-      if (!pos) continue;
-      return true;
     }
-    return false;
   }
 
   async function finishSection() {
+    // Two quick «next» taps at the last sentence used to run two advanceSection() loops: the
+    // renderer jumped a chapter further and the load handler stopped the reading in between.
+    if (advancing) return;
     const tk = token;
     const ok = await advanceSection();
     if (tk !== token || !active) return;
@@ -881,6 +901,35 @@ export function createReaderTts(host) {
     if (sleepMode === 'chapter') { fireSleep(); return; }
     speakStep();
   }
+
+  /**
+   * The engine can swallow a phrase without a single event: Chromium drops speech cancelled and
+   * re-queued in one task, and the Android bridge may lose `speak` right after `stopTts`. Nothing
+   * then advances and the player looks frozen while `pos` never moves. Re-queue the phrase that
+   * never started; after a few tries stop pretending and pause with the usual message.
+   */
+  const STALL_MS = 2500;
+  function watchdogTick() {
+    if (!active || paused || paraTimer || advancing) return;
+    if (host.canAdvance && !host.canAdvance()) return;
+    const s = synth();
+    if (!s) return;
+    const head = inflight[0];
+    if (head?.started) return;
+    if (Date.now() - (head ? head.at : lastSpeakAt) < STALL_MS) return;
+    if (!head && (s.speaking || s.pending)) return;
+    if (++stallTries > 3) {
+      paused = true;
+      interrupt();
+      render();
+      host.toast?.(str('speechError'));
+      return;
+    }
+    interrupt();
+    // Not in the same task as cancel(): that is what made the engine drop the phrase.
+    speakLater(150);
+  }
+  setInterval(watchdogTick, 1000);
 
   /* ----- highlight ----- */
 
@@ -1002,12 +1051,16 @@ export function createReaderTts(host) {
     const doc = v.renderer?.getContents?.()?.[0]?.doc;
     if (!doc?.body) { host.toast?.(str('noText')); return false; }
     stop();
+    // A second tap (or Stop) while the voices load must not leave two phrase chains running.
+    const seq = ++startSeq;
     await ensureVoices();
+    if (seq !== startSeq) return false;
     try {
       await v.initTTS('sentence', true);
     } catch (e) {
       console.warn('[reader TTS]', e);
     }
+    if (seq !== startSeq) return false;
     if (!v.tts) { host.toast?.(str('noText')); return false; }
     installHighlighter(v);
     if (!v.__readerTtsActivity) {
@@ -1039,6 +1092,8 @@ export function createReaderTts(host) {
   }
 
   function stop() {
+    // A start() still waiting for voices must not turn the player back on after Stop.
+    startSeq++;
     interrupt();
     clearTimeout(liveTimer);
     try { view()?.tts?.clearHighlight?.(); } catch { /* */ }
@@ -1126,10 +1181,12 @@ export function createReaderTts(host) {
 
   function prevSentence() {
     if (!active || !pos) return;
-    interrupt();
+    // Nothing before this sentence: leave the voice alone. Cancelling and re-speaking the same
+    // phrase here was the most fragile path — some engines lose the re-queued phrase.
     const pp = prevPos(pos);
-    if (pp) pos = pp;
-    else host.toast?.(str('noPrev'));
+    if (!pp) { host.toast?.(str('noPrev')); return; }
+    interrupt();
+    pos = pp;
     afterMove();
   }
 
@@ -1148,13 +1205,14 @@ export function createReaderTts(host) {
   /** Back to the start of this paragraph; from its first sentence — to the previous one. */
   function prevParagraph() {
     if (!active || !pos) return;
-    interrupt();
     if (pos.i > 0) {
+      interrupt();
       pos = { b: pos.b, i: 0 };
     } else {
       const pp = prevPos(pos);
-      if (pp) pos = { b: pp.b, i: 0 };
-      else host.toast?.(str('noPrev'));
+      if (!pp) { host.toast?.(str('noPrev')); return; }
+      interrupt();
+      pos = { b: pp.b, i: 0 };
     }
     afterMove();
   }
