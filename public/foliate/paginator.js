@@ -415,7 +415,7 @@ class View {
         const doc = this.document
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
-            'column-width': `${Math.trunc(columnWidth)}px`,
+            'column-width': `${columnWidth}px`,
             'column-gap': vertical ? `${margin}px` : `${gap}px`,
             'column-fill': 'auto',
             ...(vertical
@@ -474,7 +474,7 @@ class View {
             const contentStart = this.#vertical ? 0
                 : this.#rtl ? rootRect.right - contentRect.right : contentRect.left - rootRect.left
             const contentSize = contentStart + contentRect[side]
-            const pageCount = Math.ceil(contentSize / this.#size)
+            const pageCount = Math.max(1, Math.ceil((contentSize - 2) / this.#size))
             const expandedSize = pageCount * this.#size
             if (this.#lastExpandedSize === expandedSize
                 && this.#iframe.style[side] === `${expandedSize}px`) {
@@ -820,7 +820,11 @@ export class Paginator extends HTMLElement {
             container: this,
             onExpand: () => {
                 // Images/fonts grow the column strip. Re-seeking the text pin
-                // here flips pages back and forth while the user is reading.
+                // here flips pages back and forth while the user is reading,
+                // except when the initial render landed on leading sentinel page 0.
+                if (!this.scrolled && this.pages > 2 && this.page === 0) {
+                    void this.#scrollToPage(1, 'expand')
+                }
             },
         })
         this.#container.append(this.#view.element)
@@ -889,7 +893,7 @@ export class Paginator extends HTMLElement {
         //     f(x) = x / (1 + x).
         // But we want to keep the outer padding, and make the inner gap bigger.
         // So we apply the inverse, f⁻¹ = -x / (x - 1) to the column gap.
-        const gap = -g / (g - 1) * size
+        const gap = Math.round(-g / (g - 1) * size)
 
         const flow = this.getAttribute('flow')
         if (flow === 'scrolled') {
@@ -957,9 +961,9 @@ export class Paginator extends HTMLElement {
         if (!force && this.#pinched()) return
         const { inline, block } = this.#boxMetrics()
         const unchanged = !force
-            && this.#lastBoxInline > 8
-            && Math.abs(inline - this.#lastBoxInline) <= 8
-            && Math.abs(block - this.#lastBoxBlock) <= 8
+            && this.#lastBoxInline > 0
+            && Math.abs(inline - this.#lastBoxInline) < 1
+            && Math.abs(block - this.#lastBoxBlock) < 1
         if (unchanged) return
         const prevInline = this.#lastBoxInline
         const prevBlock = this.#lastBoxBlock
@@ -1189,13 +1193,15 @@ export class Paginator extends HTMLElement {
         }
 
         let page = startPage + pageDelta
-        const minPage = 0
-        const maxPage = Math.max(0, pages - 1)
+        const hasPrev = this.#adjacentIndex(-1) != null
+        const hasNext = this.#adjacentIndex(1) != null
+        const minPage = hasPrev || pages <= 2 ? 0 : 1
+        const maxPage = hasNext || pages <= 2 ? Math.max(0, pages - 1) : Math.max(1, pages - 2)
         page = Math.max(minPage, Math.min(maxPage, page))
 
         this.#scrollToPage(page, 'snap').then(() => {
             const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
-            if (!dir) return
+            if (!dir || this.#adjacentIndex(dir) == null) return
             this.#beginSectionTurn(dir < 0)
             return this.#goTo({
                 index: this.#adjacentIndex(dir),
@@ -1334,14 +1340,16 @@ export class Paginator extends HTMLElement {
         if (this.scrolled) return
 
         const held = Math.max(1, e.timeStamp - (state.t0 ?? state.t))
-        const travel = Math.hypot((state.x0 ?? state.x) - x, (state.y0 ?? state.y) - y)
-        if (!this.#touchScrolled && travel < 36) {
+        const totalDx = x - (state.x0 ?? state.x)
+        const totalDy = y - (state.y0 ?? state.y)
+        const travel = Math.hypot(totalDx, totalDy)
+        if (!this.#touchScrolled && travel < 12) {
             state.x = x
             state.y = y
             state.t = e.timeStamp
             return
         }
-        if (!this.#touchScrolled && travel / held < 0.55) {
+        if (!this.#touchScrolled && held > 350 && travel < 18 && Math.abs(totalDy) >= Math.abs(totalDx)) {
             state.selecting = true
             if (this.#selectionPin == null) this.#selectionPin = state.startPos
             return
@@ -1604,6 +1612,9 @@ export class Paginator extends HTMLElement {
         }
         let dest = typeof anchor === 'function' ? anchor(this.#view.document) : anchor
         await this.scrollToAnchor(dest ?? 0, select)
+        if (!this.scrolled && this.pages > 2 && this.page === 0) {
+            await this.#scrollToPage(1, 'display')
+        }
         if (hasFocus) this.focusView()
     }
     #canGoToIndex(index) {

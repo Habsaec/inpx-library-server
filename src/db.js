@@ -1245,8 +1245,8 @@ export function deleteUser(username) {
     db.prepare(`DELETE FROM kosync_progress WHERE username = ?`).run(normalizedUsername);
     db.prepare(`DELETE FROM smart_shelves WHERE username = ?`).run(normalizedUsername);
     /* Per-user tables without ON DELETE CASCADE that were left behind (read marks, ratings,
-       reader notes, sync revisions). Some are created lazily, so skip a table an old DB lacks. */
-    for (const table of ['read_books', 'book_ratings', 'reader_annotations', 'reader_book_revisions', 'user_reader_revisions', 'want_to_read', 'reading_goals', 'collection_pins', 'not_recommended_authors']) {
+       reader notes, sync revisions, download history). Some are created lazily, so skip a table an old DB lacks. */
+    for (const table of ['read_books', 'book_ratings', 'reader_annotations', 'reader_book_revisions', 'user_reader_revisions', 'want_to_read', 'user_downloads', 'reading_goals', 'collection_pins', 'not_recommended_authors']) {
       const exists = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table);
       if (exists) db.prepare(`DELETE FROM ${table} WHERE username = ?`).run(normalizedUsername);
     }
@@ -1907,6 +1907,16 @@ WHERE rp.progress >= 99
       FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_want_to_read_username_created ON want_to_read(username, created_at);
+
+    /* Скачанные/отправленные книги пользователя — сигнал для рекомендаций при чтении во внешней читалке. */
+    CREATE TABLE IF NOT EXISTS user_downloads (
+      username TEXT NOT NULL,
+      book_id TEXT NOT NULL,
+      downloaded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (username, book_id),
+      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_downloads_username_date ON user_downloads(username, downloaded_at DESC);
 
     /* Reading goal per calendar year (Profile → statistics, Android profile). */
     CREATE TABLE IF NOT EXISTS reading_goals (
@@ -5537,6 +5547,39 @@ export function setEreaderEmail(username, email) {
   if (!user) throw new Error('User not found');
   if (!isEreaderEmailAllowedForUser(user)) throw new Error('E-reader email access denied');
   setUserEreaderEmail(username, email);
+}
+
+let _stmtRecordUserDownload = null;
+let _stmtGetUserDownloadedBooks = null;
+
+/** Фиксирует скачивание или отправку книги пользователем для учёта в рекомендациях. */
+export function recordUserDownload(username, bookId) {
+  const user = String(username || '').trim();
+  const id = String(bookId || '').trim();
+  if (!user || !id) return false;
+  _stmtRecordUserDownload ??= db.prepare(`
+    INSERT INTO user_downloads (username, book_id, downloaded_at)
+    VALUES (?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(username, book_id) DO UPDATE SET downloaded_at = CURRENT_TIMESTAMP
+  `);
+  return _stmtRecordUserDownload.run(user, id).changes > 0;
+}
+
+/** Последние скачанные пользователем книги (для рекомендаций). */
+export function getUserDownloadedBooks(username, limit = 50) {
+  const user = String(username || '').trim();
+  if (!user) return [];
+  const lim = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 50)));
+  _stmtGetUserDownloadedBooks ??= db.prepare(`
+    SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo,
+           b.ext, b.lib_rate AS libRate, b.archive_name AS archiveName
+    FROM user_downloads ud
+    JOIN active_books b ON b.id = ud.book_id
+    WHERE ud.username = ?
+    ORDER BY ud.downloaded_at DESC
+    LIMIT ?
+  `);
+  return _stmtGetUserDownloadedBooks.all(user, lim);
 }
 
 export function getReadBooks(username, sort = 'title', order = '') {

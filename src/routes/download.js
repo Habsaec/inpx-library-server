@@ -9,7 +9,8 @@ import { t, tp } from '../i18n.js';
 import { ApiErrorCode } from '../api-errors.js';
 import { requireDownloadAuth } from '../middleware/auth.js';
 import { BATCH_ZIP_MAX } from '../constants.js';
-import { getShelfById, getShelfBooks } from '../db.js';
+import { getShelfById, getShelfBooks, recordUserDownload } from '../db.js';
+import { invalidateRecommendationsCache } from '../services/recommendations.js';
 import { getBookById, getBooksByIds, getAllBookIdsByFacet } from '../inpx.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { resolveDownload } from '../conversion.js';
@@ -460,6 +461,12 @@ export function registerDownloadRoutes(app) {
       const download = await resolveDownload(book, req.query.format);
       res.setHeader('Content-Disposition', contentDispositionAttachment(download.fileName));
       res.type(download.mimeType);
+      if (req.user?.username) {
+        try {
+          recordUserDownload(req.user.username, book.id);
+          invalidateRecommendationsCache(req.user.username);
+        } catch { /* рекомендательный сигнал не должен ломать скачивание */ }
+      }
       if (download.filePath) {
         const buf = await fs.promises.readFile(download.filePath);
         if (req.user) rememberKosyncDocument(book.id, buf, kosyncFormatFromFileName(download.fileName));

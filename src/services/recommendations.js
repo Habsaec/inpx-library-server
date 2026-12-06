@@ -18,7 +18,7 @@ import {
   getNotRecommendedAuthors,
   authorMatchKey
 } from '../inpx.js';
-import { db, getReadBookIdSet, onViewRebuild, getMeta, setMeta } from '../db.js';
+import { db, getReadBookIdSet, getUserDownloadedBooks, onViewRebuild, getMeta, setMeta } from '../db.js';
 import { t } from '../i18n.js';
 
 const RECS_CACHE_TTL_MS = 10 * 60_000;
@@ -160,12 +160,14 @@ async function buildRecommendationsAsync(username, limit = 48) {
   const bookmarkItems = getBookmarks(username, 'date', 50);
   const readBooks = getReadBooks(username, 'date', 50);
   const readBookIds = getReadBookIdSet(username);
+  const downloadedBooks = getUserDownloadedBooks(username, 50);
   await yieldTick();
 
   const excludeIds = new Set([
     ...readBookIds,
     ...history.map((h) => h.id),
-    ...bookmarkItems.map((b) => b.id)
+    ...bookmarkItems.map((b) => b.id),
+    ...downloadedBooks.map((d) => d.id)
   ]);
   /* «Не рекомендовать»: a book with any such author never enters the pool, nor is the author a signal. */
   const blockedAuthorKeys = new Set(getNotRecommendedAuthors(username).map((a) => authorMatchKey(a.name)).filter(Boolean));
@@ -206,7 +208,8 @@ async function buildRecommendationsAsync(username, limit = 48) {
   let signalGenres = collectGenres([
     ...readBooks.slice(0, 10),
     ...history.slice(0, 8),
-    ...bookmarkItems.slice(0, 8)
+    ...bookmarkItems.slice(0, 8),
+    ...downloadedBooks.slice(0, 8)
   ], 12, 2);
 
   /* Если пользователь не оставлял следов — берём жанры из книг избранных авторов/серий */
@@ -319,6 +322,31 @@ async function buildRecommendationsAsync(username, limit = 48) {
     await yieldTick();
   }
   for (const genre of bmGenreSet) {
+    addItems(getFacetBooks('genres', genre, GENRE_PAGE, 'rating'), 2);
+    await yieldTick();
+  }
+
+  /* Скачанные/отправленные книги — для тех, кто читает во внешней читалке */
+  const dlSeriesSet = new Set();
+  const dlAuthorSet = new Set();
+  const dlGenreSet = new Set();
+  for (const item of downloadedBooks.slice(0, 16)) {
+    if (item.series && !bmSeriesSet.has(item.series) && !readSeriesSet.has(item.series)) dlSeriesSet.add(item.series);
+    const firstAuthor = pickFirstAuthor(item.authors);
+    if (firstAuthor && !favoriteAuthorNames.has(firstAuthor) && !bmAuthorSet.has(firstAuthor) && !isBlockedAuthor(firstAuthor)) dlAuthorSet.add(firstAuthor);
+    for (const g of extractGenres(item.genres, 2)) {
+      if (!signalGenreSet.has(g) && !bmGenreSet.has(g)) dlGenreSet.add(g);
+    }
+  }
+  for (const series of dlSeriesSet) {
+    addItems(getFacetBooks('series', series, SERIES_PAGE, 'recent'), 4);
+    await yieldTick();
+  }
+  for (const author of dlAuthorSet) {
+    addItems(getFacetBooks('authors', author, 4, 'rating'), 3);
+    await yieldTick();
+  }
+  for (const genre of dlGenreSet) {
     addItems(getFacetBooks('genres', genre, GENRE_PAGE, 'rating'), 2);
     await yieldTick();
   }

@@ -11,6 +11,7 @@ import {
   createAppPairingToken, consumeAppPairingToken,
   resolveTelegramRuntimeConfig, isTelegramBotAllowedForUser,
   getUserReadingStats, getUserYearReview, setReadingGoal, setBookRating, removeBookRating, getBookRating,
+  recordUserDownload,
 } from '../db.js';
 import { resolvePublicBaseUrl } from '../services/password-reset.js';
 import {
@@ -785,6 +786,12 @@ export function registerUserApiRoutes(app, deps) {
           attachments: [attachment]
         });
 
+        if (req.user?.username) {
+          try {
+            recordUserDownload(req.user.username, book.id);
+            invalidateRecommendationsCache(req.user.username);
+          } catch { /* рекомендательный сигнал не должен ломать отправку */ }
+        }
         logSystemEvent('info', 'ereader', 'book sent to ereader', { user: req.user.username, book: book.title, to: ereaderEmail, format });
         res.json({ ok: true, message: tp('api.email.singleSent', { email: ereaderEmail }) });
       } finally {
