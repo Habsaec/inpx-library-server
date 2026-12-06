@@ -123,6 +123,21 @@ import { invalidateAllRecommendations } from './services/recommendations.js';
 import { parseEnvTimeoutMs, promiseWithTimeout } from './utils/async-timeout.js';
 import { resolveIndexImportMode } from './index-import-mode.js';
 import { getBulkIndexLabelKey } from './index-stage-i18n.js';
+import {
+  parseGenreList,
+  parseGenreMode,
+  buildGenreFilterSql,
+  buildLanguageFilterSql,
+  buildFormatFilterSql,
+  buildYearFilterSql,
+  buildMinRateFilterSql,
+  parseHasSeries,
+  buildHasSeriesFilterSql,
+  buildHideReadFilterSql,
+  buildCatalogExtraFilters
+} from './inpx-filters.js';
+
+export { parseGenreList, parseGenreMode, parseHasSeries };
 import { resolveLibraryArchiveFile } from './flibusta-sidecar.js';
 import {
   clearArchiveStemLookupCache,
@@ -3665,116 +3680,7 @@ function collectLikeFallbackBookIds({ sqlSearch, authorMatch, operator, cap = 10
   return { ids: [...ids], capped: ids.size >= cap, partial };
 }
 
-/** Normalize genre query: CSV string, repeated values, or array → unique non-empty codes. */
-export function parseGenreList(genre = '') {
-  const raw = Array.isArray(genre) ? genre : [genre];
-  const parts = [];
-  for (const item of raw) {
-    const s = String(item || '');
-    for (const piece of s.split(',')) {
-      const code = normalizeText(piece);
-      if (code) parts.push(code);
-    }
-  }
-  return [...new Set(parts)];
-}
-
-/** Parse genreMode query: 'and' = book must have all selected genres, anything else = any (OR). */
-export function parseGenreMode(value) {
-  return String(value ?? '').trim().toLowerCase() === 'and' ? 'and' : 'or';
-}
-
-function buildGenreFilterSql(genre = '', mode = 'or') {
-  const genres = parseGenreList(genre);
-  if (!genres.length) return null;
-
-  if (mode === 'and') {
-    // AND: one EXISTS per genre — the book must have every selected genre
-    const clauses = genres.map(() => `EXISTS (
-      SELECT 1
-      FROM book_genres bg
-      JOIN genres_catalog g ON g.id = bg.genre_id
-      WHERE bg.book_id = active_books.id AND g.name = ?
-    )`);
-    return { where: clauses.join(' AND '), params: genres };
-  }
-
-  // OR (default): book matches if it has at least one of the selected genres
-  const placeholders = genres.map(() => '?').join(',');
-  return {
-    where: `EXISTS (
-      SELECT 1
-      FROM book_genres bg
-      JOIN genres_catalog g ON g.id = bg.genre_id
-      WHERE bg.book_id = active_books.id AND g.name IN (${placeholders})
-    )`,
-    params: genres
-  };
-}
-
-function buildLanguageFilterSql(lang = '', langs = null) {
-  return languageFilterClause('active_books.lang', lang, langs);
-}
-
-function buildFormatFilterSql(format = '') {
-  if (!format) return null;
-  return { where: `LOWER(active_books.ext) = ?`, params: [format.toLowerCase()] };
-}
-
-function buildYearFilterSql(year = 0) {
-  const y = Number(year);
-  if (!y || y < 1800 || y > 2100) return null;
-  return { where: `CAST(SUBSTR(active_books.date, 1, 4) AS INTEGER) = ?`, params: [y] };
-}
-
-function buildMinRateFilterSql(minRate = 0) {
-  const rate = Math.floor(Number(minRate) || 0);
-  if (rate < 1 || rate > 5) return null;
-  return { where: `COALESCE(active_books.lib_rate, 0) >= ?`, params: [rate] };
-}
-
-/** Parse hasSeries query: 1/true = in a series, 0/false = standalone, else no filter. */
-export function parseHasSeries(value) {
-  const s = String(value ?? '').trim().toLowerCase();
-  if (s === '1' || s === 'true' || s === 'yes') return 1;
-  if (s === '0' || s === 'false' || s === 'no') return 0;
-  return null;
-}
-
-function buildHasSeriesFilterSql(hasSeries = null) {
-  const flag = hasSeries === 0 || hasSeries === 1 ? hasSeries : parseHasSeries(hasSeries);
-  if (flag !== 0 && flag !== 1) return null;
-  /* A scalar subquery, not EXISTS: SQLite 3.51 turns a single-table EXISTS into a join («SEARCH bs EXISTS») and then
-     counts OFFSET before that test — with one more filter (genre, rating) page 2+ of «в серии» showed books of the
-     earlier pages again (OFFSET 240 returned rows 144–167 of the list). Same index lookup, same speed. */
-  const inSeries = `(SELECT 1 FROM book_series bs WHERE bs.book_id = active_books.id LIMIT 1)`;
-  return {
-    where: flag === 1 ? `${inSeries} IS NOT NULL` : `${inSeries} IS NULL`,
-    params: []
-  };
-}
-
-/** «Скрыть прочитанное»: books the user marked read are left out (PK lookup on read_books). */
-function buildHideReadFilterSql(hideReadUser = '') {
-  const username = String(hideReadUser || '').trim();
-  if (!username) return null;
-  return {
-    where: `NOT EXISTS (SELECT 1 FROM read_books rb WHERE rb.username = ? AND rb.book_id = active_books.id)`,
-    params: [username]
-  };
-}
-
-/** Collect AND-able catalog filters (lang/format/year/minRate/hasSeries/hideRead). Genre is separate. */
-function buildCatalogExtraFilters({ lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null, hideReadUser = '' } = {}) {
-  return [
-    buildLanguageFilterSql(lang, langs),
-    buildFormatFilterSql(format),
-    buildYearFilterSql(year),
-    buildMinRateFilterSql(minRate),
-    buildHasSeriesFilterSql(hasSeries),
-    buildHideReadFilterSql(hideReadUser)
-  ].filter(Boolean);
-}
+/* Catalog SQL filter builders live in src/inpx-filters.js */
 
 const DISTINCT_CACHE_TTL = 60_000; // 60 seconds
 const DISTINCT_LANGS_META = 'catalog_distinct_langs';

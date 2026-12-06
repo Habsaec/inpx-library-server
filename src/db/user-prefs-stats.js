@@ -1,0 +1,584 @@
+import { formatGenreLabel, withGenreNameEn } from '../genre-map.js';
+
+function normalizeUiBrowseView(value) {
+  return String(value || '').toLowerCase() === 'list' ? 'list' : 'grid';
+}
+
+const READ_CACHE_TTL_MS = 30 * 60_000;
+const YEAR_REVIEW_COVERS = 60;
+
+export function createUserPrefsStatsStore({
+  db,
+  getUserByUsername,
+  getUserByEmail,
+  normalizeLookupEmail,
+  isEreaderEmailAllowedForUser
+}) {
+  let _stmtGetBrowseViewPrefs = null;
+  let _stmtGetContentLangs = null;
+  let _stmtSetContentLangs = null;
+  let _stmtGetHideRead = null;
+  let _stmtSetHideRead = null;
+  let _stmtGetDownloadFormat = null;
+  let _stmtSetDownloadFormat = null;
+  let _stmtGetHomeLayout = null;
+  let _stmtSetHomeLayout = null;
+  let _stmtGetTelegramDigest = null;
+  let _stmtSetTelegramDigest = null;
+  let _stmtSetBrowseViewPrefs = null;
+  let _stmtGetEreaderEmail = null;
+  let _stmtSetEreaderEmail = null;
+  let _stmtSetAccountEmail = null;
+  let _stmtRecordUserDownload = null;
+  let _stmtGetUserDownloadedBooks = null;
+  let _stmtReadBooksCount = null;
+  let _stmtReadIds = null;
+  let _stmtReadSeries = null;
+  let _stmtUserStats = null;
+  let _stmtReadByYear = null;
+  let _stmtReadTopAuthors = null;
+  let _stmtReadTopGenres = null;
+  let _stmtReadByMonth = null;
+  let _yearReviewStmts = null;
+  let _stmtGetReadingGoal = null;
+  let _stmtSetReadingGoal = null;
+  let _stmtDeleteReadingGoal = null;
+
+  const _readCache = new Map();
+
+  function getUserBrowseViewPrefs(username) {
+    _stmtGetBrowseViewPrefs ??= db.prepare(`
+      SELECT COALESCE(ui_home_view, 'grid') AS homeView,
+             COALESCE(ui_catalog_view, 'grid') AS catalogView
+      FROM users WHERE username = ?
+    `);
+    const row = _stmtGetBrowseViewPrefs.get(username);
+    return {
+      homeView: normalizeUiBrowseView(row?.homeView),
+      catalogView: normalizeUiBrowseView(row?.catalogView)
+    };
+  }
+
+  function getUserContentLangsRaw(username) {
+    const name = String(username || '').trim();
+    if (!name) return '';
+    _stmtGetContentLangs ??= db.prepare(`SELECT COALESCE(content_langs, '') AS contentLangs FROM users WHERE username = ?`);
+    return _stmtGetContentLangs.get(name)?.contentLangs || '';
+  }
+
+  function setUserContentLangsRaw(username, value) {
+    const user = getUserByUsername(username);
+    if (!user) throw new Error('User not found');
+    _stmtSetContentLangs ??= db.prepare('UPDATE users SET content_langs = ? WHERE username = ?');
+    _stmtSetContentLangs.run(String(value || ''), username);
+  }
+
+  function getUserHideRead(username) {
+    const name = String(username || '').trim();
+    if (!name) return false;
+    try {
+      _stmtGetHideRead ??= db.prepare('SELECT hide_read AS hideRead FROM users WHERE username = ?');
+      return Number(_stmtGetHideRead.get(name)?.hideRead) === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  function setUserHideRead(username, hide) {
+    _stmtSetHideRead ??= db.prepare('UPDATE users SET hide_read = ? WHERE username = ?');
+    _stmtSetHideRead.run(hide ? 1 : 0, String(username || ''));
+  }
+
+  function getUserDownloadFormat(username) {
+    const name = String(username || '').trim();
+    if (!name) return '';
+    try {
+      _stmtGetDownloadFormat ??= db.prepare('SELECT download_format AS f FROM users WHERE username = ?');
+      return String(_stmtGetDownloadFormat.get(name)?.f || '');
+    } catch {
+      return '';
+    }
+  }
+
+  function setUserDownloadFormat(username, format) {
+    _stmtSetDownloadFormat ??= db.prepare('UPDATE users SET download_format = ? WHERE username = ?');
+    _stmtSetDownloadFormat.run(String(format || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12), String(username || ''));
+  }
+
+  function getUserHomeLayoutRaw(username) {
+    const name = String(username || '').trim();
+    if (!name) return '';
+    try {
+      _stmtGetHomeLayout ??= db.prepare('SELECT home_layout AS l FROM users WHERE username = ?');
+      return String(_stmtGetHomeLayout.get(name)?.l || '');
+    } catch {
+      return '';
+    }
+  }
+
+  function setUserHomeLayoutRaw(username, json) {
+    _stmtSetHomeLayout ??= db.prepare('UPDATE users SET home_layout = ? WHERE username = ?');
+    _stmtSetHomeLayout.run(String(json || '').slice(0, 2000), String(username || ''));
+  }
+
+  function getUserTelegramDigest(username) {
+    _stmtGetTelegramDigest ??= db.prepare('SELECT telegram_digest AS d FROM users WHERE username = ?');
+    return Number(_stmtGetTelegramDigest.get(String(username || ''))?.d) === 1;
+  }
+
+  function setUserTelegramDigest(username, on) {
+    _stmtSetTelegramDigest ??= db.prepare('UPDATE users SET telegram_digest = ? WHERE username = ?');
+    _stmtSetTelegramDigest.run(on ? 1 : 0, String(username || ''));
+  }
+
+  function setUserBrowseViewPrefs(username, { homeView, catalogView } = {}) {
+    const user = getUserByUsername(username);
+    if (!user) throw new Error('User not found');
+    _stmtSetBrowseViewPrefs ??= db.prepare(
+      'UPDATE users SET ui_home_view = ?, ui_catalog_view = ? WHERE username = ?'
+    );
+    _stmtSetBrowseViewPrefs.run(
+      normalizeUiBrowseView(homeView),
+      normalizeUiBrowseView(catalogView),
+      username
+    );
+  }
+
+  function getEreaderEmail(username) {
+    _stmtGetEreaderEmail ??= db.prepare('SELECT ereader_email FROM users WHERE username = ?');
+    const row = _stmtGetEreaderEmail.get(username);
+    return row?.ereader_email || '';
+  }
+
+  function setUserEreaderEmail(username, email) {
+    const user = getUserByUsername(username);
+    if (!user) throw new Error('User not found');
+    _stmtSetEreaderEmail ??= db.prepare('UPDATE users SET ereader_email = ? WHERE username = ?');
+    _stmtSetEreaderEmail.run(String(email || '').trim(), username);
+  }
+
+  function assertAccountEmailAvailable(username, email) {
+    const raw = String(email || '').trim();
+    if (!raw) return '';
+    const normalized = normalizeLookupEmail(raw);
+    if (!normalized) throw new Error('Invalid email');
+    const owner = getUserByEmail(normalized);
+    if (owner && owner.username !== username) throw new Error('Email already in use');
+    return normalized;
+  }
+
+  function setUserAccountEmail(username, email) {
+    if (!getUserByUsername(username)) throw new Error('User not found');
+    const normalized = assertAccountEmailAvailable(username, email);
+    _stmtSetAccountEmail ??= db.prepare('UPDATE users SET email = ? WHERE username = ?');
+    _stmtSetAccountEmail.run(normalized, username);
+    return normalized;
+  }
+
+  function setEreaderEmail(username, email) {
+    const user = getUserByUsername(username);
+    if (!user) throw new Error('User not found');
+    if (!isEreaderEmailAllowedForUser(user)) throw new Error('E-reader email access denied');
+    setUserEreaderEmail(username, email);
+  }
+
+  function recordUserDownload(username, bookId) {
+    const user = String(username || '').trim();
+    const id = String(bookId || '').trim();
+    if (!user || !id) return false;
+    _stmtRecordUserDownload ??= db.prepare(`
+      INSERT INTO user_downloads (username, book_id, downloaded_at)
+      VALUES (?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(username, book_id) DO UPDATE SET downloaded_at = CURRENT_TIMESTAMP
+    `);
+    return _stmtRecordUserDownload.run(user, id).changes > 0;
+  }
+
+  function getUserDownloadedBooks(username, limit = 50) {
+    const user = String(username || '').trim();
+    if (!user) return [];
+    const lim = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 50)));
+    _stmtGetUserDownloadedBooks ??= db.prepare(`
+      SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo,
+             b.ext, b.lib_rate AS libRate, b.archive_name AS archiveName
+      FROM user_downloads ud
+      JOIN active_books b ON b.id = ud.book_id
+      WHERE ud.username = ?
+      ORDER BY ud.downloaded_at DESC
+      LIMIT ?
+    `);
+    return _stmtGetUserDownloadedBooks.all(user, lim);
+  }
+
+  function getReadBooks(username, sort = 'title', order = '') {
+    const orderMap = {
+      title: 'b.title COLLATE NOCASE ASC',
+      author: `COALESCE(b.authors, '') COLLATE NOCASE ASC, b.title COLLATE NOCASE ASC`,
+      date: 'rb.created_at DESC',
+      rating: 'b.lib_rate DESC, b.title_sort ASC'
+    };
+    let orderBy = orderMap[sort] || orderMap.title;
+    if (order === 'asc' || order === 'desc') {
+      const firstMatch = orderBy.match(/\b(ASC|DESC)\b/);
+      const natural = firstMatch ? firstMatch[1] : 'ASC';
+      if (natural !== order.toUpperCase()) {
+        orderBy = orderBy.replace(/\bASC\b/, '#ASC#').replace(/\bDESC\b/, '#DESC#')
+          .replace('#ASC#', 'DESC').replace('#DESC#', 'ASC');
+      }
+    }
+    return db.prepare(`
+      SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo,
+             b.ext, b.lib_rate AS libRate, b.archive_name AS archiveName
+      FROM read_books rb
+      JOIN active_books b ON b.id = rb.book_id
+      WHERE rb.username = ?
+      ORDER BY ${orderBy}
+    `).all(username);
+  }
+
+  function getReadBooksCount(username) {
+    _stmtReadBooksCount ??= db.prepare('SELECT COUNT(*) AS cnt FROM read_books rb JOIN active_books b ON b.id = rb.book_id WHERE rb.username = ?');
+    const row = _stmtReadBooksCount.get(username);
+    return row?.cnt || 0;
+  }
+
+  function _ensureReadStmts() {
+    if (!_stmtReadIds) {
+      _stmtReadIds = db.prepare('SELECT rb.book_id FROM read_books rb JOIN active_books b ON b.id = rb.book_id WHERE rb.username = ?');
+    }
+    if (!_stmtReadSeries) {
+      _stmtReadSeries = db.prepare(`
+        WITH candidate_series AS (
+          SELECT DISTINCT sc.id AS series_id, sc.name AS series_name
+          FROM read_books rb
+          JOIN book_series bs ON bs.book_id = rb.book_id
+          JOIN series_catalog sc ON sc.id = bs.series_id
+          WHERE rb.username = ?
+        )
+        SELECT cs.series_name
+        FROM candidate_series cs
+        WHERE NOT EXISTS (
+          SELECT 1 FROM book_series bs2
+          JOIN active_books ab2 ON ab2.id = bs2.book_id
+          WHERE bs2.series_id = cs.series_id
+            AND NOT EXISTS (
+              SELECT 1 FROM read_books rb2 WHERE rb2.username = ? AND rb2.book_id = bs2.book_id
+            )
+        )
+      `);
+    }
+  }
+
+  function _getCachedRead(username) {
+    const c = _readCache.get(username);
+    if (c && Date.now() < c.expiresAt) return c;
+    _readCache.delete(username);
+    return null;
+  }
+
+  function _buildReadCache(username) {
+    _ensureReadStmts();
+    const rows = _stmtReadIds.all(username);
+    const ids = new Set(rows.map((r) => r.book_id));
+    const entry = { ids, series: null, expiresAt: Date.now() + READ_CACHE_TTL_MS };
+    _readCache.set(username, entry);
+    if (_readCache.size > 200) {
+      const oldest = _readCache.keys().next().value;
+      if (oldest !== undefined) _readCache.delete(oldest);
+    }
+    return entry;
+  }
+
+  function _readSeriesOf(entry, username) {
+    if (!entry.series) {
+      _ensureReadStmts();
+      const sRows = _stmtReadSeries.all(username, username);
+      entry.series = new Set(sRows.map((r) => String(r.series_name || '')).filter(Boolean));
+    }
+    return entry.series;
+  }
+
+  function invalidateReadCache(username) {
+    if (username) _readCache.delete(username);
+  }
+
+  function getReadBookIdSet(username) {
+    if (!username) return new Set();
+    const c = _getCachedRead(username);
+    return c ? c.ids : _buildReadCache(username).ids;
+  }
+
+  function getFullyReadSeriesNames(username) {
+    if (!username) return new Set();
+    const c = _getCachedRead(username);
+    return _readSeriesOf(c || _buildReadCache(username), username);
+  }
+
+  function _ensureUserStatsStmt() {
+    if (!_stmtUserStats) {
+      _stmtUserStats = db.prepare(`
+        SELECT
+          (SELECT COUNT(*) FROM reading_history rh
+            JOIN active_books b ON b.id = rh.book_id
+            WHERE rh.username = ?
+              AND NOT EXISTS (
+                SELECT 1 FROM read_books rb
+                WHERE rb.username = rh.username AND rb.book_id = rh.book_id
+              )
+          ) AS readingCount,
+          (SELECT COUNT(*) FROM bookmarks bk WHERE bk.username = ? AND EXISTS (SELECT 1 FROM books bb WHERE bb.id = bk.book_id)) AS bookmarkCount,
+          (SELECT COUNT(*) FROM read_books rb2 JOIN active_books ab2 ON ab2.id = rb2.book_id WHERE rb2.username = ?) AS readBooksCount,
+          (SELECT COUNT(*) FROM favorite_authors WHERE username = ?) AS favoriteAuthorsCount,
+          (SELECT COUNT(*) FROM favorite_series WHERE username = ?) AS favoriteSeriesCount,
+          (SELECT COUNT(*) FROM shelves WHERE username = ?) AS shelvesCount,
+          (SELECT COUNT(*) FROM smart_shelves WHERE username = ?) AS smartShelvesCount,
+          (SELECT COUNT(*) FROM reader_bookmarks rbm JOIN active_books ab3 ON ab3.id = rbm.book_id WHERE rbm.username = ?) AS readerBookmarksCount,
+          (SELECT COUNT(*) FROM reader_annotations ra JOIN active_books ab4 ON ab4.id = ra.book_id WHERE ra.username = ?) AS readerAnnotationsCount,
+          (SELECT created_at FROM users WHERE username = ?) AS createdAt,
+          (SELECT COUNT(*) FROM want_to_read w JOIN active_books ab5 ON ab5.id = w.book_id
+            WHERE w.username = ?
+              AND NOT EXISTS (SELECT 1 FROM read_books rb5 WHERE rb5.username = w.username AND rb5.book_id = w.book_id)
+              AND NOT EXISTS (SELECT 1 FROM reading_history rh5 WHERE rh5.username = w.username AND rh5.book_id = w.book_id)
+          ) AS wantCount,
+          (SELECT COUNT(*) FROM book_ratings br6 JOIN active_books ab6 ON ab6.id = br6.book_id WHERE br6.username = ?) AS ratedCount
+      `);
+    }
+    return _stmtUserStats;
+  }
+
+  function getUserStats(username) {
+    const row = _ensureUserStatsStmt().get(username, username, username, username, username, username, username, username, username, username, username, username);
+    return {
+      readingCount: row?.readingCount || 0,
+      bookmarkCount: row?.bookmarkCount || 0,
+      readBooksCount: row?.readBooksCount || 0,
+      favoriteAuthorsCount: row?.favoriteAuthorsCount || 0,
+      favoriteSeriesCount: row?.favoriteSeriesCount || 0,
+      shelvesCount: row?.shelvesCount || 0,
+      smartShelvesCount: row?.smartShelvesCount || 0,
+      readerBookmarksCount: row?.readerBookmarksCount || 0,
+      readerAnnotationsCount: row?.readerAnnotationsCount || 0,
+      wantCount: row?.wantCount || 0,
+      ratedCount: row?.ratedCount || 0,
+      createdAt: row?.createdAt || null
+    };
+  }
+
+  function getReadingGoal(username, year = new Date().getFullYear()) {
+    _stmtGetReadingGoal ??= db.prepare('SELECT goal FROM reading_goals WHERE username = ? AND year = ?');
+    return Number(_stmtGetReadingGoal.get(String(username || ''), Number(year))?.goal) || 0;
+  }
+
+  function setReadingGoal(username, year, goal) {
+    const y = Math.floor(Number(year));
+    const g = Math.floor(Number(goal) || 0);
+    if (!Number.isFinite(y) || y < 1900 || y > 3000) throw new Error('Invalid year');
+    if (g <= 0) {
+      _stmtDeleteReadingGoal ??= db.prepare('DELETE FROM reading_goals WHERE username = ? AND year = ?');
+      _stmtDeleteReadingGoal.run(String(username || ''), y);
+      return 0;
+    }
+    const value = Math.min(1000, g);
+    _stmtSetReadingGoal ??= db.prepare(`
+      INSERT INTO reading_goals (username, year, goal) VALUES (?, ?, ?)
+      ON CONFLICT(username, year) DO UPDATE SET goal = excluded.goal
+    `);
+    _stmtSetReadingGoal.run(String(username || ''), y, value);
+    return value;
+  }
+
+  function getUserReadingStats(username) {
+    _stmtReadByYear ??= db.prepare(`
+      SELECT substr(rb.created_at, 1, 4) AS year, COUNT(*) AS count
+      FROM read_books rb
+      JOIN active_books b ON b.id = rb.book_id
+      WHERE rb.username = ? AND substr(rb.created_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'
+      GROUP BY year
+      ORDER BY year DESC
+      LIMIT 8
+    `);
+    _stmtReadTopAuthors ??= db.prepare(`
+      SELECT a.name AS name, a.display_name AS displayName, COUNT(*) AS count
+      FROM read_books rb
+      JOIN active_books b ON b.id = rb.book_id
+      JOIN book_authors ba ON ba.book_id = rb.book_id
+      JOIN authors a ON a.id = ba.author_id
+      WHERE rb.username = ?
+      GROUP BY a.id
+      ORDER BY count DESC, a.name
+      LIMIT 5
+    `);
+    _stmtReadTopGenres ??= db.prepare(`
+      SELECT g.name AS name, COUNT(*) AS count
+      FROM read_books rb
+      JOIN active_books b ON b.id = rb.book_id
+      JOIN book_genres bg ON bg.book_id = rb.book_id
+      JOIN genres_catalog g ON g.id = bg.genre_id
+      WHERE rb.username = ?
+      GROUP BY g.id
+      ORDER BY count DESC, g.name
+      LIMIT 5
+    `);
+    const year = new Date().getFullYear();
+    _stmtReadByMonth ??= db.prepare(`
+      SELECT CAST(substr(rb.created_at, 6, 2) AS INTEGER) AS month, COUNT(*) AS count
+      FROM read_books rb
+      JOIN active_books b ON b.id = rb.book_id
+      WHERE rb.username = ? AND substr(rb.created_at, 1, 4) = ?
+      GROUP BY month
+    `);
+    const byMonth = Array.from({ length: 12 }, () => 0);
+    for (const row of _stmtReadByMonth.all(username, String(year))) {
+      if (row.month >= 1 && row.month <= 12) byMonth[row.month - 1] = Number(row.count) || 0;
+    }
+    return {
+      year,
+      goal: getReadingGoal(username, year),
+      readThisYear: byMonth.reduce((sum, n) => sum + n, 0),
+      byMonth,
+      readByYear: _stmtReadByYear.all(username),
+      topAuthors: _stmtReadTopAuthors.all(username),
+      topGenres: withGenreNameEn(_stmtReadTopGenres.all(username).map((g) => ({ ...g, displayName: formatGenreLabel(g.name) })))
+    };
+  }
+
+  function getUserYearReview(username, year = new Date().getFullYear()) {
+    const allTime = year === 'all';
+    const y = allTime ? '' : String(Math.trunc(Number(year)) || new Date().getFullYear());
+    _yearReviewStmts ??= {
+      books: db.prepare(`
+        SELECT b.id AS id, b.title AS title, b.authors AS authors, rb.created_at AS readAt
+        FROM read_books rb
+        JOIN active_books b ON b.id = rb.book_id
+        WHERE rb.username = ? AND (? = '' OR substr(rb.created_at, 1, 4) = ?)
+        ORDER BY rb.created_at DESC, b.id
+      `),
+      authors: db.prepare(`
+        SELECT a.name AS name, COALESCE(a.display_name, a.name) AS displayName, COUNT(*) AS count
+        FROM read_books rb
+        JOIN active_books b ON b.id = rb.book_id
+        JOIN book_authors ba ON ba.book_id = rb.book_id
+        JOIN authors a ON a.id = ba.author_id
+        WHERE rb.username = ? AND (? = '' OR substr(rb.created_at, 1, 4) = ?)
+        GROUP BY a.id ORDER BY count DESC, a.name LIMIT 5
+      `),
+      genres: db.prepare(`
+        SELECT g.name AS name, COUNT(*) AS count
+        FROM read_books rb
+        JOIN active_books b ON b.id = rb.book_id
+        JOIN book_genres bg ON bg.book_id = rb.book_id
+        JOIN genres_catalog g ON g.id = bg.genre_id
+        WHERE rb.username = ? AND (? = '' OR substr(rb.created_at, 1, 4) = ?)
+        GROUP BY g.id ORDER BY count DESC, g.name LIMIT 5
+      `),
+      series: db.prepare(`
+        SELECT sc.name AS name, COALESCE(sc.display_name, sc.name) AS displayName, COUNT(*) AS count
+        FROM read_books rb
+        JOIN active_books b ON b.id = rb.book_id
+        JOIN book_series bs ON bs.book_id = rb.book_id
+        JOIN series_catalog sc ON sc.id = bs.series_id
+        WHERE rb.username = ? AND (? = '' OR substr(rb.created_at, 1, 4) = ?)
+        GROUP BY sc.id HAVING count > 1 ORDER BY count DESC, sc.name LIMIT 3
+      `),
+      ratings: db.prepare(`
+        SELECT br.book_id AS id, br.rating AS rating
+        FROM read_books rb
+        JOIN active_books b ON b.id = rb.book_id
+        JOIN book_ratings br ON br.username = rb.username AND br.book_id = rb.book_id
+        WHERE rb.username = ? AND (? = '' OR substr(rb.created_at, 1, 4) = ?)
+        ORDER BY br.rating DESC, rb.created_at DESC
+      `),
+      years: db.prepare(`
+        SELECT DISTINCT substr(rb.created_at, 1, 4) AS year
+        FROM read_books rb
+        WHERE rb.username = ? AND substr(rb.created_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'
+        ORDER BY year DESC
+        LIMIT 20
+      `),
+    };
+    const books = _yearReviewStmts.books.all(username, y, y);
+    const byMonth = Array.from({ length: 12 }, () => 0);
+    for (const book of books) {
+      const month = Number(String(book.readAt || '').slice(5, 7));
+      if (month >= 1 && month <= 12) byMonth[month - 1] += 1;
+    }
+    const busiest = byMonth.reduce((best, n, i) => (n > byMonth[best] ? i : best), 0);
+    const perYear = new Map();
+    for (const book of books) {
+      const by = Number(String(book.readAt || '').slice(0, 4));
+      if (by >= 1900) perYear.set(by, (perYear.get(by) || 0) + 1);
+    }
+    const byYear = [...perYear.entries()].sort((a, b) => a[0] - b[0]).slice(-12).map(([yr, count]) => ({ year: yr, count }));
+    const ratings = _yearReviewStmts.ratings.all(username, y, y);
+    const brief = (b) => (b ? { id: b.id, title: b.title, authors: b.authors || '' } : null);
+    const byId = new Map(books.map((b) => [b.id, b]));
+    return {
+      year: allTime ? 'all' : Number(y),
+      allTime,
+      total: books.length,
+      goal: allTime ? 0 : getReadingGoal(username, Number(y)),
+      byMonth: allTime ? null : byMonth,
+      busiestMonth: !allTime && books.length ? busiest + 1 : null,
+      byYear: allTime ? byYear : null,
+      busiestYear: allTime && byYear.length ? byYear.reduce((best, r) => (r.count > best.count ? r : best)).year : null,
+      first: brief(books[books.length - 1]),
+      last: brief(books[0]),
+      covers: books.slice(0, YEAR_REVIEW_COVERS).map(brief),
+      topAuthors: _yearReviewStmts.authors.all(username, y, y),
+      topGenres: withGenreNameEn(_yearReviewStmts.genres.all(username, y, y).map((g) => ({ ...g, displayName: formatGenreLabel(g.name) }))),
+      topSeries: _yearReviewStmts.series.all(username, y, y),
+      ratedCount: ratings.length,
+      averageRating: ratings.length ? Math.round((ratings.reduce((sum, r) => sum + r.rating, 0) / ratings.length) * 10) / 10 : null,
+      favorite: ratings.length && ratings[0].rating >= 4 ? brief(byId.get(ratings[0].id)) : null,
+      years: _yearReviewStmts.years.all(username).map((r) => Number(r.year)),
+    };
+  }
+
+  function resetStatements() {
+    _stmtGetEreaderEmail = null;
+    _stmtSetEreaderEmail = null;
+    _stmtReadBooksCount = null;
+    _stmtReadIds = null;
+    _stmtReadSeries = null;
+    _stmtUserStats = null;
+    _stmtReadByYear = null;
+    _stmtReadTopAuthors = null;
+    _stmtReadTopGenres = null;
+    _stmtReadByMonth = null;
+    _yearReviewStmts = null;
+    _stmtGetUserDownloadedBooks = null;
+  }
+
+  return {
+    getUserBrowseViewPrefs,
+    getUserContentLangsRaw,
+    setUserContentLangsRaw,
+    getUserHideRead,
+    setUserHideRead,
+    getUserDownloadFormat,
+    setUserDownloadFormat,
+    getUserHomeLayoutRaw,
+    setUserHomeLayoutRaw,
+    getUserTelegramDigest,
+    setUserTelegramDigest,
+    setUserBrowseViewPrefs,
+    getEreaderEmail,
+    setUserEreaderEmail,
+    assertAccountEmailAvailable,
+    setUserAccountEmail,
+    setEreaderEmail,
+    recordUserDownload,
+    getUserDownloadedBooks,
+    getReadBooks,
+    getReadBooksCount,
+    invalidateReadCache,
+    getReadBookIdSet,
+    getFullyReadSeriesNames,
+    getUserStats,
+    getUserReadingStats,
+    getUserYearReview,
+    getReadingGoal,
+    setReadingGoal,
+    resetStatements
+  };
+}
