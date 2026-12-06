@@ -440,7 +440,7 @@ export function matchCollectionItem(author, title) {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 let matchRunning = null;
-let matchAgain = false;
+let matchAgainMode = '';
 let matchTimer = null;
 
 /** Re-match every item (or only collections that were never matched). Single-flight, yields per item. */
@@ -462,16 +462,17 @@ async function runCollectionsMatch({ onlyUnmatched = false } = {}) {
 
 export function matchCollectionsNow({ onlyUnmatched = false } = {}) {
   if (matchRunning) {
-    if (!onlyUnmatched) matchAgain = true;
+    matchAgainMode = onlyUnmatched ? (matchAgainMode || 'unmatched') : 'all';
     return matchRunning;
   }
   matchRunning = runCollectionsMatch({ onlyUnmatched })
     .catch((err) => console.warn('[collections] match failed:', err.message))
     .finally(() => {
       matchRunning = null;
-      if (matchAgain) {
-        matchAgain = false;
-        matchCollectionsNow();
+      if (matchAgainMode) {
+        const nextMode = matchAgainMode;
+        matchAgainMode = '';
+        matchCollectionsNow({ onlyUnmatched: nextMode === 'unmatched' });
       }
     });
   return matchRunning;

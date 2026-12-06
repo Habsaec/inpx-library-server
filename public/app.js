@@ -357,7 +357,7 @@ function renderHeroSlideInnerHtml(book, { eager = false, heading = 'h1', showKic
   return `
     <div class="hero-card-cover-side book-3d"><div class="book-3d-body">
       <a class="hero-cover-link cover" href="${bookPagePath(book.id)}">
-        <img class="cover-image hero-cover-image" loading="${eager ? 'eager' : 'lazy'}" draggable="false" src="${coverSrc}" data-cover-src="${coverSrc}" alt="${title}">
+        <img class="cover-image hero-cover-image" loading="${eager ? 'eager' : 'lazy'}" decoding="async" draggable="false" src="${coverSrc}" data-cover-src="${coverSrc}" alt="${title}">
         <span class="cover-fallback hero-cover-fallback" hidden>
           ${coverFallbackImageHtml()}
           <span class="cover-fallback-overlay"></span>
@@ -1049,7 +1049,7 @@ function attachCatalogFilters() {
     })
     .catch(() => {
       const loading = list.querySelector('[data-catalog-genres-loading]');
-      if (loading) loading.textContent = uiT('catalog.filtersGenresLoading') || '…';
+      if (loading) loading.textContent = uiT('app.loadFailed') || '…';
     });
 }
 
@@ -4105,7 +4105,7 @@ function renderCardHtml(book, { batchSelect = false, seriesContext = null, readA
     ${batchCb}
     <div class="card-cover-hit"><div class="card-cover">
     <a class="cover" href="${bookPagePath(book.id)}" data-role="cover">
-      <img class="cover-image" loading="lazy" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${title}">
+      <img class="cover-image" loading="lazy" decoding="async" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${title}">
       <span class="cover-fallback" hidden>
         ${coverFallbackImageHtml()}
         <span class="cover-fallback-overlay"></span>
@@ -4301,6 +4301,7 @@ function attachLoadMore() {
         trigger.textContent = uiT('catalog.loadMore');
       }
     } catch (err) {
+      page = Math.max(1, page - 1);
       for (const s of skeletons) s.remove();
       if (signal.aborted || (err && err.name === 'AbortError')) {
         trigger.disabled = false;
@@ -4974,8 +4975,15 @@ function listFocusableNodes(root) {
     });
 }
 
+let activeModalClose = null;
+
 function openModal(html, options = {}) {
   const { beforeClose, title = uiT('app.modalConfirmTitle') } = options;
+  if (activeModalClose) {
+    const prevClose = activeModalClose;
+    activeModalClose = null;
+    prevClose();
+  }
   const existing = document.querySelector('.modal-overlay');
   if (existing) existing.remove();
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -5009,10 +5017,12 @@ function openModal(html, options = {}) {
   const forceClose = () => {
     if (closed) return;
     closed = true;
+    if (activeModalClose === forceClose) activeModalClose = null;
     overlay.remove();
     document.removeEventListener('keydown', modalKeyHandler, true);
     if (previousFocus && previousFocus.isConnected) previousFocus.focus();
   };
+  activeModalClose = forceClose;
 
   async function tryClose() {
     if (closed) return;
@@ -5064,6 +5074,11 @@ function openModal(html, options = {}) {
 
 function confirmAction(message, { danger = false } = {}) {
   return new Promise((resolve) => {
+    if (activeModalClose) {
+      const prevClose = activeModalClose;
+      activeModalClose = null;
+      prevClose();
+    }
     const existing = document.querySelector('.modal-overlay');
     if (existing) existing.remove();
 
@@ -5111,11 +5126,14 @@ function confirmAction(message, { danger = false } = {}) {
     const close = (val) => {
       if (resolved) return;
       resolved = true;
+      if (activeModalClose === cancelClose) activeModalClose = null;
       overlay.remove();
       document.removeEventListener('keydown', keyHandler, true);
       if (previousFocus && previousFocus.isConnected) previousFocus.focus();
       resolve(val);
     };
+    const cancelClose = () => close(false);
+    activeModalClose = cancelClose;
     overlay.querySelector('.confirm-modal-cancel').addEventListener('click', () => close(false));
     overlay.querySelector('.confirm-modal-ok, .confirm-modal-danger')?.addEventListener('click', () => close(true));
     overlay.querySelector('.modal-close').addEventListener('click', () => close(false));

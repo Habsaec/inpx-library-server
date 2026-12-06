@@ -213,7 +213,7 @@ export function renderCover(book, { readBookIds = null } = {}) {
           <span class="cover-fallback-author">${escapeHtml(formatAuthorLabel(book.authors) || t('book.authorUnknown'))}</span>
         </span>
       </span>
-      <img class="cover-image" loading="lazy" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(book.title)}">
+      <img class="cover-image" loading="lazy" decoding="async" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(book.title)}">
       ${readBadge}
       ${deletedBadge}
       ${coverRating}

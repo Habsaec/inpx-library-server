@@ -76,7 +76,7 @@ import {
   markFollowingSeen,
   getFollowingNewCount,
   getFollowingNewBooks,
-  getSeriesReadingProgress, getSeriesInfo, getSeriesCatalogDisplayName, getInProgressBookMap,
+  getSeriesReadingProgress, getSeriesInfo, getSeriesCatalogDisplayName, getInProgressBookMap, getBookInProgressPercent,
   getSeriesReadCounts,
   isSeriesFullyRead,
   isFavoriteAuthor,
@@ -676,7 +676,7 @@ export function registerLibraryRoutes(app, deps) {
       page, pageSize, sort, order, genre, genreMode,
       lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
     };
-    const result = canUseSharedCache
+    const rawResult = canUseSharedCache
       ? getStaleOrSchedule(
         `library:${view}:v7:sort:${sort}:${order}:f:${filterKey}:page:${page}:size:${pageSize}`,
         () => getLibraryView(view, libraryOpts),
@@ -689,15 +689,15 @@ export function registerLibraryRoutes(app, deps) {
           lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, sort
         })
         : getStaleOrSchedule(
-          `library:${view}:${user?.username || ''}:sort:${sort}:${order}:p${page}:s${pageSize}`,
-          () => getLibraryView(view, { ...libraryOpts, username: user?.username || '', type }),
+          `library:${view}:${username}:t:${type}:l:${lang}:${contentLangCacheKey(contentLangs)}:sort:${sort}:${order}:p${page}:s${pageSize}`,
+          () => getLibraryView(view, { ...libraryOpts, username, type }),
           PAGE_CACHE_TTL_MS,
           { total: 0, items: [] }
         );
-    // «Мои оценки»: the cover stars show the user's own rating, not the catalog one.
-    if (view === 'rated' && Array.isArray(result.items)) {
-      result.items = result.items.map((item) => ({ ...item, libRate: item.myRating || item.libRate }));
-    }
+    // «Мои оценки»: the cover stars show the user's own rating, not the catalog one (clone to avoid mutating shared cache).
+    const result = view === 'rated' && Array.isArray(rawResult.items)
+      ? { ...rawResult, items: rawResult.items.map((item) => ({ ...item, libRate: item.myRating || item.libRate })) }
+      : rawResult;
     // Opening «Новое у любимых» clears its sidebar badge (before the sidebar is rendered below).
     if (view === 'following' && user && page === 1) markFollowingSeen(user.username);
     const isReadSeriesList = view === 'read' && result.itemType === 'series';
@@ -977,7 +977,7 @@ export function registerLibraryRoutes(app, deps) {
           getAuthorBooksGroupedCoalesced(value, authorSort, order, {
             page: p, pageSize, langs: langState.list, hideReadUser: resolveHideReadUser(req)
           }),
-          Promise.resolve(getFacetSummary(facet, value)),
+          Promise.resolve(getFacetSummary(facet, value, { skipSeries: true })),
           flibSourceId != null
             ? promiseWithTimeout(
               readFlibustaAuthorPortraitForAuthorName(value, facetRoot),
@@ -1129,7 +1129,7 @@ export function registerLibraryRoutes(app, deps) {
       const isRead = username ? isBookRead(username, book.id) : false;
       const wantToRead = username && !isRead ? isWantToRead(username, book.id) : false;
       const myRating = username ? getBookRating(username, book.id) : 0;
-      const readProgress = username && !isRead ? (getInProgressBookMap(username)[book.id] || 0) : 0;
+      const readProgress = username && !isRead ? getBookInProgressPercent(username, book.id) : 0;
       const similarBooks = buildSimilarBooks(book);
       const tgRuntime = username ? resolveTelegramRuntimeConfig() : null;
       const telegramSendAvailable = Boolean(

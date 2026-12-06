@@ -228,3 +228,20 @@ export async function warmSmartShelfTotals(username, { home = false, pageSize = 
     await Promise.all(jobs);
   } catch { /* the sync count still works */ }
 }
+
+/** Warms total and requested page for a single smart shelf on the query worker (used by OPDS). */
+export async function warmSmartShelfPage(shelf, { page = 1, pageSize = 100 } = {}) {
+  if (!shelf?.query) return;
+  try {
+    const f = parseSmartShelfFilter(shelf.query);
+    if (f.q) return;
+    const args = {
+      genre: f.genre.join(','), genreMode: f.genreMode, lang: f.lang, langs: null, format: f.format,
+      year: f.year, minRate: f.minRate, hasSeries: f.hasSeries
+    };
+    await Promise.all([
+      warmBrowseTotal(args),
+      warmBrowsePage({ ...args, sort: f.sort, order: f.order, page, pageSize })
+    ]);
+  } catch { /* the sync fallback still works */ }
+}

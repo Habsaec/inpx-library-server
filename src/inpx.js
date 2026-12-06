@@ -8262,6 +8262,8 @@ function facetEntityBookCount(facet, v) {
       return _stmtFacetCountGenre.get(v)?.c ?? 0;
     }
     if (facet === 'languages') {
+      const fast = languageBookTotal(v);
+      if (fast != null) return fast;
       _stmtFacetCountLang ??= db.prepare("SELECT COUNT(*) AS c FROM active_books WHERE COALESCE(NULLIF(lang, ''), 'unknown') = ?");
       return _stmtFacetCountLang.get(v)?.c ?? 0;
     }
@@ -8271,12 +8273,12 @@ function facetEntityBookCount(facet, v) {
   return 0;
 }
 
-export function getFacetSummary(facet, value) {
+export function getFacetSummary(facet, value, { skipSeries = false } = {}) {
   let v = String(value || '');
   if (facet === 'series') {
     v = resolveSeriesCatalogName(String(value || ''));
   }
-  const summaryKey = `${facet}|${v}`;
+  const summaryKey = `${facet}|${v}${skipSeries ? '|noseries' : ''}`;
   const summaryHit = readTimedCache(facetSummaryCache, summaryKey);
   if (summaryHit) return summaryHit;
 
@@ -8294,7 +8296,7 @@ export function getFacetSummary(facet, value) {
   }
 
   if (facet === 'authors') {
-    const series = db.prepare(`
+    const series = skipSeries ? [] : db.prepare(`
       SELECT s.name AS name, COALESCE(s.display_name, s.name) AS displayName, COUNT(*) AS bookCount
       FROM book_authors ba
       JOIN authors a ON a.id = ba.author_id
@@ -8929,19 +8931,28 @@ let _stmtCachedBookAnnotation = null;
 
 function attachCachedAnnotationsToBooks(books) {
   if (!Array.isArray(books) || !books.length) return books;
-  _stmtCachedBookAnnotation ??= db.prepare(
-    `SELECT annotation, annotation_is_html AS annotationIsHtml FROM book_details_cache WHERE book_id = ?`
-  );
-  for (const book of books) {
-    if (!book?.id || book.annotation) continue;
+  const targets = books.filter((book) => book?.id && !book.annotation);
+  if (!targets.length) return books;
+  const ids = [...new Set(targets.map((book) => String(book.id)))];
+  const byId = new Map();
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
     try {
-      const row = _stmtCachedBookAnnotation.get(String(book.id));
-      if (row?.annotation) {
-        const annotation = normalizeCachedAnnotation(row.annotation, row.annotationIsHtml);
-        book.annotation = annotation.annotation;
-        book.annotationIsHtml = annotation.annotationIsHtml;
+      const rows = db.prepare(
+        `SELECT book_id AS bookId, annotation, annotation_is_html AS annotationIsHtml FROM book_details_cache WHERE book_id IN (${chunk.map(() => '?').join(',')})`
+      ).all(...chunk);
+      for (const row of rows) {
+        if (row?.annotation) byId.set(String(row.bookId), row);
       }
     } catch { /* ignore */ }
+  }
+  for (const book of targets) {
+    const row = byId.get(String(book.id));
+    if (row?.annotation) {
+      const annotation = normalizeCachedAnnotation(row.annotation, row.annotationIsHtml);
+      book.annotation = annotation.annotation;
+      book.annotationIsHtml = annotation.annotationIsHtml;
+    }
   }
   return books;
 }
@@ -9095,28 +9106,43 @@ export function getLibraryView(view = 'recent', {
 
     if (type === 'series') {
       _stmtReadSeriesCount ??= db.prepare(`
-        SELECT COUNT(*) AS count FROM (
-          SELECT ab.series
+        WITH candidate_series AS (
+          SELECT DISTINCT ab.series AS name
+          FROM read_books rb
+          JOIN active_books ab ON ab.id = rb.book_id
+          WHERE rb.username = ? AND ab.series IS NOT NULL AND ab.series != ''
+        )
+        SELECT COUNT(*) AS count
+        FROM candidate_series cs
+        WHERE NOT EXISTS (
+          SELECT 1
           FROM active_books ab
           LEFT JOIN read_books rb ON rb.username = ? AND rb.book_id = ab.id
-          WHERE ab.series IS NOT NULL AND ab.series != ''
-          GROUP BY ab.series
-          HAVING COUNT(*) = COUNT(rb.book_id)
+          WHERE ab.series = cs.name AND rb.book_id IS NULL
         )
       `);
-      const totalRow = _stmtReadSeriesCount.get(normalizedUsername);
+      const totalRow = _stmtReadSeriesCount.get(normalizedUsername, normalizedUsername);
 
       _stmtReadSeriesItems ??= db.prepare(`
-        SELECT ab.series AS name, COUNT(*) AS bookCount
-        FROM active_books ab
-        LEFT JOIN read_books rb ON rb.username = ? AND rb.book_id = ab.id
-        WHERE ab.series IS NOT NULL AND ab.series != ''
-        GROUP BY ab.series
-        HAVING COUNT(*) = COUNT(rb.book_id)
-        ORDER BY ab.series COLLATE NOCASE
+        WITH candidate_series AS (
+          SELECT DISTINCT ab.series AS name
+          FROM read_books rb
+          JOIN active_books ab ON ab.id = rb.book_id
+          WHERE rb.username = ? AND ab.series IS NOT NULL AND ab.series != ''
+        )
+        SELECT cs.name AS name,
+               (SELECT COUNT(*) FROM active_books ab2 WHERE ab2.series = cs.name) AS bookCount
+        FROM candidate_series cs
+        WHERE NOT EXISTS (
+          SELECT 1
+          FROM active_books ab
+          LEFT JOIN read_books rb ON rb.username = ? AND rb.book_id = ab.id
+          WHERE ab.series = cs.name AND rb.book_id IS NULL
+        )
+        ORDER BY cs.name COLLATE NOCASE
         LIMIT ? OFFSET ?
       `);
-      const items = _stmtReadSeriesItems.all(normalizedUsername, pageSize, offset);
+      const items = _stmtReadSeriesItems.all(normalizedUsername, normalizedUsername, pageSize, offset);
 
       return { total: totalRow.count, items, itemType: 'series' };
     }
@@ -9967,13 +9993,19 @@ export function getFavoriteSeries(username, limit = 20, sort = 'name', order = '
     ORDER BY (series_no IS NULL OR TRIM(series_no) = ''), CAST(series_no AS REAL), book_id
     LIMIT ${FAVORITE_SERIES_COVERS * 4}
   `);
-  const isActive = db.prepare('SELECT 1 FROM active_books WHERE id = ?');
-  for (const row of rows) {
-    row.previewBookIds = firstVolumes.all(row.seriesId)
-      .filter((c) => isActive.get(c.book_id))
-      .slice(0, FAVORITE_SERIES_COVERS)
-      .map((c) => c.book_id);
-    delete row.seriesId;
+  const candidatesByRow = rows.map((row) => firstVolumes.all(row.seriesId).map((c) => c.book_id));
+  const allCandidateIds = [...new Set(candidatesByRow.flat())];
+  const activeSet = new Set();
+  for (let i = 0; i < allCandidateIds.length; i += 500) {
+    const chunk = allCandidateIds.slice(i, i + 500);
+    const activeRows = db.prepare(`SELECT id FROM active_books WHERE id IN (${chunk.map(() => '?').join(',')})`).all(...chunk);
+    for (const r of activeRows) activeSet.add(r.id);
+  }
+  for (let i = 0; i < rows.length; i++) {
+    rows[i].previewBookIds = candidatesByRow[i]
+      .filter((id) => activeSet.has(id))
+      .slice(0, FAVORITE_SERIES_COVERS);
+    delete rows[i].seriesId;
   }
   return rows;
 }
@@ -10458,9 +10490,17 @@ export function removeReadBooksForSeries(username, seriesName) {
   if (!username || !seriesName) return { removed: 0 };
   const ids = getAllBookIdsByFacet('series', seriesName);
   let removed = 0;
-  for (const bookId of ids) {
-    const existed = db.prepare('DELETE FROM read_books WHERE username = ? AND book_id = ?').run(username, bookId);
-    if (existed.changes > 0) removed++;
+  if (ids.length) {
+    const deleteTx = db.transaction(() => {
+      for (let i = 0; i < ids.length; i += 500) {
+        const chunk = ids.slice(i, i + 500);
+        const res = db.prepare(
+          `DELETE FROM read_books WHERE username = ? AND book_id IN (${chunk.map(() => '?').join(',')})`
+        ).run(username, ...chunk);
+        removed += res.changes;
+      }
+    });
+    deleteTx();
   }
   invalidateReadCache(username);
   return { removed };
@@ -10501,6 +10541,20 @@ export function getInProgressBookMap(username, limit = 1000) {
     out[id] = pct;
   }
   return out;
+}
+
+let _stmtSingleProgress = null;
+export function getBookInProgressPercent(username, bookId) {
+  const u = String(username || '').trim();
+  const id = String(bookId || '').trim();
+  if (!u || !id) return 0;
+  _stmtSingleProgress ??= db.prepare('SELECT progress FROM reading_positions WHERE username = ? AND book_id = ?');
+  const row = _stmtSingleProgress.get(u, id);
+  const raw = row ? Math.round(Number(row.progress) * 10) / 10 : 0;
+  let pct = raw > 0 && raw < 99 ? raw : 0;
+  const koPct = getKosyncPercentMap(u, [id]).get(id) || 0;
+  if (koPct > pct && koPct < 99) pct = koPct;
+  return pct;
 }
 
 /* ── «Хочу прочитать» ── a book leaves the list once it is opened or marked read. */

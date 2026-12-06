@@ -2164,11 +2164,11 @@ ${renderFaviconLinks()}
       </div>
       <button type="button" class="panel-close" id="panel-close" title="${escapeHtml(t('reader.close'))}" aria-label="${escapeHtml(t('reader.closePanel'))}">&times;</button>
     </div>
-    <div class="panel-tabs">
-      <button class="panel-tab is-active" data-tab="toc">${escapeHtml(t('reader.panelToc'))}</button>
-      <button class="panel-tab" data-tab="search">${escapeHtml(t('reader.panelSearch'))}</button>
-      ${readerAuth ? `<button class="panel-tab" data-tab="bookmarks">${escapeHtml(t('reader.panelBookmarks'))}</button>` : ''}
-      ${readerAuth ? `<button class="panel-tab" data-tab="notes">${escapeHtml(t('reader.panelNotes'))}</button>` : ''}
+    <div class="panel-tabs" role="tablist">
+      <button type="button" role="tab" aria-selected="true" class="panel-tab is-active" data-tab="toc">${escapeHtml(t('reader.panelToc'))}</button>
+      <button type="button" role="tab" aria-selected="false" class="panel-tab" data-tab="search">${escapeHtml(t('reader.panelSearch'))}</button>
+      ${readerAuth ? `<button type="button" role="tab" aria-selected="false" class="panel-tab" data-tab="bookmarks">${escapeHtml(t('reader.panelBookmarks'))}</button>` : ''}
+      ${readerAuth ? `<button type="button" role="tab" aria-selected="false" class="panel-tab" data-tab="notes">${escapeHtml(t('reader.panelNotes'))}</button>` : ''}
     </div>
     <div class="panel-body" data-panel-tab="toc">
       <div class="toc-tools">

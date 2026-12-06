@@ -28,8 +28,8 @@ function getLoginAttemptState(key) {
 }
 
 export function isRateLimited(req) {
-  const key = getClientKey(req);
-  const state = getLoginAttemptState(key);
+  const state = loginAttempts.get(getClientKey(req));
+  if (!state || Date.now() - state.firstAttemptAt > config.loginWindowMs) return false;
   return state.count >= config.loginMaxAttempts;
 }
 
@@ -71,8 +71,8 @@ function registerAttempt(map, key) {
 }
 
 export function isPasswordResetRateLimited(req) {
-  const key = getClientKey(req);
-  const state = getAttemptState(passwordResetAttempts, key);
+  const state = passwordResetAttempts.get(getClientKey(req));
+  if (!state || Date.now() - state.firstAttemptAt > config.loginWindowMs) return false;
   return state.count >= config.loginMaxAttempts;
 }
 
@@ -81,8 +81,8 @@ export function registerPasswordResetAttempt(req) {
 }
 
 export function isPairingRedeemRateLimited(req) {
-  const key = getClientKey(req);
-  const state = getAttemptState(pairingRedeemAttempts, key);
+  const state = pairingRedeemAttempts.get(getClientKey(req));
+  if (!state || Date.now() - state.firstAttemptAt > config.loginWindowMs) return false;
   return state.count >= config.loginMaxAttempts;
 }
 

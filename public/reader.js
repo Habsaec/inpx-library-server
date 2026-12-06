@@ -1969,14 +1969,22 @@ import {
     const title = fb2TocLabel(loc.tocItem?.label, loc.tocItem?.href) || rtp('readerJs.positionPct', { n: Math.round((loc.fraction ?? 0) * 100) });
     api('POST', '/bookmarks', { position: pos, title }).then(r => {
       if (r.ok) { toast(rt('readerJs.bookmarkAdded')); loadBookmarks().then(renderBmTab); }
-    }).catch(() => {});
+      else { toast(rt('readerJs.saveFailed') || rt('app.loadFailed') || 'Error'); }
+    }).catch((err) => {
+      console.error(err);
+      toast(err?.message || rt('readerJs.saveFailed') || 'Error');
+    });
   }
 
   async function removeBookmark(id) {
     try {
       await api('DELETE', '/bookmarks/' + id);
     } catch (error) {
-      if (error.status !== 404 || error.data?.code !== 'BOOKMARK_INVALID_ID') return;
+      if (error.status !== 404 || error.data?.code !== 'BOOKMARK_INVALID_ID') {
+        console.error(error);
+        toast(error?.message || rt('readerJs.deleteFailed') || 'Error');
+        return;
+      }
     }
     await loadBookmarks();
     renderBmTab();
@@ -2028,7 +2036,7 @@ import {
         h += '<div class="bm-item"><button class="bm-item-body" type="button" data-bm-go="' + bm.id + '">' +
           '<div class="bm-item-title">' + esc(bm.title || rt('readerJs.bookmarkFallback')) + '</div>' +
           '<div class="bm-item-date">' + esc(fmtDate(bm.createdAt)) + '</div></button>' +
-          '<button class="bm-item-del" type="button" data-bm-del="' + bm.id + '" title="' + esc(rt('readerJs.delete')) + '">&times;</button></div>';
+          '<button class="bm-item-del" type="button" data-bm-del="' + bm.id + '" title="' + esc(rt('readerJs.delete')) + '" aria-label="' + esc(rt('readerJs.delete')) + '">&times;</button></div>';
       });
     }
     c.innerHTML = h;
@@ -2038,9 +2046,23 @@ import {
   }
 
   /* ===== Book search (full-text) ===== */
+  let searchClickBound = false;
+  function ensureSearchClickDelegate(c) {
+    if (searchClickBound || !c) return;
+    searchClickBound = true;
+    c.addEventListener('click', (e) => {
+      const btn = e.target?.closest?.('[data-search-cfi]');
+      if (!btn || !c.contains(btn)) return;
+      const cfi = btn.dataset.searchCfi;
+      if (view && cfi) view.goTo(cfi).catch(console.error);
+      closePanel();
+    });
+  }
+
   function runBookSearch(query) {
     const c = $('search-content');
     if (!c) return;
+    ensureSearchClickDelegate(c);
     const q = String(query || '').trim();
     if (!view?.book) return;
     if (q.length < 2) {
@@ -2051,23 +2073,31 @@ import {
     const seq = ++searchSeq;
     c.innerHTML = '<div class="bm-empty">' + esc(rt('readerJs.searching')) + '</div>';
     (async () => {
-      const groups = [];
       let total = 0;
+      let titleEl = null;
       try {
         for await (const r of view.search({ query: q })) {
           if (seq !== searchSeq) return;
           if (r === 'done') break;
-          if (r && r.subitems) {
-            groups.push(r);
+          if (r && r.subitems && r.subitems.length) {
+            if (!titleEl) {
+              c.innerHTML = '';
+              titleEl = document.createElement('div');
+              titleEl.className = 'bm-section-title';
+              c.appendChild(titleEl);
+            }
             total += r.subitems.length;
-            renderSearchResults(c, groups, total, seq, false);
+            titleEl.textContent = rtp('readerJs.searchResults', { n: total, word: rPlural('result', total) });
+            appendSearchGroup(c, r);
           }
         }
       } catch (e) {
         console.error(e);
       }
       if (seq !== searchSeq) return;
-      renderSearchResults(c, groups, total, seq, true);
+      if (!total) {
+        c.innerHTML = '<div class="bm-empty">' + esc(rt('readerJs.searchNoResults')) + '</div>';
+      }
     })();
   }
 
@@ -2079,25 +2109,13 @@ import {
       '<span class="search-ctx">' + esc(ex.post || '') + '</span>';
   }
 
-  function renderSearchResults(c, groups, total, seq, done) {
-    if (seq !== searchSeq || !c) return;
-    if (!total) {
-      c.innerHTML = '<div class="bm-empty">' + esc(done ? rt('readerJs.searchNoResults') : rt('readerJs.searching')) + '</div>';
-      return;
-    }
-    let h = '<div class="bm-section-title">' + esc(rtp('readerJs.searchResults', { n: total, word: rPlural('result', total) })) + '</div>';
-    groups.forEach(g => {
-      if (g.label) h += '<div class="search-group">' + esc(g.label) + '</div>';
-      (g.subitems || []).forEach(it => {
-        h += '<button class="search-item" type="button" data-search-cfi="' + esc(it.cfi) + '">' + renderExcerpt(it.excerpt) + '</button>';
-      });
+  function appendSearchGroup(c, g) {
+    let h = '';
+    if (g.label) h += '<div class="search-group">' + esc(g.label) + '</div>';
+    (g.subitems || []).forEach(it => {
+      h += '<button class="search-item" type="button" data-search-cfi="' + esc(it.cfi) + '">' + renderExcerpt(it.excerpt) + '</button>';
     });
-    c.innerHTML = h;
-    c.querySelectorAll('[data-search-cfi]').forEach(el => el.addEventListener('click', () => {
-      const cfi = el.dataset.searchCfi;
-      if (view && cfi) view.goTo(cfi).catch(console.error);
-      closePanel();
-    }));
+    c.insertAdjacentHTML('beforeend', h);
   }
 
   /* ===== Annotations (highlights & notes) ===== */
@@ -2200,15 +2218,28 @@ import {
       annotationsData.push({ id: r.id, cfi, text, color, note: '', createdAt: new Date().toISOString() });
       toast(rt('readerJs.highlightAdded'));
       if (activePanelTab === 'notes') renderNotesTab();
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      console.error(e);
+      try { view.deleteAnnotation?.({ value: cfi }); } catch { /* */ }
+      toast(e?.message || rt('readerJs.saveFailed') || 'Error');
+    }
     activeSel = null;
   }
   async function recolorAnnotation(a, color) {
+    const prevColor = a.color;
     a.color = color;
     drawAnnotation(a);
     hideSelMenu();
     activeSel = null;
-    try { await api('PATCH', '/annotations/' + a.id, { color }); if (activePanelTab === 'notes') renderNotesTab(); } catch (e) { console.error(e); }
+    try {
+      await api('PATCH', '/annotations/' + a.id, { color });
+      if (activePanelTab === 'notes') renderNotesTab();
+    } catch (e) {
+      console.error(e);
+      a.color = prevColor;
+      drawAnnotation(a);
+      toast(e?.message || rt('readerJs.saveFailed') || 'Error');
+    }
   }
   async function copySelText() {
     const text = activeSel?.text || activeSel?.existing?.text || '';
@@ -2223,10 +2254,19 @@ import {
     activeSel = null;
     if (!a) return;
     try { view.deleteAnnotation?.({ value: a.cfi }); } catch { /* */ }
+    const prevAnnotations = annotationsData;
     annotationsData = annotationsData.filter(x => x.id !== a.id);
     if (activePanelTab === 'notes') renderNotesTab();
-    try { await api('DELETE', '/annotations/' + a.id); } catch (e) { console.error(e); }
-    toast(rt('readerJs.annotationRemoved'));
+    try {
+      await api('DELETE', '/annotations/' + a.id);
+      toast(rt('readerJs.annotationRemoved'));
+    } catch (e) {
+      console.error(e);
+      annotationsData = prevAnnotations;
+      drawAnnotation(a);
+      if (activePanelTab === 'notes') renderNotesTab();
+      toast(e?.message || rt('readerJs.deleteFailed') || 'Error');
+    }
   }
 
   function openNoteEditor() {
@@ -2266,11 +2306,25 @@ import {
         const r = await api('POST', '/annotations', { cfi, text, color, note });
         annotationsData.push({ id: r.id, cfi, text, color, note, createdAt: new Date().toISOString() });
         toast(rt('readerJs.noteSaved'));
-      } catch (e) { console.error(e); }
+      } catch (e) {
+        console.error(e);
+        try { view.deleteAnnotation?.({ value: cfi }); } catch { /* */ }
+        toast(e?.message || rt('readerJs.saveFailed') || 'Error');
+        return;
+      }
     } else {
       const a = pendingNote.a;
+      const prevNote = a.note;
       a.note = note;
-      try { await api('PATCH', '/annotations/' + a.id, { note }); toast(rt('readerJs.noteSaved')); } catch (e) { console.error(e); }
+      try {
+        await api('PATCH', '/annotations/' + a.id, { note });
+        toast(rt('readerJs.noteSaved'));
+      } catch (e) {
+        console.error(e);
+        a.note = prevNote;
+        toast(e?.message || rt('readerJs.saveFailed') || 'Error');
+        return;
+      }
     }
     activeSel = null;
     closeNoteEditor();
@@ -2292,7 +2346,7 @@ import {
         '<div class="note-quote">' + esc(a.text || '') + '</div>' +
         (a.note ? '<div class="note-text">' + esc(a.note) + '</div>' : '') +
         '<div class="bm-item-date">' + esc(fmtDate(a.createdAt)) + '</div></button>' +
-        '<button class="bm-item-del" type="button" data-note-del="' + a.id + '" title="' + esc(rt('readerJs.delete')) + '">&times;</button></div>';
+        '<button class="bm-item-del" type="button" data-note-del="' + a.id + '" title="' + esc(rt('readerJs.delete')) + '" aria-label="' + esc(rt('readerJs.delete')) + '">&times;</button></div>';
     });
     c.innerHTML = h;
     c.querySelectorAll('[data-note-go]').forEach(el => el.addEventListener('click', () => {
@@ -2431,7 +2485,11 @@ import {
     activePanelTab = tab;
     panelOverlay.classList.toggle('is-settings', tab === 'settings');
     syncPanelMobileMode(tab);
-    panelTabs.forEach(t => t.classList.toggle('is-active', t.dataset.tab === tab));
+    panelTabs.forEach(t => {
+      const active = t.dataset.tab === tab;
+      t.classList.toggle('is-active', active);
+      t.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
     panelBodies.forEach(b => { b.hidden = b.dataset.panelTab !== tab; });
     const pm = getPanelMeta(tab);
     if (panelKickerEl) panelKickerEl.textContent = pm.kicker;
@@ -2990,7 +3048,6 @@ import {
 
   /* ===== Keyboard ===== */
   function handleKeydown(e) {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if (isFootnoteOverlayOpen()) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -3007,7 +3064,9 @@ import {
       closePanel();
       return;
     }
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if (panelOverlay.classList.contains('is-open')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key;
     if (k === 'd' || k === 'D') { toggleDayNightTheme(); return; }
     if (k === 'b' || k === 'B') { addBookmark(); return; }

@@ -153,7 +153,7 @@ export function registerBrowseApiRoutes(app) {
         })
         : view === 'continue' || view === 'read' || view === 'want' || view === 'following' || view === 'rated'
           ? getStaleOrSchedule(
-            `library:${view}:${username}:sort:${sort}:${order}:p${page}:s${pageSize}`,
+            `library:${view}:${username}:t:${type}:l:${lang}:${contentLangCacheKey(effectiveContentLangs(username))}:sort:${sort}:${order}:p${page}:s${pageSize}`,
             () => getLibraryView(view, { ...libraryOpts, username, type }),
             PAGE_CACHE_TTL_MS,
             { total: 0, items: [] }
@@ -274,7 +274,7 @@ export function registerBrowseApiRoutes(app) {
 
   app.get('/api/browse/authors/:value/grouped', requireBrowseAuth, async (req, res, next) => {
     try {
-      let value = decodeURIComponent(String(req.params.value || '')).trim();
+      let value = String(req.params.value || '').trim();
       const resolved = resolveAuthorName(value);
       if (resolved) value = resolved;
       const sort = ['recent', 'title', 'author', 'series', 'count', 'rating'].includes(String(req.query.sort || ''))

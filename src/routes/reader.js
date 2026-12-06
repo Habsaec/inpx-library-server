@@ -435,7 +435,6 @@ export function registerReaderRoutes(app) {
       return apiFail(res, 404, ApiErrorCode.NOT_FOUND, t('app.removeReadingFail'));
     }
     invalidateUserPageCaches(req.user.username);
-    clearPageDataCache();
     res.json({ ok: true });
   }));
 }

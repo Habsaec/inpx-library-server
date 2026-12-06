@@ -58,6 +58,15 @@ const KNOWN_MAX = 50_000;
 function markKnown(id) {
   if (_known.size >= KNOWN_MAX) _known.clear();
   _known.add(id);
+  _missing.delete(id);
+}
+
+/* Negative cache for books whose cached thumb was absent/unreadable, avoiding repeated N+1 DB/FS/sharp churn. */
+const _missing = new Set();
+const MISSING_MAX = 10_000;
+function markMissing(id) {
+  if (_missing.size >= MISSING_MAX) _missing.clear();
+  _missing.add(id);
 }
 
 export function hasCoverTone(bookId) {
@@ -92,7 +101,7 @@ export function attachCoverTones(books) {
     if (!book) continue;
     const tone = tones.get(String(book.id));
     if (!tone) {
-      if (_toneSource) scheduleCoverTone(book.id, () => _toneSource.loadCached(String(book.id)), _toneSource);
+      if (_toneSource) scheduleCoverTone(book.id, () => _toneSource.loadCached(String(book.id)), _toneSource, { skipDbCheck: true });
       continue;
     }
     markKnown(String(book.id));
@@ -144,8 +153,10 @@ export function setCoverTone(bookId, color, lqip = '') {
 
 export function deleteCoverTone(bookId) {
   _deleteStmt ??= db.prepare('DELETE FROM cover_tones WHERE book_id = ?');
-  _known.delete(String(bookId));
-  try { _deleteStmt.run(String(bookId)); } catch { /* ignore */ }
+  const id = String(bookId);
+  _known.delete(id);
+  _missing.delete(id);
+  try { _deleteStmt.run(id); } catch { /* ignore */ }
 }
 
 const hex2 = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
@@ -216,8 +227,13 @@ async function drain(acquire, release) {
         await acquire();
         gotSlot = true;
         const buffer = await load();
-        const tone = await computeCoverTone(buffer);
-        if (tone) setCoverTone(bookId, tone.color, tone.lqip);
+        if (!buffer?.length) {
+          markMissing(bookId);
+        } else {
+          const tone = await computeCoverTone(buffer);
+          if (tone) setCoverTone(bookId, tone.color, tone.lqip);
+          else markMissing(bookId);
+        }
       } catch {
         /* busy sharp queue / unreadable thumb: try again on a later view */
       } finally {
@@ -234,13 +250,15 @@ async function drain(acquire, release) {
  * Computes a missing tone in the background (one at a time, through the shared sharp slots).
  * `load` returns the thumb bytes. No-op when the book already has a tone or the queue is full.
  */
-export function scheduleCoverTone(bookId, load, { acquire, release }) {
+export function scheduleCoverTone(bookId, load, { acquire, release }, { skipDbCheck = false } = {}) {
   const id = String(bookId || '');
-  if (!id || /[\u0000-\u001f]/.test(id) || _queue.has(id) || _queue.size >= QUEUE_MAX) return;
-  try {
-    if (hasCoverTone(id)) return;
-  } catch {
-    return;
+  if (!id || /[\u0000-\u001f]/.test(id) || _known.has(id) || _missing.has(id) || _queue.has(id) || _queue.size >= QUEUE_MAX) return;
+  if (!skipDbCheck) {
+    try {
+      if (hasCoverTone(id)) return;
+    } catch {
+      return;
+    }
   }
   _queue.set(id, load);
   setImmediate(() => { void drain(acquire, release); });

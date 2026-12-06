@@ -352,18 +352,17 @@ async function convertFb2Book(book, format) {
   ensureDir(config.conversionTempDir);
   ensureDir(config.conversionCacheDir);
   const cachePath = getFormatCachePath(book, format);
+  const lockKey = `${book.id}:${format}:${getFb2cngOptionsHash()}`;
+  const existingLock = conversionLocks.get(lockKey);
+  if (existingLock) {
+    const result = await existingLock;
+    return result;
+  }
+
   try {
     await fs.promises.access(cachePath, fs.constants.R_OK);
     return cachePath;
   } catch {
-  }
-
-  const lockKey = `${book.id}:${format}:${getFb2cngOptionsHash()}`;
-  const existingLock = conversionLocks.get(lockKey);
-  if (existingLock) {
-    // Re-check cache after waiting — the previous holder may have succeeded
-    const result = await existingLock;
-    return result;
   }
 
   const work = (async () => {
@@ -391,7 +390,14 @@ async function convertFb2Book(book, format) {
         if (!matchedName) {
           throw new Error(`fb2cng did not produce a ${format} file`);
         }
-        await fs.promises.copyFile(path.join(outputDir, matchedName), cachePath);
+        const tmpCachePath = `${cachePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+        try {
+          await fs.promises.copyFile(path.join(outputDir, matchedName), tmpCachePath);
+          await fs.promises.rename(tmpCachePath, cachePath);
+        } catch (err) {
+          await fs.promises.unlink(tmpCachePath).catch(() => {});
+          throw err;
+        }
         return cachePath;
       } finally {
         await fs.promises.rm(sessionDir, { recursive: true, force: true });

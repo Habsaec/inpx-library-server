@@ -180,12 +180,21 @@ export async function getDiskCachedCoverThumb(bookId) {
   }
 }
 
+const _createdThumbDirs = new Set();
+
 export function setDiskCachedCoverThumb(bookId, contentType, data) {
   if (!data?.length) return;
   try {
     const diskPath = coverThumbDiskPath(bookId);
-    fs.mkdirSync(path.dirname(diskPath), { recursive: true });
-    fs.promises.writeFile(diskPath, data).catch(() => {});
+    const dir = path.dirname(diskPath);
+    const write = () => fs.promises.writeFile(diskPath, data).catch(() => {});
+    if (_createdThumbDirs.has(dir)) {
+      write();
+    } else {
+      fs.promises.mkdir(dir, { recursive: true })
+        .then(() => { _createdThumbDirs.add(dir); return write(); })
+        .catch(() => {});
+    }
   } catch {
     /* ignore */
   }

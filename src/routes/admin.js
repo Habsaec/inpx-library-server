@@ -1482,7 +1482,7 @@ export function registerAdminRoutes(app, deps) {
     }
   }
 
-  app.post('/admin/telegram/test-announce', requireAdminWeb, handleTelegramTestAnnounce);
+  app.post('/admin/telegram/test-announce', requireAdminWeb, asyncHandler(handleTelegramTestAnnounce));
 
   app.post('/admin/telegram', requireAdminWeb, asyncHandler(async (req, res) => {
     const rawToken = String(req.body.token ?? '').trim();

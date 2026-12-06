@@ -35,7 +35,7 @@ function opdsAuthorKey(name) {
   return resolveAuthorName(name) || name;
 }
 import { getUserShelves, getShelfById, getShelfBooks } from '../db.js';
-import { listSmartShelves, getSmartShelf, getSmartShelfBooks } from '../smart-shelves.js';
+import { listSmartShelves, getSmartShelf, getSmartShelfBooks, warmSmartShelfTotals, warmSmartShelfPage } from '../smart-shelves.js';
 import { opdsPaging } from '../opds-common.js';
 import {
   OPDS_NEW_SORTS, getOpdsNewBooks, getOpdsNewFacets, getOpdsUserList, opdsHasCollections, getOpdsCollections,
@@ -164,7 +164,7 @@ export function registerOpdsV2Routes(app, deps) {
   }));
 
   // User shelves list
-  app.get('/opds/v2/user/shelves', requireOpdsAuth, (req, res) => {
+  app.get('/opds/v2/user/shelves', requireOpdsAuth, asyncHandler(async (req, res) => {
     const username = req.user?.username;
     if (!username) return res.status(401).type(OPDS_JSON).send(JSON.stringify({ error: t('api.auth.unauthorized') }));
     const shelves = getUserShelves(username);
@@ -174,6 +174,7 @@ export function registerOpdsV2Routes(app, deps) {
       type: 'application/opds+json',
       count: Number(s.bookCount) || 0
     }));
+    await warmSmartShelfTotals(username);
     for (const shelf of listSmartShelves(username, { withPreview: true })) {
       entries.push({
         href: `/opds/v2/user/smart-shelves/${shelf.id}`,
@@ -184,7 +185,7 @@ export function registerOpdsV2Routes(app, deps) {
     }
     res.type(OPDS_JSON);
     res.send(renderOpds2NavigationFeed(baseUrl(req), { title: t('opds.user.shelves'), selfPath: '/opds/v2/user/shelves', entries }));
-  });
+  }));
 
   // Single shelf books
   app.get('/opds/v2/user/shelves/:id', requireOpdsAuth, asyncHandler(async (req, res) => {
@@ -206,9 +207,10 @@ export function registerOpdsV2Routes(app, deps) {
   }));
 
   // Smart shelves (saved catalog filters)
-  app.get('/opds/v2/user/smart-shelves', requireOpdsAuth, (req, res) => {
+  app.get('/opds/v2/user/smart-shelves', requireOpdsAuth, asyncHandler(async (req, res) => {
     const username = req.user?.username;
     if (!username) return res.status(401).type(OPDS_JSON).send(JSON.stringify({ error: t('api.auth.unauthorized') }));
+    await warmSmartShelfTotals(username);
     const entries = listSmartShelves(username, { withPreview: true }).map((shelf) => ({
       href: `/opds/v2/user/smart-shelves/${shelf.id}`,
       title: shelf.name,
@@ -217,7 +219,7 @@ export function registerOpdsV2Routes(app, deps) {
     }));
     res.type(OPDS_JSON);
     res.send(renderOpds2NavigationFeed(baseUrl(req), { title: t('opds.user.smartShelves'), selfPath: '/opds/v2/user/smart-shelves', entries }));
-  });
+  }));
 
   app.get('/opds/v2/user/smart-shelves/:id', requireOpdsAuth, asyncHandler(async (req, res) => {
     const username = req.user?.username;
@@ -225,6 +227,7 @@ export function registerOpdsV2Routes(app, deps) {
     const shelf = getSmartShelf(req.params.id, username);
     if (!shelf) return res.status(404).type(OPDS_JSON).send(JSON.stringify({ error: t('shelf.notFound') }));
     const page = safePage(req.query.page);
+    await warmSmartShelfPage(shelf, { page, pageSize: PAGE_SIZE });
     const result = getSmartShelfBooks(shelf, { page, pageSize: PAGE_SIZE });
     await attachFlibustaAnnotationsFromShards(result.items);
     res.type(OPDS_JSON);

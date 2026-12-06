@@ -352,10 +352,13 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     }
   } catch (error) {
     batchDownloadLocks.delete(lockKey);
+    try { archive.unpipe(res); archive.destroy(); } catch {}
     if (error?.code === 'FB2CNG_NOT_CONFIGURED') {
-      return res.status(503).send(t('api.email.err.converterMissing'));
+      if (!res.headersSent) return res.status(503).send(t('api.email.err.converterMissing'));
+      return res.end();
     }
-    next(error);
+    if (!res.headersSent) next(error);
+    else res.end();
   }
 }
 

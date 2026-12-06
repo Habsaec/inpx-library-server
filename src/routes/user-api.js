@@ -223,6 +223,7 @@ export function registerUserApiRoutes(app, deps) {
     }
     removeBookRating(req.user.username, book.id);
     invalidateUserPageCaches(req.user.username);
+    invalidateRecommendationsCache(req.user.username);
     res.json({ rating: 0 });
   });
 
@@ -762,8 +763,8 @@ export function registerUserApiRoutes(app, deps) {
       if (batchEmailLocks.has(lockKey)) {
         return apiFail(res, 429, ApiErrorCode.SEND_IN_PROGRESS, t('api.send.inProgress'));
       }
+      const format = String(req.body?.format || 'epub2');
       batchEmailLocks.add(lockKey);
-      const format = String(req.body.format || 'epub2');
       try {
         const download = await resolveDownload(book, format, { filenameStyle: EMAIL_FILENAME_STYLE });
         // Send to Kindle accepts EPUB, PDF, DOCX, TXT, RTF only (Amazon bounces the rest by e-mail).

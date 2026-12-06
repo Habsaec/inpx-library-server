@@ -238,6 +238,7 @@ a.table-row-link:active {
 .shell {
   display: flex;
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--shell-bg);
 }
 
@@ -508,7 +509,7 @@ a.table-row-link:active {
 .app-pair-modal {
   position: fixed;
   inset: 0;
-  z-index: 400;
+  z-index: 1000;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1604,6 +1605,7 @@ form.is-dirty button[type="submit"]::after {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  min-height: 100dvh;
   min-width: 0;
   max-width: 100%;
   overflow-x: clip;
@@ -7354,11 +7356,19 @@ html[data-theme="light"] .page-link-active {
 }
 
 .book-detail-icon-action:hover,
-.book-detail-icon-action:focus-visible,
 .book-detail-icon-action:active {
   background: transparent;
   border: none;
   box-shadow: none;
+  color: var(--text);
+  transform: none;
+}
+
+.book-detail-icon-action:focus-visible {
+  background: transparent;
+  border: none;
+  border-radius: var(--radius);
+  box-shadow: var(--focus-ring);
   color: var(--text);
   transform: none;
 }
@@ -8689,7 +8699,7 @@ html[data-theme="light"] .alert-info {
   bottom: 16px;
   display: grid;
   gap: 8px;
-  z-index: 1000;
+  z-index: 1100;
 }
 
 .toast {
@@ -8769,6 +8779,7 @@ html[data-theme="light"] .alert-info {
 /* ?? Login ?? */
 .login-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
   padding: 24px;
