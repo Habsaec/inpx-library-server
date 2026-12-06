@@ -3753,116 +3753,23 @@ export function getLibraryStatsSnapshot() {
   }
 }
 
-let _stmtGetUserShelves = null;
-export function getUserShelves(username) {
-  _stmtGetUserShelves ??= db.prepare(`
-    SELECT s.id, s.name, s.description, s.created_at AS createdAt, s.on_home AS onHome,
-           (SELECT COUNT(*) FROM shelf_books sb WHERE sb.shelf_id = s.id AND EXISTS (SELECT 1 FROM active_books bb WHERE bb.id = sb.book_id)) AS bookCount,
-           (SELECT GROUP_CONCAT(sb2.book_id, '|') FROM (
-              SELECT sb2.book_id FROM shelf_books sb2
-              JOIN active_books b ON b.id = sb2.book_id
-              WHERE sb2.shelf_id = s.id
-              ORDER BY sb2.added_at DESC LIMIT 20
-           ) sb2) AS previewBookIds
-    FROM shelves s
-    WHERE s.username = ?
-    ORDER BY s.name COLLATE NOCASE
-  `);
-  const rows = _stmtGetUserShelves.all(username);
-  for (const row of rows) {
-    row.previewBookIds = row.previewBookIds ? row.previewBookIds.split('|') : [];
-  }
-  return rows;
-}
+import { createShelvesStore, SHELF_NAME_MAX_LENGTH, SHELF_DESCRIPTION_MAX_LENGTH } from './db/shelves.js';
+export { SHELF_NAME_MAX_LENGTH, SHELF_DESCRIPTION_MAX_LENGTH };
 
-let _stmtGetShelfById = null;
-export function getShelfById(shelfId, username) {
-  _stmtGetShelfById ??= db.prepare(`
-    SELECT id, username, name, description, created_at AS createdAt
-    FROM shelves WHERE id = ? AND username = ?
-  `);
-  return _stmtGetShelfById.get(shelfId, username);
-}
+const _shelvesStore = createShelvesStore({ db });
 
-let _stmtCreateShelfDup = null;
-let _stmtCreateShelfInsert = null;
-/* API/web guard rails: a 100 KB JSON body could otherwise store a 5 000-char name or "[object Object]". */
-export const SHELF_NAME_MAX_LENGTH = 200;
-export const SHELF_DESCRIPTION_MAX_LENGTH = 2000;
-
-function normalizeShelfName(name) {
-  if (name !== null && typeof name === 'object') throw new Error('Название полки должно быть строкой');
-  const trimmed = String(name ?? '').trim();
-  if (!trimmed) throw new Error('Название полки не указано');
-  if (trimmed.length > SHELF_NAME_MAX_LENGTH) throw new Error('Слишком длинное название полки');
-  return trimmed;
-}
-
-function normalizeShelfDescription(description) {
-  if (description !== null && typeof description === 'object') throw new Error('Описание полки должно быть строкой');
-  const text = String(description ?? '').trim();
-  if (text.length > SHELF_DESCRIPTION_MAX_LENGTH) throw new Error('Слишком длинное описание полки');
-  return text;
-}
-
-export function createShelf(username, name, description = '') {
-  const trimmed = normalizeShelfName(name);
-  const normalizedDescription = normalizeShelfDescription(description);
-  _stmtCreateShelfDup ??= db.prepare('SELECT id FROM shelves WHERE username = ? AND name = ?');
-  const existing = _stmtCreateShelfDup.get(username, trimmed);
-  if (existing) throw new Error('Полка с таким названием уже существует');
-  _stmtCreateShelfInsert ??= db.prepare('INSERT INTO shelves(username, name, description) VALUES(?, ?, ?)');
-  const result = _stmtCreateShelfInsert.run(username, trimmed, normalizedDescription);
-  return result.lastInsertRowid;
-}
-
-let _stmtUpdateShelfDup = null;
-let _stmtUpdateShelf = null;
-export function updateShelf(shelfId, username, name, description) {
-  const trimmed = normalizeShelfName(name);
-  const normalizedDescription = normalizeShelfDescription(description);
-  _stmtUpdateShelfDup ??= db.prepare('SELECT id FROM shelves WHERE username = ? AND name = ? AND id != ?');
-  const dup = _stmtUpdateShelfDup.get(username, trimmed, shelfId);
-  if (dup) throw new Error('Полка с таким названием уже существует');
-  _stmtUpdateShelf ??= db.prepare('UPDATE shelves SET name = ?, description = ? WHERE id = ? AND username = ?');
-  return _stmtUpdateShelf.run(trimmed, normalizedDescription, shelfId, username).changes;
-}
-
-export function setShelfOnHome(shelfId, username, onHome) {
-  return db.prepare('UPDATE shelves SET on_home = ? WHERE id = ? AND username = ?').run(onHome ? 1 : 0, shelfId, username).changes;
-}
-
-let _stmtDeleteShelf = null;
-export function deleteShelf(shelfId, username) {
-  _stmtDeleteShelf ??= db.prepare('DELETE FROM shelves WHERE id = ? AND username = ?');
-  return _stmtDeleteShelf.run(shelfId, username).changes;
-}
-
-let _stmtAddBookToShelf = null;
-export function addBookToShelf(shelfId, bookId) {
-  _stmtAddBookToShelf ??= db.prepare('INSERT OR IGNORE INTO shelf_books(shelf_id, book_id) VALUES(?, ?)');
-  return _stmtAddBookToShelf.run(shelfId, bookId).changes;
-}
-
-let _stmtRemoveBookFromShelf = null;
-export function removeBookFromShelf(shelfId, bookId) {
-  _stmtRemoveBookFromShelf ??= db.prepare('DELETE FROM shelf_books WHERE shelf_id = ? AND book_id = ?');
-  return _stmtRemoveBookFromShelf.run(shelfId, bookId).changes;
-}
-
-let _stmtGetShelfBooks = null;
-export function getShelfBooks(shelfId, username) {
-  _stmtGetShelfBooks ??= db.prepare(`
-    SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
-           b.archive_name AS archiveName, sb.added_at AS addedAt
-    FROM shelf_books sb
-    JOIN active_books b ON b.id = sb.book_id
-    JOIN shelves s ON s.id = sb.shelf_id AND s.username = ?
-    WHERE sb.shelf_id = ?
-    ORDER BY sb.added_at DESC
-  `);
-  return _stmtGetShelfBooks.all(username, shelfId);
-}
+export const {
+  getUserShelves,
+  getShelfById,
+  createShelf,
+  updateShelf,
+  setShelfOnHome,
+  deleteShelf,
+  addBookToShelf,
+  removeBookFromShelf,
+  getShelfBooks,
+  getBookShelves
+} = _shelvesStore;
 
 db.exec(`CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
@@ -4036,8 +3943,7 @@ export function resetDbPreparedStatements() {
   _readingPositionsStore.resetStatements();
   _readerBmAnnStore.resetStatements();
   _userPrefsStatsStore.resetStatements();
-  _stmtGetUserShelves = null;
-  _stmtGetShelfBooks = null;
+  _shelvesStore.resetStatements();
   _maintRatingsStore.resetStatements();
 }
 
@@ -4552,16 +4458,6 @@ export const {
   promoteUserToAdmin,
   resolveOrProvisionOidcUser
 } = _oidcStore;
-
-export function getBookShelves(username, bookId) {
-  return db.prepare(`
-    SELECT s.id, s.name,
-           EXISTS(SELECT 1 FROM shelf_books sb WHERE sb.shelf_id = s.id AND sb.book_id = ?) AS hasBook
-    FROM shelves s
-    WHERE s.username = ?
-    ORDER BY s.name COLLATE NOCASE
-  `).all(bookId, username);
-}
 
 function sqliteQuoteIdent(name) {
   return `"${String(name).replace(/"/g, '""')}"`;
