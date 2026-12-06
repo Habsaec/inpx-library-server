@@ -111,6 +111,7 @@ const STRINGS = {
     fixedLayout: 'Озвучка недоступна для фиксированной вёрстки',
     unavailable: 'Озвучка недоступна в этом браузере',
     noText: 'Нет текста для озвучки',
+    loadingChapter: 'Загрузка главы…',
     voice: 'Голос',
     voiceAuto: 'Авто — по языку книги',
     backgroundSettings: 'Фоновое чтение: настройки Android',
@@ -175,6 +176,7 @@ const STRINGS = {
     fixedLayout: 'Read aloud is not available for fixed-layout books',
     unavailable: 'Read aloud is not available in this browser',
     noText: 'No text to read aloud',
+    loadingChapter: 'Loading chapter…',
     voice: 'Voice',
     voiceAuto: 'Auto — book language',
     backgroundSettings: 'Background reading: Android settings',
@@ -219,6 +221,7 @@ const ICONS = {
   settings: 'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
   locate: 'M12 8a4 4 0 100 8 4 4 0 000-8zm8.94 3A8.99 8.99 0 0013 3.06V1h-2v2.06A8.99 8.99 0 003.06 11H1v2h2.06A8.99 8.99 0 0011 20.94V23h2v-2.06A8.99 8.99 0 0020.94 13H23v-2h-2.06zM12 19a7 7 0 110-14 7 7 0 010 14z',
   sleep: 'M12.34 2.02C6.59 1.82 2 6.42 2 12c0 5.52 4.48 10 10 10 3.71 0 6.93-2.02 8.66-5.02-7.51-.25-12.09-8.43-8.32-14.96z',
+  voice: 'M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z',
 };
 
 /* ===== Pure helpers (unit-tested) ===== */
@@ -456,6 +459,9 @@ const STYLE = `
 .reader-tts-dock .reader-tts-dock-btn.rtts-main{min-width:60px;min-height:60px;background:var(--r-hover);box-shadow:inset 0 0 0 1px var(--r-border)}
 .reader-tts-dock .reader-tts-dock-btn.rtts-main svg{width:32px;height:32px}
 .reader-tts-dock.is-paused .rtts-main{box-shadow:inset 0 0 0 2px var(--r-accent)}
+.reader-tts-dock.is-loading .rtts-main{opacity:.65;pointer-events:none}
+.rtts-small[aria-expanded="true"]{background:var(--r-hover,rgba(127,127,127,.18));color:var(--r-accent)}
+.rtts-dock-voice[hidden]{display:none}
 .rtts-opts{width:100%;gap:8px !important}
 .rtts-rate{display:inline-flex;align-items:center;border:1px solid var(--r-border);border-radius:999px;overflow:hidden}
 .rtts-rate button,.rtts-chip{background:none;border:none;color:var(--r-fg);font:inherit;cursor:pointer}
@@ -859,6 +865,7 @@ export function createReaderTts(host) {
     // Held for the whole call, not only around nextSection(): a second tap after the load but
     // before the new section is prepared must not open another one.
     advancing = true;
+    render();
     try {
       for (let depth = 0; depth < 15; depth++) {
         const v = view();
@@ -894,7 +901,10 @@ export function createReaderTts(host) {
       }
       return false;
     } finally {
-      if (seq === startSeq) advancing = false;
+      if (seq === startSeq) {
+        advancing = false;
+        render();
+      }
     }
   }
 
@@ -1404,6 +1414,7 @@ export function createReaderTts(host) {
   <div class="rtts-head">
     <span class="rtts-title" data-rtts-el="title"></span>
     ${btn('locate', svgIcon(ICONS.locate), str('locate'), 'rtts-small')}
+    ${btn('voiceToggle', svgIcon(ICONS.voice), str('voice'), 'rtts-small')}
     ${btn('settings', svgIcon(ICONS.settings), str('settings'), 'rtts-small')}
     ${btn('stop', svgIcon(ICONS.close), str('stop'), 'rtts-small')}
   </div>
@@ -1422,7 +1433,7 @@ export function createReaderTts(host) {
     </div>
     <button type="button" class="rtts-chip" data-rtts="sleep" title="${escapeAttr(str('sleep'))}" aria-haspopup="menu">${svgIcon(ICONS.sleep)}<span data-rtts-el="sleep"></span></button>
   </div>
-  <label class="rtts-dock-voice"><span>${str('voice')}</span><select id="rtts-dock-voice" name="readerTtsDockVoice" aria-label="${escapeAttr(str('voice'))}"></select></label>
+  <label class="rtts-dock-voice" hidden><span>${str('voice')}</span><select id="rtts-dock-voice" name="readerTtsDockVoice" aria-label="${escapeAttr(str('voice'))}"></select></label>
   <div class="rtts-menu" role="menu" hidden></div>
 </div>`;
     for (const node of dockEl.querySelectorAll('[data-rtts]')) el[node.dataset.rtts] = node;
@@ -1435,6 +1446,17 @@ export function createReaderTts(host) {
     el.nextPara.addEventListener('click', () => { nextParagraph(); after(); });
     el.stop.addEventListener('click', () => { stop(); after(); });
     el.locate.addEventListener('click', () => { locate(); after(); });
+    if (el.voiceToggle) {
+      const voiceRow = dockEl.querySelector('.rtts-dock-voice');
+      el.voiceToggle.setAttribute('aria-expanded', 'false');
+      el.voiceToggle.addEventListener('click', () => {
+        if (!voiceRow) return;
+        const expanded = voiceRow.hidden;
+        voiceRow.hidden = !expanded;
+        el.voiceToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        after();
+      });
+    }
     el.settings.addEventListener('click', () => openSettings());
     el.slower.addEventListener('click', () => setRate(clampTtsRate(S().ttsRate) - TTS_RATE_STEP));
     el.faster.addEventListener('click', () => setRate(clampTtsRate(S().ttsRate) + TTS_RATE_STEP));
@@ -1573,7 +1595,7 @@ export function createReaderTts(host) {
 
   function renderTitle() {
     if (!el.titleText) return;
-    const label = String(host.getChapterLabel?.() || '').trim();
+    const label = advancing ? str('loadingChapter') : String(host.getChapterLabel?.() || '').trim();
     if (el.titleText.textContent !== label) el.titleText.textContent = label;
   }
 
@@ -1615,6 +1637,7 @@ export function createReaderTts(host) {
     if (dockEl) {
       dockEl.classList.toggle('is-visible', active);
       dockEl.classList.toggle('is-paused', active && paused);
+      dockEl.classList.toggle('is-loading', active && advancing);
       dockEl.setAttribute('aria-hidden', active ? 'false' : 'true');
     }
     if (el.toggle) {

@@ -1,30 +1,133 @@
 /**
- * Smoke-тесты для services/self-update.js — проверяем state-machine
- * (beginUpdate / endUpdate / getUpdateState) и формат update.log.
- * Фактический распаковщик ZIP не дёргаем, чтобы не зависеть от unzipper/диска.
+ * Unit tests for self-update: lock state, log helpers, ZIP validation/path safety
+ * and staged replacement against an isolated temporary root directory.
  */
-import { test } from 'node:test';
-import assert from 'node:assert';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ZipArchive } from 'archiver';
+import { config } from '../src/config.js';
+import {
+  getUpdateState,
+  isUpdateTimedOut,
+  appendUpdateLog,
+  readUpdateLog,
+  beginUpdate,
+  endUpdate,
+  runUpdateFromZip,
+  UPDATE_LOG_PATH
+} from '../src/services/self-update.js';
 
-test('beginUpdate устанавливает running, endUpdate сбрасывает', async () => {
-  const mod = await import('../src/services/self-update.js');
-  const before = mod.getUpdateState();
-  assert.strictEqual(typeof before.running, 'boolean');
+function makeZipBuffer(entries) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const archive = new ZipArchive({ zlib: { level: 1 } });
+    archive.on('data', (chunk) => chunks.push(chunk));
+    archive.on('end', () => resolve(Buffer.concat(chunks)));
+    archive.on('error', reject);
+    for (const [name, content] of Object.entries(entries)) {
+      archive.append(content, { name });
+    }
+    void archive.finalize();
+  });
+}
 
-  assert.strictEqual(mod.beginUpdate(), true);
-  assert.strictEqual(mod.getUpdateState().running, true);
-  assert.ok(mod.getUpdateState().startedAt > 0);
-
-  // Повторный beginUpdate до истечения таймаута — отказ
-  assert.strictEqual(mod.beginUpdate(), false);
-  assert.strictEqual(mod.isUpdateTimedOut(), false);
-
-  mod.endUpdate();
-  assert.strictEqual(mod.getUpdateState().running, false);
+test('self-update state lifecycle and log persistence', () => {
+  try {
+    assert.equal(beginUpdate(), true);
+    assert.equal(beginUpdate(), false);
+    assert.equal(getUpdateState().running, true);
+    assert.equal(isUpdateTimedOut(), false);
+    appendUpdateLog('line-one');
+    assert.match(readUpdateLog(), /line-one/);
+  } finally {
+    endUpdate();
+    assert.equal(getUpdateState().running, false);
+    fs.rmSync(UPDATE_LOG_PATH, { force: true });
+  }
 });
 
-test('readUpdateLog возвращает строку (пустую или с содержимым)', async () => {
-  const mod = await import('../src/services/self-update.js');
-  const log = mod.readUpdateLog();
-  assert.strictEqual(typeof log, 'string');
+test('runUpdateFromZip rejects invalid archives and installs valid archives in isolated root', async () => {
+  const origRoot = config.rootDir;
+  const fakeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-self-update-root-'));
+  const backupDir = path.join(config.dataDir, 'update-backup');
+  try {
+    fs.mkdirSync(path.join(fakeRoot, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(fakeRoot, 'public'), { recursive: true });
+    fs.writeFileSync(
+      path.join(fakeRoot, 'package.json'),
+      JSON.stringify({ name: 'inpx-library-server', version: '2.19.0', dependencies: {} })
+    );
+    fs.writeFileSync(path.join(fakeRoot, 'src', 'server.js'), '// old\n');
+    fs.writeFileSync(path.join(fakeRoot, 'public', 'stale.txt'), 'remove me');
+    config.rootDir = fakeRoot;
+
+    const events = [];
+    const opts = {
+      log: (key, meta) => events.push({ key, meta }),
+      sysLog: () => {},
+      sysLogError: () => {},
+      username: 'admin',
+      scheduleRestart: () => {}
+    };
+
+    beginUpdate();
+    const noPkg = await runUpdateFromZip(await makeZipBuffer({ 'README.md': 'hi' }), opts);
+    assert.equal(noPkg.ok, false);
+    assert.match(noPkg.reason, /no package\.json/);
+    assert.equal(getUpdateState().running, false);
+
+    beginUpdate();
+    const wrongName = await runUpdateFromZip(await makeZipBuffer({
+      'package.json': JSON.stringify({ name: 'other-app', version: '1.0.0' }),
+      'src/server.js': '// other'
+    }), opts);
+    assert.equal(wrongName.ok, false);
+    assert.match(wrongName.reason, /wrong package name/);
+
+    beginUpdate();
+    const missingServer = await runUpdateFromZip(await makeZipBuffer({
+      'package.json': JSON.stringify({ name: 'inpx-library-server', version: '2.20.0' })
+    }), opts);
+    assert.equal(missingServer.ok, false);
+    assert.match(missingServer.reason, /missing src\/server\.js/);
+
+    let restarted = false;
+    events.length = 0;
+    beginUpdate();
+    const okZip = await makeZipBuffer({
+      'inpx-library-server-2.20.0/package.json': JSON.stringify({
+        name: 'inpx-library-server',
+        version: '2.20.0',
+        dependencies: {}
+      }),
+      'inpx-library-server-2.20.0/src/server.js': '// updated server\n',
+      'inpx-library-server-2.20.0/public/fresh.txt': 'fresh asset',
+      'inpx-library-server-2.20.0/data/secret.db': 'should-skip',
+      'inpx-library-server-2.20.0/../escape.txt': 'blocked-traversal'
+    });
+    const res = await runUpdateFromZip(okZip, {
+      ...opts,
+      scheduleRestart: () => { restarted = true; }
+    });
+    assert.equal(res.ok, true);
+    assert.equal(getUpdateState().running, false);
+    assert.equal(fs.readFileSync(path.join(fakeRoot, 'src', 'server.js'), 'utf8'), '// updated server\n');
+    assert.equal(fs.readFileSync(path.join(fakeRoot, 'public', 'fresh.txt'), 'utf8'), 'fresh asset');
+    assert.equal(fs.existsSync(path.join(fakeRoot, 'public', 'stale.txt')), false);
+    assert.equal(fs.existsSync(path.join(fakeRoot, 'data', 'secret.db')), false);
+    assert.ok(events.some((e) => e.key === 'depsUnchanged'));
+    assert.ok(fs.existsSync(path.join(backupDir, 'src', 'server.js')));
+
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    assert.equal(restarted, true);
+  } finally {
+    endUpdate();
+    config.rootDir = origRoot;
+    fs.rmSync(fakeRoot, { recursive: true, force: true });
+    fs.rmSync(backupDir, { recursive: true, force: true });
+    fs.rmSync(UPDATE_LOG_PATH, { force: true });
+  }
 });

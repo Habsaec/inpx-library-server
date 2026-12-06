@@ -320,6 +320,33 @@ test('admin pages render on a minimal install', async (t) => {
   assert.equal((await postAdmin('/admin/users/block', { username: 'smokemember', blocked: '1' })).status, 302);
   assert.equal((await postAdmin('/admin/users/delete', { username: 'smokemember' })).status, 302);
 
+  const badSourceRes = await fetch(`${base}/admin/sources/add`, {
+    method: 'POST',
+    headers: { accept: 'application/json' },
+    body: new URLSearchParams({ name: '', path: '' })
+  });
+  assert.equal(badSourceRes.status, 400);
+  const badSourceJson = await badSourceRes.json();
+  assert.equal(badSourceJson.ok, false);
+
+  const addSourceRes = await fetch(`${base}/admin/sources/add`, {
+    method: 'POST',
+    headers: { accept: 'application/json' },
+    body: new URLSearchParams({ name: 'SmokeFolder', type: 'folder', path: '/library-smoke', folder_series: '1' })
+  });
+  assert.equal(addSourceRes.status, 200);
+  const addedSource = await addSourceRes.json();
+  assert.equal(addedSource.ok, true);
+  assert.equal(addedSource.source.name, 'SmokeFolder');
+
+  const updateSourceRes = await postAdmin(`/admin/sources/${addedSource.source.id}/update`, {
+    name: 'SmokeFolderUpdated',
+    folder_series_form: '1',
+    folder_series: '1'
+  });
+  assert.equal(updateSourceRes.status, 302);
+  db.prepare('DELETE FROM sources WHERE id = ?').run(addedSource.source.id);
+
   /* Leave the isolated DB in a neutral state for later files of the same process. */
   setSetting('ui_theme_sets', '');
   setSetting('ui_theme_schedule', '');
