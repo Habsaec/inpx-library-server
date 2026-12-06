@@ -138,6 +138,8 @@ import {
 } from './inpx-filters.js';
 
 export { parseGenreList, parseGenreMode, parseHasSeries };
+import { createInpxDuplicatesStore, getBookDuplicateCandidates } from './inpx-duplicates.js';
+export { getBookDuplicateCandidates };
 import { resolveLibraryArchiveFile } from './flibusta-sidecar.js';
 import {
   clearArchiveStemLookupCache,
@@ -262,12 +264,7 @@ function resetInpxPreparedStatements() {
   _recentCutoffMemo = null;
   _stmtGenresGroupedCount = null;
   _stmtGenresGroupedName = null;
-  _stmtDupSummary = null;
-  _dupSummaryCache = null;
-  _stmtDupLibSummary = null;
-  _stmtDupTitlePairSummary = null;
-  _stmtDupAuthorTotal = null;
-  _stmtDupAuthorPage = null;
+  _duplicatesStore.resetStatements();
   _stmtLibSections = null;
   _stmtContinueCount = null;
   _stmtContinueItems = null;
@@ -343,8 +340,7 @@ function clearRuntimeQueryCaches() {
   authorGroupedCache.clear();
   clearArchiveStemLookupCache();
   _facetStmtCache.clear();
-  dupGroupsCache.clear();
-  _dupSummaryCache = null;
+  _duplicatesStore.clearCache();
   _distinctLangsCache = null;
   _distinctFormatsCache = null;
 }
@@ -365,8 +361,7 @@ export function invalidateDuplicatesCache() {
   facetDedupTotalCache.clear();
   facetBooksCache.clear();
   facetSummaryCache.clear();
-  dupGroupsCache.clear();
-  _dupSummaryCache = null;
+  _duplicatesStore.clearCache();
   _browseTotalMemo.clear();
   _authorsTotalMemo.clear();
 }
@@ -398,192 +393,19 @@ export function repairBookJunctionLinks() {
   return removedOrphans;
 }
 
-/* Короткий кеш сводки по дубликатам: один полный проход вместо двух (total + preview). */
-let _dupSummaryCache = null;
-/* Результат поиска дубликатов живёт до изменения каталога (invalidateDuplicatesCache / reindex / edit),
-   иначе каждый заход на страницу заново гонял GROUP BY по всей библиотеке. TTL — страховка. */
-const DUP_SUMMARY_TTL_MS = 600_000;
-const DUP_GROUPS_TTL_MS = 600_000;
-const dupGroupsCache = new Map();
-const DUP_SCAN_META_KEY = 'duplicates_last_scan';
+const _duplicatesStore = createInpxDuplicatesStore({
+  readTimedCache,
+  writeTimedCache
+});
 
-/** Метаданные последнего ручного поиска дубликатов: { scannedAt, tookMs, totalGroups, totalBooks, willDelete } или null. */
-export function getDuplicateScanMeta() {
-  try {
-    const raw = getMeta(DUP_SCAN_META_KEY);
-    if (!raw) return null;
-    const meta = JSON.parse(raw);
-    return meta && meta.scannedAt ? meta : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Ручной поиск дубликатов по названию+автору: сохраняет ключи групп в duplicate_scan_keys
- * и сводку в meta, чтобы страница показывала прошлый результат без повторного прохода по библиотеке.
- */
-export function runDuplicateScan() {
-  const t0 = Date.now();
-  db.transaction(() => {
-    db.prepare('DELETE FROM duplicate_scan_keys').run();
-    db.prepare(`
-      INSERT INTO duplicate_scan_keys(title_sort, author_sort)
-      SELECT title_sort, COALESCE(author_sort, '')
-      FROM active_books
-      WHERE title_sort IS NOT NULL AND title_sort != ''
-      GROUP BY title_sort, COALESCE(author_sort, '')
-      HAVING COUNT(*) > 1
-    `).run();
-  })();
-  dupGroupsCache.clear();
-  _dupSummaryCache = null;
-  const summary = getDuplicatesSummary();
-  const meta = {
-    scannedAt: new Date().toISOString(),
-    tookMs: Date.now() - t0,
-    totalGroups: summary.totalGroups,
-    totalBooks: summary.totalBooks,
-    willDelete: summary.willDelete
-  };
-  setMeta(DUP_SCAN_META_KEY, JSON.stringify(meta));
-  return meta;
-}
-let _stmtDupSummary = null;
-let _stmtDupLibSummary = null;
-let _stmtDupTitlePairSummary = null;
-let _stmtDupAuthorTotal = null;
-let _stmtDupAuthorPage = null;
-
-const DUP_FORMAT_RANK_SQL = `CASE lower(COALESCE(ext, ''))
-  WHEN 'epub' THEN 1
-  WHEN 'fb2' THEN 2
-  WHEN 'mobi' THEN 3
-  WHEN 'azw3' THEN 4
-  WHEN 'djvu' THEN 5
-  WHEN 'pdf' THEN 6
-  WHEN 'doc' THEN 7
-  WHEN 'docx' THEN 8
-  WHEN 'rtf' THEN 9
-  WHEN 'txt' THEN 10
-  ELSE 99
-END`;
-
-const DUP_RANK_ORDER_SQL = `${DUP_FORMAT_RANK_SQL} ASC, COALESCE(source_id, 0) DESC, COALESCE(size, 0) DESC, id DESC`;
-
-/**
- * Копии, которые автоочистка скроет: одинаковые title+author, тот же lib_id
- * в двух источниках на одном томе архива, либо ровно две книги с одним
- * названием из двух источников при разном авторе (Кова / Ковалькова).
- */
-const DUP_LOSER_ROWS_SQL = `
-  SELECT id, COALESCE(title, '') AS title, COALESCE(authors, '') AS authors,
-         title_sort, COALESCE(author_sort, '') AS author_sort
-  FROM (
-    SELECT id, title, authors, title_sort, author_sort,
-           ROW_NUMBER() OVER (
-             PARTITION BY title_sort, COALESCE(author_sort, '')
-             ORDER BY ${DUP_RANK_ORDER_SQL}
-           ) AS rn
-    FROM active_books
-    WHERE title_sort IS NOT NULL AND title_sort != ''
-  ) ranked
-  WHERE rn > 1
-  UNION
-  SELECT id, COALESCE(title, '') AS title, COALESCE(authors, '') AS authors,
-         title_sort, COALESCE(author_sort, '') AS author_sort
-  FROM (
-    SELECT b.id, b.title, b.authors, b.title_sort, b.author_sort,
-           ROW_NUMBER() OVER (
-             PARTITION BY b.lib_id, archive_stem(b.archive_name)
-             ORDER BY ${DUP_FORMAT_RANK_SQL.replace(/\bext\b/g, 'b.ext')} ASC,
-                      COALESCE(b.source_id, 0) DESC, COALESCE(b.size, 0) DESC, b.id DESC
-           ) AS rn
-    FROM active_books b
-    JOIN (
-      SELECT lib_id, archive_stem(archive_name) AS stem
-      FROM active_books
-      WHERE lib_id IS NOT NULL AND TRIM(lib_id) != ''
-      GROUP BY lib_id, stem
-      HAVING COUNT(*) > 1 AND COUNT(DISTINCT source_id) > 1
-    ) k ON k.lib_id = b.lib_id
-       AND k.stem = archive_stem(b.archive_name)
-  ) ranked_lib
-  WHERE rn > 1
-  UNION
-  SELECT id, COALESCE(title, '') AS title, COALESCE(authors, '') AS authors,
-         title_sort, COALESCE(author_sort, '') AS author_sort
-  FROM (
-    SELECT b.id, b.title, b.authors, b.title_sort, b.author_sort,
-           ROW_NUMBER() OVER (
-             PARTITION BY b.title_sort
-             ORDER BY ${DUP_FORMAT_RANK_SQL.replace(/\bext\b/g, 'b.ext')} ASC,
-                      COALESCE(b.source_id, 0) DESC, COALESCE(b.size, 0) DESC, b.id DESC
-           ) AS rn
-    FROM active_books b
-    JOIN (
-      SELECT title_sort
-      FROM active_books
-      WHERE title_sort IS NOT NULL AND title_sort != ''
-      GROUP BY title_sort
-      HAVING COUNT(*) = 2
-         AND COUNT(DISTINCT source_id) = 2
-         AND COUNT(DISTINCT COALESCE(author_sort, '')) > 1
-    ) k ON k.title_sort = b.title_sort
-  ) ranked_title
-  WHERE rn > 1
-`;
-
-function getDuplicatesSummary() {
-  if (_dupSummaryCache && Date.now() < _dupSummaryCache.expiresAt) {
-    return _dupSummaryCache.value;
-  }
-  _stmtDupSummary ??= db.prepare(`
-    SELECT COALESCE(SUM(c), 0) AS totalBooks, COUNT(*) AS totalGroups
-    FROM (
-      SELECT COUNT(*) AS c FROM active_books
-      WHERE title_sort IS NOT NULL AND title_sort != ''
-      GROUP BY title_sort, COALESCE(author_sort, '')
-      HAVING COUNT(*) > 1
-    )
-  `);
-  const ta = _stmtDupSummary.get() || { totalBooks: 0, totalGroups: 0 };
-  const enabledSources = Number(db.prepare('SELECT COUNT(*) AS c FROM sources WHERE enabled = 1').get()?.c) || 0;
-  let lib = { totalBooks: 0, totalGroups: 0 };
-  let pairs = { totalBooks: 0, totalGroups: 0 };
-  if (enabledSources >= 2) {
-    _stmtDupLibSummary ??= db.prepare(`
-      SELECT COALESCE(SUM(c), 0) AS totalBooks, COUNT(*) AS totalGroups
-      FROM (
-        SELECT COUNT(*) AS c FROM active_books
-        WHERE lib_id IS NOT NULL AND TRIM(lib_id) != ''
-        GROUP BY lib_id, archive_stem(archive_name)
-        HAVING COUNT(*) > 1 AND COUNT(DISTINCT source_id) > 1
-      )
-    `);
-    _stmtDupTitlePairSummary ??= db.prepare(`
-      SELECT COALESCE(SUM(c), 0) AS totalBooks, COUNT(*) AS totalGroups
-      FROM (
-        SELECT COUNT(*) AS c FROM active_books
-        WHERE title_sort IS NOT NULL AND title_sort != ''
-        GROUP BY title_sort
-        HAVING COUNT(*) = 2
-           AND COUNT(DISTINCT source_id) = 2
-           AND COUNT(DISTINCT COALESCE(author_sort, '')) > 1
-      )
-    `);
-    lib = _stmtDupLibSummary.get() || lib;
-    pairs = _stmtDupTitlePairSummary.get() || pairs;
-  }
-  const totalGroups = (Number(ta.totalGroups) || 0) + (Number(lib.totalGroups) || 0) + (Number(pairs.totalGroups) || 0);
-  const totalBooks = (Number(ta.totalBooks) || 0) + (Number(lib.totalBooks) || 0) + (Number(pairs.totalBooks) || 0);
-  const willDelete = Math.max(0, (Number(ta.totalBooks) || 0) - (Number(ta.totalGroups) || 0))
-    + Math.max(0, (Number(lib.totalBooks) || 0) - (Number(lib.totalGroups) || 0))
-    + Math.max(0, (Number(pairs.totalBooks) || 0) - (Number(pairs.totalGroups) || 0));
-  const value = { totalBooks, totalGroups, willDelete };
-  _dupSummaryCache = { value, expiresAt: Date.now() + DUP_SUMMARY_TTL_MS };
-  return value;
-}
+export const {
+  getDuplicateScanMeta,
+  runDuplicateScan,
+  getDuplicateGroups,
+  softDeleteBook,
+  autoCleanDuplicates,
+  previewAutoClean
+} = _duplicatesStore;
 
 /**
  * Приводит строку из URL к каноническому `series_catalog.name`.
@@ -5795,204 +5617,7 @@ export function updateBookMetadata(bookId, { title, authors, series, seriesNo, g
   return true;
 }
 
-/** Каталог считается без дублей одной книги; кандидаты для «переноса обложки» не ищем. */
-export function getBookDuplicateCandidates(_bookId, _limit = 8) {
-  return [];
-}
-
-// ─── Duplicate detection ─────────────────────────────────────────
-
-const DUP_SNAPSHOT_KEYS_CTE = `
-  dup_keys AS (
-    SELECT title_sort, author_sort FROM duplicate_scan_keys
-  )`;
-
-const DUP_AUTHOR_FILTER_SQL = `(CAST(? AS INTEGER) = 0 OR instr(dk.author_sort, ?) > 0 OR instr(dk.title_sort, ?) > 0)`;
-
-export function getDuplicateGroups({ page = 1, pageSize = 50, filter = '' } = {}) {
-  const needle = createSortKey(filter);
-  const hasFilter = needle ? 1 : 0;
-  const safePage = Math.max(1, Math.floor(Number(page) || 1));
-  const safePageSize = Math.max(1, Math.min(200, Math.floor(Number(pageSize) || 50)));
-  const offset = (safePage - 1) * safePageSize;
-  if (!getDuplicateScanMeta()) return { total: 0, groups: [], scanned: false };
-  const cacheKey = `${safePage}|${safePageSize}|${needle}`;
-  const cachedGroups = readTimedCache(dupGroupsCache, cacheKey);
-  if (cachedGroups) return cachedGroups;
-
-  /* Пагинация по авторам в SQL: раньше все дубликаты грузились в RAM
-     (на 400k копий страница админки зависала и кнопка автоочистки не появлялась). */
-  _stmtDupAuthorTotal ??= db.prepare(`
-    WITH ${DUP_SNAPSHOT_KEYS_CTE}
-    SELECT COUNT(*) AS count FROM (
-      SELECT dk.author_sort FROM dup_keys dk
-      WHERE ${DUP_AUTHOR_FILTER_SQL}
-      GROUP BY dk.author_sort
-    )
-  `);
-  _stmtDupAuthorPage ??= db.prepare(`
-    WITH ${DUP_SNAPSHOT_KEYS_CTE},
-    author_page AS (
-      SELECT dk.author_sort FROM dup_keys dk
-      WHERE ${DUP_AUTHOR_FILTER_SQL}
-      GROUP BY dk.author_sort
-      ORDER BY dk.author_sort ASC
-      LIMIT ? OFFSET ?
-    )
-    SELECT b.id, b.title, b.authors, b.ext, b.lang, b.size, b.file_name, b.archive_name,
-           b.title_sort, b.author_sort, b.source_id
-    FROM active_books b
-    JOIN dup_keys dk ON dk.title_sort = b.title_sort AND dk.author_sort = COALESCE(b.author_sort, '')
-    JOIN author_page ap ON ap.author_sort = dk.author_sort
-    ORDER BY COALESCE(b.author_sort, '') ASC, b.title_sort ASC, b.ext ASC, b.id ASC
-  `);
-
-  const total = Number(_stmtDupAuthorTotal.get(hasFilter, needle, needle)?.count) || 0;
-  const rows = _stmtDupAuthorPage.all(hasFilter, needle, needle, safePageSize, offset);
-  const groups = [];
-  let current = null;
-  for (const row of rows) {
-    const key = row.author_sort || '';
-    if (!current || current.key !== key) {
-      const authors = row.authors || '';
-      current = { key, title: authors, authors, items: [] };
-      groups.push(current);
-    }
-    current.items.push(row);
-  }
-  /* Снимок мог устареть (книгу удалили/скрыли): наборы из одной копии больше не дубликаты. */
-  for (const group of groups) {
-    const perTitle = new Map();
-    for (const item of group.items) {
-      const k = item.title_sort || '';
-      perTitle.set(k, (perTitle.get(k) || 0) + 1);
-    }
-    group.items = group.items.filter((item) => perTitle.get(item.title_sort || '') > 1);
-  }
-  const result = { total, groups: groups.filter((group) => group.items.length), scanned: true };
-  writeTimedCache(dupGroupsCache, cacheKey, result, DUP_GROUPS_TTL_MS, 40);
-  return result;
-}
-
-export function softDeleteBook(bookId) {
-  const book = db.prepare('SELECT id, title, authors, title_sort, author_sort FROM books WHERE id = ? AND deleted = 0').get(String(bookId));
-  if (!book) return 0;
-  /* Одна книга — точечный ±1 вместо полного пересчёта (минуты блокировки на большой БД). */
-  const wasVisible = isBookInActiveView(bookId);
-  db.prepare('UPDATE books SET deleted = 1 WHERE id = ?').run(String(bookId));
-  suppressBook(bookId, book.title || '', book.authors || '', 'user');
-  if (wasVisible) adjustCatalogCountsForBook(bookId, -1);
-  if (wasVisible) adjustDuplicateScanAfterDelete(book);
-  return 1;
-}
-
-/** После ручного удаления копии держим снимок и сводку последнего поиска в актуальном виде. */
-function adjustDuplicateScanAfterDelete(book) {
-  const meta = getDuplicateScanMeta();
-  if (!meta || !book.title_sort) return;
-  const authorSort = book.author_sort || '';
-  const inSnapshot = db.prepare('SELECT 1 FROM duplicate_scan_keys WHERE title_sort = ? AND author_sort = ?').get(book.title_sort, authorSort);
-  if (!inSnapshot) return;
-  const remaining = Number(db.prepare(`
-    SELECT COUNT(*) AS c FROM active_books WHERE title_sort = ? AND COALESCE(author_sort, '') = ?
-  `).get(book.title_sort, authorSort)?.c) || 0;
-  meta.willDelete = Math.max(0, (Number(meta.willDelete) || 0) - 1);
-  meta.totalBooks = Math.max(0, (Number(meta.totalBooks) || 0) - 1);
-  if (remaining < 2) {
-    db.prepare('DELETE FROM duplicate_scan_keys WHERE title_sort = ? AND author_sort = ?').run(book.title_sort, authorSort);
-    meta.totalBooks = Math.max(0, meta.totalBooks - remaining);
-    meta.totalGroups = Math.max(0, (Number(meta.totalGroups) || 0) - 1);
-  }
-  setMeta(DUP_SCAN_META_KEY, JSON.stringify(meta));
-}
-
-/**
- * Автоочистка дубликатов: скрываем лишние копии, оставляя лучшую.
- * Совпадения: title_sort+author_sort; тот же lib_id в разных источниках
- * на одном томе архива; ровно две книги с одним названием из двух
- * источников при разном авторе (переименование вроде Кова / Ковалькова).
- * Ранжирование: формат, затем более новый source_id, затем размер.
- *
- * Этапы репортуются через onProgress, между ними — setImmediate, чтобы
- * GET прогресса мог ответить. Сам SQL внутри этапа синхронный.
- */
-export async function autoCleanDuplicates({ onProgress } = {}) {
-  const t0 = Date.now();
-  const report = (stage, extra = {}) => {
-    onProgress?.({ stage, ...extra });
-  };
-  const yieldLoop = () => new Promise((resolve) => setImmediate(resolve));
-
-  report('prepare', { percent: 2, deleted: 0, total: 0, groups: 0 });
-  await yieldLoop();
-
-  db.exec('DROP TABLE IF EXISTS dup_losers');
-  try {
-    report('rank', { percent: 8 });
-    await yieldLoop();
-    db.exec(`
-      CREATE TEMP TABLE dup_losers AS
-      ${DUP_LOSER_ROWS_SQL}
-    `);
-    const total = Number(db.prepare('SELECT COUNT(*) AS c FROM dup_losers').get()?.c) || 0;
-    report('rank', { percent: 48, total, deleted: 0 });
-    await yieldLoop();
-
-    report('hide', { percent: 52, total });
-    const totalDeleted = db.prepare(`
-      UPDATE books SET deleted = 1
-      WHERE deleted = 0 AND id IN (SELECT id FROM dup_losers)
-    `).run().changes;
-    report('hide', { percent: 62, total, deleted: totalDeleted });
-    await yieldLoop();
-
-    report('suppress', { percent: 65, total, deleted: totalDeleted });
-    db.exec(`
-      INSERT INTO suppressed_books(book_id, title, authors, reason)
-      SELECT id, title, authors, 'auto_clean' FROM dup_losers
-      WHERE true
-      ON CONFLICT(book_id) DO UPDATE SET
-        reason = 'auto_clean',
-        suppressed_at = CURRENT_TIMESTAMP
-    `);
-    const groupsCleaned = db.prepare(`
-      SELECT COUNT(*) AS c FROM (
-        SELECT 1 FROM dup_losers GROUP BY title_sort, author_sort
-      )
-    `).get()?.c || 0;
-    report('suppress', { percent: 72, total, deleted: totalDeleted, groups: groupsCleaned });
-    await yieldLoop();
-
-    await refreshCatalogBookCounts({
-      onProgress: (p) => report(p.stage, { ...p, total, deleted: totalDeleted, groups: groupsCleaned })
-    });
-
-    /* Результат автоочистки — обновляем сохранённый поиск (копии скрыты, ключи групп устарели). */
-    if (getDuplicateScanMeta()) runDuplicateScan();
-
-    console.log(`[autoCleanDuplicates] groups=${groupsCleaned} deleted=${totalDeleted} in ${Date.now() - t0}ms`);
-    report('done', { percent: 100, total, deleted: totalDeleted, groups: groupsCleaned });
-    return { groupsCleaned, totalDeleted };
-  } finally {
-    try { db.exec('DROP TABLE IF EXISTS dup_losers'); } catch { /* ignore */ }
-  }
-}
-
-/** Preview: how many books would be deleted by auto-clean */
-export function previewAutoClean() {
-  /*
-   * Раньше использовалось коррелированное EXISTS по active_books на каждую строку,
-   * что давало O(N²) и подвешивало процессор на больших библиотеках.
-   * Заменено на один проход GROUP BY (через общий кеш сводки).
-   */
-  const meta = getDuplicateScanMeta();
-  if (!meta) return { totalGroups: 0, totalBooks: 0, willDelete: 0 };
-  return {
-    totalGroups: Number(meta.totalGroups) || 0,
-    totalBooks: Number(meta.totalBooks) || 0,
-    willDelete: Math.max(0, Number(meta.willDelete) || 0)
-  };
-}
+/* Duplicate detection & auto-clean live in src/inpx-duplicates.js */
 
 export function getStats() {
   const cached = getLibraryStatsSnapshot();
