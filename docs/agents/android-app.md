@@ -6,6 +6,8 @@ Read it before changing that area and update it in the same commit as the code.
 
 Scope: features that exist only in `inpx-book-reader` and need no server change
 
+Headset media commands use the Android media session. The TTS engine owns its audio stream, so the reader plays one brief silent track under its own UID when speech starts or resumes. It releases that track after registration, on pause or on teardown. Dedicated rewind and fast-forward keys move one sentence, like previous and next. The reader ignores late duplicate deliveries using the native command sequence number.
+
 Sentence/rate/voice changes flush Android's queue with `stopTts({ keepSession: true })` → `cancelSpeech()` and retain the existing foreground session (Android may deny restarting one from the lock screen). Explicit Stop/reader teardown still ends it; inactive media metadata also calls native `stop()`. A completed voice preview outside the player stops its service automatically. The shared player hands the engine the next phrase 100 ms after that flush — `speak` right behind `stopTts` can be dropped without a single callback — and repeats a phrase whose `onstart` never arrived, so a lost request pauses with the speech-error message instead of freezing the session.
 
 TTS settings include an explicit Android battery-settings shortcut (`ReaderNative.openTtsBackgroundSettings`): request exemption from battery optimisation, or open app details if already exempt/the request is unavailable. The bilingual hint also points Honor users to App launch in battery settings. Never ask for an exemption automatically at playback start. A denied foreground-service start must report a speech error rather than escape the native plugin and crash the reader.

@@ -175,6 +175,9 @@ class ListIterator {
     current() {
         if (this.#arr[this.#index]) return this.#f(this.#arr[this.#index])
     }
+    peek(offset) {
+        return this.#arr[this.#index + offset]
+    }
     first() {
         const newIndex = 0
         if (this.#arr[newIndex]) {
@@ -226,11 +229,15 @@ class ListIterator {
 export class TTS {
     #list
     #ranges
+    #readMarks
+    #markedBlock
+    #markedRanges
     #lastMark
     #serializer = new XMLSerializer()
     constructor(doc, textWalker, highlight, granularity) {
         this.doc = doc
         this.highlight = highlight
+        this.#readMarks = range => new Map(textWalker(range, getSegmenter(getLang(range.commonAncestorContainer), granularity)))
         this.#list = new ListIterator(getBlocks(doc), range => {
             const { entries, ssml } = getFragmentWithMarks(range, textWalker, granularity)
             this.#ranges = new Map(entries)
@@ -277,7 +284,7 @@ export class TTS {
         if (paused && range) this.highlight(range.cloneRange())
         return this.#speak(doc)
     }
-    from(range) {
+    #locate(range) {
         this.#lastMark = null
         // Start at the block *containing* the position. The old test
         // (`range.compareBoundaryPoints(END_TO_START, range_) <= 0`) also accepted a
@@ -307,7 +314,8 @@ export class TTS {
         }
         // Only whitespace after the position in *every* remaining block (a chapter tail): keep the
         // block it points into instead of letting the caller fall back to the chapter start.
-        const [doc] = this.#list.find(startsHere) ?? this.#list.find(holds)
+        const [doc] = this.#list.find(startsHere) ?? this.#list.find(holds) ?? []
+        if (!doc) return {}
         let mark
         let lastMark
         for (const [name, range_] of this.#ranges.entries()) {
@@ -317,10 +325,30 @@ export class TTS {
                 break
             }
         }
-        return this.#speak(doc, ssml => this.#getMarkElement(ssml, mark ?? lastMark))
+        return { doc, mark: mark ?? lastMark }
     }
-    setMark(mark) {
-        const range = this.#ranges.get(mark)
+    from(range) {
+        const { doc, mark } = this.#locate(range)
+        return this.#speak(doc, ssml => this.#getMarkElement(ssml, mark))
+    }
+    blockFrom(range) {
+        const { doc, mark } = this.#locate(range)
+        return { ssml: this.#speak(doc), mark }
+    }
+    setMark(mark, blockOffset = 0) {
+        // Lookahead moves the iterator independently of the sentence being played.
+        // Rebuild only the displayed paragraph's marks, without moving that iterator.
+        let marks = this.#ranges
+        if (blockOffset) {
+            const block = this.#list.peek(blockOffset)
+            if (!block) return
+            if (block !== this.#markedBlock) {
+                this.#markedRanges = this.#readMarks(block)
+                this.#markedBlock = block
+            }
+            marks = this.#markedRanges
+        }
+        const range = marks?.get(mark)
         if (range) {
             this.#lastMark = mark
             this.highlight(range.cloneRange())
