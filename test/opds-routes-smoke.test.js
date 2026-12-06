@@ -8,7 +8,9 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import express from 'express';
-import { initDb, db } from '../src/db.js';
+import { initDb, db, createShelf, addBookToShelf } from '../src/db.js';
+import { toggleFavoriteAuthor, toggleFavoriteSeries } from '../src/inpx.js';
+import { createSmartShelf } from '../src/smart-shelves.js';
 import { registerOpdsRoutes } from '../src/routes/opds.js';
 import { registerOpdsV2Routes } from '../src/routes/opds-v2.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
@@ -96,15 +98,51 @@ test('OPDS v1 / v2 feeds answer 200 with well-formed output', async (t) => {
   assert.equal(rootAuthorsV2.status, 200, `/opds/v2/authors root -> ${rootAuthorsV2.status} ${rootAuthorsV2Body.slice(0, 200)}`);
   assert.doesNotThrow(() => JSON.parse(rootAuthorsV2Body), '/opds/v2/authors root is JSON');
 
-  const v2 = ['/opds/v2', '/opds/v2/new', '/opds/v2/collections', '/opds/v2/user', '/opds/v2/user/continue',
-    '/opds/v2/user/read', '/opds/v2/user/rated', '/opds/v2/authors',
-    `/opds/v2/series?prefix=${encodeURIComponent('=серия')}`, '/opds/v2/genres'];
+  const shelfId = createShelf('admin', 'OPDS Полка');
+  addBookToShelf(shelfId, 's1:1');
+  const smartShelfId = createSmartShelf('admin', 'OPDS Умная', { lang: 'ru' });
+  toggleFavoriteAuthor('admin', 'автор,имя');
+  toggleFavoriteSeries('admin', 'серия');
+
+  const v2 = [
+    '/opds/v2',
+    '/opds/v2/new',
+    '/opds/v2/new?sort=title&lang=ru',
+    '/opds/v2/collections',
+    '/opds/v2/user',
+    '/opds/v2/user/continue',
+    '/opds/v2/user/read',
+    '/opds/v2/user/rated',
+    '/opds/v2/user/bookmarks',
+    '/opds/v2/user/shelves',
+    `/opds/v2/user/shelves/${shelfId}`,
+    '/opds/v2/user/smart-shelves',
+    `/opds/v2/user/smart-shelves/${smartShelfId}`,
+    '/opds/v2/user/favorite-authors',
+    '/opds/v2/user/favorite-series',
+    '/opds/v2/authors',
+    `/opds/v2/authors?prefix=${encodeURIComponent('а')}`,
+    `/opds/v2/authors?author=${encodeURIComponent('=Автор,Имя')}`,
+    '/opds/v2/series',
+    `/opds/v2/series?prefix=${encodeURIComponent('=серия')}`,
+    '/opds/v2/titles',
+    `/opds/v2/titles?prefix=${encodeURIComponent('п')}`,
+    '/opds/v2/genres',
+    '/opds/v2/genres?genre=sf',
+    `/opds/v2/search?q=${encodeURIComponent('Первая')}`,
+    '/opds/v2/search',
+    '/opds/v2/book/s1:1'
+  ];
   for (const path of v2) {
     const res = await fetch(base + path, { headers: auth });
     const body = await res.text();
     assert.equal(res.status, 200, `${path} → ${res.status} ${body.slice(0, 200)}`);
     assert.doesNotThrow(() => JSON.parse(body), path);
   }
+  assert.equal((await fetch(base + '/opds/v2/book/s1:999', { headers: auth })).status, 404);
+  assert.equal((await fetch(base + '/opds/v2/user/shelves/999999', { headers: auth })).status, 404);
+  assert.equal((await fetch(base + '/opds/v2/user/smart-shelves/999999', { headers: auth })).status, 404);
+  assert.equal((await fetch(base + '/opds/v2/collections/no-such-collection', { headers: auth })).status, 404);
   // Caching: an unchanged feed revalidates with 304 (Express weak ETag on res.send), no body sent again
   const first = await fetch(base + '/opds/collections', { headers: auth });
   const etag = first.headers.get('etag');

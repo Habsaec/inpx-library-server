@@ -282,6 +282,44 @@ test('admin pages render on a minimal install', async (t) => {
   assert.equal(getSetting('restore-smoke-19999'), 'restored');
   assert.equal((await restore(['{'])).status, 400, 'worker preserves invalid backup response');
 
+  /* Admin settings & user lifecycle POST routes: verify 302 redirects without 500s. */
+  const postAdmin = (route, fields = {}) => fetch(`${base}${route}`, {
+    method: 'POST',
+    body: new URLSearchParams(fields),
+    redirect: 'manual',
+  });
+  const settingsPosts = [
+    ['/admin/settings/registration', { allowRegistration: '0' }],
+    ['/admin/settings/registration-invite', { action: 'generate' }],
+    ['/admin/settings/registration-invite', { action: 'clear' }],
+    ['/admin/settings/anonymous-access', { allowAnonymousBrowse: '0', allowAnonymousDownload: '0' }],
+    ['/admin/settings/recaptcha', { siteKey: '', secretKey: '' }],
+    ['/admin/settings/scan-interval', { scanIntervalHours: '0' }],
+    ['/admin/settings/scan-schedule', { scanScheduleEnabled: '0' }],
+    ['/admin/settings/folder-watch', { folderWatch: '0' }],
+    ['/admin/settings/covers', { coverCacheMode: 'auto' }],
+    ['/admin/settings/db-memory', { dbCacheMb: '', dbMmapMb: '' }],
+    ['/admin/settings/oidc', { oidcEnabled: '0' }],
+    ['/admin/settings/password-reset', { passwordResetEnabled: '0' }],
+    ['/admin/settings/site', { siteName: 'Smoke Library', homeSubtitle: 'Test' }],
+    ['/admin/settings/site-name', { siteName: 'Smoke Library' }],
+    ['/admin/events/clear', { keepLast: '100' }],
+  ];
+  for (const [route, fields] of settingsPosts) {
+    const res = await postAdmin(route, fields);
+    assert.equal(res.status, 302, `${route} -> ${res.status}`);
+  }
+  assert.equal((await fetch(`${base}/admin/languages`, { redirect: 'manual' })).status, 302);
+
+  assert.equal((await postAdmin('/admin/users/create', {
+    username: 'smokemember', password: 'SmokeMember1!', role: 'user'
+  })).status, 302);
+  assert.equal((await postAdmin('/admin/users/update', {
+    username: 'smokemember', role: 'user', allowTelegramBot: '1', allowEreaderEmail: '1'
+  })).status, 302);
+  assert.equal((await postAdmin('/admin/users/block', { username: 'smokemember', blocked: '1' })).status, 302);
+  assert.equal((await postAdmin('/admin/users/delete', { username: 'smokemember' })).status, 302);
+
   /* Leave the isolated DB in a neutral state for later files of the same process. */
   setSetting('ui_theme_sets', '');
   setSetting('ui_theme_schedule', '');

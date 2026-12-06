@@ -129,6 +129,23 @@ export function registerUserApiRoutes(app, deps) {
     });
   });
 
+  /* Registered before /api/bookmarks/:id so «batch» is not taken for a book id. */
+  app.post('/api/bookmarks/batch', requireApiAuth, (req, res) => {
+    const raw = req.body?.ids;
+    const ids = Array.isArray(raw) ? raw.map((x) => String(x).trim()).filter(Boolean) : [];
+    const unique = [...new Set(ids)];
+    if (!unique.length) {
+      return apiFail(res, 400, ApiErrorCode.BATCH_NO_BOOKS, t('api.batch.noBooks'));
+    }
+    if (unique.length > BATCH_DOWNLOAD_MAX) {
+      return apiFail(res, 400, ApiErrorCode.BATCH_MAX_BOOKS, tp('api.batch.maxBooks', { max: BATCH_DOWNLOAD_MAX }));
+    }
+    const result = addBookmarksIfMissing(req.user.username, unique);
+    invalidateUserPageCaches(req.user.username);
+    invalidateRecommendationsCache(req.user.username);
+    res.json(result);
+  });
+
   app.post('/api/bookmarks/:id', requireApiAuth, (req, res) => {
     const book = getBookById(req.params.id);
     if (!book) {
@@ -361,22 +378,6 @@ export function registerUserApiRoutes(app, deps) {
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ read: false });
-  });
-
-  app.post('/api/bookmarks/batch', requireApiAuth, (req, res) => {
-    const raw = req.body?.ids;
-    const ids = Array.isArray(raw) ? raw.map((x) => String(x).trim()).filter(Boolean) : [];
-    const unique = [...new Set(ids)];
-    if (!unique.length) {
-      return apiFail(res, 400, ApiErrorCode.BATCH_NO_BOOKS, t('api.batch.noBooks'));
-    }
-    if (unique.length > BATCH_DOWNLOAD_MAX) {
-      return apiFail(res, 400, ApiErrorCode.BATCH_MAX_BOOKS, tp('api.batch.maxBooks', { max: BATCH_DOWNLOAD_MAX }));
-    }
-    const result = addBookmarksIfMissing(req.user.username, unique);
-    invalidateUserPageCaches(req.user.username);
-    invalidateRecommendationsCache(req.user.username);
-    res.json(result);
   });
 
   /* ── Shelves ────────────────────────────────────────────────────── */
