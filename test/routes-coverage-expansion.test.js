@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { registerHooks } from 'node:module';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import {
@@ -693,4 +694,56 @@ test('admin operations & sources API: backups, exports, reindex controls, cache,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: '/definitely-missing-path-xyz-999' })
   })).status, 400);
+
+  // Add, rename, update, and progressively delete a temporary source via real routes
+  assert.equal((await fetch(`${base}/admin/sources/add`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ name: '', path: '' })
+  })).status, 400);
+
+  const addedRes = await fetch(`${base}/admin/sources/add`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ name: 'Temp Route Source', type: 'folder', path: '/tmp-route-src-999', folder_series: '1' })
+  });
+  assert.equal(addedRes.status, 200);
+  const addedBody = await addedRes.json();
+  assert.equal(addedBody.ok, true);
+  const newSrcId = addedBody.source.id;
+
+  const editOk = await fetch(`${base}/api/admin/sources/${newSrcId}/edit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Renamed Route Source' })
+  });
+  assert.equal(editOk.status, 200);
+  assert.equal((await editOk.json()).source.name, 'Renamed Route Source');
+
+  const updateRes = await fetch(`${base}/admin/sources/${newSrcId}/update`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ enabled: '0', folder_series_form: '1', folder_series: '0' }),
+    redirect: 'manual'
+  });
+  assert.equal(updateRes.status, 302);
+
+  assert.equal((await fetch(`${base}/api/admin/sources/999999/delete`, { method: 'POST' })).status, 404);
+  const serverHook = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === './server.js' && context.parentURL === new URL('../src/db.js', import.meta.url).href) {
+        return { url: 'data:text/javascript,export async function waitForPostIndexMaintenance() {}', shortCircuit: true };
+      }
+      return next(specifier, context);
+    }
+  });
+  t.after(() => serverHook.deregister());
+  const delRes = await fetch(`${base}/api/admin/sources/${newSrcId}/delete`, { method: 'POST' });
+  assert.equal(delRes.status, 200);
+  assert.equal((await delRes.json()).started, true);
+  for (let i = 0; i < 60; i += 1) {
+    const prog = await (await fetch(`${base}/api/admin/sources/delete-progress`)).json();
+    if (!prog.running) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
 });
