@@ -67,6 +67,7 @@ test('installAsyncStream: file-backed write is deferred, ordered and complete', 
     assert.equal(await waitFor(() => fs.readFileSync(file, 'utf8') === 'one\ntwo\nthree\nfour\n'), true);
     assert.equal(written.length, 0, 'asynchronous path used');
   } finally {
+    await drainAsyncStdout();
     fs.closeSync(fd);
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -83,6 +84,7 @@ test('installAsyncStream: keeps the order of many queued chunks', async () => {
     for (let i = 0; i < 500; i += 1) fakeStream.write(`line ${i}\n`);
     assert.equal(await waitFor(() => fs.readFileSync(file, 'utf8') === expected), true);
   } finally {
+    await drainAsyncStdout();
     fs.closeSync(fd);
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -110,6 +112,7 @@ test('installAsyncStream degrades to the old synchronous write above the queue c
     assert.equal(syncWrites.reduce((sum, buf) => sum + buf.length, 0), 5 * 1024 * 1024);
     assert.equal(await waitFor(() => fs.statSync(file).size === 5 * 1024 * 1024), true);
   } finally {
+    await drainAsyncStdout();
     fs.closeSync(fd);
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -139,12 +142,17 @@ test('overflow during an active write keeps earlier records in order and reports
   const fd = fs.openSync(file, 'a');
   const stream = () => ({ write(chunk) { fs.writeSync(fd, chunk); return true; } });
   let release;
+  let released = false;
   let started;
   const entered = new Promise((resolve) => { started = resolve; });
   const originalWrite = fs.write;
   t.mock.method(fs, 'write', (...args) => {
     if (release) return originalWrite(...args);
-    release = () => originalWrite(...args);
+    release = () => {
+      if (released) return;
+      released = true;
+      return originalWrite(...args);
+    };
     started();
   });
   try {
@@ -162,6 +170,8 @@ test('overflow during an active write keeps earlier records in order and reports
     assert.equal(fs.readFileSync(file, 'utf8'),
       'out-1\nerr-2\n[log] dropped 1 stdout/stderr writes (log backlog limit)\n');
   } finally {
+    if (release && !released) release();
+    await drainAsyncStdout();
     fs.closeSync(fd);
     fs.rmSync(dir, { recursive: true, force: true });
   }
