@@ -553,6 +553,7 @@ export function createReaderTts(host) {
   let paraTimer = null;
   let speechTimer = null;
   let liveTimer = null;
+  let previewTimer = null;
   let sleepMode = 0;
   let sleepDeadline = 0;
   let sleepTicker = null;
@@ -1124,6 +1125,8 @@ export function createReaderTts(host) {
     stallTries = 0;
     interrupt();
     clearTimeout(liveTimer);
+    clearTimeout(previewTimer);
+    previewTimer = null;
     try { view()?.tts?.clearHighlight?.(); } catch { /* */ }
     clearOverlays();
     active = false;
@@ -1263,7 +1266,12 @@ export function createReaderTts(host) {
   }
 
   function applyLive() {
-    if (!active || paused) return;
+    if (!active) return;
+    if (paused) {
+      // Drop any paused native queue so resume() speaks with the new voice/rate/pitch.
+      if (inflight.length || synth()?.speaking) interrupt();
+      return;
+    }
     clearTimeout(liveTimer);
     liveTimer = setTimeout(() => {
       if (!active || paused) return;
@@ -1836,12 +1844,21 @@ export function createReaderTts(host) {
     const s = synth();
     const U = window.SpeechSynthesisUtterance;
     if (!s || !U) { host.toast?.(str('unavailable')); return; }
+    clearTimeout(previewTimer);
+    previewTimer = null;
+    const wasBusy = Boolean(s.speaking || s.pending);
     cancelSpeech();
     const v = pickVoice();
     const vBase = String(v?.lang || bookLang()).toLowerCase().split(/[-_]/)[0];
     const u = new U(vBase === 'en' ? STRINGS.en.previewText : vBase === 'ru' ? STRINGS.ru.previewText : str('previewText'));
     applyUtterance(u);
-    try { s.speak(u); } catch (e) { console.warn('[reader TTS]', e); }
+    const run = () => {
+      previewTimer = null;
+      if (active) return;
+      try { s.speak(u); } catch (e) { console.warn('[reader TTS]', e); }
+    };
+    if (wasBusy) previewTimer = setTimeout(run, 100);
+    else run();
   }
 
   function openSettings() {
