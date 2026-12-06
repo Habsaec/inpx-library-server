@@ -526,6 +526,38 @@ test('admin sub-modules: duplicates, communications, conversion/content, and log
   const logDownload = await fetch(`${base}/api/admin/runtime-logs/download`);
   assert.equal(logDownload.status, 200);
   assert.match(logDownload.headers.get('content-disposition') || '', /attachment;/);
+
+  // Monitoring SSE streams (read initial snapshot chunk and abort cleanly)
+  for (const ssePath of ['/api/admin/system-events/stream', '/api/admin/runtime-logs/stream']) {
+    const ac = new AbortController();
+    const sseRes = await fetch(`${base}${ssePath}`, { signal: ac.signal });
+    assert.equal(sseRes.status, 200);
+    assert.match(sseRes.headers.get('content-type') || '', /text\/event-stream/);
+    const reader = sseRes.body.getReader();
+    const { value } = await reader.read();
+    const text = new TextDecoder().decode(value);
+    assert.match(text, /"type":"snapshot"/);
+    ac.abort();
+    await reader.cancel().catch(() => {});
+  }
+
+  // Duplicates auto-clean & unsuppress-all background endpoints
+  const acRes = await fetch(`${base}/api/admin/duplicates/auto-clean`, { method: 'POST' });
+  assert.equal(acRes.status, 200);
+  assert.equal((await acRes.json()).started, true);
+  for (let i = 0; i < 40; i += 1) {
+    const p = await (await fetch(`${base}/api/admin/duplicates/auto-clean/progress`)).json();
+    if (!p.running) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  const uaRes = await fetch(`${base}/api/admin/duplicates/unsuppress-all`, { method: 'POST' });
+  assert.equal(uaRes.status, 200);
+  assert.equal((await uaRes.json()).started, true);
+  for (let i = 0; i < 40; i += 1) {
+    const p = await (await fetch(`${base}/api/admin/duplicates/auto-clean/progress`)).json();
+    if (!p.running) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
 });
 
 test('admin operations & sources API: backups, exports, reindex controls, cache, and path checks', async (t) => {
