@@ -69,6 +69,11 @@
   --display-font: 'Source Serif 4', Georgia, 'Times New Roman', serif;
   --ease-premium: cubic-bezier(0.32, 0.72, 0, 1);
   --focus-ring: 0 0 0 2px var(--bg-solid, var(--bg)), 0 0 0 4px color-mix(in srgb, var(--accent) 65%, transparent);
+  --z-sticky: 20;
+  --z-nav: 900;
+  --z-fab: 960;
+  --z-modal: 1000;
+  --z-toast: 1100;
   color-scheme: dark;
 }
 
@@ -509,7 +514,7 @@ a.table-row-link:active {
 .app-pair-modal {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--z-modal);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -8699,10 +8704,13 @@ html[data-theme="light"] .alert-info {
   bottom: 16px;
   display: grid;
   gap: 8px;
-  z-index: 1100;
+  z-index: var(--z-toast);
 }
 
 .toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 200px;
   max-width: 340px;
   padding: 10px 16px;
@@ -8712,12 +8720,6 @@ html[data-theme="light"] .alert-info {
   box-shadow: var(--shadow-lg);
   font-size: 0.8125rem;
   animation: toast-enter 0.3s ease-out;
-}
-
-.toast {
-  display: flex;
-  align-items: center;
-  gap: 10px;
 }
 
 .toast-action {
@@ -10371,7 +10373,7 @@ html[data-theme="light"] .sidebar-overlay {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--z-modal);
   background: rgba(0, 0, 0, 0.55);
   display: flex;
   align-items: center;
@@ -13871,7 +13873,7 @@ html[data-theme="light"] .card-cover-actions .download-menu-trigger:hover {
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 900;
+    z-index: var(--z-nav);
     padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
     background: var(--topbar-bg, var(--surface));
     border-top: none;
