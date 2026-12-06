@@ -34,8 +34,7 @@ function canWriteTemp(nodePath, env = process.env, moduleAbi = '') {
 function findCompatibleNode(nodeBin) {
   const moduleAbi = spawnSync(nodeBin, ['-p', 'process.versions.modules'], {
     encoding: 'utf8', windowsHide: true, timeout: 20000,
-  }).stdout?.trim();
-  if (!moduleAbi) return null;
+  }).stdout?.trim() || '';
 
   const installed = process.platform === 'win32'
     ? spawnSync('where.exe', ['node.exe'], { encoding: 'utf8', windowsHide: true, timeout: 20000 })

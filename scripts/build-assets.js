@@ -28,11 +28,34 @@ function isOutputFresh(src, out) {
   }
 }
 
+function getReaderSharedFiles() {
+  const dir = path.join(publicDir, 'reader-shared');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('.js'))
+    .sort()
+    .map((name) => path.join(dir, name));
+}
+
+function isSwFresh() {
+  const swPath = path.join(publicDir, 'sw.js');
+  const inputs = [
+    path.join(publicDir, 'app.js'),
+    path.join(publicDir, 'styles.css'),
+    path.join(publicDir, 'reader.js'),
+    path.join(publicDir, 'reader.css'),
+    path.join(publicDir, 'position-sync.js'),
+    ...getReaderSharedFiles()
+  ];
+  return inputs.every((src) => isOutputFresh(src, swPath));
+}
+
 async function main() {
   if (ifStale && !watch) {
     const freshJs = isOutputFresh(path.join(publicDir, 'app.js'), path.join(publicDir, 'app.min.js'));
     const freshCss = isOutputFresh(path.join(publicDir, 'styles.css'), path.join(publicDir, 'styles.min.css'));
-    if (freshJs && freshCss) {
+    const freshSw = isSwFresh();
+    if (freshJs && freshCss && freshSw) {
       console.log('[assets] up-to-date, skipping rebuild');
       return;
     }
