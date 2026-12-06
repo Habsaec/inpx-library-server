@@ -262,7 +262,8 @@ export function decodeXmlEntities(s) {
   return String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
     if (e[0] === '#') {
       const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+      if (!Number.isFinite(code) || code < 0 || code > 0x10FFFF) return m;
+      try { return String.fromCodePoint(code); } catch { return m; }
     }
     return Object.prototype.hasOwnProperty.call(XML_ENTITIES, e) ? XML_ENTITIES[e] : m;
   });
@@ -1528,6 +1529,7 @@ export function createReaderTts(host) {
     let consumeClick = false;
     const clear = () => { clearTimeout(timer); timer = null; pt = null; };
     btn.addEventListener('pointerdown', (e) => {
+      consumeClick = false;
       if (!active || e.shiftKey) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       clear();

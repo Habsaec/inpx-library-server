@@ -30,6 +30,7 @@ export function registerSmartShelfRoutes(app) {
       const id = createSmartShelf(req.user.username, req.body?.name, req.body?.query);
       res.json({ ok: true, id });
     } catch (error) {
+      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
       return apiFail(res, 400, ApiErrorCode.VALIDATION, translateKnownErrorMessage(error.message));
     }
   });
@@ -40,6 +41,7 @@ export function registerSmartShelfRoutes(app) {
       if (!changed) return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
       res.json({ ok: true });
     } catch (error) {
+      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
       return apiFail(res, 400, ApiErrorCode.VALIDATION, translateKnownErrorMessage(error.message));
     }
   });
@@ -77,6 +79,7 @@ export function registerSmartShelfRoutes(app) {
     try {
       createSmartShelf(req.user.username, req.body?.name, req.body?.query);
     } catch (error) {
+      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
       return res.status(400).type('text/plain; charset=utf-8').send(translateKnownErrorMessage(error.message));
     }
     res.redirect(303, '/shelves');

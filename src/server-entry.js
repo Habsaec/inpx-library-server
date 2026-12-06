@@ -54,6 +54,30 @@ if (numWorkers > 1 && cluster.isPrimary) {
     if (msg?.type === 'telegram-update-forward' && msg.update) {
       const w1 = Object.values(cluster.workers || {}).find((w) => w.id === 1);
       w1?.send({ type: 'telegram-update', update: msg.update });
+    } else if (msg?.type === 'telegram-send-card-forward') {
+      const w1 = Object.values(cluster.workers || {}).find((w) => w.id === 1 && w.isConnected());
+      if (!w1) {
+        if (worker.isConnected()) {
+          worker.send({
+            type: 'telegram-send-card-reply',
+            reqId: msg.reqId,
+            ok: false,
+            code: 'SEND_FAILED',
+            error: 'Primary telegram worker unavailable'
+          }, () => {});
+        }
+        return;
+      }
+      w1.send({
+        type: 'telegram-send-card',
+        reqId: msg.reqId,
+        fromWorkerId: worker.id,
+        chatId: msg.chatId,
+        bookId: msg.bookId
+      }, () => {});
+    } else if (msg?.type === 'telegram-send-card-reply') {
+      const target = Object.values(cluster.workers || {}).find((w) => w.id === msg.fromWorkerId && w.isConnected());
+      target?.send(msg, () => {});
     } else if (msg?.type === 'appearance-changed') {
       for (const other of Object.values(cluster.workers || {})) {
         if (other.id !== worker.id && other.isConnected()) other.send(msg, () => {});

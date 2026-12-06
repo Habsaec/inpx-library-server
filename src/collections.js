@@ -446,17 +446,24 @@ let matchTimer = null;
 /** Re-match every item (or only collections that were never matched). Single-flight, yields per item. */
 async function runCollectionsMatch({ onlyUnmatched = false } = {}) {
   ensureSchema();
-  const collections = db.prepare(`SELECT id FROM collections ${onlyUnmatched ? 'WHERE matched_at IS NULL' : ''} ORDER BY display_order`).all();
+  const collections = db.prepare(`SELECT id, content_hash FROM collections ${onlyUnmatched ? 'WHERE matched_at IS NULL' : ''} ORDER BY display_order`).all();
+  const getHash = db.prepare('SELECT content_hash FROM collections WHERE id = ?');
   const update = db.prepare('UPDATE collection_items SET book_id = ? WHERE collection_id = ? AND position = ?');
-  const done = db.prepare('UPDATE collections SET matched_at = CURRENT_TIMESTAMP WHERE id = ?');
-  for (const { id } of collections) {
+  const done = db.prepare('UPDATE collections SET matched_at = CURRENT_TIMESTAMP WHERE id = ? AND content_hash = ?');
+  for (const { id, content_hash: startHash } of collections) {
     const items = db.prepare('SELECT position, author, title FROM collection_items WHERE collection_id = ? ORDER BY position').all(id);
+    let aborted = false;
     for (const item of items) {
       await tick();
+      const current = getHash.get(id);
+      if (!current || current.content_hash !== startHash) {
+        aborted = true;
+        break;
+      }
       const book = matchCollectionItem(item.author, item.title);
       try { update.run(book?.id || null, id, item.position); } catch { /* collection deleted meanwhile */ }
     }
-    done.run(id);
+    if (!aborted) done.run(id, startHash);
   }
 }
 

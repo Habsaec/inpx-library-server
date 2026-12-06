@@ -1259,7 +1259,7 @@ export function registerAdminRoutes(app, deps) {
       const spec = uiResetSpec(section);
       try {
         spec.fn();
-        clearPageDataCache();
+        afterAppearanceChange();
         logSystemEvent('info', 'settings', spec.log, { actor: req.user.username });
         res.redirect(editorPath('', t(spec.flash)));
       } catch (error) {
@@ -1372,7 +1372,8 @@ export function registerAdminRoutes(app, deps) {
       logSystemEvent('info', 'settings', 'ui background palette refreshed', {
         actor: req.user.username, theme: theme?.id || '',
       });
-      res.json({ ok: true, state: runWithThemeEdit(theme, () => getUiAppearanceFormState()) });
+      const freshTheme = theme ? (getThemeSet(theme.id) || theme) : null;
+      res.json({ ok: true, state: runWithThemeEdit(freshTheme, () => getUiAppearanceFormState()) });
     } catch (error) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
     }
@@ -1408,7 +1409,8 @@ export function registerAdminRoutes(app, deps) {
       clearPageDataCache();
       afterAppearanceChange();
       logSystemEvent('info', 'settings', spec.log, { actor: req.user.username, theme: theme?.id || '' });
-      res.json({ ok: true, theme: theme?.id || '', state: runWithThemeEdit(theme, () => getUiAppearanceFormState()) });
+      const freshTheme = theme ? (getThemeSet(theme.id) || theme) : null;
+      res.json({ ok: true, theme: freshTheme?.id || '', state: runWithThemeEdit(freshTheme, () => getUiAppearanceFormState()) });
     } catch (error) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, uiAdminFlashMessage(error));
     }

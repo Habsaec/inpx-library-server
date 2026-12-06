@@ -100,9 +100,10 @@ export function getUserHomeLayout(username) {
 }
 
 export function setUserHomeLayout(username, raw) {
+  const isReset = raw === '' || raw === null;
   const input = parseLayoutInput(raw);
   // Older apps know nothing about collectionOrder: their save must not wipe it.
-  const layout = normalizeHomeLayout(Object.prototype.hasOwnProperty.call(input, 'collectionOrder')
+  const layout = normalizeHomeLayout(isReset || Object.prototype.hasOwnProperty.call(input, 'collectionOrder')
     ? input
     : { ...input, collectionOrder: getUserHomeLayout(username).collectionOrder });
   const isDefault = !layout.hidden.length && !layout.shelfOrder.length && !layout.collectionOrder.length

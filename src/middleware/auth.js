@@ -50,15 +50,21 @@ function verifyBasicPassword(username, password, passwordHash) {
 }
 
 function tryOpdsBasicAuth(req) {
+  if (req._basicAuthResult) return req._basicAuthResult;
   const credentials = basicAuth(req);
-  if (!credentials) return { ok: false, reason: 'no-credentials' };
+  if (!credentials) {
+    req._basicAuthResult = { ok: false, reason: 'no-credentials' };
+    return req._basicAuthResult;
+  }
   /* attachSessionUser уже проверил этот заголовок — не считаем scrypt второй раз. */
   if (req.authMethod === 'basic' && req.user?.username === credentials.name) {
-    return { ok: true, user: { username: req.user.username, role: req.user.role || 'user' } };
+    req._basicAuthResult = { ok: true, user: { username: req.user.username, role: req.user.role || 'user' } };
+    return req._basicAuthResult;
   }
   /* Basic проверяется на любом URL — без лимита это перебор паролей в обход формы входа. */
   if (isRateLimited(req)) {
-    return { ok: false, reason: 'rate-limited', username: credentials.name };
+    req._basicAuthResult = { ok: false, reason: 'rate-limited', username: credentials.name };
+    return req._basicAuthResult;
   }
   const basicUser = getUserByUsername(credentials.name);
   if (!basicUser) {
@@ -66,23 +72,28 @@ function tryOpdsBasicAuth(req) {
        («есть пользователь / нет»). Результат игнорируем. */
     verifyPassword(credentials.pass, DUMMY_PASSWORD_HASH);
     registerFailedLogin(req);
-    return { ok: false, reason: 'unknown-user', username: credentials.name };
+    req._basicAuthResult = { ok: false, reason: 'unknown-user', username: credentials.name };
+    return req._basicAuthResult;
   }
   if (!basicUser.passwordHash) {
-    return { ok: false, reason: 'no-password-hash', username: basicUser.username };
+    req._basicAuthResult = { ok: false, reason: 'no-password-hash', username: basicUser.username };
+    return req._basicAuthResult;
   }
   if (basicUser.blocked) {
-    return { ok: false, reason: 'blocked', username: basicUser.username };
+    req._basicAuthResult = { ok: false, reason: 'blocked', username: basicUser.username };
+    return req._basicAuthResult;
   }
   const valid = verifyBasicPassword(basicUser.username, credentials.pass, basicUser.passwordHash);
   if (!valid) {
     registerFailedLogin(req);
-    return { ok: false, reason: 'wrong-password', username: basicUser.username };
+    req._basicAuthResult = { ok: false, reason: 'wrong-password', username: basicUser.username };
+    return req._basicAuthResult;
   }
-  return {
+  req._basicAuthResult = {
     ok: true,
     user: { username: basicUser.username, role: basicUser.role || 'user' }
   };
+  return req._basicAuthResult;
 }
 
 /**

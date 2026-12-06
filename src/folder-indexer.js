@@ -806,16 +806,21 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   console.log(
     `[folder-index] import plan source_id=${source.id}: process=${filesToProcess.length}/${allFiles.length} ftsBulk=${ftsBulkMode}`
   );
-  let completedSuccessfully = false;
-  try {
   beginExclusiveOperation('indexing');
+  let completedSuccessfully = false;
+  let imported = 0;
+  let fastSqliteEntered = false;
+  let ftsBulkEntered = false;
+  try {
   if (useFastSqlite) {
     beginFastSqliteImport();
+    fastSqliteEntered = true;
   }
   if (ftsBulkMode) {
     setMeta(BOOKS_FTS_DIRTY_META_KEY, '1');
     dropBooksFtsTriggers();
     dropBulkImportIndexes();
+    ftsBulkEntered = true;
   }
   if (!incremental) {
     // Пользовательские данные сохраняем: отпечаток + удаление без FK-каскада + перепривязка в конце.
@@ -869,7 +874,6 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   const suppressedIds = getSuppressedBookIds();
   const deleteDetailsCache = db.prepare('DELETE FROM book_details_cache WHERE book_id = ?');
 
-  let imported = 0;
   const existingBookIds = new Set();
   if (incremental) {
     for (const row of db.prepare('SELECT id FROM books WHERE source_id = ?').iterate(source.id)) {
@@ -974,6 +978,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         if (incremental && !batchSeenIds.has(row.id)) {
           batchSeenIds.add(row.id);
           writer.unlinkAuthors(row.id);
+          writer.unlinkSeries(row.id);
           writer.unlinkGenres(row.id);
         }
 
@@ -1048,6 +1053,11 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     }
   }
 
+  if (incremental && !canReconcileDeletedFiles) {
+    for (const k of deletedKeys) {
+      if (previousFiles[k] && !(k in currentFiles)) currentFiles[k] = previousFiles[k];
+    }
+  }
   setMeta(metaKey, JSON.stringify(currentFiles));
   updateSourceBookCount(source.id);
   updateSourceIndexedAt(source.id);
@@ -1104,11 +1114,13 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   
   return result;
   } finally {
-    if (ftsBulkMode && completedSuccessfully) {
+    if (ftsBulkEntered && completedSuccessfully) {
       logSystemEvent('info', 'index', 'folder FTS full rebuild started', { sourceId: source.id, name: sourceLabel });
       const ftsT0 = Date.now();
       try {
         await rebuildBooksFtsFromContent();
+        ensureBooksFtsTriggers();
+        setMeta(BOOKS_FTS_DIRTY_META_KEY, '0');
         logSystemEvent('info', 'index', 'folder FTS full rebuild completed', {
           sourceId: source.id,
           name: sourceLabel,
@@ -1116,15 +1128,14 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         });
       } catch (err) {
         console.error('[folder-index] FTS rebuild failed:', err.message);
+        setMeta(BOOKS_FTS_DIRTY_META_KEY, '1');
         logSystemEvent('error', 'index', 'folder FTS full rebuild failed', {
           sourceId: source.id,
           name: sourceLabel,
           error: err.message
         });
       }
-      ensureBooksFtsTriggers();
-      setMeta(BOOKS_FTS_DIRTY_META_KEY, '0');
-    } else if (ftsBulkMode) {
+    } else if (ftsBulkEntered) {
       console.log('[folder-index] FTS: rebuilding after interrupted indexing…');
       logSystemEvent('info', 'index', 'folder FTS rebuild after interruption', { sourceId: source.id, name: sourceLabel });
       try {
@@ -1136,7 +1147,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         setMeta(BOOKS_FTS_DIRTY_META_KEY, '1');
       }
     }
-    if (ftsBulkMode) {
+    if (ftsBulkEntered) {
       await ensureBulkImportIndexesAsync({
         onProgress: ({ done, total }) => {
           onProgress?.({
@@ -1148,7 +1159,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         }
       });
     }
-    if (useFastSqlite) {
+    if (fastSqliteEntered) {
       endFastSqliteImport();
     }
     endExclusiveOperation('indexing');

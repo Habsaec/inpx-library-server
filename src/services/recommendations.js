@@ -369,20 +369,31 @@ async function buildRecommendationsAsync(username, limit = 48) {
   return dedupeBooks(weighted.map((e) => e.item).slice(0, limit), excludeIds);
 }
 
+let _globalGen = 0;
+const _userGen = new Map();
+
 export function invalidateRecommendationsCache(username) {
   const key = String(username || '').trim();
-  if (key) recommendedViewCache.delete(key);
+  if (key) {
+    recommendedViewCache.delete(key);
+    _userGen.set(key, (_userGen.get(key) || 0) + 1);
+    _buildPromises.delete(key);
+  }
 }
 
 export function invalidateAllRecommendations() {
+  _globalGen += 1;
   recommendedViewCache.clear();
+  _buildPromises.clear();
   scheduleRecommendationPrewarm(30_000);
 }
 
 /* Сбрасываем кеши при rebuild view — active_books меняется, фасетные данные устаревают */
 onViewRebuild(() => {
+  _globalGen += 1;
   recommendedViewCache.clear();
   facetBooksCache.clear();
+  _buildPromises.clear();
   scheduleRecommendationPrewarm(30_000);
 });
 
@@ -395,11 +406,21 @@ const _buildPromises = new Map();
 function scheduleRecommendationBuild(username) {
   const pending = _buildPromises.get(username);
   if (pending) return pending;
+  const startGlobal = _globalGen;
+  const startUser = _userGen.get(username) || 0;
   _computingSet.add(username);
   const job = buildRecommendationsAsync(username, 72)
-    .then((recommended) => { writeTimedCache(recommendedViewCache, username, recommended); return recommended; })
+    .then((recommended) => {
+      if (_globalGen === startGlobal && (_userGen.get(username) || 0) === startUser) {
+        writeTimedCache(recommendedViewCache, username, recommended);
+      }
+      return recommended;
+    })
     .catch((err) => { console.error('[recommendations] build failed for', username, err.message); return null; })
-    .finally(() => { _computingSet.delete(username); _buildPromises.delete(username); });
+    .finally(() => {
+      _computingSet.delete(username);
+      if (_buildPromises.get(username) === job) _buildPromises.delete(username);
+    });
   _buildPromises.set(username, job);
   return job;
 }

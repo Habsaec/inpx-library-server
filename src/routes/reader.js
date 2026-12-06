@@ -258,6 +258,7 @@ export function registerReaderRoutes(app) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
     addReadBooksIfMissing(req.user.username, [bookId]);
+    invalidateUserPageCaches(req.user.username);
     res.json({ ok: true, marked: true });
   }));
 

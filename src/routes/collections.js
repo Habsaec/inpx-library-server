@@ -123,7 +123,7 @@ export function registerCollectionRoutes(app, { getCachedStats }) {
   });
 
   app.post('/admin/collections/rematch', requireAdminWeb, (req, res) => {
-    if (!isCollectionsMatchRunning()) matchCollectionsNow();
+    matchCollectionsNow();
     adminRedirect(res, { flash: t('admin.collections.rematchStarted') });
   });
 

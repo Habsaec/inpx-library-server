@@ -93,12 +93,27 @@ test('browseLimiter: авторизованный клиент имеет бол
     const anonRes = makeRes();
     browseLimiter(makeReq('/api/catalog', anonIp), anonRes, () => { anonOk++; });
     const authReq = makeReq('/api/catalog', authIp);
-    authReq.headers = { authorization: 'Bearer test-token' };
-    authReq.get = (name) => (String(name).toLowerCase() === 'authorization' ? 'Bearer test-token' : undefined);
+    authReq.user = { username: 'reader' };
     const authRes = makeRes();
     browseLimiter(authReq, authRes, () => { authOk++; });
   }
   assert.ok(authOk > anonOk, `auth (${authOk}) должен пропускать больше, чем anon (${anonOk})`);
+});
+
+test('browseLimiter: произвольный Authorization без req.user не повышает лимит', () => {
+  const ip = '198.51.100.23';
+  for (let i = 0; i < BROWSE_MAX_HITS; i++) {
+    const req = makeReq('/catalog', ip);
+    req.headers = { authorization: 'Bearer forged-token' };
+    req.get = (name) => (String(name).toLowerCase() === 'authorization' ? 'Bearer forged-token' : undefined);
+    const { nextCalled } = runLimiter(req);
+    assert.equal(nextCalled, true, `запрос ${i + 1} должен пройти`);
+  }
+  const blockedReq = makeReq('/catalog', ip);
+  blockedReq.headers = { authorization: 'Bearer forged-token' };
+  const blocked = runLimiter(blockedReq);
+  assert.equal(blocked.nextCalled, false);
+  assert.equal(blocked.res.statusCode, 429);
 });
 
 test('browseLimiter: анонимный клиент получает 429 ровно после анонимного лимита', () => {

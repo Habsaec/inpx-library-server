@@ -3001,16 +3001,20 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     );
   }
 
-  try {
   beginExclusiveOperation('indexing');
+  let fastSqliteEntered = false;
+  let ftsBulkEntered = false;
+  try {
   if (useFastSqlite) {
     beginFastSqliteImport();
+    fastSqliteEntered = true;
   }
   if (ftsBulkMode) {
     setMeta(BOOKS_FTS_DIRTY_META_KEY, '1');
     invalidateBooksFtsHealthCache();
     dropBooksFtsTriggers();
     dropBulkImportIndexes();
+    ftsBulkEntered = true;
   }
   if (!incremental) {
     // Пользовательские данные по книгам (позиции, «прочитано», закладки…) сохраняем:
@@ -3625,7 +3629,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     diagnostics: diagnosticsTotal
   };
   } finally {
-    if (ftsBulkMode && completedSuccessfully) {
+    if (ftsBulkEntered && completedSuccessfully) {
       assignIndexStage('index.stage.ftsFull');
       indexState.phase = 'fts';
       indexState.phaseDone = 0;
@@ -3643,6 +3647,9 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
             indexState.phaseTotal = total;
           }
         });
+        ensureBooksFtsTriggers();
+        setMeta(BOOKS_FTS_DIRTY_META_KEY, '0');
+        invalidateBooksFtsHealthCache();
         indexState.phase = '';
         indexState.phaseDone = 0;
         indexState.phaseTotal = 0;
@@ -3652,12 +3659,11 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       } catch (err) {
         console.error('[index] FTS rebuild failed:', err.message);
         logSystemEvent('error', 'index', 'INPX FTS full rebuild failed', { sourceId, error: err.message });
+        setMeta(BOOKS_FTS_DIRTY_META_KEY, '1');
+        invalidateBooksFtsHealthCache();
       }
-      ensureBooksFtsTriggers();
-      setMeta(BOOKS_FTS_DIRTY_META_KEY, '0');
-      invalidateBooksFtsHealthCache();
       clearIndexStageDisplay();
-    } else if (ftsBulkMode) {
+    } else if (ftsBulkEntered) {
       // Indexing was interrupted (cancelled / error). FTS is out of sync with books table.
       // We MUST rebuild FTS before restoring triggers, otherwise any DELETE/UPDATE on
       // books will fire FTS triggers against a stale FTS index → "database disk image is malformed".
@@ -3676,7 +3682,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
         invalidateBooksFtsHealthCache();
       }
     }
-    if (ftsBulkMode) {
+    if (ftsBulkEntered) {
       indexState.phase = 'indexes';
       indexState.phaseDone = 0;
       indexState.phaseTotal = 0;
@@ -3700,7 +3706,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       assignIndexStage('index.stage.catalogShort');
       writeClusterIndexProgress();
     }
-    if (useFastSqlite) {
+    if (fastSqliteEntered) {
       endFastSqliteImport();
     }
     endExclusiveOperation('indexing');
@@ -5945,7 +5951,8 @@ export function searchCatalog({
       : (String(query || '').trim() ? 'capped' : 'exact');
     const bookField = bookFields.has(normalizedField) ? bookFieldMap[normalizedField] : 'all';
     const langList = Array.isArray(langs) ? langs : [];
-    const warmed = (!langList.length && !hideReadUser && normalizedField === 'books' && bookField === 'all')
+    const warmed = (!langList.length && !hideReadUser && normalizedField === 'books' && bookField === 'all'
+      && (!order || order === 'asc') && bookTotalMode !== 'exact')
       ? takeWarmSearchBooksPage(query, {
         sort, page, pageSize, genre, letter, lang, format, year, minRate, hasSeries: seriesFlag
       })
@@ -8763,8 +8770,8 @@ export function getRecentArrivals({
   hasSeries = null,
   hideReadUser = ''
 } = {}) {
-  const offset = Math.max(0, (Math.max(1, page) - 1) * pageSize);
   const limit = Math.max(1, Math.min(100, Math.floor(Number(pageSize) || 24)));
+  const offset = (Math.max(1, Math.floor(Number(page) || 1)) - 1) * limit;
   const bounds = resolveRecentCatalogCutoff();
   if (!bounds) {
     return { total: 0, items: [] };

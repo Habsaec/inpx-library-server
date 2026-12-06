@@ -938,7 +938,8 @@ export function setPasswordResetSettings({ enabled, publicBaseUrl }) {
 
 export function isPasswordResetConfigured() {
   if (!isPasswordResetEnabled()) return false;
-  return Boolean(getSmtpSettings().host);
+  if (!getSmtpSettings().host) return false;
+  return Boolean(getPublicBaseUrlSetting() || config.publicBaseUrl);
 }
 
 let _stmtGetUserByEreaderEmail = null;
@@ -2957,7 +2958,7 @@ async function cleanupOrphanedCatalogs() {
 const USER_BOOK_TABLES = [
   'bookmarks', 'read_books', 'book_ratings', 'reading_history', 'shelf_books',
   'reading_positions', 'reader_bookmarks', 'reader_book_revisions', 'reader_annotations',
-  'want_to_read'
+  'want_to_read', 'user_downloads'
 ];
 
 db.exec(`
@@ -3261,9 +3262,11 @@ export async function deleteSourceProgressive(
     throw new Error('Некорректный id источника');
   }
 
+  beginExclusiveOperation('deleting');
+  let fastSqliteEntered = false;
   try {
-    beginExclusiveOperation('deleting');
     beginFastSqliteImport();
+    fastSqliteEntered = true;
     onProgress?.({ deleted: 0, total: 0, stage: 'prepare' });
 
     const total = db.prepare('SELECT COUNT(*) AS c FROM books WHERE source_id = ?').get(sid)?.c ?? 0;
@@ -3289,6 +3292,8 @@ export async function deleteSourceProgressive(
 
     // Drop books indexes and FTS triggers for fast bulk DELETE.
     if (bulkDelete) {
+      setMeta('books_fts_dirty', '1');
+      invalidateBooksFtsHealthCache();
       dropBooksFtsTriggers();
       dropBooksTableIndexes();
     }
@@ -3315,7 +3320,6 @@ export async function deleteSourceProgressive(
     } finally {
       if (bulkDelete) {
         await ensureBooksTableIndexes();
-        ensureBooksFtsTriggers();
       }
     }
 
@@ -3330,8 +3334,13 @@ export async function deleteSourceProgressive(
           ftsTotal: p.total
         })
       });
+      ensureBooksFtsTriggers();
+      setMeta('books_fts_dirty', '0');
+      invalidateBooksFtsHealthCache();
     } catch (err) {
       console.warn('[db] FTS rebuild after source delete failed:', err.message);
+      setMeta('books_fts_dirty', '1');
+      invalidateBooksFtsHealthCache();
     }
 
     const sourceDeleted = deleteSourceRow
@@ -3405,7 +3414,7 @@ export async function deleteSourceProgressive(
     }
     throw err;
   } finally {
-    endFastSqliteImport();
+    if (fastSqliteEntered) endFastSqliteImport();
     endExclusiveOperation('deleting');
   }
 }

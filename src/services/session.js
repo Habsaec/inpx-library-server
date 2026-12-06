@@ -22,7 +22,7 @@ export function createSessionValue(username, sessionGen = 0, issuedAt = Date.now
 
 /** Parse and verify a session cookie value. Returns { username, sessionGen } or null. */
 export function parseSession(value, now = Date.now()) {
-  if (!value || !value.includes('.')) return null;
+  if (typeof value !== 'string' || !value.includes('.')) return null;
 
   const lastDot = value.lastIndexOf('.');
   let payload = value.slice(0, lastDot);

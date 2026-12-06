@@ -10,6 +10,7 @@ import {
   oidcFlowCookieOptions,
   parseOidcFlowCookie,
   isOidcConfigured,
+  resolveOidcRedirectUri,
   safeOidcReturnTo
 } from '../services/oidc.js';
 import {
@@ -95,9 +96,8 @@ export function registerOidcRoutes(app) {
         return res.redirect(oidcErrorRedirect('OIDC_FAILED'));
       }
 
-      const proto = String(req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
-      const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
-      const currentUrl = new URL(`${proto}://${host}${req.originalUrl || req.url}`);
+      const currentUrl = new URL(resolveOidcRedirectUri(req, settings));
+      currentUrl.search = new URL(req.originalUrl || req.url, 'http://local').search;
 
       const { claims } = await completeOidcLogin(req, currentUrl, flow);
       const user = resolveOrProvisionOidcUser(claims, {

@@ -773,6 +773,9 @@ export function registerUserApiRoutes(app, deps) {
           return apiFail(res, 400, ApiErrorCode.EREADER_FORMAT_UNSUPPORTED,
             tp('api.send.kindleFormat', { format: String(download.format || '').toUpperCase() }));
         }
+        if (!getSmtpSettings().host) {
+          return apiFail(res, 400, ApiErrorCode.SMTP_NOT_CONFIGURED, t('api.ereader.smtpNotConfigured'));
+        }
         const { transporter, senderEmail } = createSmtpTransport();
         const attachment = download.filePath
           ? { filename: download.fileName, path: download.filePath, contentType: download.mimeType }
@@ -811,8 +814,11 @@ export function registerUserApiRoutes(app, deps) {
         msg = t('api.email.err.recipientConnect');
       } else if (msg.includes('EENVELOPE') || msg.includes('rejected')) {
         msg = t('api.email.err.smtpRejected');
+      } else if (error?.code === 'FB2CNG_NOT_CONFIGURED') {
+        msg = t('api.email.err.converterMissing');
       }
-      res.status(500).json({ ok: false, code: ApiErrorCode.SMTP_ERROR, error: msg });
+      const code = error?.code === 'FB2CNG_NOT_CONFIGURED' ? ApiErrorCode.CONVERTER_MISSING : ApiErrorCode.SMTP_ERROR;
+      res.status(500).json({ ok: false, code, error: msg });
     }
   });
 

@@ -5,7 +5,7 @@ import { config } from '../config.js';
 import { t, tp, translateKnownErrorMessage } from '../i18n.js';
 import { requireWebAuth, invalidateSessionUserCache } from '../middleware/auth.js';
 import { verifyPassword, timingSafeStringEqual } from '../auth.js';
-import { createSessionValue } from '../services/session.js';
+import { createSessionValue, csrfTokenForSession } from '../services/session.js';
 import { isRateLimited, registerFailedLogin, clearLoginAttempts, getClientKey, isPasswordResetRateLimited, registerPasswordResetAttempt } from '../services/rate-limiter.js';
 import { DUMMY_PASSWORD_HASH } from '../constants.js';
 import { getIndexStatus } from '../inpx.js';
@@ -38,7 +38,7 @@ function lastFormValue(value) {
 }
 import { isOidcConfigured } from '../services/oidc.js';
 import { logSystemEvent } from '../services/system-events.js';
-import { resolvePublicBaseUrl, sendPasswordResetEmail } from '../services/password-reset.js';
+import { resolveConfiguredPublicBaseUrl, resolvePublicBaseUrl, sendPasswordResetEmail } from '../services/password-reset.js';
 import { createKosyncPassword, hasKosyncPassword, revokeKosyncPassword } from '../kosync.js';
 import { getUserHomeLayout, setUserHomeLayout, moveHomeSection, reorderHomeSections, WEB_HOME_SECTION_IDS } from '../home-layout.js';
 import { DEVICE_TOKEN_LIMIT, listDeviceTokens, revokeDeviceToken } from '../services/device-tokens.js';
@@ -300,7 +300,8 @@ export function registerAuthRoutes(app, deps) {
     if (user) {
       try {
         const { token, email: recipient } = createPasswordResetToken(user.username, email);
-        const baseUrl = resolvePublicBaseUrl(req);
+        const baseUrl = resolveConfiguredPublicBaseUrl();
+        if (!baseUrl) throw new Error('public_base_url is not configured');
         const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(token)}`;
         await sendPasswordResetEmail({ to: recipient, resetUrl, username: user.username });
         logSystemEvent('info', 'auth', 'password reset email sent', { username: user.username, client: getClientKey(req) });
@@ -380,12 +381,14 @@ export function registerAuthRoutes(app, deps) {
       return res.status(429).send(renderRegister({ ...regOpts, error: t('register.rateLimit') }));
     }
     if (inviteRequired && !timingSafeStringEqual(inviteValue, expectedInvite)) {
+      registerFailedLogin(req);
       return res.status(403).send(renderRegister({ ...regOpts, error: t('register.inviteInvalid') }));
     }
     if (secretKey) {
       const captchaToken = req.body['g-recaptcha-response'] || '';
       const captchaOk = await verifyRecaptcha(captchaToken, secretKey);
       if (!captchaOk) {
+        registerFailedLogin(req);
         return res.status(400).send(renderRegister({ ...regOpts, error: t('register.captchaFail') }));
       }
     }
@@ -400,6 +403,7 @@ export function registerAuthRoutes(app, deps) {
       });
       res.redirect('/');
     } catch (error) {
+      registerFailedLogin(req);
       res.status(400).send(renderRegister({ ...regOpts, error: translateKnownErrorMessage(error.message) }));
     }
   }));
@@ -590,7 +594,8 @@ export function registerAuthRoutes(app, deps) {
       });
       logSystemEvent('info', 'auth', 'password changed', { username: req.user.username });
       const okMsg = hasLocal ? t('profile.passwordChanged') : t('profile.passwordSet');
-      res.send(renderSettingsPage(req, okMsg, req.csrfToken || '', 'account', freshUser));
+      const nextCsrf = csrfTokenForSession(freshUser.username, freshUser.sessionGen || 0);
+      res.send(renderSettingsPage(req, okMsg, nextCsrf, 'account', freshUser));
     } catch (error) {
       return renderErr(translateKnownErrorMessage(error.message));
     }

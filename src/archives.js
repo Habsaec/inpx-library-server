@@ -256,7 +256,7 @@ export async function readArchiveEntryBuffer(archivePath, entryPath, options = {
 export async function validateArchiveIntegrity(archivePath) {
   try {
     if (isSevenZipPath(archivePath)) {
-      return testSevenZipArchive(archivePath, config.sevenZipPath);
+      return await testSevenZipArchive(archivePath, config.sevenZipPath);
     }
     // ZIP: try to open and verify directory listing
     await promiseWithTimeout(

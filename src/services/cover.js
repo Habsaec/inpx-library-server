@@ -174,7 +174,7 @@ export async function getDiskCachedCoverThumb(bookId) {
       return null;
     }
     const data = await fs.promises.readFile(diskPath);
-    return data?.length ? { contentType: 'image/webp', data } : null;
+    return data?.length ? { contentType: detectImageMimeFromBuffer(data) || 'image/webp', data } : null;
   } catch {
     return null;
   }

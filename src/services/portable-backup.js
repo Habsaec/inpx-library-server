@@ -47,7 +47,8 @@ export const PORTABLE_BACKUP_VERSION = 1;
 /** Book-bound tables (rows exported with a fingerprint). Auto-increment `id` is not kept (new ids on import). */
 const BOOK_TABLES = [
   'bookmarks', 'read_books', 'book_ratings', 'reading_history', 'reading_positions',
-  'reader_bookmarks', 'reader_annotations', 'reader_book_revisions', 'want_to_read'
+  'reader_bookmarks', 'reader_annotations', 'reader_book_revisions', 'want_to_read',
+  'user_downloads'
 ];
 const AUTO_ID_TABLES = new Set(['reader_bookmarks', 'reader_annotations']);
 

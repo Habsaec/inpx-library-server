@@ -1050,8 +1050,10 @@ async function loadBookPresentation(book) {
       try {
         const normalized = await normalizeBookImageForClient(src);
         if (normalized?.data?.length) {
-          setCachedCoverThumb(book.id, normalized.contentType, normalized.data);
-          setDiskCachedCoverThumb(book.id, normalized.contentType, normalized.data);
+          if (normalized.contentType === 'image/webp') {
+            setCachedCoverThumb(book.id, normalized.contentType, normalized.data);
+            setDiskCachedCoverThumb(book.id, normalized.contentType, normalized.data);
+          }
           cover = normalized;
         }
       } catch {
@@ -1789,13 +1791,32 @@ async function doDownload(chatId, dlKey, cbId) {
  * Ошибки — Error с `code`: BOT_DISABLED | BOOK_NOT_FOUND | SEND_FAILED.
  */
 export async function sendBookCardToChat(chatId, bookId) {
+  if (!shouldRunTelegramBotInThisProcess() && cluster.isWorker && typeof process.send === 'function') {
+    setupTelegramClusterRelay();
+    const reqId = `${process.pid}-${++_cardRelaySeq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        _pendingCardRelays.delete(reqId);
+        reject(Object.assign(new Error('Telegram card relay timeout'), { code: 'SEND_FAILED' }));
+      }, 30_000);
+      timer.unref?.();
+      _pendingCardRelays.set(reqId, { resolve, reject, timer });
+      process.send({ type: 'telegram-send-card-forward', reqId, chatId, bookId }, (err) => {
+        if (err) {
+          clearTimeout(timer);
+          _pendingCardRelays.delete(reqId);
+          reject(Object.assign(new Error(err.message || 'Cluster send failed'), { code: 'SEND_FAILED' }));
+        }
+      });
+    });
+  }
   const failWith = (code, message) => Object.assign(new Error(message), { code });
   const cfg = resolveTelegramRuntimeConfig();
   if (!cfg.enabled || !cfg.token) throw failWith('BOT_DISABLED', 'Telegram bot is disabled');
   const book = getBookById(bookId);
   if (!book) throw failWith('BOOK_NOT_FOUND', 'Book not found');
-  // Бот может не опрашиваться в этом процессе (cluster, остановлен) — токен тогда ещё не загружен.
-  if (!_token) _token = cfg.token;
+  // Бот может не опрашиваться в этом процессе (cluster, остановлен) — обновляем токен из актуального конфига.
+  _token = cfg.token;
   const messageId = await sendBookCard(chatId, book, { allFormats: true });
   if (!messageId) throw failWith('SEND_FAILED', 'Telegram did not accept the message');
   return { ok: true, messageId };
@@ -2157,11 +2178,45 @@ function startCachePruneTimer() {
   _cachePruneTimer.unref?.();
 }
 
+let _clusterRelayInstalled = false;
+const _pendingCardRelays = new Map();
+let _cardRelaySeq = 0;
+
 function setupTelegramClusterRelay() {
-  if (!cluster.isWorker) return;
+  if (!cluster.isWorker || _clusterRelayInstalled) return;
+  _clusterRelayInstalled = true;
   process.on('message', (msg) => {
     if (msg?.type === 'telegram-update' && shouldRunTelegramBotInThisProcess() && _running) {
       handleUpdate(msg.update).catch(() => {});
+    } else if (msg?.type === 'telegram-send-card' && shouldRunTelegramBotInThisProcess()) {
+      sendBookCardToChat(msg.chatId, msg.bookId).then(
+        (result) => {
+          process.send?.({
+            type: 'telegram-send-card-reply',
+            reqId: msg.reqId,
+            fromWorkerId: msg.fromWorkerId,
+            ok: true,
+            result
+          }, () => {});
+        },
+        (err) => {
+          process.send?.({
+            type: 'telegram-send-card-reply',
+            reqId: msg.reqId,
+            fromWorkerId: msg.fromWorkerId,
+            ok: false,
+            code: err?.code || 'SEND_FAILED',
+            error: err?.message || String(err)
+          }, () => {});
+        }
+      );
+    } else if (msg?.type === 'telegram-send-card-reply') {
+      const pending = _pendingCardRelays.get(msg.reqId);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      _pendingCardRelays.delete(msg.reqId);
+      if (msg.ok) pending.resolve(msg.result);
+      else pending.reject(Object.assign(new Error(msg.error || 'Telegram send failed'), { code: msg.code || 'SEND_FAILED' }));
     }
   });
 }

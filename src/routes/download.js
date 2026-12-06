@@ -151,6 +151,7 @@ function uniqueNameInFolder(used, folder, fileName) {
 async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, format }) {
   const lockKey = req.user?.username || `anon:${req.ip}`;
   const startedAt = Date.now();
+  let archive = null;
   try {
     if (bookIds.length > BATCH_ZIP_MAX) {
       return res.status(400).send(tp('api.batch.downloadMax', { max: BATCH_ZIP_MAX }));
@@ -179,7 +180,7 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     res.setHeader('X-Batch-Requested', String(bookIds.length));
     res.type('application/zip');
 
-    const archive = new ZipArchive({
+    archive = new ZipArchive({
       store: true,
       forceZip64: bookIds.length > 200,
       forceLocalTime: true
@@ -353,7 +354,13 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     }
   } catch (error) {
     batchDownloadLocks.delete(lockKey);
-    try { archive.unpipe(res); archive.destroy(); } catch {}
+    if (archive) {
+      try { archive.unpipe(res); archive.destroy(); } catch {}
+    }
+    if (!res.headersSent) {
+      res.removeHeader('Content-Disposition');
+      res.type('text/plain; charset=utf-8');
+    }
     if (error?.code === 'FB2CNG_NOT_CONFIGURED') {
       if (!res.headersSent) return res.status(503).send(t('api.email.err.converterMissing'));
       return res.end();

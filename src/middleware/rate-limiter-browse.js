@@ -46,11 +46,10 @@ function isExemptPath(pathname = '') {
 }
 
 function isAuthenticatedRequest(req) {
-  /* `attachSessionUser` (src/server.js) runs before this middleware, so a browser cookie already
-     resolved to `req.user` here. Without this a logged-in web user was limited like a guest. */
-  if (req.user?.username) return true;
-  const auth = req.get?.('authorization') || req.headers?.authorization || '';
-  return Boolean(String(auth).trim());
+  /* `attachSessionUser` (src/server.js) runs before this middleware, so cookies, Basic Auth,
+     and Device Bearer tokens already resolved to `req.user` here. Never trust an unverified
+     raw Authorization header. */
+  return Boolean(req.user?.username);
 }
 
 function maxHitsFor(req) {

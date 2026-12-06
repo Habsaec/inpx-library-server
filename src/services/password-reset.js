@@ -7,13 +7,19 @@ import { createSmtpTransport } from './email.js';
 import { getSiteName } from '../templates/shared.js';
 import { t, tp } from '../i18n.js';
 
+export function resolveConfiguredPublicBaseUrl() {
+  const fromSetting = getPublicBaseUrlSetting();
+  if (fromSetting) return fromSetting;
+  if (config.publicBaseUrl) return config.publicBaseUrl;
+  return '';
+}
+
 /**
  * @param {import('express').Request} req
  */
 export function resolvePublicBaseUrl(req) {
-  const fromSetting = getPublicBaseUrlSetting();
-  if (fromSetting) return fromSetting;
-  if (config.publicBaseUrl) return config.publicBaseUrl;
+  const configured = resolveConfiguredPublicBaseUrl();
+  if (configured) return configured;
   const host = req.get('host');
   if (!host) return '';
   const proto = req.protocol || 'http';

@@ -31,7 +31,7 @@ export function createOidcFlowCookie({ state, nonce, codeVerifier, returnTo = '/
 
 /** Parse and verify OIDC flow cookie. Returns null if invalid/expired. */
 export function parseOidcFlowCookie(value) {
-  if (!value || !value.includes('.')) return null;
+  if (typeof value !== 'string' || !value.includes('.')) return null;
   const lastDot = value.lastIndexOf('.');
   const payload = value.slice(0, lastDot);
   const signature = value.slice(lastDot + 1);
@@ -178,6 +178,6 @@ export async function completeOidcLogin(req, currentUrl, flow) {
 
 export function safeOidcReturnTo(value) {
   const path = String(value || '/');
-  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return '/';
+  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\') || /[\u0000-\u001f\u007f]/.test(path)) return '/';
   return path;
 }

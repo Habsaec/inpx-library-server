@@ -83,9 +83,15 @@ try {
      GROUP BY over every visible book (1.3 s) */
   parentPort.postMessage({ type: 'progress', stage: 'catalog_languages' });
   const tl = Date.now();
-  db.exec('DELETE FROM catalog_lang_counts WHERE kind = 0');
-  db.exec(`INSERT INTO catalog_lang_counts (kind, id, lang, book_count)
-    SELECT 0, 0, COALESCE(lang, ''), COUNT(*) FROM active_books GROUP BY COALESCE(lang, '')`);
+  db.exec(`CREATE TEMP TABLE temp.cnt_lang_totals AS
+    SELECT COALESCE(lang, '') AS lang, COUNT(*) AS book_count
+    FROM active_books GROUP BY COALESCE(lang, '')`);
+  db.transaction(() => {
+    db.exec('DELETE FROM catalog_lang_counts WHERE kind = 0');
+    db.exec(`INSERT INTO catalog_lang_counts (kind, id, lang, book_count)
+      SELECT 0, 0, lang, book_count FROM temp.cnt_lang_totals`);
+  })();
+  db.exec('DROP TABLE temp.cnt_lang_totals');
   timings.languages = Date.now() - tl;
   db.prepare("INSERT INTO meta (key, value) VALUES ('catalog_lang_counts_ready', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
   /* Close before "done": the parent starts the stats snapshot immediately, and
