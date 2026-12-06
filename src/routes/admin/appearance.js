@@ -35,7 +35,7 @@ function isFormFlagEnabled(value) {
   return raw === '1' || raw === 1 || raw === true;
 }
 
-function uiAdminFlashMessage(error) {
+export function uiAdminFlashMessage(error) {
   const msg = String(error?.message || '');
   return msg.startsWith('admin.') ? t(msg) : translateKnownErrorMessage(msg);
 }

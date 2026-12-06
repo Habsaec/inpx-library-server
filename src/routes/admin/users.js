@@ -1,0 +1,198 @@
+import { t, tp, translateKnownErrorMessage } from '../../i18n.js';
+import { requireAdminWeb, invalidateSessionUserCache } from '../../middleware/auth.js';
+import { logSystemEvent } from '../../services/system-events.js';
+import {
+  getUserByUsername, upsertUser, updateUser, deleteUser, blockUser, unblockUser,
+  getUserByTelegramId, normalizeTelegramId, setUserTelegramId, setUserTelegramBotAllowed,
+  setUserEreaderEmailAllowed, setUserEreaderEmail, getEreaderEmail, setUserAccountEmail,
+  assertAccountEmailAvailable
+} from '../../db.js';
+
+function lastFormFieldValue(value) {
+  return Array.isArray(value) ? value[value.length - 1] : value;
+}
+
+function isFormFlagEnabled(value) {
+  const raw = lastFormFieldValue(value);
+  return raw === '1' || raw === 1 || raw === true;
+}
+
+function adminUserFieldKey(base, username) {
+  return `${base}__${String(username).replace(/[^\w.-]/g, '_')}`;
+}
+
+function readAdminUserField(body, username, base) {
+  const scoped = adminUserFieldKey(base, username);
+  const raw = body?.[scoped] ?? body?.[base];
+  if (Array.isArray(raw)) return String(raw[raw.length - 1] ?? '').trim();
+  return String(raw ?? '').trim();
+}
+
+function readAdminAccountUsername(body) {
+  const raw = body?.accountUsername ?? body?.username;
+  if (Array.isArray(raw)) return String(raw[0] ?? '').trim();
+  return String(raw ?? '').trim();
+}
+
+/** Exported for tests: scoped TG/email fields were hydrated in the browser before submit. */
+export function isAdminUserScopedFieldsReady(body, username) {
+  return isFormFlagEnabled(readAdminUserField(body, username, 'accountFieldsReady'));
+}
+
+function usersFieldRedirect(res, field, message) {
+  const params = new URLSearchParams();
+  if (field) params.set('field', field);
+  params.set('fieldError', message);
+  return res.redirect('/admin/users?' + params.toString());
+}
+
+function userErrorField(message) {
+  const msg = String(message || '');
+  if (/Логин|Username|username/i.test(msg)) return 'username';
+  if (/Пароль|password/i.test(msg)) return 'password';
+  return '';
+}
+
+export function registerAdminUsersRoutes(app) {
+  app.post('/admin/users/create', requireAdminWeb, (req, res) => {
+    try {
+      const username = readAdminAccountUsername(req.body);
+      const password = String(req.body.newPassword || req.body.password || '');
+      const role = req.body.role === 'admin' ? 'admin' : 'user';
+      if (!username) {
+        return usersFieldRedirect(res, 'username', t('admin.users.flashNeedCredentials'));
+      }
+      if (!password) {
+        return usersFieldRedirect(res, 'password', t('admin.users.flashNeedCredentials'));
+      }
+      if (getUserByUsername(username)) {
+        return usersFieldRedirect(res, 'username', tp('admin.users.flashExists', { username }));
+      }
+      upsertUser({ username, password, role });
+      logSystemEvent('info', 'auth', 'user created', { actor: req.user.username, username, role });
+      res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashSaved', { username })));
+    } catch (error) {
+      const message = translateKnownErrorMessage(error.message);
+      const field = userErrorField(error.message);
+      if (field) return usersFieldRedirect(res, field, message);
+      res.redirect('/admin/users?flash=' + encodeURIComponent(message));
+    }
+  });
+
+  app.post('/admin/users/update', requireAdminWeb, (req, res) => {
+    try {
+      const username = readAdminAccountUsername(req.body);
+      const password = readAdminUserField(req.body, username, 'newPassword') || String(req.body.password || '');
+      const role = req.body.role === 'admin' ? 'admin' : 'user';
+      if (!username) {
+        return res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.users.flashUpdateMissing')));
+      }
+      const existing = getUserByUsername(username);
+      if (!existing) {
+        return res.redirect('/admin/users?flash=' + encodeURIComponent(t('validation.userNotFound')));
+      }
+      const rawTelegramId = readAdminUserField(req.body, username, 'accountTelegramId')
+        || readAdminUserField(req.body, username, 'telegramId');
+      const prevTelegramId = String(existing.telegramId ?? '').trim();
+      const rawEreaderEmail = readAdminUserField(req.body, username, 'accountEreaderEmail')
+        || readAdminUserField(req.body, username, 'ereaderEmail');
+      const scopedField = (base) => adminUserFieldKey(base, username);
+      if (rawEreaderEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(rawEreaderEmail)) {
+        return usersFieldRedirect(res, scopedField('accountEreaderEmail'), translateKnownErrorMessage('Invalid email'));
+      }
+      const rawAccountEmail = readAdminUserField(req.body, username, 'accountEmail');
+      try {
+        assertAccountEmailAvailable(username, rawAccountEmail);
+      } catch (error) {
+        return usersFieldRedirect(res, scopedField('accountEmail'), translateKnownErrorMessage(error.message));
+      }
+      if (rawTelegramId !== prevTelegramId && rawTelegramId) {
+        const normalizedTg = normalizeTelegramId(rawTelegramId);
+        if (!normalizedTg) {
+          return usersFieldRedirect(res, scopedField('accountTelegramId'), translateKnownErrorMessage('Invalid Telegram ID'));
+        }
+        const owner = getUserByTelegramId(normalizedTg);
+        if (owner && owner.username !== username) {
+          return usersFieldRedirect(res, scopedField('accountTelegramId'),
+            translateKnownErrorMessage('This Telegram account is already linked to another user'));
+        }
+      }
+      updateUser({ username, password, role });
+      invalidateSessionUserCache(username);
+      if (isAdminUserScopedFieldsReady(req.body, username)) {
+        if (rawTelegramId !== prevTelegramId) {
+          setUserTelegramId(username, rawTelegramId);
+        }
+        const prevEreaderEmail = String(getEreaderEmail(username) || '').trim();
+        if (rawEreaderEmail !== prevEreaderEmail) {
+          setUserEreaderEmail(username, rawEreaderEmail);
+        }
+        if (rawAccountEmail.toLowerCase() !== String(existing.email || '').trim().toLowerCase()) {
+          setUserAccountEmail(username, rawAccountEmail);
+        }
+      }
+      setUserTelegramBotAllowed(username, isFormFlagEnabled(req.body.telegramBotAllowed));
+      setUserEreaderEmailAllowed(username, isFormFlagEnabled(req.body.ereaderEmailAllowed));
+      logSystemEvent('info', 'auth', 'user updated', {
+        actor: req.user.username,
+        username,
+        role,
+        passwordChanged: Boolean(password),
+        telegramBotAllowed: isFormFlagEnabled(req.body.telegramBotAllowed),
+        ereaderEmailAllowed: isFormFlagEnabled(req.body.ereaderEmailAllowed),
+      });
+      res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashUpdated', { username })));
+    } catch (error) {
+      const message = translateKnownErrorMessage(error.message);
+      const field = userErrorField(error.message);
+      if (field === 'password') {
+        return usersFieldRedirect(res, adminUserFieldKey('newPassword', readAdminAccountUsername(req.body)), message);
+      }
+      res.redirect('/admin/users?flash=' + encodeURIComponent(message));
+    }
+  });
+
+  app.post('/admin/users/delete', requireAdminWeb, (req, res) => {
+    try {
+      const username = readAdminAccountUsername(req.body);
+      if (!username) {
+        return res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.users.flashDeleteMissing')));
+      }
+      if (username === req.user.username) {
+        return res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.users.flashCannotDeleteSelf')));
+      }
+      deleteUser(username);
+      invalidateSessionUserCache(username);
+      logSystemEvent('info', 'auth', 'user deleted', { actor: req.user.username, username });
+      res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashDeleted', { username })));
+    } catch (error) {
+      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
+    }
+  });
+
+  app.post('/admin/users/block', requireAdminWeb, (req, res) => {
+    try {
+      const username = readAdminAccountUsername(req.body);
+      const action = String(req.body.action || '');
+      if (!username) {
+        return res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.users.flashBlockMissing')));
+      }
+      if (username === req.user.username) {
+        return res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.users.flashCannotBlockSelf')));
+      }
+      if (action === 'unblock') {
+        unblockUser(username);
+        invalidateSessionUserCache(username);
+        logSystemEvent('info', 'admin', 'user unblocked', { actor: req.user.username, username });
+        res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashUnblocked', { username })));
+      } else {
+        blockUser(username);
+        invalidateSessionUserCache(username);
+        logSystemEvent('info', 'admin', 'user blocked', { actor: req.user.username, username });
+        res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashBlocked', { username })));
+      }
+    } catch (error) {
+      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
+    }
+  });
+}

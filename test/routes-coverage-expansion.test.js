@@ -527,3 +527,138 @@ test('admin sub-modules: duplicates, communications, conversion/content, and log
   assert.equal(logDownload.status, 200);
   assert.match(logDownload.headers.get('content-disposition') || '', /attachment;/);
 });
+
+test('admin operations & sources API: backups, exports, reindex controls, cache, and path checks', async (t) => {
+  initDb();
+  if (!db.prepare('SELECT 1 FROM users WHERE username = ?').get('opsadmin')) {
+    createUser({ username: 'opsadmin', password: 'OpsAdmin1!', role: 'admin' });
+  }
+  db.prepare(`INSERT OR IGNORE INTO sources (id, name, type, path, enabled) VALUES (97, 'ops-src', 'folder', '/ops-lib', 1)`).run();
+
+  const noop = () => {};
+  const { server, base } = await startApp((app) => {
+    app.use((req, _res, next) => {
+      req.user = { username: 'opsadmin', role: 'admin' };
+      req.csrfToken = 'csrf';
+      next();
+    });
+    registerAdminRoutes(app, {
+      operationsState: {
+        reindexRunning: false, repairRunning: false, ftsRebuildRunning: false, sidecarRunning: false,
+        sourceDeleteRunning: false, dupCleanRunning: false, dupCleanProgress: null,
+        lastReindexRequestedAt: null, lastFtsRebuildRequestedAt: null, lastSidecarRequestedAt: null,
+        lastSourceDeleteRequestedAt: null, lastRestartRequestedAt: null, lastStopRequestedAt: null
+      },
+      getOperationsSnapshot: () => ({
+        db: { sizeBytes: 1024, sizeLabel: '1 KB' },
+        inpx: { present: false },
+        memory: { rssBytes: 1024 },
+        queues: {}
+      }),
+      getServiceValidation: () => ({ checks: {}, ok: true }),
+      getCachedStats: () => ({ totalBooks: 1, totalAuthors: 1, totalSeries: 0, totalGenres: 1, totalLanguages: 1 }),
+      clearBookDetailsCache: () => 3,
+      getDetailsFull: async () => null,
+      buildPublicSettingsExport: () => ({ version: 'test', ok: true }),
+      runRepairMetadata: () => true,
+      bookFlibustaSidecarEffective: () => false,
+      gracefulExit: noop,
+      setAllowAnonymousDownload: noop,
+      setSiteName: noop,
+      restartTelegramBot: async () => {},
+      isTelegramBotRunning: () => false,
+      testAnnounceNewBooksInTelegram: async () => ({}),
+      syncTelegramBotProfilePhoto: async () => ({}),
+      templates: Object.fromEntries([
+        'renderOperations', 'renderAdminUsers', 'renderAdminUpdate', 'renderAdminSmtp', 'renderAdminTelegram',
+        'renderAdminEvents', 'renderAdminSources', 'renderAdminDuplicates', 'renderAdminContent',
+        'renderAdminAppearance', 'renderAdminAppearanceTheme'
+      ].map((name) => [name, templates[name]]))
+    });
+  });
+  t.after(() => server.close());
+
+  // Portable backup list, schedule, password, missing download/delete
+  const listRes = await fetch(`${base}/api/operations/portable-backups`);
+  assert.equal(listRes.status, 200);
+  assert.equal((await listRes.json()).ok, true);
+
+  const schedRes = await fetch(`${base}/api/operations/portable-backup-schedule`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: true, keep: 5 })
+  });
+  assert.equal(schedRes.status, 200);
+
+  const shortPwd = await fetch(`${base}/api/operations/portable-backup-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: '123' })
+  });
+  assert.equal(shortPwd.status, 400);
+
+  const validPwd = await fetch(`${base}/api/operations/portable-backup-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: 'LongSecureBackupPassword123!' })
+  });
+  assert.equal(validPwd.status, 200);
+  assert.equal((await validPwd.json()).hasPassword, true);
+
+  const clearPwd = await fetch(`${base}/api/operations/portable-backup-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clear: true })
+  });
+  assert.equal(clearPwd.status, 200);
+  assert.equal((await clearPwd.json()).hasPassword, false);
+
+  assert.equal((await fetch(`${base}/api/operations/portable-backups/nonexistent.jsonl.gz`)).status, 404);
+  assert.equal((await fetch(`${base}/api/operations/portable-backups/nonexistent.jsonl.gz`, { method: 'DELETE' })).status, 404);
+
+  // Users export/import & settings export
+  const usersExp = await fetch(`${base}/api/operations/users-export`);
+  assert.equal(usersExp.status, 200);
+  assert.match(usersExp.headers.get('content-disposition') || '', /inpx-users-/);
+
+  const badUsersImp = await fetch(`${base}/api/operations/users-import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bad: true })
+  });
+  assert.equal(badUsersImp.status, 400);
+
+  const settingsJson = await fetch(`${base}/api/operations/settings-export`);
+  assert.equal(settingsJson.status, 200);
+  assert.equal((await settingsJson.json()).ok, true);
+
+  const settingsDl = await fetch(`${base}/api/operations/settings-export?download=1`);
+  assert.equal(settingsDl.status, 200);
+  assert.match(settingsDl.headers.get('content-disposition') || '', /inpx-library-settings-/);
+
+  // Reindex controls (idle) + repair + cache-clear + events-retain + update-log
+  for (const ep of ['reindex-pause', 'reindex-resume', 'reindex-stop', 'reindex-toggle-pause']) {
+    const r = await fetch(`${base}/api/operations/${ep}`, { method: 'POST' });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).skipped, true);
+  }
+  assert.equal((await (await fetch(`${base}/api/operations/repair`, { method: 'POST' })).json()).started, true);
+  assert.equal((await (await fetch(`${base}/api/operations/cache-clear`, { method: 'POST' })).json()).deleted, 3);
+  assert.equal((await fetch(`${base}/api/operations/events-retain`, { method: 'POST' })).status, 200);
+  assert.equal((await fetch(`${base}/api/operations/update-log`)).status, 200);
+
+  // Sources API endpoints
+  assert.equal((await (await fetch(`${base}/api/admin/sources/delete-progress`)).json()).running, false);
+  assert.equal((await fetch(`${base}/api/admin/sources/999999/check-path`)).status, 404);
+  assert.equal((await fetch(`${base}/api/admin/sources/97/check-path`)).status, 200);
+  assert.equal((await fetch(`${base}/api/admin/sources/97/edit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: '' })
+  })).status, 400);
+  assert.equal((await fetch(`${base}/api/admin/sources/97/edit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: '/definitely-missing-path-xyz-999' })
+  })).status, 400);
+});

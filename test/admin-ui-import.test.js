@@ -5,11 +5,11 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const adminPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'routes', 'admin.js');
+const appearancePath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'routes', 'admin', 'appearance.js');
 
-test('admin.js imports refreshBgThemePaletteFromFile', () => {
-  const src = readFileSync(adminPath, 'utf8');
-  assert.ok(src.includes('refreshBgThemePaletteFromFile'), 'admin.js must import and use refreshBgThemePaletteFromFile');
+test('admin appearance routes import refreshBgThemePaletteFromFile', () => {
+  const src = readFileSync(appearancePath, 'utf8');
+  assert.ok(src.includes('refreshBgThemePaletteFromFile'), 'appearance.js must import and use refreshBgThemePaletteFromFile');
   assert.ok(
     /refreshBgThemePaletteFromFile,?\s*\n/.test(src) || src.includes('refreshBgThemePaletteForAdmin, refreshBgThemePaletteFromFile'),
     'refreshBgThemePaletteFromFile must be in import block'

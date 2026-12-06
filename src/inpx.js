@@ -124,6 +124,23 @@ import { parseEnvTimeoutMs, promiseWithTimeout } from './utils/async-timeout.js'
 import { resolveIndexImportMode } from './index-import-mode.js';
 import { getBulkIndexLabelKey } from './index-stage-i18n.js';
 import { resolveLibraryArchiveFile } from './flibusta-sidecar.js';
+import {
+  clearArchiveStemLookupCache,
+  findInpxFiles,
+  effectiveSourceFlibustaForBook,
+  resolveArchiveNameForInp,
+  checkInpxArchivesOnDisk,
+  inpEntryFingerprint,
+  inpEntryChanged
+} from './inpx-files.js';
+
+export {
+  findInpxFiles,
+  effectiveSourceFlibustaForBook,
+  checkInpxArchivesOnDisk,
+  inpEntryFingerprint,
+  inpEntryChanged
+};
 import { attachCoverTones } from './services/cover-tones.js';
 
 /** Уступка циклу событий между тяжёлыми синхронными участками (чтобы HTTP не «замирал»).
@@ -170,7 +187,6 @@ const AUTHOR_GROUPED_CACHE_TTL_MS = 60_000; // 12с → 60с: меньше за�
  * 50 000 → 10 000: выборка десятков тысяч строк из junction + view
  * с ORDER BY и LEFT JOIN создаёт многосекундную блокировку event loop. */
 const AUTHOR_GROUPED_FETCH_CAP = 10_000;
-const ARCHIVE_STEM_LOOKUP_TTL_MS = 120_000;
 const BOOKS_FTS_DIRTY_META_KEY = 'books_fts_dirty';
 /**
  * A healthy FTS miss is authoritative. Falling through to a multi-column LIKE
@@ -204,7 +220,7 @@ const authorGroupedCache = new Map();
 /** Параллельные запросы к одному ключу ждут один проход БД (см. *Coalesced). */
 const authorGroupedInflight = new Map();
 const facetBooksInflight = new Map();
-const archiveStemLookupCache = new Map();
+/* archiveStemLookupCache moved to src/inpx-files.js */
 
 /* The browse-total memo is wiped by every catalog change; a user's first catalog page then recounted 0.5–0.9 s on the
    main thread. Re-warm the per-profile totals (on the query worker) a few seconds after the last wipe. */
@@ -322,7 +338,7 @@ function clearRuntimeQueryCaches() {
   facetDedupTotalCache.clear();
   facetSummaryCache.clear();
   authorGroupedCache.clear();
-  archiveStemLookupCache.clear();
+  clearArchiveStemLookupCache();
   _facetStmtCache.clear();
   dupGroupsCache.clear();
   _dupSummaryCache = null;
@@ -2516,38 +2532,6 @@ export function getConfiguredInpxFile() {
   return '';
 }
 
-/**
- * Ищет *.inpx (без учёта регистра) в папке и подпапках до maxDepth уровней.
- * Порядок: `*_local.inpx` первыми, затем более мелкие каталоги, затем по имени.
- * Нечитаемые каталоги пропускаются; результат ограничен `limit`.
- */
-export function findInpxFiles(rootDir, { maxDepth = 2, limit = 50 } = {}) {
-  const found = [];
-  const walk = (dir, depth) => {
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (found.length >= limit) return;
-      if (entry.isFile() && /\.inpx$/i.test(entry.name)) {
-        found.push({ file: path.join(dir, entry.name), depth });
-      }
-    }
-    if (depth >= maxDepth) return;
-    for (const entry of entries) {
-      if (entry.isDirectory()) walk(path.join(dir, entry.name), depth + 1);
-    }
-  };
-  walk(rootDir, 0);
-  const isLocal = (file) => (/_local\.inpx$/i.test(file) ? 0 : 1);
-  return found
-    .sort((a, b) => isLocal(a.file) - isLocal(b.file) || a.depth - b.depth || a.file.localeCompare(b.file))
-    .map((item) => item.file);
-}
-
 export function getLibraryRoot() {
   const inpx = getConfiguredInpxFile();
   if (inpx) return path.dirname(inpx);
@@ -2560,16 +2544,6 @@ export function getSourceRoot(sourceId) {
   if (!source) return getLibraryRoot();
   if (source.type === 'inpx') return path.dirname(source.path);
   return source.path;
-}
-
-/**
- * Горячий путь рендера/поиска не должен синхронно ходить по диску (особенно сетевому).
- * Поэтому здесь опираемся только на флаг источника из БД.
- * Актуализация флагов выполняется фоновым воркером и при индексации источников.
- */
-export function effectiveSourceFlibustaForBook(row) {
-  if (!row?.archiveName) return 0;
-  return Number(row.sourceFlibusta) === 1 ? 1 : 0;
 }
 
 export function setConfiguredInpxFile(inpxFile) {
@@ -2617,111 +2591,6 @@ export async function ensureIndex(force = false, incremental = false) {
   setMeta('inpx_mtime', currentMtime);
   setMeta('indexed_at', new Date().toISOString());
   return { rebuilt: true, indexedAt: getMeta('indexed_at') };
-}
-
-/**
- * Выборочная проверка (до `sample` архивов, равномерно по списку .inp): лежат ли архивы на диске.
- * Ловит неверный путь / не смонтированный том сразу после индексации, а не при первом скачивании.
- */
-export function checkInpxArchivesOnDisk(archiveRoot, inpEntries, { sample = 50 } = {}) {
-  const total = inpEntries.length;
-  if (!total) return { total: 0, checked: 0, missing: 0, missingNames: [] };
-  const step = Math.max(1, Math.floor(total / sample));
-  const missingNames = [];
-  let checked = 0;
-  for (let i = 0; i < total && checked < sample; i += step) {
-    const archiveName = resolveArchiveNameForInp(archiveRoot, inpEntries[i].path);
-    checked += 1;
-    if (!resolveLibraryArchiveFile(archiveRoot, archiveName)) missingNames.push(archiveName);
-  }
-  return { total, checked, missing: missingNames.length, missingNames };
-}
-
-/**
- * Как FLibrary `Parser::Impl::ProcessInpx` (inpx.cpp): маска — только basename(.inp) + «.*» в папке коллекции,
- * не полный путь из архива INPX (`f/foo.inp` → ищем `foo.*` в корне). Так на диске оказывается реальный `foo.7z`.
- */
-function resolveArchiveNameForInp(libraryRoot, inpRelativePath) {
-  const root = path.resolve(String(libraryRoot || '').trim());
-  const inpPosix = String(inpRelativePath || '').replace(/\\/g, '/').trim();
-  const fullStem = inpPosix.replace(/\.inp$/i, '');
-  const stem = path.posix.basename(fullStem);
-  const zipRel = `${fullStem}.zip`;
-  const sevenRel = `${fullStem}.7z`;
-  const pick = (z, s) => {
-    const hz = fs.existsSync(path.join(root, z));
-    const h7 = fs.existsSync(path.join(root, s));
-    if (h7 && !hz) return s;
-    return z;
-  };
-
-  if (stem && !stem.includes('..')) {
-    const cacheKey = root.toLowerCase();
-    let stemMap = readTimedCache(archiveStemLookupCache, cacheKey);
-    if (!stemMap) {
-      stemMap = new Map();
-      try {
-        for (const f of fs.readdirSync(root)) {
-          if (!/\.(zip|7z)$/i.test(f)) continue;
-          const abs = path.join(root, f);
-          let isFile = false;
-          try {
-            isFile = fs.statSync(abs).isFile();
-          } catch {
-            isFile = false;
-          }
-          if (!isFile) continue;
-          const base = f.replace(/\.(zip|7z)$/i, '').toLowerCase();
-          if (!stemMap.has(base)) stemMap.set(base, []);
-          stemMap.get(base).push(f);
-        }
-      } catch {
-        /* нет доступа / не каталог */
-      }
-      writeTimedCache(archiveStemLookupCache, cacheKey, stemMap, ARCHIVE_STEM_LOOKUP_TTL_MS, 32);
-    }
-    const matches = [...(stemMap.get(stem.toLowerCase()) || [])];
-    if (matches.length) {
-      matches.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
-      return matches[0].replace(/\\/g, '/');
-    }
-  }
-
-  if (fs.existsSync(path.join(root, zipRel)) || fs.existsSync(path.join(root, sevenRel))) {
-    return pick(zipRel, sevenRel);
-  }
-  const zipB = path.posix.basename(zipRel);
-  const sevenB = path.posix.basename(sevenRel);
-  if (fs.existsSync(path.join(root, zipB)) || fs.existsSync(path.join(root, sevenB))) {
-    return pick(zipB, sevenB);
-  }
-  const abs = resolveLibraryArchiveFile(root, sevenRel) || resolveLibraryArchiveFile(root, zipRel);
-  if (abs) {
-    const rel = path.relative(root, abs).replace(/\\/g, '/');
-    if (rel && !rel.startsWith('..')) return rel;
-  }
-  return pick(zipRel, sevenRel);
-}
-
-/** Fingerprint for incremental .inp change detection (size + zip metadata). */
-export function inpEntryFingerprint(entry) {
-  const u = Number(entry?.uncompressedSize) || 0;
-  const c = Number(entry?.compressedSize) || 0;
-  const crc = Number(entry?.crc32);
-  return {
-    u,
-    c,
-    crc: Number.isFinite(crc) ? crc : 0
-  };
-}
-
-export function inpEntryChanged(entry, previous) {
-  if (previous === undefined || previous === null) return true;
-  if (typeof previous === 'number') {
-    return previous !== (Number(entry?.uncompressedSize) || 0);
-  }
-  const fp = inpEntryFingerprint(entry);
-  return previous.u !== fp.u || previous.c !== fp.c || previous.crc !== fp.crc;
 }
 
 export async function rebuildIndex(inpxPath, incremental = false, sourceId = null) {
