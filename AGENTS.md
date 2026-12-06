@@ -396,7 +396,7 @@ The route layer is the least covered part of the server: `src/routes/*` run at 6
 mounts it with the **real** templates over a minimal catalog — see `test/library-routes-smoke.test.js`
 (21 browser pages), `test/admin-routes-smoke.test.js` (10 admin pages) and `test/opds-routes-smoke.test.js`.
 Stubs hide exactly the 500s such a test is for. CI runs `npm run test:coverage` with a floor
-(lines 76 / branches 66 / functions 75): a change that drops coverage below it fails the build, so
+(lines 78 / branches 67 / functions 78): a change that drops coverage below it fails the build, so
 add the test rather than lowering the number.
 
 The Docker workflow builds and smoke-tests `amd64` and `arm64` images on native
