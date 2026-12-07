@@ -104,6 +104,34 @@ test('OPDS v1 / v2 feeds answer 200 with well-formed output', async (t) => {
   toggleFavoriteAuthor('admin', 'автор,имя');
   toggleFavoriteSeries('admin', 'серия');
 
+  const v1Extra = [
+    '/opds/root',
+    '/opds/opensearch',
+    '/opds/user/bookmarks',
+    `/opds/user/shelves/${shelfId}`,
+    '/opds/user/smart-shelves',
+    `/opds/user/smart-shelves/${smartShelfId}`,
+    '/opds/user/favorite-authors',
+    `/opds/search?q=${encodeURIComponent('Первая')}`,
+    `/opds/search?q=${encodeURIComponent('Автор')}&type=authors`,
+    `/opds/search?q=${encodeURIComponent('Серия')}&type=series`,
+    `/opds/author?author=${encodeURIComponent('а')}`,
+    `/opds/author?author=${encodeURIComponent('=Автор,Имя')}&series=${encodeURIComponent('серия')}`,
+    `/opds/title?title=${encodeURIComponent('п')}`,
+    '/opds/genre?genre=sf'
+  ];
+  for (const path of v1Extra) {
+    const res = await fetch(base + path, { headers: auth });
+    const body = await res.text();
+    assert.equal(res.status, 200, `${path} → ${res.status} ${body.slice(0, 200)}`);
+    assert.match(body, /^<\?xml/, path);
+    assert.doesNotMatch(body, /&(?!amp;|lt;|gt;|quot;|#)/, `${path}: stray &`);
+  }
+  assert.equal((await fetch(base + '/opds/collections/no-such-collection', { headers: auth })).status, 404);
+  assert.equal((await fetch(base + '/opds/user/shelves/999999', { headers: auth })).status, 404);
+  assert.equal((await fetch(base + '/opds/user/smart-shelves/999999', { headers: auth })).status, 404);
+  assert.equal((await fetch(base + '/opds/book?uid=s1:999', { headers: auth })).status, 404);
+
   const v2 = [
     '/opds/v2',
     '/opds/v2/new',
