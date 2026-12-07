@@ -119,6 +119,7 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_FONT_BYTES = 2 * 1024 * 1024;
 const HEADER_ASSETS = ['header', 'header-light', 'header-dark'];
 const VALID_ASSETS = new Set(['logo', 'favicon', 'background', ...HEADER_ASSETS, 'cover', 'font']);
+const WEBP_ANIMATED_ASSETS = new Set([...HEADER_ASSETS, 'background', 'cover']);
 export const DEFAULT_HEADER_HEIGHT = 180;
 export const MIN_HEADER_HEIGHT = 80;
 export const MAX_HEADER_HEIGHT = 640;
@@ -1688,8 +1689,21 @@ export async function saveUiAsset(asset, buffer, options = {}) {
   ensureUiDir();
   const sharp = await getSharp();
   if (!sharp) throw new Error('admin.ui.errorSharpUnavailable');
-  const image = sharp(buffer, { failOn: 'error' }).rotate();
-  const meta = await image.metadata();
+  let image;
+  let meta;
+  if (WEBP_ANIMATED_ASSETS.has(asset)) {
+    try {
+      image = sharp(buffer, { animated: true, failOn: 'error' }).rotate();
+      meta = await image.metadata();
+    } catch (err) {
+      if (!/pixel limit|exceeds/i.test(String(err?.message || ''))) throw err;
+      image = sharp(buffer, { failOn: 'error' }).rotate();
+      meta = await image.metadata();
+    }
+  } else {
+    image = sharp(buffer, { failOn: 'error' }).rotate();
+    meta = await image.metadata();
+  }
   if (!meta.width || !meta.height) throw new Error('admin.ui.errorInvalidImage');
 
   let files = [];
@@ -1719,13 +1733,8 @@ export async function saveUiAsset(asset, buffer, options = {}) {
       await refreshBgThemePaletteFromFile();
     }
   } else if (HEADER_ASSETS.includes(asset)) {
-    let pipeline = image.clone();
-    try {
-      pipeline = pipeline.trim({ threshold: 12 });
-    } catch {
-      pipeline = image.clone();
-    }
-    const out = await pipeline
+    const out = await image
+      .clone()
       .resize(2560, 1400, { fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 84 })
       .toBuffer();
@@ -1803,6 +1812,34 @@ export function removeUiAsset(asset) {
   return { files };
 }
 
+function sniffImageMime(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const head = Buffer.alloc(12);
+    const read = fs.readSync(fd, head, 0, 12, 0);
+    if (read >= 6 && (head.subarray(0, 6).equals(Buffer.from('GIF87a')) || head.subarray(0, 6).equals(Buffer.from('GIF89a')))) {
+      return 'image/gif';
+    }
+    if (read >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) {
+      return 'image/png';
+    }
+    if (read >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) {
+      return 'image/jpeg';
+    }
+    if (read >= 12 && head.subarray(0, 4).equals(Buffer.from('RIFF')) && head.subarray(8, 12).equals(Buffer.from('WEBP'))) {
+      return 'image/webp';
+    }
+  } catch {
+    /* fall back to declared asset MIME */
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+  return '';
+}
+
 /**
  * `setId` = the `?s=` of the URL: a theme id → that theme's own file, `main` → the main look's file
  * (whatever theme is active), empty (old URLs) → whatever the site shows now.
@@ -1834,7 +1871,7 @@ export function serveUiAsset(asset, res, setId = '') {
   if (!spec) return false;
   const { full } = themeSetAssetPath(spec.file, explicitSet ? explicit : (explicit === MAIN_LOOK_ASSET_ID ? MAIN_LOOK_ASSET_ID : ''));
   if (!full || !fs.existsSync(full)) return false;
-  res.type(spec.type);
+  res.type(sniffImageMime(full) || spec.type);
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.sendFile(full);
   return true;

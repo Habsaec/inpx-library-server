@@ -31,6 +31,7 @@ const {
   saveUiFontFile,
   saveUiAsset,
   removeUiAsset,
+  serveUiAsset,
   invalidateUiCustomizationCache,
   getPublicUiSettingsJson,
   refreshBgThemePaletteFromFile,
@@ -794,4 +795,59 @@ test('resetUiThemeColors clears dynamic palette mode', async () => {
   resetUiThemeColors();
   assert.equal(hasUiThemeColorsConfigured(), false);
   assert.equal(getSetting('ui_dynamic_theme_from_bg'), '');
+});
+
+test('saveUiAsset preserves animated GIF frames and dark banner margins on header upload', async () => {
+  invalidateUiCustomizationCache();
+  resetUiDir();
+  fs.mkdirSync(uiDir, { recursive: true });
+
+  const width = 240;
+  const pageHeight = 60;
+  const frames = 3;
+  const raw = Buffer.alloc(width * pageHeight * frames * 3, 18);
+  for (let f = 0; f < frames; f += 1) {
+    for (let y = 20; y < 40; y += 1) {
+      for (let x = 90 + f * 10; x < 130 + f * 10; x += 1) {
+        const idx = ((f * pageHeight + y) * width + x) * 3;
+        raw[idx] = 220;
+        raw[idx + 1] = 150;
+        raw[idx + 2] = 60;
+      }
+    }
+  }
+  const gif = await sharp(raw, {
+    raw: { width, height: pageHeight * frames, channels: 3, pageHeight },
+  }).gif({ loop: 0, delay: [80, 100, 120] }).toBuffer();
+
+  await saveUiAsset('header-dark', gif);
+  const savedPath = path.join(uiDir, 'header-dark.webp');
+  assert.ok(fs.existsSync(savedPath));
+
+  const outMeta = await sharp(fs.readFileSync(savedPath), { animated: true }).metadata();
+  assert.equal(outMeta.format, 'webp');
+  assert.equal(outMeta.pages, 3, 'animated frames must be preserved');
+  assert.equal(outMeta.width, width, 'dark side margins must not be trimmed');
+  assert.equal(outMeta.pageHeight, pageHeight, 'dark top/bottom margins must not be trimmed');
+  assert.deepEqual(outMeta.delay, [80, 100, 120]);
+});
+
+test('serveUiAsset sniffs GIF Content-Type when raw GIF is copied to header-dark.webp', () => {
+  invalidateUiCustomizationCache();
+  resetUiDir();
+  fs.mkdirSync(uiDir, { recursive: true });
+  const fakeGif = Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'binary');
+  fs.writeFileSync(path.join(uiDir, 'header-dark.webp'), fakeGif);
+
+  let sentType = '';
+  let sentFile = '';
+  const ok = serveUiAsset('header-dark', {
+    type(v) { sentType = v; },
+    setHeader() {},
+    sendFile(p) { sentFile = p; },
+  }, 'main');
+  assert.equal(ok, true);
+  assert.equal(sentType, 'image/gif');
+  assert.equal(sentFile, path.join(uiDir, 'header-dark.webp'));
+  resetUiDir();
 });
