@@ -649,6 +649,26 @@ test('admin operations & sources API: backups, exports, reindex controls, cache,
   assert.equal((await fetch(`${base}/api/operations/portable-backups/nonexistent.jsonl.gz`)).status, 404);
   assert.equal((await fetch(`${base}/api/operations/portable-backups/nonexistent.jsonl.gz`, { method: 'DELETE' })).status, 404);
 
+  // Create, download, and delete a real stored portable backup + stream live portable-backup
+  const liveBackup = await fetch(`${base}/api/operations/portable-backup`);
+  assert.equal(liveBackup.status, 200);
+  assert.ok((await liveBackup.arrayBuffer()).byteLength > 20);
+
+  const createdBackupRes = await fetch(`${base}/api/operations/portable-backups`, { method: 'POST' });
+  assert.equal(createdBackupRes.status, 200);
+  const createdBackup = await createdBackupRes.json();
+  assert.equal(createdBackup.ok, true);
+  assert.ok(createdBackup.name);
+  const dlBackup = await fetch(`${base}/api/operations/portable-backups/${encodeURIComponent(createdBackup.name)}`);
+  assert.equal(dlBackup.status, 200);
+  assert.ok((await dlBackup.arrayBuffer()).byteLength > 20);
+  const delBackup = await fetch(`${base}/api/operations/portable-backups/${encodeURIComponent(createdBackup.name)}`, { method: 'DELETE' });
+  assert.equal(delBackup.status, 200);
+
+  // Clear system events form route
+  const clearEv = await fetch(`${base}/admin/events/clear`, { method: 'POST', redirect: 'manual' });
+  assert.equal(clearEv.status, 302);
+
   // Users export/import & settings export
   const usersExp = await fetch(`${base}/api/operations/users-export`);
   assert.equal(usersExp.status, 200);
