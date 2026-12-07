@@ -1701,6 +1701,7 @@ import {
       if (response?.markedRead && !autoReadToastShown) {
         autoReadToastShown = true;
         toast(rt('readerJs.autoMarkedRead'));
+        void openFinishDialog();
       }
     } catch (error) {
       if (error?.status === 409 && error?.data?.current) {
@@ -1722,6 +1723,109 @@ import {
         }
       }
     }
+  }
+
+  let finishDialogWired = false;
+  let finishDialogRating = 0;
+
+  function renderFinishStars(rating) {
+    finishDialogRating = rating;
+    document.querySelectorAll('#finish-stars [data-finish-star]').forEach((btn) => {
+      const n = Number(btn.dataset.finishStar || 0);
+      const active = n > 0 && n <= rating;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(n === rating));
+    });
+  }
+
+  function closeFinishDialog() {
+    const overlay = $('finish-overlay');
+    if (overlay) overlay.hidden = true;
+  }
+
+  async function saveFinishRating(nextRating) {
+    if (!READER_AUTH) return;
+    const target = nextRating === finishDialogRating ? 0 : nextRating;
+    const prev = finishDialogRating;
+    renderFinishStars(target);
+    try {
+      const url = globalThis.apiRatingPath ? globalThis.apiRatingPath(bookId) : `/api/rating/${encodeURIComponent(bookId)}`;
+      const res = target > 0
+        ? await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rating: target }) })
+        : await fetch(url, { method: 'DELETE' });
+      if (!res.ok) throw new Error(String(res.status));
+      toast(rt(target > 0 ? 'readerJs.ratingSaved' : 'readerJs.ratingCleared'));
+    } catch {
+      renderFinishStars(prev);
+    }
+  }
+
+  function wireFinishDialogOnce() {
+    if (finishDialogWired) return;
+    finishDialogWired = true;
+    $('finish-backdrop')?.addEventListener('click', closeFinishDialog);
+    $('finish-close-x')?.addEventListener('click', closeFinishDialog);
+    $('finish-close-btn')?.addEventListener('click', closeFinishDialog);
+    document.addEventListener('keydown', (e) => {
+      const overlay = $('finish-overlay');
+      if (e.key === 'Escape' && overlay && !overlay.hidden) closeFinishDialog();
+    });
+    $('finish-stars')?.addEventListener('click', (e) => {
+      const btn = e.target?.closest?.('[data-finish-star]');
+      if (!btn) return;
+      const n = Number(btn.dataset.finishStar || 0);
+      if (n >= 1 && n <= 5) void saveFinishRating(n);
+    });
+  }
+
+  async function openFinishDialog() {
+    const overlay = $('finish-overlay');
+    if (!overlay) return;
+    wireFinishDialogOnce();
+    overlay.hidden = false;
+    const nextWrap = $('finish-next-wrap');
+    if (nextWrap) nextWrap.hidden = true;
+
+    const ratingUrl = globalThis.apiRatingPath ? globalThis.apiRatingPath(bookId) : `/api/rating/${encodeURIComponent(bookId)}`;
+    const seriesName = String(window.__READER_BOOK_SERIES || '').trim();
+    const seriesDisplay = String(window.__READER_BOOK_SERIES_DISPLAY || seriesName).trim();
+
+    const tasks = [];
+    if (READER_AUTH) {
+      tasks.push(
+        fetch(ratingUrl).then((r) => (r.ok ? r.json() : null)).then((data) => {
+          if (data && typeof data.rating === 'number') {
+            renderFinishStars(Math.max(0, Math.min(5, Math.floor(data.rating))));
+          }
+        }).catch(() => {})
+      );
+    }
+    if (READER_AUTH && seriesName) {
+      tasks.push(
+        fetch(`/api/series-progress?name=${encodeURIComponent(seriesName)}`).then((r) => (r.ok ? r.json() : null)).then((data) => {
+          const next = data?.next;
+          if (!next?.id || next.id === bookId || !nextWrap) return;
+          const metaEl = $('finish-next-meta');
+          const titleEl = $('finish-next-title');
+          const linkEl = $('finish-next-link');
+          const parts = [];
+          if (seriesDisplay) parts.push(seriesDisplay);
+          if (next.seriesNo != null && next.seriesNo !== '') {
+            parts.push(rt('readerJs.finishSeriesVol', { n: next.seriesNo }));
+          }
+          if (metaEl) metaEl.textContent = parts.join(' · ');
+          if (titleEl) titleEl.textContent = next.title || '';
+          if (linkEl) {
+            const href = READER_LITE
+              ? (globalThis.liteReadPagePath ? globalThis.liteReadPagePath(next.id) : `/lite/read/${encodeURIComponent(next.id)}`)
+              : (globalThis.readPagePath ? globalThis.readPagePath(next.id) : `/read/${encodeURIComponent(next.id)}`);
+            linkEl.setAttribute('href', href);
+          }
+          nextWrap.hidden = false;
+        }).catch(() => {})
+      );
+    }
+    await Promise.all(tasks);
   }
 
   let pendingPositionSave = null;

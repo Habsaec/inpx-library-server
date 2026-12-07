@@ -374,11 +374,41 @@ ${renderInlineDomBootScript()}
   </div>
 </div>
 
+<div class="finish-overlay" id="finish-overlay" role="dialog" aria-modal="true" aria-labelledby="finish-dialog-title" hidden>
+  <div class="finish-backdrop" id="finish-backdrop"></div>
+  <div class="finish-card">
+    <div class="finish-head">
+      <div>
+        <h2 class="finish-title" id="finish-dialog-title">${escapeHtml(t('reader.finish.title'))}</h2>
+        <div class="finish-book-title">${escapeHtml(title)}</div>
+      </div>
+      <button type="button" class="panel-close" id="finish-close-x" aria-label="${escapeHtml(t('reader.finish.close'))}">&times;</button>
+    </div>
+    ${readerAuth ? `
+    <div class="finish-rate-section" id="finish-rate-section">
+      <div class="finish-rate-label">${escapeHtml(t('reader.finish.rateLabel'))}</div>
+      <div class="finish-stars" id="finish-stars" role="group" aria-label="${escapeHtml(t('reader.finish.rateLabel'))}">
+        ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="finish-star" data-finish-star="${n}" aria-label="${n} / 5" aria-pressed="false">★</button>`).join('')}
+      </div>
+    </div>` : ''}
+    <div class="finish-next" id="finish-next-wrap" hidden>
+      <div class="finish-next-kicker">${escapeHtml(t('reader.finish.nextSeries'))}</div>
+      <div class="finish-next-meta" id="finish-next-meta"></div>
+      <div class="finish-next-title" id="finish-next-title"></div>
+      <a class="finish-btn finish-btn-primary" id="finish-next-link" href="#">${escapeHtml(t('reader.finish.readNext'))}</a>
+    </div>
+    <div class="finish-actions">
+      <a class="finish-btn" href="${backHref}">${escapeHtml(t('reader.finish.toBook'))}</a>
+      <button type="button" class="finish-btn" id="finish-close-btn">${escapeHtml(t('reader.finish.close'))}</button>
+    </div>
+  </div>
+</div>
+
 <div class="reader-toast" id="reader-toast"></div>
 
 <script src="/book-ref.js?v=${STATIC_ASSET_VERSION}" defer></script>
 ${liteBoot}
-<script${cspNonceAttr()}>window.__READER_BOOK_ID=${JSON.stringify(book.id).replace(/</g, '\\u003c')};window.__READER_BOOK_EXT=${JSON.stringify(ext).replace(/</g, '\\u003c')};window.__READER_AUTH=${Boolean(user)}</script>
+<script${cspNonceAttr()}>window.__READER_BOOK_ID=${JSON.stringify(book.id).replace(/</g, '\\u003c')};window.__READER_BOOK_EXT=${JSON.stringify(ext).replace(/</g, '\\u003c')};window.__READER_AUTH=${Boolean(user)};window.__READER_BOOK_SERIES=${JSON.stringify(book.series || '').replace(/</g, '\\u003c')};window.__READER_BOOK_SERIES_DISPLAY=${JSON.stringify(book.seriesDisplay || book.series || '').replace(/</g, '\\u003c')}</script>
 <script type="module" src="/reader.js?v=${STATIC_ASSET_VERSION}"></script>
 </body>
 </html>`;

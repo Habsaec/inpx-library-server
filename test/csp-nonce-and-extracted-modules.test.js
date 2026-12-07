@@ -104,7 +104,7 @@ test('securityHeaders issues per-request CSP nonces without unsafe-inline and pr
 
   app.get('/reader', (req, res) => {
     res.type('html').send(renderReader({
-      book: { id: 'b1', title: 'Book', authors: 'Author', ext: 'fb2' },
+      book: { id: 'b1', title: 'Book', authors: 'Author', ext: 'fb2', series: 'dune', seriesDisplay: 'Dune' },
       details: { title: 'Book' },
       user: { username: 'alice', role: 'user' },
       csrfToken: 'tok',
@@ -138,6 +138,12 @@ test('securityHeaders issues per-request CSP nonces without unsafe-inline and pr
 
     const html = await res.text();
     assertHtmlStrictCsp(html, nonce, routePath);
+    if (routePath === '/reader') {
+      assert.match(html, /id="finish-overlay"/);
+      assert.match(html, /data-finish-star="5"/);
+      assert.match(html, /id="finish-next-wrap"/);
+      assert.match(html, /__READER_BOOK_SERIES="dune"/);
+    }
   }
 
   // Live logs route: denied without admin, 200 + matching CSP nonce with admin
