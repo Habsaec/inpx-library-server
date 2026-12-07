@@ -119,6 +119,37 @@ async function runNpmInstall() {
 }
 
 /**
+ * Best-effort asset minification after extracting a ZIP (useful for source-only GitHub ZIPs
+ * under systemd / start-server.cmd where `npm prestart` does not run). Skips silently when
+ * esbuild or scripts/build-assets.js is absent (e.g. slim Docker runtime images).
+ */
+export async function runBuildAssetsIfAvailable(rootDir = config.rootDir) {
+  const buildScript = path.join(rootDir, 'scripts', 'build-assets.js');
+  const esbuildDir = path.join(rootDir, 'node_modules', 'esbuild');
+  if (!fs.existsSync(buildScript) || !fs.existsSync(esbuildDir)) {
+    return { skipped: true, code: 0, stdout: '', stderr: '' };
+  }
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(process.execPath, [buildScript, '--if-stale'], {
+        cwd: rootDir,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        timeout: 60_000
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (data) => { stdout += data; });
+      child.stderr.on('data', (data) => { stderr += data; });
+      child.on('close', (code) => resolve({ skipped: false, code: code ?? -1, stdout, stderr }));
+      child.on('error', (err) => resolve({ skipped: false, code: -1, stdout: '', stderr: err.message }));
+    } catch (spawnErr) {
+      resolve({ skipped: false, code: -1, stdout: '', stderr: spawnErr.message });
+    }
+  });
+}
+
+/**
  * Mark update as running; caller should first check `getUpdateState().running`.
  * Returns false if another update is already in progress and not timed out.
  */
@@ -302,6 +333,16 @@ export async function runUpdateFromZip(zipBuffer, opts) {
         const hint = process.platform === 'win32' ? 'install.cmd' : 'sudo ./install.sh';
         log('npmFail', { code: npmResult.code, hint });
         if (npmResult.stderr) appendUpdateLog(npmResult.stderr.trim().slice(0, 500));
+      }
+    }
+
+    const assetsResult = await runBuildAssetsIfAvailable(config.rootDir);
+    if (!assetsResult.skipped) {
+      if (assetsResult.code === 0) {
+        appendUpdateLog('[assets] minified bundles up-to-date');
+      } else {
+        appendUpdateLog(`[assets] build-assets exited with code ${assetsResult.code} (falling back to unminified assets)`);
+        if (assetsResult.stderr) appendUpdateLog(assetsResult.stderr.trim().slice(0, 300));
       }
     }
 

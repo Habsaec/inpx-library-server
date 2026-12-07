@@ -17,6 +17,7 @@ import {
   beginUpdate,
   endUpdate,
   runUpdateFromZip,
+  runBuildAssetsIfAvailable,
   UPDATE_LOG_PATH
 } from '../src/services/self-update.js';
 
@@ -129,5 +130,27 @@ test('runUpdateFromZip rejects invalid archives and installs valid archives in i
     fs.rmSync(fakeRoot, { recursive: true, force: true });
     fs.rmSync(backupDir, { recursive: true, force: true });
     fs.rmSync(UPDATE_LOG_PATH, { force: true });
+  }
+});
+
+test('runBuildAssetsIfAvailable skips when esbuild is absent and runs when present', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-assets-hook-'));
+  try {
+    const skipped = await runBuildAssetsIfAvailable(tmpRoot);
+    assert.equal(skipped.skipped, true);
+    assert.equal(skipped.code, 0);
+
+    fs.mkdirSync(path.join(tmpRoot, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(tmpRoot, 'node_modules', 'esbuild'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpRoot, 'scripts', 'build-assets.js'),
+      "console.log('built:' + process.argv.slice(2).join(','));\n"
+    );
+    const ran = await runBuildAssetsIfAvailable(tmpRoot);
+    assert.equal(ran.skipped, false);
+    assert.equal(ran.code, 0);
+    assert.match(ran.stdout, /built:--if-stale/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
