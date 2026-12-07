@@ -34,13 +34,13 @@ in `docs/agents/<topic>.md` plus one row in the table below.
 
 ## Unified ecosystem (server + Android reader)
 
-**INPX Library Server** and **inpx-book-reader** (`D:\inpx-book-reader`) are one product during development.
+**INPX Library Server** and **inpx-book-reader** (sibling repo `../inpx-book-reader`) are one product during development.
 
 | Rule | Meaning |
 |------|---------|
 | API-first metadata | Series, author, genres come from the INPX index via `/api/*`, not from client-side file parsing |
 | Paired changes | New/changed API routes require matching updates in reader `inpxClient.ts` and both `AGENTS.md` files |
-| **Feature parity (always)** | Every new or changed **user-facing feature** ships in the web UI **and** the Android reader (`D:inpx-book-reader`) **in the same task**: server API + `inpxClient.ts` + the app screen/UI + both `AGENTS.md`. Plan the Android steps from the start; never leave the app «for later». Only server internals, performance work and admin-only settings are web/server-only — say so explicitly when that is the case |
+| **Feature parity (always)** | Every new or changed **user-facing feature** ships in the web UI **and** the Android reader (`../inpx-book-reader`) **in the same task**: server API + `inpxClient.ts` + the app screen/UI + both `AGENTS.md`. Plan the Android steps from the start; never leave the app «for later». Only server internals, performance work and admin-only settings are web/server-only — say so explicitly when that is the case |
 | Sync by `bookId` | Reading position, bookmarks, annotations sync through server APIs; on-disk file path is a download-time snapshot |
 | Restart after routes | Restart the server after adding or changing route handlers |
 | Additive API | Prefer backward-compatible response changes; Android and OPDS depend on stable contracts |

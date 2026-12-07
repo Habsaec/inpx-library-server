@@ -9,6 +9,8 @@ FROM node:20-bookworm-slim AS assets
 WORKDIR /build
 COPY package.json ./
 COPY public ./public
+COPY src/styles ./src/styles
+COPY src/client ./src/client
 COPY scripts ./scripts
 COPY --from=builder /app/node_modules ./node_modules
 RUN node scripts/build-assets.js

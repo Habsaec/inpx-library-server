@@ -24,11 +24,18 @@ test-data-debug/
 .vscode/
 
 # Local agent tooling
+.claude/
 .github/skills/
 .github/agents/
 .github/hooks/
 .agents/
 .impeccable/
+skills-lock.json
+scripts/deepseek-headless.yml
+
+# Built minified frontend bundles (rebuilt by `npm run build:assets` / prestart / Docker)
+public/app.min.js
+public/styles.min.css
 
 # Local agent instruction overlays (machine-specific, see agent-instructions)
 AGENTS.local.md
