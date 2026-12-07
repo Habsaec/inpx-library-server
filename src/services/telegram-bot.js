@@ -50,11 +50,27 @@ import {
   TELEGRAM_DEFAULT_PROFILE_DESCRIPTION,
   TELEGRAM_DEFAULT_PROFILE_SHORT,
   TELEGRAM_DEFAULT_WELCOME,
-  TELEGRAM_DEFAULT_NEW_BOOKS_ANNOUNCE,
   TELEGRAM_DEFAULT_WELCOME_BUTTONS,
-  TELEGRAM_DEFAULT_ANNOUNCE_BUTTONS,
-  renderNewBooksAnnounceMessage,
 } from '../telegram-bot-defaults.js';
+import {
+  TG_CAPTION_MAX,
+  esc,
+  telegramConflictLogIntervalMs,
+  parseStartLinkToken,
+  parsePersonalCommand,
+  parseUserQuery,
+  fmtBook,
+  plainAnnotation,
+  bookCaption
+} from './telegram/formatting.js';
+import {
+  touchTelegramChat,
+  resolveAnnounceBaseUrl,
+  buildNewBooksAnnounceMessage,
+  dispatchNewBooksAnnounce
+} from './telegram/announcements.js';
+
+export { telegramConflictLogIntervalMs, parsePersonalCommand, buildNewBooksAnnounceMessage };
 
 const POLL_TIMEOUT_SEC = 30;
 /** Книг/элементов на страницу (Telegram: каждая книга — отдельное сообщение). */
@@ -64,13 +80,9 @@ const TG_RECOMMENDED_PAGE_SIZE = 5;
 const TG_RECOMMENDED_MAX_ITEMS = 10;
 /** Лимит Telegram Bot API для sendDocument */
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
-/** Лимит подписи к фото в Telegram */
-const TG_CAPTION_MAX = 1024;
 /** Путь к логотипу сайта (Админка → Внешний вид) */
 const SITE_LOGO_PATH = path.join(config.dataDir, 'ui', 'logo.png');
 const TG_PROFILE_PHOTO_HASH_META = 'telegram_bot_profile_photo_hash';
-/** Макс. длина аннотации в карточке */
-const ANNOTATION_MAX = 600;
 /** Параллельное извлечение обложек/аннотаций (не грузить архивы) */
 const PRESENTATION_CONCURRENCY = 2;
 /** Мин. интервал между вызовами Telegram API */
@@ -482,21 +494,7 @@ export async function syncTelegramBotProfilePhoto({ force = false, token: tokenO
 
 let _tgErrorStreak = 0;
 let _lastTgErrorLogAt = 0;
-
-/* 409 = тем же токеном опрашивает Telegram второй экземпляр бота; это может длиться часами.
-   Каждый конфликт не должен писать system_events (2 коммита в БД) и строку в лог каждую минуту:
-   после серии из 3 подряд пишем не чаще раза в 10 минут. Сам polling и sleep(5s) не меняются. */
-const TG_CONFLICT_LOG_INTERVAL_MS = 60_000;
-const TG_CONFLICT_LOG_INTERVAL_AFTER_STREAK_MS = 10 * 60_000;
-const TG_CONFLICT_STREAK_THRESHOLD = 3;
 let _tgConflictStreak = 0;
-
-/** Пауза между записями о 409-конфликте: 1 мин для первых конфликтов, 10 мин для затяжной серии. */
-export function telegramConflictLogIntervalMs(streak) {
-  return Number(streak) > TG_CONFLICT_STREAK_THRESHOLD
-    ? TG_CONFLICT_LOG_INTERVAL_AFTER_STREAK_MS
-    : TG_CONFLICT_LOG_INTERVAL_MS;
-}
 
 async function fetchUpdates(signal) {
   const params = new URLSearchParams({
@@ -543,141 +541,14 @@ async function fetchUpdates(signal) {
   return data.result ?? [];
 }
 
-// ─── Утилиты ─────────────────────────────────────────────────────────────────
-
-function esc(s) {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function touchTelegramChat(chat) {
-  if (!chat?.id) return;
-  const title = chat.title
-    || [chat.first_name, chat.last_name].filter(Boolean).join(' ')
-    || chat.username
-    || '';
-  registerTelegramChat({
-    chatId: String(chat.id),
-    chatType: chat.type || 'private',
-    title,
-  });
-}
-
-function resolveAnnounceBaseUrl() {
-  const fromSetting = getPublicBaseUrlSetting() || String(config.publicBaseUrl || '').trim().replace(/\/+$/, '');
-  if (fromSetting) return fromSetting;
-  const tmpl = String(getTelegramSettings().newBooksAnnounceTemplate || '');
-  const embedded = tmpl.match(/\{\{(https?:\/\/[^}\s]+)\}\}/i);
-  if (embedded?.[1]) {
-    return embedded[1].replace(/\/library\/recent\/?$/i, '').replace(/\/+$/, '');
-  }
-  return '';
-}
-
-function resolveNewBooksAnnounceTemplate() {
-  const tg = getTelegramSettings();
-  return String(tg.newBooksAnnounceTemplate || '').trim() || TELEGRAM_DEFAULT_NEW_BOOKS_ANNOUNCE;
-}
-
-export function buildNewBooksAnnounceMessage(count) {
-  return renderNewBooksAnnounceMessage(resolveNewBooksAnnounceTemplate(), count, resolveAnnounceBaseUrl(), esc);
-}
-
-function isTelegramChatGoneError(description = '') {
-  const text = String(description).toLowerCase();
-  return text.includes('chat not found')
-    || text.includes('bot was blocked')
-    || text.includes('user is deactivated')
-    || text.includes('group chat was deactivated')
-    || text.includes('bot was kicked');
-}
-
-async function sendTelegramHtmlWithToken(token, chatId, text, replyMarkup = null) {
-  const res = await fetch(`${resolveTelegramApiBase()}/bot${token}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text,
-      parse_mode: 'HTML',
-      disable_web_page_preview: false,
-      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-    }),
-  });
-  return res.json();
-}
-
-async function dispatchNewBooksAnnounce({ count, template = '', test = false, token: tokenOverride = '' } = {}) {
-  const n = Math.max(0, Math.floor(Number(count) || 0));
-  if (n <= 0) return { sent: 0, skipped: true, reason: 'empty' };
-
-  const tg = getTelegramSettings();
-  if (!test && (!tg.enabled || !tg.newBooksAnnounceEnabled)) {
-    return { sent: 0, skipped: true, reason: 'disabled' };
-  }
-
-  const token = String(tokenOverride || resolveTelegramRuntimeConfig().token || '').trim();
-  if (!token) {
-    return { sent: 0, skipped: true, reason: 'no_token' };
-  }
-
-  syncTelegramChatsFromLinkedUsers();
-  const chats = listTelegramAnnounceChats();
-  if (!chats.length) {
-    return { sent: 0, skipped: true, reason: 'no_chats' };
-  }
-
-  const tmpl = String(template || '').trim() || resolveNewBooksAnnounceTemplate();
-  const text = renderNewBooksAnnounceMessage(tmpl, n, resolveAnnounceBaseUrl(), esc);
-  const announceMarkup = botButtonsMarkup(tg.announceButtons || TELEGRAM_DEFAULT_ANNOUNCE_BUTTONS, resolveAnnounceBaseUrl());
-  await releaseTelegramPollingSlot();
-  let sent = 0;
-  const errors = [];
-  for (let i = 0; i < chats.length; i++) {
-    const chat = chats[i];
-    try {
-      const result = await sendTelegramHtmlWithToken(token, chat.chatId, text, announceMarkup);
-      if (result?.ok) {
-        sent += 1;
-      } else {
-        const description = String(result?.description || 'unknown Telegram API error');
-        errors.push({ chatId: chat.chatId, description });
-        logSystemEvent('warn', 'telegram-bot', 'анонс новинок не доставлен в чат', {
-          chatId: chat.chatId,
-          description,
-          test,
-        });
-        if (isTelegramChatGoneError(description)) {
-          removeTelegramChat(chat.chatId);
-        }
-      }
-    } catch (err) {
-      errors.push({ chatId: chat.chatId, description: err.message });
-      logSystemEvent('warn', 'telegram-bot', 'ошибка анонса новинок в чат', {
-        chatId: chat.chatId,
-        error: err.message,
-        test,
-      });
-    }
-    if (i + 1 < chats.length) {
-      await sleep(TG_MIN_INTERVAL_MS);
-    }
-  }
-
-  if (sent > 0) {
-    logSystemEvent('info', 'telegram-bot', test ? 'тестовый анонс новинок отправлен' : 'анонс новинок отправлен', {
-      count: n,
-      chats: sent,
-    });
-  }
-  return { sent, totalChats: chats.length, skipped: false, errors };
-}
+// ─── Анонсы новинок (вынесены в ./telegram/announcements.js) ─────────────────
 
 /**
  * Рассылает анонс о новых книгах во все зарегистрированные чаты (если включено в настройках).
  * @param {number} count
  */
 export async function announceNewBooksInTelegram(count) {
-  return dispatchNewBooksAnnounce({ count, test: false });
+  return dispatchNewBooksAnnounce({ count, test: false }, { releasePollingSlot: releaseTelegramPollingSlot });
 }
 
 /**
@@ -686,7 +557,7 @@ export async function announceNewBooksInTelegram(count) {
  */
 export async function testAnnounceNewBooksInTelegram({ count = 3, template = '', token = '' } = {}) {
   const n = Math.max(1, Math.min(99_999, Math.floor(Number(count) || 3)));
-  return dispatchNewBooksAnnounce({ count: n, template, test: true, token });
+  return dispatchNewBooksAnnounce({ count: n, template, test: true, token }, { releasePollingSlot: releaseTelegramPollingSlot });
 }
 
 function isAllowed(userId) {
@@ -701,15 +572,6 @@ function isAllowed(userId) {
 
   // whitelist_or_linked: пустый whitelist = без ограничения для непривязанных
   return !_allowedUsers || _allowedUsers.size === 0 || _allowedUsers.has(id);
-}
-
-function parseStartLinkToken(text) {
-  const trimmed = String(text || '').trim();
-  if (trimmed === '/start') return null;
-  if (!trimmed.startsWith('/start ')) return null;
-  const payload = trimmed.slice('/start '.length).trim();
-  if (!payload.startsWith('link_')) return null;
-  return payload.slice('link_'.length);
 }
 
 function resolveLinkedUser(userId) {
@@ -915,50 +777,6 @@ function resolveWelcomeMessage() {
   return custom || TELEGRAM_DEFAULT_WELCOME;
 }
 
-export function parsePersonalCommand(text) {
-  const cmd = String(text || '').trim().split(/\s+/)[0]?.replace(/@\w+$/, '').toLowerCase() || '';
-  if (['/shelves', '/полки', '/shelf', '/полка'].includes(cmd)) return { kind: 'shelves' };
-  if (['/favorites', '/favourites', '/избранное', '/favorite'].includes(cmd)) return { kind: 'favorites' };
-  if (['/fav_books', '/favbooks', '/избранные_книги'].includes(cmd)) return { kind: 'favorites-section', section: 'books' };
-  if (['/fav_authors', '/favauthors', '/избранные_авторы'].includes(cmd)) return { kind: 'favorites-section', section: 'authors' };
-  if (['/fav_series', '/favseries', '/избранные_серии'].includes(cmd)) return { kind: 'favorites-section', section: 'series' };
-  if (['/want', '/wishlist', '/хочу', '/планирую', '/хочу_прочитать'].includes(cmd)) return { kind: 'want' };
-  if (['/following', '/new', '/новое', '/новинки_любимых'].includes(cmd)) return { kind: 'following' };
-  if (['/recommended', '/recommendations', '/рекомендации', '/recs'].includes(cmd)) return { kind: 'recommended' };
-  return null;
-}
-
-function parseUserQuery(text) {
-  const trimmed = text.trim();
-  const rules = [
-    { re: /^\/search(?:@\w+)?(?:\s+(.*))?$/i, kind: 'books', empty: 'Введите запрос. Например:\n<code>/search Толстой война мир</code>' },
-    { re: /^\/book(?:@\w+)?(?:\s+(.*))?$/i, kind: 'books', empty: 'Введите запрос. Например:\n<code>/book война и мир</code>' },
-    { re: /^\/authors?(?:@\w+)?(?:\s+(.*))?$/i, kind: 'authors', empty: 'Введите имя автора. Например:\n<code>/author Кораблев</code>' },
-    { re: /^\/series(?:@\w+)?(?:\s+(.*))?$/i, kind: 'series', empty: 'Введите название серии. Например:\n<code>/series другая сторона</code>' },
-  ];
-  for (const { re, kind, empty } of rules) {
-    const m = trimmed.match(re);
-    if (m) {
-      const query = (m[1] || '').trim();
-      return { kind, query, emptyHint: empty };
-    }
-  }
-  if (trimmed.startsWith('/')) return null;
-  return { kind: 'smart', query: trimmed, emptyHint: '' };
-}
-
-/** Форматирует книгу для вывода в Telegram (HTML). */
-function fmtBook(book) {
-  const authors = book.authorsList?.join(', ') || book.authors || '—';
-  const series = book.series
-    ? ` <i>[${esc(book.series)}${book.seriesNo ? ` #${esc(String(book.seriesNo))}` : ''}]</i>`
-    : '';
-  const year = book.date ? ` (${String(book.date).slice(0, 4)})` : '';
-  const lang = book.lang ? ` · ${book.lang.toUpperCase()}` : '';
-  const ext = book.ext ? ` · ${book.ext.toUpperCase()}` : '';
-  return `📖 <b>${esc(book.title)}</b>${series}\n👤 ${esc(authors)}${esc(year)}${lang}${ext}`;
-}
-
 /** Кнопки скачивания сразу под карточкой книги. */
 function bookMarkup(book, { allFormats = false, shelfBtn = [] } = {}) {
   const available = book.downloadFormats?.length
@@ -974,28 +792,6 @@ function bookMarkup(book, { allFormats = false, shelfBtn = [] } = {}) {
   for (let i = 0; i < buttons.length; i += 3) rows.push(buttons.slice(i, i + 3));
   if (shelfBtn.length) rows.push(shelfBtn);
   return { inline_keyboard: rows };
-}
-
-function plainAnnotation(text, isHtml) {
-  if (!text) return '';
-  const raw = isHtml
-    ? String(text).replace(/<[^>]*>/g, ' ')
-    : String(text);
-  return raw.replace(/\s+/g, ' ').trim();
-}
-
-function bookCaption(book, annotation, annotationIsHtml) {
-  let cap = fmtBook(book);
-  const plain = plainAnnotation(annotation, annotationIsHtml);
-  if (plain) {
-    const prefixLen = cap.length + 5; // \n\n📄
-    const room = TG_CAPTION_MAX - prefixLen - 1;
-    const maxLen = Math.min(ANNOTATION_MAX, Math.max(0, room));
-    const chunk = plain.slice(0, maxLen);
-    const suffix = chunk.length < plain.length ? '…' : '';
-    cap += `\n\n📄 ${esc(chunk)}${suffix}`;
-  }
-  return cap.slice(0, TG_CAPTION_MAX);
 }
 
 let _presentationActive = 0;

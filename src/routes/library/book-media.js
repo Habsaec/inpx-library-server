@@ -1,0 +1,590 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import iconv from 'iconv-lite';
+import { getSharp } from '../../services/sharp-loader.js';
+import {
+  acquireSharpSlot,
+  releaseSharpSlot,
+  ALLOWED_BOOK_IMAGE_TYPES,
+  detectImageMimeFromBuffer,
+  normalizeBookImageForClient,
+  getCachedCoverThumb,
+  setCachedCoverThumb,
+  getDiskCachedCoverThumb,
+  setDiskCachedCoverThumb,
+  invalidateCoverThumbCaches,
+  coverThumbCacheKey,
+  getCoverWidth,
+  getCoverHeight
+} from '../../services/cover.js';
+import { scheduleCoverTone, setCoverToneSource } from '../../services/cover-tones.js';
+import { config } from '../../config.js';
+import { t } from '../../i18n.js';
+import { ApiErrorCode, apiFail } from '../../api-errors.js';
+import { requireBrowseAuth, requireBrowseOrOpds } from '../../middleware/auth.js';
+import { invalidateUserPageCaches } from '../../services/cache.js';
+import { apiBookPath } from '../../utils/book-ref.js';
+import { DETAILS_CACHE_MAX } from '../../constants.js';
+import { getBookById, getBooksByIds, getBookDuplicateCandidates, getAuthorFlibustaSourceId, getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook, recordReadingHistory, resolveAuthorName, splitAuthorValues } from '../../inpx.js';
+import { getOrExtractBookDetails, getStoredBookDetailsCover, bookUsesSevenZipArchive, getBookPublishInfo } from '../../fb2.js';
+import { annotationBbCodeToHtml } from '../../html-sanitize.js';
+import { parseEnvTimeoutMs, promiseWithTimeout } from '../../utils/async-timeout.js';
+import {
+  readFlibustaCover,
+  listFlibustaIllustrationsForBook,
+  readFlibustaIllustrationForBook,
+  readFlibustaAuthorPortraitForAuthorName,
+  readFlibustaBookReviewHtml
+} from '../../flibusta-sidecar.js';
+
+/* Cover tones are computed through the same sharp slots as thumbs (one at a time, in the background). */
+const SHARP_SLOTS = { acquire: acquireSharpSlot, release: releaseSharpSlot };
+/* Lists schedule missing tones from the disk thumb cache (covers cached by the browser / app never come back). */
+setCoverToneSource({
+  ...SHARP_SLOTS,
+  loadCached: async (bookId) => (await getDiskCachedCoverThumb(coverThumbCacheKey(bookId)))?.data || null,
+});
+
+const detailsCache = new Map();
+
+/** /api/books/:id/content for files that are not FB2 / EPUB. */
+const CONTENT_MIME_BY_EXT = {
+  pdf: 'application/pdf',
+  djvu: 'image/vnd.djvu',
+  cbz: 'application/vnd.comicbook+zip',
+  txt: 'text/plain; charset=utf-8'
+};
+
+async function getDetails(book) {
+  const cached = detailsCache.get(book.id);
+  if (cached) {
+    const staleDbFlibusta =
+      Number(book.sourceFlibusta) !== 1 && effectiveSourceFlibustaForBook(book) === 1;
+    // A card rendered while the book file was still downloading holds no annotation and must not
+    // answer forever: keep serving it, but only until getOrExtractBookDetails can settle it.
+    const unsettled = !cached.annotationResolved;
+    if (!staleDbFlibusta && !unsettled) {
+      return cached;
+    }
+    detailsCache.delete(book.id);
+  }
+  const details = await getOrExtractBookDetails(book, { skipCoverAugment: true });
+  // BB-codes become HTML here, so the book page, /details (Android) and card hovers all get it.
+  const annotation = annotationBbCodeToHtml(details.annotation, details.annotationIsHtml);
+  const lite = {
+    title: details.title,
+    annotation: annotation.annotation,
+    annotationIsHtml: annotation.annotationIsHtml,
+    publishYear: details.publishYear || null,
+    isbn: details.isbn || '',
+    metaResolved: Boolean(details.metaResolved),
+    annotationResolved: Boolean(details.annotationResolved),
+    cover: details.cover ? { contentType: details.cover.contentType, hasData: true } : null
+  };
+  if (detailsCache.size >= DETAILS_CACHE_MAX) {
+    const oldest = detailsCache.keys().next().value;
+    detailsCache.delete(oldest);
+  }
+  detailsCache.set(book.id, lite);
+  return lite;
+}
+
+async function getDetailsFull(book) {
+  return getOrExtractBookDetails(book);
+}
+
+function clearBookDetailsCache() {
+  detailsCache.clear();
+}
+
+function bookFlibustaSidecarEffective(book) {
+  return effectiveSourceFlibustaForBook(book) === 1;
+}
+
+// --- Cover resolution ---
+
+async function resolveBestCoverBook(book, { limit = 8 } = {}) {
+  if (!book) return null;
+  const candidates = getBookDuplicateCandidates(book.id, limit);
+  const seen = new Set();
+  const ordered = [];
+  if (book?.id) {
+    ordered.push(book);
+    seen.add(String(book.id));
+  }
+  for (const candidate of candidates) {
+    const id = String(candidate?.id || '');
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(candidate);
+  }
+  for (const candidate of ordered) {
+    try {
+      const details = await getDetails(candidate);
+      if (details?.cover) return candidate;
+    } catch {
+      /* ignore broken candidate */
+    }
+  }
+  return null;
+}
+
+async function tryFastSidecarCover(book) {
+  if (!book?.archiveName || !bookFlibustaSidecarEffective(book)) return null;
+  try {
+    const root = getSourceRoot(book.sourceId);
+    return await readFlibustaCover(root, book.archiveName, book);
+  } catch {
+    return null;
+  }
+}
+
+const COVER_RESOLVE_MS = parseEnvTimeoutMs('COVER_RESOLVE_TIMEOUT_MS', 8_000);
+const coverResolveInflight = new Map();
+
+async function resolveBestCoverDetails(book) {
+  if (!book?.id) return null;
+  const id = String(book.id);
+  const existing = coverResolveInflight.get(id);
+  if (existing) return existing;
+
+  const job = Promise.resolve().then(async () => {
+    try {
+      const sidecarCover = await tryFastSidecarCover(book);
+      if (sidecarCover?.data?.length) return { cover: sidecarCover };
+
+      const storedCover = getStoredBookDetailsCover(book);
+      if (storedCover?.data?.length) {
+        const mime = detectImageMimeFromBuffer(storedCover.data);
+        if (mime && ALLOWED_BOOK_IMAGE_TYPES.has(mime)) return { cover: storedCover };
+      }
+
+      /* Solid .7z: извлечение FB2 ради обложки каталога занимает десятки секунд,
+         держит 7z-слоты и замораживает Android (таймаут → reconnect loop). */
+      if (bookUsesSevenZipArchive(book)) return { cover: null };
+
+      let details = await getDetailsFull(book);
+      if (details?.cover) return details;
+      const bestCoverBook = await resolveBestCoverBook(book, { limit: 4 });
+      if (bestCoverBook && bestCoverBook.id !== book.id) {
+        const bestSidecarCover = await tryFastSidecarCover(bestCoverBook);
+        if (bestSidecarCover?.data?.length) return { cover: bestSidecarCover };
+        details = await getDetailsFull(bestCoverBook);
+      }
+      return details;
+    } finally {
+      coverResolveInflight.delete(id);
+    }
+  });
+
+  coverResolveInflight.set(id, job);
+  return job;
+}
+
+// --- Utility ---
+
+async function asyncMapLimit(items, limit, mapper) {
+  const arr = Array.isArray(items) ? items : [];
+  const out = new Array(arr.length);
+  const max = Math.max(1, Math.min(24, Math.floor(Number(limit) || 1)));
+  let index = 0;
+  const workers = Array.from({ length: Math.min(max, arr.length) }, async () => {
+    for (; ;) {
+      const i = index++;
+      if (i >= arr.length) return;
+      out[i] = await mapper(arr[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+function safeRecordReadingHistory(username, bookId) {
+  try {
+    recordReadingHistory(username, bookId);
+  } catch (error) {
+    if (error?.code === 'SQLITE_BUSY') {
+      return;
+    }
+    throw error;
+  }
+}
+
+
+export { detailsCache, getDetails, getDetailsFull, clearBookDetailsCache, bookFlibustaSidecarEffective, resolveBestCoverDetails, safeRecordReadingHistory, COVER_RESOLVE_MS };
+
+export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLoose }) {
+  // --- Book details API ---
+  app.get('/api/books/:id/details', requireBrowseAuth, async (req, res, next) => {
+    try {
+      const book = getBookById(req.params.id);
+      if (!book) {
+        return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
+      }
+      const details = await getDetails(book);
+      res.json({
+        annotation: details.annotation,
+        annotationIsHtml: Boolean(details.annotationIsHtml),
+        coverAvailable: Boolean(details.cover),
+        publishYear: details.publishYear || null,
+        isbn: details.isbn || ''
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Year + ISBN of the edition (FB2 <publish-info>); reads the archive once when not cached yet. */
+  app.get('/api/books/:id/publish-info', requireBrowseAuth, async (req, res, next) => {
+    try {
+      const book = getBookById(req.params.id);
+      if (!book) {
+        return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
+      }
+      const info = await getBookPublishInfo(book);
+      res.json({ publishYear: info.publishYear || null, isbn: info.isbn || '' });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/books/details-batch', requireBrowseAuth, async (req, res, next) => {
+    try {
+      const idsRaw = Array.isArray(req.body?.ids) ? req.body.ids : [];
+      const ids = [...new Set(idsRaw.map((x) => String(x || '').trim()).filter(Boolean))];
+      if (!ids.length) {
+        return apiFail(res, 400, ApiErrorCode.VALIDATION, 'ids must be a non-empty array');
+      }
+      if (ids.length > 200) {
+        return apiFail(res, 400, ApiErrorCode.VALIDATION, 'too many ids (max 200)');
+      }
+
+      const booksMap = getBooksByIds(ids);
+      const items = {};
+      await asyncMapLimit(ids, 6, async (id) => {
+        try {
+          const book = booksMap.get(id);
+          if (!book) return;
+          const details = await getDetails(book);
+          items[id] = {
+            annotation: details.annotation,
+            annotationIsHtml: Boolean(details.annotationIsHtml),
+            coverAvailable: Boolean(details.cover)
+          };
+        } catch {
+          /* skip broken item */
+        }
+      });
+      res.json({ items });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // --- Book review ---
+  app.get('/api/books/:id/review', requireBrowseAuth, async (req, res, next) => {
+    try {
+      const book = getBookById(req.params.id);
+      if (!book) {
+        return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
+      }
+      let html = '';
+      try {
+        html = await readFlibustaBookReviewHtml(book, getSourceRoot(book.sourceId));
+      } catch {
+        html = '';
+      }
+      res.json({ html: html || '' });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // --- Cover routes ---
+  app.get('/api/books/:id/cover', requireBrowseOrOpds, async (req, res, next) => {
+    try {
+      const book = getBookById(req.params.id);
+      if (!book) {
+        return res.status(404).end();
+      }
+      const details = await promiseWithTimeout(
+        resolveBestCoverDetails(book),
+        COVER_RESOLVE_MS,
+        `cover ${book.id}`
+      ).catch(() => null);
+      const coverMime = detectImageMimeFromBuffer(details?.cover?.data);
+      if (coverMime && ALLOWED_BOOK_IMAGE_TYPES.has(coverMime)) {
+        res.set('Cache-Control', 'private, max-age=86400');
+        res.type(coverMime);
+        return res.send(details.cover.data);
+      }
+      invalidateCoverThumbCaches(book.id);
+      return res.status(404).end();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/books/:id/cover-thumb', requireBrowseOrOpds, async (req, res, next) => {
+    try {
+      const bookId = req.params.id;
+      // Additive `hd=1`: twice the configured size, for E-Ink readers (~300 ppi) where
+      // the normal thumb is upscaled and looks soft. Cached apart from the normal one.
+      const hd = req.query.hd === '1';
+      const cacheKey = coverThumbCacheKey(bookId, hd);
+
+      // 1. Check in-memory cache FIRST (cheapest). HD thumbs skip it: ~4× larger, disk is enough.
+      const cached = hd ? null : getCachedCoverThumb(cacheKey);
+      if (cached?.data?.length) {
+        scheduleCoverTone(bookId, async () => cached.data, SHARP_SLOTS);
+        res.set('Cache-Control', 'private, max-age=86400');
+        res.type(cached.contentType || 'image/webp');
+        return res.send(cached.data);
+      }
+
+      // 2. Check disk cache BEFORE expensive cover resolution
+      const diskCached = await getDiskCachedCoverThumb(cacheKey);
+      if (diskCached?.data?.length) {
+        if (!hd) {
+          setCachedCoverThumb(cacheKey, diskCached.contentType, diskCached.data);
+          scheduleCoverTone(bookId, async () => diskCached.data, SHARP_SLOTS);
+        }
+        res.set('Cache-Control', 'private, max-age=86400');
+        res.type(diskCached.contentType || 'image/webp');
+        return res.send(diskCached.data);
+      }
+
+      // 3. Cache miss — resolve cover from archives (expensive)
+      const book = getBookById(bookId);
+      if (!book) {
+        return res.status(404).end();
+      }
+      const details = await promiseWithTimeout(
+        resolveBestCoverDetails(book),
+        COVER_RESOLVE_MS,
+        `cover-thumb ${bookId}`
+      ).catch(() => null);
+      const coverMimeHead = detectImageMimeFromBuffer(details?.cover?.data);
+      if (!coverMimeHead || !ALLOWED_BOOK_IMAGE_TYPES.has(coverMimeHead)) {
+        invalidateCoverThumbCaches(book.id);
+        return res.status(404).end();
+      }
+
+      let coverBuffer = details.cover.data;
+      let coverMime = coverMimeHead;
+
+      let outBuf = coverBuffer;
+      let outType = 'image/webp';
+      const sharp = await getSharp();
+      if (sharp) {
+        let gotSlot = false;
+        try {
+          await acquireSharpSlot();
+          gotSlot = true;
+          outBuf = await sharp(coverBuffer, { failOn: 'none' })
+            .resize({
+              width: hd ? Math.min(1200, getCoverWidth() * 2) : getCoverWidth(),
+              height: hd ? Math.min(1600, getCoverHeight() * 2) : getCoverHeight(),
+              fit: 'inside',
+              withoutEnlargement: true
+            })
+            .webp({ quality: hd ? 80 : 62, effort: hd ? 4 : 2 })
+            .toBuffer();
+        } catch {
+          outType = coverMime;
+          outBuf = coverBuffer;
+        } finally {
+          if (gotSlot) releaseSharpSlot();
+        }
+      } else {
+        /* Обработка отключена — отдаём оригинал без ресайза */
+        outType = coverMime;
+        outBuf = coverBuffer;
+      }
+
+      if (!hd) {
+        setCachedCoverThumb(book.id, outType, outBuf);
+        const thumb = outBuf;
+        scheduleCoverTone(book.id, async () => thumb, SHARP_SLOTS);
+      }
+      setDiskCachedCoverThumb(coverThumbCacheKey(book.id, hd), outType, outBuf);
+      res.set('Cache-Control', 'private, max-age=86400');
+      res.type(outType);
+      return res.send(outBuf);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // --- Illustrations ---
+  app.get('/api/books/:id/illustrations', requireBrowseAuth, async (req, res, next) => {
+    try {
+      const book = getBookById(req.params.id);
+      if (!book || !bookFlibustaSidecarEffective(book)) {
+        return res.json({ items: [] });
+      }
+      const root = getSourceRoot(book.sourceId);
+      const list = await listFlibustaIllustrationsForBook(root, book);
+      res.json({
+        items: list.map((x) => ({
+          index: x.index,
+          url: `${apiBookPath(book.id, `illustration/${x.index}`)}`
+        }))
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/books/:id/illustration/:idx', requireBrowseAuth, async (req, res, next) => {
+    try {
+      const book = getBookById(req.params.id);
+      if (!book) {
+        return res.status(404).end();
+      }
+      const idx = parseInt(req.params.idx, 10);
+      if (!Number.isFinite(idx)) {
+        return res.status(400).end();
+      }
+      if (!bookFlibustaSidecarEffective(book)) {
+        return res.status(404).end();
+      }
+      const root = getSourceRoot(book.sourceId);
+      const img = await readFlibustaIllustrationForBook(root, book, idx);
+      if (!img) {
+        return res.status(404).end();
+      }
+      const normalized = await normalizeBookImageForClient(img);
+      if (!normalized) {
+        return res.status(415).end();
+      }
+      res.type(normalized.contentType);
+      res.send(normalized.data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // --- Author portraits ---
+  app.get('/api/books/:id/author-photo', requireBrowseAuth, async (req, res, next) => {
+    try {
+      const book = getBookById(req.params.id);
+      if (!book) {
+        return res.status(404).end();
+      }
+      const primaryAuthor = book.authorsList?.[0] || splitAuthorValues(book.authors || '')[0] || '';
+      if (!primaryAuthor || !bookFlibustaSidecarEffective(book)) {
+        return res.status(404).end();
+      }
+      const root = getSourceRoot(book.sourceId);
+      const pic = await promiseWithTimeout(
+        readFlibustaAuthorPortraitForAuthorName(primaryAuthor, root),
+        COVER_RESOLVE_MS,
+        `author-photo ${book.id}`
+      ).catch(() => null);
+      if (!pic) {
+        return res.status(404).end();
+      }
+      const normalized = await normalizeBookImageForClient(pic);
+      if (!normalized) {
+        return res.status(415).end();
+      }
+      res.type(normalized.contentType);
+      res.send(normalized.data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // OPDS clients load portraits of navigation entries with their Basic credentials, like covers.
+  app.get('/api/authors/portrait', requireBrowseOrOpds, async (req, res, next) => {
+    try {
+      let name = String(req.query.name || '').trim();
+      if (!name) {
+        return res.status(400).end();
+      }
+      const resolved = resolveAuthorName(name) || resolveAuthorNameLoose(name);
+      if (resolved) name = resolved;
+      const sourceId = getAuthorFlibustaSourceId(name);
+      if (sourceId == null) {
+        return res.status(404).end();
+      }
+      const root = getSourceRoot(sourceId);
+      const pic = await promiseWithTimeout(
+        readFlibustaAuthorPortraitForAuthorName(name, root),
+        COVER_RESOLVE_MS,
+        'authors/portrait'
+      ).catch(() => null);
+      if (!pic) {
+        return res.status(404).end();
+      }
+      const normalized = await normalizeBookImageForClient(pic);
+      if (!normalized) {
+        return res.status(415).end();
+      }
+      res.type(normalized.contentType);
+      res.send(normalized.data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // --- Reader ---
+  app.get('/read/:id', requireBrowseAuth, async (req, res, next) => {
+    try {
+      const book = getBookById(req.params.id);
+      if (!book) return res.status(404).send(t('book.notFound'));
+      const username = req.user?.username || '';
+      if (username) {
+        safeRecordReadingHistory(username, book.id);
+        invalidateUserPageCaches(username);
+      }
+      const details = await getDetails(book);
+      res.send(renderReader({ book, details, user: req.user, csrfToken: req.csrfToken || '' }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // --- Book content ---
+  app.get(['/api/books/:id/content', '/api/books/:id/content/:filename'], requireBrowseAuth, async (req, res, next) => {
+    try {
+      const book = getBookById(req.params.id);
+      if (!book) return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
+      const { readBookBufferForDelivery } = await import('../../fb2.js');
+      const buffer = await readBookBufferForDelivery(book);
+      const ext = String(book.ext || 'fb2').toLowerCase();
+      if (ext === 'fb2') {
+        if (bookFlibustaSidecarEffective(book)) {
+          res.type('application/xml; charset=utf-8');
+          res.send(buffer.toString('utf8'));
+        } else {
+          let xml = buffer.toString('utf8');
+          const encodingMatch = xml.match(/encoding=["']([^"']+)["']/i);
+          const declaredEncoding = encodingMatch ? encodingMatch[1].toLowerCase() : '';
+          if (declaredEncoding && declaredEncoding !== 'utf-8' && declaredEncoding !== 'utf8') {
+            try {
+              xml = iconv.decode(buffer, declaredEncoding);
+            } catch {
+              xml = buffer.toString('utf-8');
+            }
+            xml = xml.replace(/encoding=["'][^"']+["']/i, 'encoding="utf-8"');
+          } else if (!encodingMatch && xml.includes('\uFFFD')) {
+            xml = iconv.decode(buffer, 'win1251');
+          }
+          res.type('application/xml; charset=utf-8');
+          res.send(xml);
+        }
+      } else if (ext === 'epub') {
+        res.type('application/epub+zip');
+        res.send(buffer);
+      } else {
+        // PDF: the web reader shows it in the browser's own viewer (iframe) — octet-stream would download it.
+        res.type(CONTENT_MIME_BY_EXT[ext] || 'application/octet-stream');
+        res.send(buffer);
+      }
+    } catch (error) {
+      next(error);
+    }
+  });
+}
