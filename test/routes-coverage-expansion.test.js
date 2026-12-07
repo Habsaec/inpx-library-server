@@ -682,6 +682,31 @@ test('admin operations & sources API: backups, exports, reindex controls, cache,
   assert.equal((await postForm('/admin/users/block', { username: 'routeusr1', blocked: '0' })).status, 302);
   assert.equal((await postForm('/admin/users/delete', { username: 'routeusr1' })).status, 302);
 
+  // Admin appearance pages, theme set controls, preview & reset APIs
+  assert.equal((await fetch(`${base}/admin/appearance`)).status, 200);
+  assert.equal((await fetch(`${base}/admin/appearance/theme`)).status, 200);
+  assert.equal((await postForm('/admin/settings/ui', { ui_theme_preset: 'default' })).status, 302);
+  assert.equal((await postForm('/admin/settings/ui/sets/schedule', { enabled: '0' })).status, 302);
+  assert.equal((await postForm('/admin/settings/ui/sets/resume', {})).status, 302);
+  assert.equal((await postForm('/admin/settings/ui/sets/main', {})).status, 302);
+  assert.equal((await fetch(`${base}/admin/settings/ui/sets/preview-stop`, { redirect: 'manual' })).status, 302);
+  assert.equal((await postForm('/admin/settings/ui/reset/colors', {})).status, 302);
+
+  const uiPreview = await fetch(`${base}/api/admin/ui/preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ui_theme_preset: 'default' })
+  });
+  assert.equal(uiPreview.status, 200);
+  assert.equal((await fetch(`${base}/api/admin/ui/reset/colors`, { method: 'POST' })).status, 200);
+  assert.equal((await fetch(`${base}/api/admin/ui/reset/no-such-section`, { method: 'POST' })).status, 404);
+  assert.equal((await fetch(`${base}/api/admin/ui/remove`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target: 'invalid' })
+  })).status, 400);
+  assert.equal((await fetch(`${base}/api/admin/ui/refresh-bg-palette`, { method: 'POST' })).status, 400);
+
   // Users export/import & settings export
   const usersExp = await fetch(`${base}/api/operations/users-export`);
   assert.equal(usersExp.status, 200);
