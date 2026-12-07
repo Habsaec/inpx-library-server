@@ -1,0 +1,334 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import { config } from '../config.js';
+
+const LIBRARY_STATS_META_KEY = 'library_stats_snapshot';
+
+/* ── SQLite memory (page cache + mmap), editable in Admin → Dashboard ── */
+export const DB_MEMORY_LIMITS = { cacheMinMb: 8, cacheMaxMb: 2048, mmapMinMb: 0, mmapMaxMb: 2048 };
+
+function clampInt(value, min, max) {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n)) return null;
+  return Math.max(min, Math.min(max, n));
+}
+
+/**
+ * Recommended sizes: mmap covers the whole DB file when RAM allows (cold pages are then
+ * read straight from the OS file cache), but cache + mmap stay within ~25% of RAM.
+ * Low-memory boxes (≤ 2 GB, Raspberry Pi / NAS) keep the small embedded profile.
+ */
+export function recommendDbMemory({ totalMemMb, dbSizeMb }) {
+  const ram = Math.max(0, Number(totalMemMb) || 0);
+  const dbMb = Math.max(0, Number(dbSizeMb) || 0);
+  if (ram <= 2048) return { cacheMb: 64, mmapMb: 0 };
+  const cacheMb = ram >= 8192 ? 512 : ram >= 4096 ? 256 : 128;
+  const budget = Math.floor(ram * 0.25) - cacheMb;
+  const wanted = Math.ceil((dbMb * 1.1) / 64) * 64;
+  const mmapMb = Math.max(0, Math.min(DB_MEMORY_LIMITS.mmapMaxMb, wanted, Math.floor(budget / 64) * 64));
+  return { cacheMb, mmapMb };
+}
+
+export function createSettingsMetaStore({
+  db,
+  getCatalogLangKind,
+  getCacheSizeKb,
+  setCacheSizeKb,
+  getMmapSize,
+  setMmapSize
+}) {
+  db.exec(`CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+  )`);
+
+  const _settingCache = new Map();
+  let _stmtGetMeta = null;
+  let _stmtSetMeta = null;
+  let _stmtDeleteMeta = null;
+  let _stmtCountMetaByPrefix = null;
+  let _stmtListMetaByPrefix = null;
+  let _stmtLibraryStats = null;
+  let _stmtGetSetting = null;
+  let _stmtSetSetting = null;
+  let _stmtDistinctLanguagesDb = null;
+  let _stmtDistinctGenresDb = null;
+
+  function resetStatements() {
+    _stmtGetSetting = null;
+    _stmtSetSetting = null;
+    _stmtGetMeta = null;
+    _stmtSetMeta = null;
+    _stmtDeleteMeta = null;
+    _stmtCountMetaByPrefix = null;
+    _stmtListMetaByPrefix = null;
+    _stmtLibraryStats = null;
+    _stmtDistinctLanguagesDb = null;
+    _stmtDistinctGenresDb = null;
+  }
+
+  function getMeta(key) {
+    _stmtGetMeta ??= db.prepare('SELECT value FROM meta WHERE key = ?');
+    const row = _stmtGetMeta.get(key);
+    return row?.value ?? null;
+  }
+
+  function setMeta(key, value) {
+    _stmtSetMeta ??= db.prepare(`
+      INSERT INTO meta(key, value) VALUES(?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `);
+    _stmtSetMeta.run(key, value);
+  }
+
+  /** Hard-remove a meta row (unlike setMeta(key, '') it leaves no tombstone). */
+  function deleteMeta(key) {
+    _stmtDeleteMeta ??= db.prepare('DELETE FROM meta WHERE key = ?');
+    return _stmtDeleteMeta.run(key).changes;
+  }
+
+  /** Count non-empty meta rows whose key starts with `prefix` (device tokens per user). */
+  function countMetaByPrefix(prefix) {
+    const p = String(prefix || '');
+    if (!p) return 0;
+    // substr, not LIKE: a username may contain `%` / `_` and must not turn into a pattern.
+    _stmtCountMetaByPrefix ??= db.prepare(`SELECT COUNT(*) AS n FROM meta WHERE value != '' AND substr(key, 1, ?) = ?`);
+    return Number(_stmtCountMetaByPrefix.get(p.length, p)?.n) || 0;
+  }
+
+  /** Non-empty meta rows whose key starts with `prefix`, for small per-user lists (device tokens). */
+  function listMetaByPrefix(prefix) {
+    const p = String(prefix || '');
+    if (!p) return [];
+    _stmtListMetaByPrefix ??= db.prepare(
+      `SELECT key, value FROM meta WHERE value != '' AND substr(key, 1, ?) = ? ORDER BY key`
+    );
+    return _stmtListMetaByPrefix.all(p.length, p);
+  }
+
+  /** Дешёвые счётчики дашборда: без COUNT(DISTINCT) по VIEW на миллионах строк.
+   *  Тот же SQL пишет поток обслуживания (db-maintenance-worker.js) — не дублировать врозь. */
+  function writeLibraryStatsSnapshot() {
+    _stmtLibraryStats ??= db.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM books b
+          LEFT JOIN sources s ON s.id = b.source_id
+          WHERE b.deleted = 0 AND (b.source_id IS NULL OR s.enabled = 1)
+        ) AS totalBooks,
+        (SELECT COUNT(*) FROM authors) AS totalAuthors,
+        (SELECT COUNT(*) FROM series_catalog) AS totalSeries,
+        (SELECT COUNT(*) FROM genres_catalog) AS totalGenres,
+        (SELECT COUNT(*) FROM (
+          SELECT 1 FROM books WHERE deleted = 0 GROUP BY COALESCE(NULLIF(lang, ''), 'unknown')
+        )) AS totalLanguages
+    `);
+    const row = _stmtLibraryStats.get();
+    const snapshot = {
+      totalBooks: Number(row?.totalBooks) || 0,
+      totalAuthors: Number(row?.totalAuthors) || 0,
+      totalSeries: Number(row?.totalSeries) || 0,
+      totalGenres: Number(row?.totalGenres) || 0,
+      totalLanguages: Number(row?.totalLanguages) || 0
+    };
+    setMeta(LIBRARY_STATS_META_KEY, JSON.stringify(snapshot));
+    setMeta('catalog_distinct_langs', JSON.stringify(
+      db.prepare(`SELECT DISTINCT lang FROM books WHERE lang != '' ORDER BY lang`).all().map((r) => r.lang)
+    ));
+    setMeta('catalog_distinct_exts', JSON.stringify(
+      db.prepare(`SELECT DISTINCT ext FROM books WHERE ext != '' ORDER BY ext`).all().map((r) => r.ext)
+    ));
+    return snapshot;
+  }
+
+  function getLibraryStatsSnapshot() {
+    try {
+      const raw = getMeta(LIBRARY_STATS_META_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      if (!Number.isFinite(Number(parsed.totalBooks))) return null;
+      return {
+        totalBooks: Number(parsed.totalBooks) || 0,
+        totalAuthors: Number(parsed.totalAuthors) || 0,
+        totalSeries: Number(parsed.totalSeries) || 0,
+        totalGenres: Number(parsed.totalGenres) || 0,
+        totalLanguages: Number(parsed.totalLanguages) || 0
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Точечная правка book_count для одной книги (delta = ±1) вместо полного пересчёта
+   * (три GROUP BY по всей библиотеке). Вызывать только если книга видна в active_books
+   * до скрытия / после восстановления — иначе счётчики разойдутся.
+   */
+  function adjustCatalogCountsForBook(bookId, delta) {
+    const id = String(bookId);
+    const kindMap = getCatalogLangKind();
+    db.transaction(() => {
+      db.prepare(`UPDATE authors SET book_count = MAX(0, COALESCE(book_count, 0) + ?)
+        WHERE id IN (SELECT author_id FROM book_authors WHERE book_id = ?)`).run(delta, id);
+      db.prepare(`UPDATE series_catalog SET book_count = MAX(0, COALESCE(book_count, 0) + ?)
+        WHERE id IN (SELECT series_id FROM book_series WHERE book_id = ?)`).run(delta, id);
+      db.prepare(`UPDATE genres_catalog SET book_count = MAX(0, COALESCE(book_count, 0) + ?)
+        WHERE id IN (SELECT genre_id FROM book_genres WHERE book_id = ?)`).run(delta, id);
+      const lang = db.prepare("SELECT COALESCE(lang, '') AS lang FROM books WHERE id = ?").get(id)?.lang ?? '';
+      for (const [kind, link, key] of [[kindMap.authors, 'book_authors', 'author_id'], [kindMap.series, 'book_series', 'series_id'], [kindMap.genres, 'book_genres', 'genre_id']]) {
+        db.prepare(`INSERT OR IGNORE INTO catalog_lang_counts (kind, id, lang, book_count)
+          SELECT ?, ${key}, ?, 0 FROM ${link} WHERE book_id = ?`).run(kind, lang, id);
+        db.prepare(`UPDATE catalog_lang_counts SET book_count = MAX(0, book_count + ?)
+          WHERE kind = ? AND lang = ? AND id IN (SELECT ${key} FROM ${link} WHERE book_id = ?)`).run(delta, kind, lang, id);
+      }
+    })();
+    const snapshot = getLibraryStatsSnapshot();
+    if (snapshot) {
+      snapshot.totalBooks = Math.max(0, snapshot.totalBooks + delta);
+      setMeta(LIBRARY_STATS_META_KEY, JSON.stringify(snapshot));
+    }
+  }
+
+  function isBookInActiveView(bookId) {
+    return Boolean(db.prepare('SELECT 1 FROM active_books WHERE id = ? LIMIT 1').get(String(bookId)));
+  }
+
+  function invalidateSettingsCache() {
+    _settingCache.clear();
+  }
+
+  function getSetting(key) {
+    const cached = _settingCache.get(key);
+    if (cached !== undefined) return cached;
+    _stmtGetSetting ??= db.prepare('SELECT value FROM settings WHERE key = ?');
+    const row = _stmtGetSetting.get(key);
+    const value = row?.value || '';
+    _settingCache.set(key, value);
+    return value;
+  }
+
+  /**
+   * Runs `fn` against the settings as if its writes happened, then rolls every write back (one
+   * transaction, never committed — other cluster workers see nothing). Returns what `fn` returned.
+   * Used to turn an unsaved form (e.g. the appearance live preview) into normalized setting values
+   * through the very same save code. The settings cache is dropped afterwards (it saw the rolled-back
+   * values).
+   */
+  function dryRunSettings(fn) {
+    const ROLLBACK = Symbol('rollback');
+    let out;
+    try {
+      db.transaction(() => {
+        out = fn();
+        throw ROLLBACK;
+      })();
+    } catch (error) {
+      if (error !== ROLLBACK) throw error;
+    } finally {
+      invalidateSettingsCache();
+    }
+    return out;
+  }
+
+  function setSetting(key, value) {
+    _stmtSetSetting ??= db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    _stmtSetSetting.run(key, String(value ?? ''));
+    _settingCache.delete(key);
+  }
+
+  /** Read admin overrides (empty = env / auto profile) and apply them to this process's connection. */
+  function applyDbMemorySettings() {
+    const L = DB_MEMORY_LIMITS;
+    const cacheMb = clampInt(getSetting('db_cache_mb') || NaN, L.cacheMinMb, L.cacheMaxMb) ?? config.sqliteCacheSizeMb;
+    const mmapMb = clampInt(getSetting('db_mmap_mb') || NaN, L.mmapMinMb, L.mmapMaxMb) ?? config.sqliteMmapSizeMb;
+    const nextCacheKb = cacheMb * 1024;
+    const nextMmap = mmapMb * 1024 * 1024;
+    setCacheSizeKb(nextCacheKb);
+    setMmapSize(nextMmap);
+    db.pragma(`cache_size = -${nextCacheKb}`);
+    db.pragma(`mmap_size = ${nextMmap}`);
+    return { cacheMb, mmapMb };
+  }
+
+  /** Save admin values ('' / null = back to env / auto) and apply them right away. */
+  function saveDbMemorySettings({ cacheMb, mmapMb }) {
+    const L = DB_MEMORY_LIMITS;
+    const c = cacheMb === '' || cacheMb == null ? null : clampInt(cacheMb, L.cacheMinMb, L.cacheMaxMb);
+    const m = mmapMb === '' || mmapMb == null ? null : clampInt(mmapMb, L.mmapMinMb, L.mmapMaxMb);
+    setSetting('db_cache_mb', c == null ? '' : String(c));
+    setSetting('db_mmap_mb', m == null ? '' : String(m));
+    return applyDbMemorySettings();
+  }
+
+  /** Current values, where they come from, and the recommendation for the admin card. */
+  function getDbMemoryInfo() {
+    const totalMemMb = Math.round(os.totalmem() / (1024 * 1024));
+    let dbSizeMb = 0;
+    try { dbSizeMb = Math.round(fs.statSync(config.dbPath).size / (1024 * 1024)); } catch { /* ignore */ }
+    const custom = getSetting('db_cache_mb') !== '' || getSetting('db_mmap_mb') !== '';
+    return {
+      totalMemMb,
+      dbSizeMb,
+      cacheMb: Math.round(getCacheSizeKb() / 1024),
+      mmapMb: Math.round(getMmapSize() / (1024 * 1024)),
+      defaultCacheMb: config.sqliteCacheSizeMb,
+      defaultMmapMb: config.sqliteMmapSizeMb,
+      custom,
+      recommended: recommendDbMemory({ totalMemMb, dbSizeMb }),
+      limits: DB_MEMORY_LIMITS
+    };
+  }
+
+  /**
+   * Список всех уникальных языков из таблицы books (включая удалённые/отключённые),
+   * чтобы админ видел полную картину.
+   */
+  function getDistinctLanguages() {
+    _stmtDistinctLanguagesDb ??= db.prepare(`
+      SELECT COALESCE(NULLIF(lang, ''), 'unknown') AS code, COUNT(*) AS bookCount
+      FROM books WHERE deleted = 0
+      GROUP BY COALESCE(NULLIF(lang, ''), 'unknown')
+      ORDER BY bookCount DESC
+    `);
+    return _stmtDistinctLanguagesDb.all();
+  }
+
+  /**
+   * Все жанры с количеством книг (из raw books, не active_books),
+   * чтобы админ видел полную картину.
+   */
+  function getDistinctGenres() {
+    _stmtDistinctGenresDb ??= db.prepare(`
+      SELECT g.name AS code, COALESCE(g.display_name, g.name) AS displayName,
+             COUNT(bg.book_id) AS bookCount
+      FROM genres_catalog g
+      JOIN book_genres bg ON bg.genre_id = g.id
+      JOIN books b ON b.id = bg.book_id AND b.deleted = 0
+      GROUP BY g.id
+      ORDER BY bookCount DESC
+    `);
+    return _stmtDistinctGenresDb.all();
+  }
+
+  return {
+    resetStatements,
+    getMeta,
+    setMeta,
+    deleteMeta,
+    countMetaByPrefix,
+    listMetaByPrefix,
+    writeLibraryStatsSnapshot,
+    adjustCatalogCountsForBook,
+    isBookInActiveView,
+    getLibraryStatsSnapshot,
+    invalidateSettingsCache,
+    getSetting,
+    dryRunSettings,
+    setSetting,
+    applyDbMemorySettings,
+    saveDbMemorySettings,
+    getDbMemoryInfo,
+    getDistinctLanguages,
+    getDistinctGenres
+  };
+}

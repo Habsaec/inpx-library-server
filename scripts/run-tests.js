@@ -97,11 +97,11 @@ function coverageArgs() {
     '--experimental-test-coverage',
     '--test-coverage-include=src/**',
     '--test-coverage-exclude=test/**',
-    /* A floor, not a target: the numbers now are ~82 / 69 / 82, so a drop of a few points fails CI.
+    /* A floor, not a target: the numbers now are ~83 / 69 / 83, so a drop of a few points fails CI.
        Raise them when the suite gets better, never lower to make a red build green. */
-    '--test-coverage-lines=78',
-    '--test-coverage-branches=67',
-    '--test-coverage-functions=78',
+    '--test-coverage-lines=80',
+    '--test-coverage-branches=68',
+    '--test-coverage-functions=80',
   ];
 }
 

@@ -669,6 +669,19 @@ test('admin operations & sources API: backups, exports, reindex controls, cache,
   const clearEv = await fetch(`${base}/admin/events/clear`, { method: 'POST', redirect: 'manual' });
   assert.equal(clearEv.status, 302);
 
+  // Admin users CRUD (create, update, block, unblock, delete)
+  const postForm = (p, body) => fetch(`${base}${p}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(body),
+    redirect: 'manual'
+  });
+  assert.equal((await postForm('/admin/users/create', { username: 'routeusr1', password: 'RouteUser1!', role: 'user' })).status, 302);
+  assert.equal((await postForm('/admin/users/update', { username: 'routeusr1', role: 'user', email: 'routeusr1@example.test' })).status, 302);
+  assert.equal((await postForm('/admin/users/block', { username: 'routeusr1', blocked: '1' })).status, 302);
+  assert.equal((await postForm('/admin/users/block', { username: 'routeusr1', blocked: '0' })).status, 302);
+  assert.equal((await postForm('/admin/users/delete', { username: 'routeusr1' })).status, 302);
+
   // Users export/import & settings export
   const usersExp = await fetch(`${base}/api/operations/users-export`);
   assert.equal(usersExp.status, 200);
