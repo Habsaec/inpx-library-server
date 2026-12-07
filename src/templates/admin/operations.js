@@ -1,0 +1,499 @@
+/**
+ * Admin operations, DB memory, and update/backup templates.
+ */
+import {
+  escapeHtml, csrfHiddenField, pageShell, renderEmptyState,
+  renderAlert, t, tp, getLocale, countLabel, formatLocaleDateShort
+} from '../shared.js';
+
+export function renderOperations({ user, stats = {}, indexStatus = {}, operations = {}, defaultLocale = 'auto', flash = '', dbMemory = null, csrfToken = '' }) {
+  /* Сплошной цвет по тому же градиенту (для одиночных элементов — donut, иконки и т.п.).
+     0-70% → зелёный → жёлтый; 70-100% → жёлтый → красный. */
+  const monitorSeverityColor = (value) => {
+    const pct = Math.max(0, Math.min(100, Number(value) || 0));
+    const c0 = { r: 63, g: 185, b: 94 };
+    const c1 = { r: 226, g: 187, b: 79 };
+    const c2 = { r: 217, g: 80, b: 80 };
+    const lerp = (a, b, t) => Math.round(a + (b - a) * t);
+    let out;
+    if (pct <= 70) {
+      const t = pct / 70;
+      out = { r: lerp(c0.r, c1.r, t), g: lerp(c0.g, c1.g, t), b: lerp(c0.b, c1.b, t) };
+    } else {
+      const t = (pct - 70) / 30;
+      out = { r: lerp(c1.r, c2.r, t), g: lerp(c1.g, c2.g, t), b: lerp(c1.b, c2.b, t) };
+    }
+    return `rgb(${out.r}, ${out.g}, ${out.b})`;
+  };
+  const monitorBarGradient = (value) => {
+    const pct = Math.max(0, Math.min(100, Number(value) || 0));
+    const c0 = { r: 63, g: 185, b: 94 };   // green
+    const c1 = { r: 226, g: 187, b: 79 };  // yellow
+    const c2 = { r: 217, g: 80, b: 80 };   // red
+    const lerp = (a, b, t) => Math.round(a + (b - a) * t);
+    let out;
+    if (pct <= 70) {
+      const t = pct / 70;
+      out = {
+        r: lerp(c0.r, c1.r, t),
+        g: lerp(c0.g, c1.g, t),
+        b: lerp(c0.b, c1.b, t)
+      };
+    } else {
+      const t = (pct - 70) / 30;
+      out = {
+        r: lerp(c1.r, c2.r, t),
+        g: lerp(c1.g, c2.g, t),
+        b: lerp(c1.b, c2.b, t)
+      };
+    }
+    return `linear-gradient(90deg, rgb(${c0.r}, ${c0.g}, ${c0.b}) 0%, rgb(${out.r}, ${out.g}, ${out.b}) 100%)`;
+  };
+  const uptimeSec = operations.uptimeSeconds || 0;
+  const days = Math.floor(uptimeSec / 86400);
+  const hrs = Math.floor((uptimeSec % 86400) / 3600);
+  const mins = Math.floor((uptimeSec % 3600) / 60);
+  const dU = t('time.dayShort');
+  const hU = t('time.hourShort');
+  const mU = t('time.minShort');
+  const uptimeStr = days ? `${days}${dU} ${hrs}${hU} ${mins}${mU}` : hrs ? `${hrs}${hU} ${mins}${mU}` : `${mins}${mU}`;
+  const dbSizeMB = operations.dbSizeBytes ? (operations.dbSizeBytes / 1024 / 1024).toFixed(1) : t('common.dash');
+  const loc = getLocale() === 'en' ? 'en-US' : 'ru-RU';
+  /* CPU: % от общей мощности (нормирован на количество ядер). */
+  const cpuAllPct = Number(operations.cpuAll ?? operations.cpuPercent);
+  const cpuSinglePct = Number(operations.cpuSingle);
+  const fmtPct = (n) => Number.isFinite(n) ? n.toLocaleString(loc, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : t('common.dash');
+  /* Same text as the client poll: «% всей машины · % на ядро» (bar and graph = one core). */
+  const cpuStr = `${fmtPct(cpuAllPct)}% · ${fmtPct(cpuSinglePct)}% ${escapeHtml(t('admin.monitor.cpuSingleSuffix'))}`;
+  /* «Память приложения»: RSS (Resident Set Size) — то, что показывает ОС в htop.
+     Раньше я показывал V8 heap, но это лишь ~5% от реальной памяти процесса —
+     SQLite page cache живёт в нативной C++-памяти и в heap не видна. Админу нужна
+     цифра, совпадающая с тем, что он видит в системных мониторах. Полоска —
+     доля памяти всего хоста: на 4 ГБ NAS 600 МБ даст осязаемые ~15%. */
+  const rssMemMb = Number(operations.memoryMB);
+  const systemMemMb = Number(operations.systemMemoryMB);
+  const memPct = Number.isFinite(rssMemMb) && Number.isFinite(systemMemMb) && systemMemMb > 0
+    ? Math.max(0, Math.min(100, (rssMemMb / systemMemMb) * 100))
+    : 0;
+  /* Тот же auto-unit как в БД: МБ при <1 ГБ, иначе ГБ. */
+  const fmtMemMb = (mb, totalMb) => {
+    if (!Number.isFinite(mb)) return t('common.dash');
+    const cur = mb >= 1024
+      ? `${(mb / 1024).toLocaleString(loc, { maximumFractionDigits: 2, minimumFractionDigits: 2 })} ${t('common.unitGB')}`
+      : `${mb.toLocaleString(loc, { maximumFractionDigits: 0 })} ${t('common.unitMB')}`;
+    if (!Number.isFinite(totalMb) || totalMb <= 0) return cur;
+    const totalStr = totalMb >= 1024
+      ? `${(totalMb / 1024).toLocaleString(loc, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} ${t('common.unitGB')}`
+      : `${totalMb.toLocaleString(loc, { maximumFractionDigits: 0 })} ${t('common.unitMB')}`;
+    return `${cur} ${escapeHtml(tp('admin.monitor.memOfTotal', { total: totalStr }))}`;
+  };
+  const memStr = fmtMemMb(rssMemMb, systemMemMb);
+  /* Event-loop lag — главный индикатор «висит/не висит» сервер.
+     Полоска нормализована к 200мс (всё что выше 200мс — это уже плохо). */
+  const loopP50 = Number(operations.loopLagP50Ms);
+  const loopP99 = Number(operations.loopLagP99Ms);
+  const loopPct = Number.isFinite(loopP99)
+    ? Math.max(0, Math.min(100, (loopP99 / 200) * 100))
+    : 0;
+  const loopStr = Number.isFinite(loopP50) && Number.isFinite(loopP99)
+    ? `p50 ${loopP50.toLocaleString(loc, { maximumFractionDigits: 1 })} · p99 ${loopP99.toLocaleString(loc, { maximumFractionDigits: 1 })} ${escapeHtml(t('common.unitMs'))}`
+    : t('common.dash');
+
+  const diskTotal = Number(operations.diskTotalMB);
+  const diskFree = Number(operations.diskFreeMB);
+  const diskUsed = Number.isFinite(diskTotal) && Number.isFinite(diskFree)
+    ? Math.max(0, diskTotal - diskFree)
+    : NaN;
+  const diskTotalGb = Number.isFinite(diskTotal) ? (diskTotal / 1024) : NaN;
+  const diskFreeGb = Number.isFinite(diskFree) ? (diskFree / 1024) : NaN;
+  const diskPct = Number.isFinite(diskUsed) && Number.isFinite(diskTotal) && diskTotal > 0
+    ? Math.max(0, Math.min(100, (diskUsed / diskTotal) * 100))
+    : 0;
+  const diskStr = Number.isFinite(diskFreeGb) && Number.isFinite(diskTotalGb)
+    ? escapeHtml(tp('admin.monitor.diskFreeOf', {
+      free: diskFreeGb.toLocaleString(loc, { maximumFractionDigits: 1, minimumFractionDigits: 1 }),
+      total: diskTotalGb.toLocaleString(loc, { maximumFractionDigits: 1, minimumFractionDigits: 1 }),
+      unit: t('common.unitGB')
+    }))
+    : t('common.dash');
+  /* Раздельные значения для статистики под полосой (used / free / total).
+     Авто-единица: при ≥1 ГБ — ГБ, иначе МБ. */
+  const fmtDiskMb = (mb) => {
+    if (!Number.isFinite(mb)) return t('common.dash');
+    if (mb >= 1024) return `${(mb / 1024).toLocaleString(loc, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} ${t('common.unitGB')}`;
+    return `${mb.toLocaleString(loc, { maximumFractionDigits: 0 })} ${t('common.unitMB')}`;
+  };
+  const diskUsedStr = fmtDiskMb(diskUsed);
+  const diskFreeStr = fmtDiskMb(diskFree);
+  const diskTotalStr = fmtDiskMb(diskTotal);
+  /* «База данных»: цветной сегментированный бар по категориям содержимого
+     (Книги / Каталоги / Кеш обложек / Сайдкары / Активность / Прочее).
+     dbSize/diskTotal-полоска всегда болталась у нуля — не информативно.
+     Здесь сразу видно «что весит больше всего» — обычно либо книги+FTS,
+     либо кеш обложек, а каталоги и активность остаются тонкой полоской. */
+  const dbMbNum = Number(dbSizeMB);
+  const dbStr = Number.isFinite(dbMbNum)
+    ? (dbMbNum >= 1024
+      ? `${(dbMbNum / 1024).toLocaleString(loc, { maximumFractionDigits: 2, minimumFractionDigits: 2 })} ${escapeHtml(t('common.unitGB'))}`
+      : `${dbMbNum.toLocaleString(loc, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} ${escapeHtml(t('common.unitMB'))}`)
+    : t('common.dash');
+  const dbBreakdown = operations.dbBreakdown || { supported: false, segments: [], total: 0 };
+  /* Подготовка читаемого формата размера сегмента для tooltip и легенды. */
+  const fmtBytes = (bytes) => {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024*1024*1024)).toLocaleString(loc, { maximumFractionDigits: 2, minimumFractionDigits: 2 })} ${t('common.unitGB')}`;
+    if (n >= 1024 * 1024) return `${(n / (1024*1024)).toLocaleString(loc, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} ${t('common.unitMB')}`;
+    if (n >= 1024) return `${(n / 1024).toLocaleString(loc, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} ${t('common.unitKB') || 'KB'}`;
+    return `${n} B`;
+  };
+  const dbSegmentsHtml = dbBreakdown.segments && dbBreakdown.segments.length
+    ? dbBreakdown.segments.map((s) => `<span class="db-seg db-seg-${escapeHtml(s.key)}" style="width:${s.pct.toFixed(2)}%" title="${escapeHtml(t('admin.monitor.dbSeg.' + s.key) || s.key)}: ${escapeHtml(fmtBytes(s.bytes))}"></span>`).join('')
+    : '';
+  const dbLegendHtml = dbBreakdown.segments && dbBreakdown.segments.length
+    ? dbBreakdown.segments.map((s) => `<span class="db-legend-item"><i class="db-seg-dot db-seg-${escapeHtml(s.key)}"></i><span class="db-legend-label">${escapeHtml(t('admin.monitor.dbSeg.' + s.key) || s.key)}</span><span class="db-legend-size muted">${escapeHtml(fmtBytes(s.bytes))}</span></span>`).join('')
+    : '';
+  const cacheMB =
+    operations.cacheApproxBytes != null
+      ? (operations.cacheApproxBytes / 1024 / 1024).toLocaleString(loc, {
+          maximumFractionDigits: 1,
+          minimumFractionDigits: 1
+        })
+      : t('common.dash');
+  const srcCount = (operations.sources || []).length;
+  const sourcesLine = srcCount ? countLabel('source', srcCount) : t('admin.sourcesNone');
+  /* Сводка по последней (или текущей) индексации для чипа в верхней панели:
+     итоги live-сессии → дата последнего успешного сканирования источника (как на
+     /admin/sources: scanReport.lastSuccessAt, иначе sources.lastIndexedAt) → meta
+     indexed_at (operations.lastIndexedAt). Иначе «нет данных». */
+  const lastImported = Number(operations.lastIndexImported) || 0;
+  const lastUnique = Number(operations.lastIndexUnique) || 0;
+  const parseTs = (value) => {
+    const ts = Date.parse(String(value || ''));
+    return Number.isFinite(ts) ? ts : 0;
+  };
+  const sourceScanTs = (operations.sources || []).reduce((max, source) => {
+    const ts = parseTs(source?.scanReport?.lastSuccessAt || source?.lastIndexedAt || '');
+    return ts > max ? ts : max;
+  }, 0);
+  const lastIndexedTs = Math.max(parseTs(operations.lastIndexedAt), sourceScanTs);
+  const lastIndexedDate = lastIndexedTs ? formatLocaleDateShort(new Date(lastIndexedTs).toISOString()) : '';
+  const lastIndexSummary = (lastImported > 0 || lastUnique > 0)
+    ? tp('admin.statsLastIndex', {
+        imported: lastImported.toLocaleString(loc),
+        unique: lastUnique.toLocaleString(loc)
+      })
+    : lastIndexedDate
+      ? tp('admin.statsLastIndexAt', { date: lastIndexedDate })
+      : t('admin.statsLastIndexEmpty');
+  const content = `
+    <div data-operations-dashboard>
+      ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.operations.intro'))}</p>
+
+      <div class="admin-status-bar">
+        <span class="admin-chip"><strong data-operations-field="statsBooks">${escapeHtml(countLabel('book', Number(operations.totalBooks ?? stats.totalBooks) || 0))}</strong></span>
+        <span class="admin-chip"><strong data-operations-field="statsAuthors">${escapeHtml(countLabel('author', Number(operations.totalAuthors ?? stats.totalAuthors) || 0))}</strong></span>
+        <span class="admin-chip"><strong data-operations-field="statsSeries">${escapeHtml(countLabel('series', Number(operations.totalSeries ?? stats.totalSeries) || 0))}</strong></span>
+        <span class="admin-chip" title="${escapeHtml(t('admin.duplicates.suppressedTitle'))}"><strong data-operations-field="statsSuppressed">${escapeHtml(tp('admin.statsSuppressed', { n: (Number(operations.suppressedCount) || 0).toLocaleString(loc) }))}</strong></span>
+        <span class="admin-chip" title="${escapeHtml(t('admin.statsDeletedTitle'))}"><strong data-operations-field="statsDeleted">${escapeHtml(tp('admin.statsDeleted', { n: (Number(operations.deletedCount) || 0).toLocaleString(loc) }))}</strong></span>
+        <span class="admin-sep"></span>
+        <span class="admin-chip" data-index-field="active">${indexStatus.active ? escapeHtml(t('admin.indexUpdating')) : escapeHtml(t('admin.indexReady'))}</span>
+        ${(() => {
+          const fts = indexStatus?.ftsStatus || operations?.ftsStatus || {};
+          const st = fts.status || '';
+          const warn = st === 'dirty' || st === 'desynced' || st === 'rebuilding' || operations?.ftsRebuildRunning;
+          const label = st === 'ok' ? t('admin.ftsStatusOk')
+            : st === 'dirty' ? t('admin.ftsStatusDirty')
+              : st === 'rebuilding' || operations?.ftsRebuildRunning ? t('admin.ftsStatusRebuilding')
+                : st === 'desynced' ? t('admin.ftsStatusDesynced')
+                  : st === 'empty' ? t('admin.ftsStatusEmpty')
+                    : t('admin.ftsStatusUnknown');
+          const tip = tp('admin.ftsStatusTip', {
+            books: Number(fts.booksCount) || 0,
+            fts: Number(fts.ftsDocCount) || 0
+          });
+          return `<span class="admin-chip${warn ? ' admin-chip--warn' : ''}" title="${escapeHtml(tip)}" data-operations-field="ftsStatus" data-fts-status="${escapeHtml(st)}">${escapeHtml(label)}</span>`;
+        })()}
+        <span class="admin-chip" title="${escapeHtml(t('admin.statsLastIndexTitle'))}"><span data-operations-field="statsLastIndex">${escapeHtml(lastIndexSummary)}</span></span>
+        <span class="admin-sep"></span>
+        <span class="admin-chip" data-operations-field="uptime">${escapeHtml(tp('admin.uptime', { s: uptimeStr }))}</span>
+        <span class="admin-chip">${escapeHtml(tp('admin.ram', { mb: operations.memoryMB || t('common.dash') }))}</span>
+        <span class="admin-chip">${escapeHtml(tp('admin.db', { mb: dbSizeMB }))}</span>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-action-item">
+          <div class="admin-action-item-info">
+            <strong>${escapeHtml(t('admin.sourcesBlock'))}</strong>
+            <span class="muted">${escapeHtml(sourcesLine)}</span>
+          </div>
+          <div class="admin-actions-row">
+            <a href="/admin/sources" class="button">${escapeHtml(t('admin.manage'))}</a>
+          </div>
+        </div>
+        <hr class="admin-divider">
+        <div class="admin-action-item">
+          <div class="admin-action-item-info">
+            <strong>${escapeHtml(t('admin.monitor.title'))}</strong>
+            <span class="muted">${escapeHtml(t('admin.monitor.hint'))}</span>
+            <div class="monitor-grid">
+              <div class="monitor-item monitor-item--graph" data-monitor-key="cpu" title="${escapeHtml(t('admin.monitor.cpuHint'))}">
+                <div class="monitor-item-top">
+                  <span class="monitor-label">${escapeHtml(t('admin.monitor.cpu'))}</span>
+                  <span class="monitor-value" data-operations-field="monitorCpu">${cpuStr}</span>
+                </div>
+                <div class="monitor-meter"><span data-operations-field="monitorCpuBar" style="width:${Number.isFinite(cpuSinglePct) ? cpuSinglePct : 0}%;background:${monitorBarGradient(Number.isFinite(cpuSinglePct) ? cpuSinglePct : 0)}"></span></div>
+                <div class="spark-stats" data-operations-field="monitorCpuStats"></div>
+                <svg class="monitor-spark monitor-spark--lg" data-operations-field="monitorCpuSpark" aria-hidden="true"></svg>
+              </div>
+              <div class="monitor-item monitor-item--graph" data-monitor-key="mem" title="${escapeHtml(t('admin.monitor.memHint'))}">
+                <div class="monitor-item-top">
+                  <span class="monitor-label">${escapeHtml(t('admin.monitor.mem'))}</span>
+                  <span class="monitor-value" data-operations-field="monitorMem">${memStr}</span>
+                </div>
+                <div class="monitor-meter"><span data-operations-field="monitorMemBar" style="width:${memPct.toFixed(1)}%;background:${monitorBarGradient(memPct)}"></span></div>
+                <div class="spark-stats" data-operations-field="monitorMemStats"></div>
+                <svg class="monitor-spark monitor-spark--lg" data-operations-field="monitorMemSpark" aria-hidden="true"></svg>
+              </div>
+              <div class="monitor-item" data-monitor-key="db" title="${escapeHtml(t('admin.monitor.dbHint'))}">
+                <div class="monitor-item-top">
+                  <span class="monitor-label">${escapeHtml(t('admin.monitor.dbTile'))}</span>
+                  <span class="monitor-value" data-operations-field="monitorDb">${dbStr}</span>
+                </div>
+                <div class="db-stacked-bar" data-operations-field="monitorDbStack">${dbSegmentsHtml}</div>
+                <div class="db-legend" data-operations-field="monitorDbLegend">${dbLegendHtml}</div>
+                <small class="monitor-hint">${escapeHtml(t('admin.monitor.dbHint'))}</small>
+              </div>
+              <div class="monitor-item monitor-item--disk" data-monitor-key="disk" title="${escapeHtml(t('admin.monitor.diskHint'))}">
+                <div class="monitor-item-top">
+                  <span class="monitor-label">${escapeHtml(t('admin.monitor.disk'))}</span>
+                  <span class="monitor-value" data-operations-field="monitorDiskPct">${diskPct.toFixed(0)}%</span>
+                </div>
+                <div class="disk-bar-track" data-disk-thresholds aria-hidden="true">
+                  <span class="disk-bar-fill"
+                        data-operations-field="monitorDiskBar"
+                        style="width:${diskPct.toFixed(1)}%;background:${monitorBarGradient(diskPct)}"></span>
+                  <span class="disk-bar-tick disk-bar-tick--warn" style="left:75%"></span>
+                  <span class="disk-bar-tick disk-bar-tick--alert" style="left:90%"></span>
+                </div>
+                <div class="disk-bar-stats">
+                  <span class="disk-bar-stat" data-operations-field="monitorDiskUsed">
+                    <span class="muted">${escapeHtml(t('admin.monitor.diskUsedLabel'))}</span>
+                    <strong>${escapeHtml(diskUsedStr)}</strong>
+                  </span>
+                  <span class="disk-bar-stat" data-operations-field="monitorDiskFree">
+                    <span class="muted">${escapeHtml(t('admin.monitor.diskFreeLabel'))}</span>
+                    <strong>${escapeHtml(diskFreeStr)}</strong>
+                  </span>
+                  <span class="disk-bar-stat" data-operations-field="monitorDiskTotal">
+                    <span class="muted">${escapeHtml(t('admin.monitor.diskTotalLabel'))}</span>
+                    <strong>${escapeHtml(diskTotalStr)}</strong>
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div class="monitor-foot">
+              <span class="muted" data-operations-field="monitorUsers">${escapeHtml(t('admin.monitor.users'))}: ${escapeHtml(tp('admin.monitor.usersFmt', { total: (Number(operations.totalUsers) || 0).toLocaleString(loc), online: (Number(operations.onlineUsers) || 0).toLocaleString(loc) }))}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.maintenance.title'))}</div>
+        ${renderDbMemoryForm({ dbMemory, csrfToken })}
+        <div class="admin-action-item">
+          <div class="admin-action-item-info">
+            <strong>${escapeHtml(t('admin.ftsRebuild'))}</strong>
+            <span class="muted">${escapeHtml(t('admin.ftsRebuildHint'))}</span>
+          </div>
+          <div class="admin-actions-row">
+            <button type="button" data-operation-action="fts-rebuild" data-operation-label="${escapeHtml(t('admin.ftsRebuildBtn'))}" ${operations.ftsRebuildRunning || indexStatus.active ? 'disabled' : ''}>${escapeHtml(t('admin.ftsRebuildBtn'))}</button>
+          </div>
+        </div>
+        <div class="admin-action-item">
+          <div class="admin-action-item-info">
+            <strong>${escapeHtml(t('admin.cache'))}</strong>
+            <span class="muted">${escapeHtml(t('admin.cacheHint'))}</span>
+            <span class="muted" data-operations-field="cacheCountInline">${countLabel('record', operations.cacheCount)} · ${cacheMB} ${escapeHtml(t('common.unitMB'))}</span>
+          </div>
+          <div class="admin-actions-row">
+            <button type="button" data-operation-action="cache-clear" data-operation-label="${escapeHtml(t('admin.cacheClear'))}">${escapeHtml(t('admin.cacheClear'))}</button>
+          </div>
+        </div>
+        <div class="admin-action-item">
+          <div class="admin-action-item-info">
+            <strong>${escapeHtml(t('admin.restart'))}</strong>
+            <span class="muted">${escapeHtml(t('admin.restartHint'))}</span>
+          </div>
+          <div class="admin-actions-row">
+            <button type="button" data-operation-action="restart" data-operation-label="${escapeHtml(t('admin.restartBtn'))}" class="button-danger">${escapeHtml(t('admin.restartBtn'))}</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:none;">
+        <span data-index-field="error" ${indexStatus.error ? '' : 'style="display:none"'}>${indexStatus.error ? escapeHtml(t('admin.errorPrefix')) + ' ' + escapeHtml(indexStatus.error) : ''}</span>
+      </div>
+    </div>
+  `;
+  return pageShell({ title: t('admin.ops.title'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.ops.title') }], mode: 'admin', currentPath: '/admin', csrfToken });
+}
+
+/** «Память базы данных»: table «сейчас / рекомендуется / новое значение» for SQLite page cache + mmap. */
+function renderDbMemoryForm({ dbMemory, csrfToken }) {
+  if (!dbMemory) return '';
+  const mb = (v) => {
+    const n = Math.max(0, Number(v) || 0);
+    return n >= 1024
+      ? `${(n / 1024).toLocaleString(getLocale() === 'en' ? 'en-US' : 'ru-RU', { maximumFractionDigits: 1 })} ${t('common.unitGB')}`
+      : `${n} ${t('common.unitMB')}`;
+  };
+  const { totalMemMb, dbSizeMb, cacheMb, mmapMb, recommended, custom, limits } = dbMemory;
+  const isRecommended = cacheMb === recommended.cacheMb && mmapMb === recommended.mmapMb;
+  const source = custom ? t('admin.dbMemory.sourceCustom') : t('admin.dbMemory.sourceAuto');
+  const row = ({ id, name, label, hint, now, rec, min, max, step }) => `
+                <tr>
+                  <th scope="row"><label for="${id}">${escapeHtml(label)}</label><span class="db-memory-hint">${escapeHtml(hint)}</span></th>
+                  <td class="db-memory-now" data-label="${escapeHtml(t('admin.dbMemory.colNow'))}">${escapeHtml(mb(now))}</td>
+                  <td class="db-memory-rec${now === rec ? ' is-match' : ''}" data-label="${escapeHtml(t('admin.dbMemory.colRecommended'))}">${escapeHtml(mb(rec))}</td>
+                  <td data-label="${escapeHtml(t('admin.dbMemory.colNew'))}"><span class="db-memory-input"><input id="${id}" type="number" name="${name}" value="${now}" min="${min}" max="${max}" step="${step}"><span class="muted">${escapeHtml(t('common.unitMB'))}</span></span></td>
+                </tr>`;
+  return `
+        <form action="/admin/settings/db-memory" method="post" data-track-dirty>
+          ${csrfHiddenField(csrfToken)}
+          <div class="admin-action-item admin-action-item--stack">
+            <div class="admin-action-item-info">
+              <strong>${escapeHtml(t('admin.dbMemory.title'))}</strong>
+              <div class="muted">${escapeHtml(t('admin.dbMemory.hint'))}</div>
+              <div class="muted">${escapeHtml(tp('admin.dbMemory.context', { ram: mb(totalMemMb), db: mb(dbSizeMb) }))}</div>
+              <table class="db-memory-table">
+                <thead><tr>
+                  <th scope="col"></th>
+                  <th scope="col">${escapeHtml(t('admin.dbMemory.colNow'))}<span class="db-memory-hint">${escapeHtml(source)}</span></th>
+                  <th scope="col">${escapeHtml(t('admin.dbMemory.colRecommended'))}</th>
+                  <th scope="col">${escapeHtml(t('admin.dbMemory.colNew'))}</th>
+                </tr></thead>
+                <tbody>${row({ id: 'db-cache-mb', name: 'cacheMb', label: t('admin.dbMemory.cacheLabel'), hint: t('admin.dbMemory.cacheHint'), now: cacheMb, rec: recommended.cacheMb, min: limits.cacheMinMb, max: limits.cacheMaxMb, step: 8 })}${row({ id: 'db-mmap-mb', name: 'mmapMb', label: t('admin.dbMemory.mmapLabel'), hint: tp('admin.dbMemory.mmapHint', { max: mb(limits.mmapMaxMb) }), now: mmapMb, rec: recommended.mmapMb, min: limits.mmapMinMb, max: limits.mmapMaxMb, step: 64 })}
+                </tbody>
+              </table>
+              <div class="muted">${escapeHtml(isRecommended ? t('admin.dbMemory.isRecommended') : (custom ? t('admin.dbMemory.notRecommended') : ''))} ${escapeHtml(t('admin.dbMemory.applyNote'))}</div>
+            </div>
+            <div class="admin-actions-row">
+              ${isRecommended ? '' : `<button type="submit" name="action" value="recommended" class="button button-primary">${escapeHtml(t('admin.dbMemory.applyRecommended'))}</button>`}
+              <button type="submit" name="action" value="save"${isRecommended ? ' class="button button-primary"' : ''}>${escapeHtml(t('admin.dbMemory.saveCustom'))}</button>
+              ${custom ? `<button type="submit" name="action" value="reset">${escapeHtml(t('admin.dbMemory.reset'))}</button>` : ''}
+            </div>
+          </div>
+        </form>
+        <hr class="admin-divider">`;
+}
+
+export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operations = {}, csrfToken = '', portable = { backups: [], schedule: { enabled: true, keep: 7 }, hasPassword: false } }) {
+  const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} ${t('common.unitMB')}` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  const portableRows = (portable.backups || []).map((b) => `
+        <tr data-portable-row="${escapeHtml(b.name)}">
+          <td>${escapeHtml(b.name.replace(/^inpx-portable-/, '').replace(/\.jsonl\.gz(\.enc)?$/, ''))}${b.encrypted ? ` <span class="muted">· ${escapeHtml(t('admin.portable.encryptedTag'))}</span>` : ''}</td>
+          <td class="muted">${escapeHtml(fmtSize(b.size))}</td>
+          <td style="text-align:right;white-space:nowrap;">
+            <a class="button" href="/api/operations/portable-backups/${encodeURIComponent(b.name)}">${escapeHtml(t('admin.portable.downloadShort'))}</a>
+            <button type="button" data-portable-restore-file="${escapeHtml(b.name)}">${escapeHtml(t('admin.portable.restore'))}</button>
+            <button type="button" data-portable-delete="${escapeHtml(b.name)}">${escapeHtml(t('admin.portable.delete'))}</button>
+          </td>
+        </tr>`).join('');
+  const content = `
+    <p class="admin-page-intro">${escapeHtml(t('admin.update.intro'))}</p>
+    <details class="admin-card admin-card-collapsible" data-admin-collapse="portable-backup">
+      <summary>
+        <div class="admin-card-title">${escapeHtml(t('admin.portable.title'))}</div>
+      </summary>
+      <div class="admin-card-collapsible-body">
+      <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.subtitle'))}</div>
+      <div class="admin-field-group" data-portable-password>
+        <span class="admin-field-hint">${escapeHtml(t(portable.hasPassword ? 'admin.portable.pwSet' : 'admin.portable.pwNone'))}</span>
+        <div class="admin-actions-row">
+          <input type="password" id="portable-pw" autocomplete="new-password" placeholder="${escapeHtml(t('admin.portable.pwPlaceholder'))}" style="max-width:280px">
+          <button type="button" id="portable-pw-save">${escapeHtml(t(portable.hasPassword ? 'admin.portable.pwChange' : 'admin.portable.pwSave'))}</button>
+          ${portable.hasPassword ? `<button type="button" id="portable-pw-clear">${escapeHtml(t('admin.portable.pwClear'))}</button>` : ''}
+        </div>
+      </div>
+      <div class="admin-actions-row">
+        <a class="button button-primary" href="/api/operations/portable-backup">${escapeHtml(t('admin.portable.download'))}</a>
+      </div>
+      <form class="admin-field-group" style="margin-top:16px;" data-portable-restore>
+        ${csrfHiddenField(csrfToken)}
+        <strong>${escapeHtml(t('admin.portable.restoreTitle'))}</strong>
+        <span class="admin-field-hint">${escapeHtml(t('admin.portable.restoreHint'))}</span>
+        <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;align-items:flex-start;margin-top:8px;"><input type="checkbox" name="replaceUsers" value="1" style="accent-color:var(--accent);width:16px;height:16px;flex:none;"> <span>${escapeHtml(t('admin.portable.replaceUsers'))}<br><span class="muted">${escapeHtml(t('admin.portable.replaceUsersHint'))}</span></span></label>
+        <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;margin-top:6px;"><input type="checkbox" name="includeSettings" value="1" checked style="accent-color:var(--accent);width:16px;height:16px;flex:none;"> <span>${escapeHtml(t('admin.portable.includeSettings'))}</span></label>
+        <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;margin-top:6px;"><input type="checkbox" name="includeSources" value="1" checked style="accent-color:var(--accent);width:16px;height:16px;flex:none;"> <span>${escapeHtml(t('admin.portable.includeSources'))}</span></label>
+        <input type="password" id="portable-restore-pw" autocomplete="off" placeholder="${escapeHtml(t('admin.portable.restorePwPlaceholder'))}" style="max-width:320px;margin-top:8px;">
+        <div class="admin-actions-row">
+          <label for="portable-restore-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.portable.pick'))}</label>
+          <input type="file" id="portable-restore-input" accept=".gz,application/gzip" style="display:none;">
+          <span id="portable-restore-name" class="muted"></span>
+          <button type="button" id="portable-restore-check" disabled>${escapeHtml(t('admin.portable.check'))}</button>
+          <button type="button" id="portable-restore-apply" class="button button-primary" disabled>${escapeHtml(t('admin.portable.restore'))}</button>
+        </div>
+        <div id="portable-restore-result" class="muted" style="margin-top:10px;white-space:pre-line;"></div>
+      </form>
+      <div class="admin-field-group" style="margin-top:20px;" data-portable-store>
+        <strong>${escapeHtml(t('admin.portable.storedTitle'))}</strong>
+        <span class="admin-field-hint">${escapeHtml(t('admin.portable.storedHint'))}</span>
+        <div class="admin-actions-row">
+          <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;"><input type="checkbox" id="portable-schedule-enabled" style="accent-color:var(--accent);width:16px;height:16px;flex:none;" ${portable.schedule?.enabled ? 'checked' : ''}> <span>${escapeHtml(t('admin.portable.scheduleDaily'))}</span></label>
+          <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;">${escapeHtml(t('admin.portable.keep'))} <input type="number" id="portable-schedule-keep" min="1" max="60" value="${Number(portable.schedule?.keep) || 7}" style="width:70px"></label>
+          <button type="button" id="portable-schedule-save">${escapeHtml(t('admin.save'))}</button>
+          <button type="button" id="portable-make-now" class="button button-primary">${escapeHtml(t('admin.portable.makeNow'))}</button>
+        </div>
+        ${portableRows ? `<div class="admin-table-scroll"><table class="admin-table" style="margin-top:10px;width:100%;"><tbody>${portableRows}</tbody></table></div>` : `${renderEmptyState({ title: t('admin.portable.none'), compact: true })}`}
+      </div>
+      </div>
+    </details>
+    <details class="admin-card">
+      <summary class="admin-card-title" style="cursor:pointer;">${escapeHtml(t('admin.update.legacyTitle'))}</summary>
+      <div class="admin-card-subtitle">${escapeHtml(t('admin.update.legacyHint'))}</div>
+      <div class="admin-actions-row">
+        <a class="button" href="/api/operations/users-export">${escapeHtml(t('admin.update.exportUsers'))}</a>
+        <a class="button" href="/api/operations/settings-export?download=1">${escapeHtml(t('admin.update.exportJson'))}</a>
+      </div>
+      <form class="admin-field-group" style="margin-top:16px;" method="post" action="/api/operations/users-import" enctype="multipart/form-data" data-users-import>
+        ${csrfHiddenField(csrfToken)}
+        <span class="admin-field-hint">${escapeHtml(t('admin.update.importUsersHint'))}</span>
+        <div class="admin-actions-row">
+          <label for="users-import-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.update.importUsersPick'))}</label>
+          <input type="file" id="users-import-input" name="usersJson" accept="application/json,.json" style="display:none;">
+          <span id="users-import-name" class="muted"></span>
+          <button type="submit" id="users-import-btn" disabled>${escapeHtml(t('admin.update.importUsers'))}</button>
+        </div>
+      </form>
+    </details>
+    <div class="admin-card">
+      <div class="admin-card-title">${escapeHtml(t('admin.update.checkTitle'))}</div>
+      <div class="admin-card-subtitle">${escapeHtml(t('admin.update.checkSubtitle'))}</div>
+      <div class="admin-inline-row" style="flex-wrap:wrap;">
+        <button type="button" id="update-check-btn">${escapeHtml(t('admin.update.checkBtn'))}</button>
+        <button type="button" id="update-apply-btn" style="display:none;"></button>
+        <span class="muted">${escapeHtml(t('admin.update.currentVersion'))}: v${escapeHtml(String(operations.appVersion || '?'))}</span>
+      </div>
+      <div id="update-check-status" class="muted" style="margin-top:10px;"></div>
+    </div>
+    <div class="admin-card">
+      <div class="admin-card-title">${escapeHtml(t('admin.update.uploadTitle'))}</div>
+      <div class="admin-card-subtitle">${escapeHtml(t('admin.update.uploadSubtitle'))}</div>
+      <div class="admin-inline-row" style="flex-wrap:wrap;">
+        <label for="update-zip-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.update.pickZip'))}</label>
+        <input type="file" id="update-zip-input" accept=".zip" style="display:none;">
+        <span id="update-zip-name" class="muted"></span>
+        <button type="button" id="update-start-btn" disabled>${escapeHtml(t('admin.update.start'))}</button>
+      </div>
+      <div id="update-progress" style="display:none;margin-top:14px;">
+        <div style="background:var(--field-bg);border:1px solid var(--border);border-radius:6px;overflow:hidden;height:6px;margin-bottom:8px;">
+          <div id="update-progress-bar" style="height:100%;background:var(--accent);width:0%;transition:width .3s;"></div>
+        </div>
+        <pre id="update-log" style="max-height:260px;overflow-y:auto;font-size:.82em;line-height:1.5;white-space:pre-wrap;word-break:break-word;padding:10px;background:var(--field-bg);border:1px solid var(--border);border-radius:6px;margin:0;color:var(--text);"></pre>
+      </div>
+    </div>
+  `;
+  return pageShell({ title: t('admin.nav.backup'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.nav.backup') }], mode: 'admin', currentPath: '/admin/update', csrfToken });
+}

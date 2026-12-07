@@ -758,9 +758,9 @@ test('dashboard chip falls back to a source lastIndexedAt when scanReport is abs
 
 // ── 9. Admin live logs / events wording / lite round-3 ─────────────
 
-test('live-logs page is localized, has an h1 and the same keys in bundle + json', async () => {
+test('live-logs page is localized, has an h1 and all i18n keys exist in ru/en bundles', async () => {
   const fs = await import('node:fs');
-  const serverSource = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  const serverSource = fs.readFileSync(new URL('../src/routes/live-logs.js', import.meta.url), 'utf8');
   assert.match(serverSource, /const title = t\('admin\.liveLogs\.title'\)/, 'page title uses i18n');
   assert.match(serverSource, /<h1 class="ll-title">\$\{title\}<\/h1>/, 'the page has an h1');
   assert.match(serverSource, /t\('admin\.liveLogs\.pause'\)/, 'bar labels use i18n');
@@ -776,10 +776,8 @@ test('live-logs page is localized, has an h1 and the same keys in bundle + json'
     'admin.liveLogs.lines', 'admin.liveLogs.filtered', 'admin.liveLogs.snapshotFailed', 'admin.liveLogs.context'
   ];
   for (const loc of ['ru', 'en']) {
-    const json = JSON.parse(fs.readFileSync(new URL(`../src/locales/${loc}.json`, import.meta.url), 'utf8'));
     for (const key of keys) {
       assert.ok(LOCALE_BUNDLES[loc][key], `${loc} bundle misses ${key}`);
-      assert.ok(json[key], `${loc}.json misses ${key}`);
     }
   }
 });

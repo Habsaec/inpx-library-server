@@ -7,8 +7,8 @@ set -euo pipefail
 # Usage:     chmod +x install.sh && sudo ./install.sh
 # ─────────────────────────────────────────────────────────────────────
 
-REQUIRED_NODE_MAJOR=18
-INSTALL_NODE_MAJOR=20
+REQUIRED_NODE_MAJOR=20
+INSTALL_NODE_MAJOR=24
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 SERVICE_NAME="inpx-library"
 SERVICE_USER="${SUDO_USER:-$(whoami)}"

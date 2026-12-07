@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import os from 'node:os';
 import cluster from 'node:cluster';
 import { spawn } from 'node:child_process';
 import { brotliCompress, constants as zlibConstants } from 'node:zlib';
@@ -10,14 +9,13 @@ import { isServerBusyError } from './services/heavy-task-limiter.js';
 import { isBookFileMissingError } from './fb2.js';
 import { STATIC_ASSET_VERSION } from './templates/shared.js';
 import { getClientI18nScript } from './i18n.js';
-import { monitorEventLoopDelay } from 'node:perf_hooks';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { themeSetPreviewMiddleware, migrateAppearanceSettings } from './services/theme-sets.js';
 import compression from 'compression';
 
 import { config } from './config.js';
-import { runWithLocale, t, getLocale, setDefaultLocale } from './i18n.js';
+import { runWithLocale, t, setDefaultLocale } from './i18n.js';
 import { ApiErrorCode, apiFail } from './api-errors.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerBrowseApiRoutes } from './routes/browse-api.js';
@@ -40,6 +38,7 @@ import { setDisabledDownloadFormats } from './download-formats.js';
 import { setDownloadFilenameStyle } from './download-filename.js';
 import { setFb2WebpMode } from './fb2-webp-images.js';
 import { registerAdminRoutes } from './routes/admin.js';
+import { registerLiveLogsRoutes } from './routes/live-logs.js';
 import { registerLibraryRoutes, detailsCache, getDetailsFull, bookFlibustaSidecarEffective } from './routes/library.js';
 import { registerLiteRoutes } from './routes/lite.js';
 // --- Extracted modules ---
@@ -64,8 +63,25 @@ import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset, 
 import { versionManifestIcons } from './services/pwa-manifest.js';
 import { logSystemEvent } from './services/system-events.js';
 
-import { mirrorIndexingLogsToDataFile, appendIndexDiaryLine } from './services/file-log.js';
+import { mirrorIndexingLogsToDataFile } from './services/file-log.js';
 import { installRuntimeLogCapture } from './services/runtime-logs.js';
+import {
+  getSystemMemoryLimitMB,
+  sampleProcessCpuPercent,
+  sampleEventLoopLag,
+  getDiskUsageForPath,
+  startEventLoopStallDetector
+} from './services/server-metrics.js';
+import {
+  isPostIndexMaintenanceRunning,
+  waitForPostIndexMaintenance,
+  cancelPostIndexMaintenance,
+  isBackfillEnabled,
+  schedulePostIndexMaintenance,
+  mergeSeriesQualifiersAfterIndex,
+  schedulePeriodicWalCheckpoint,
+  runSeriesQualifierMergeDetached
+} from './services/post-index-maintenance.js';
 import { startScanScheduler } from './services/scheduler.js';
 import { startPortableBackupSchedule } from './services/portable-backup-store.js';
 import { startFolderWatcher } from './services/folder-watcher.js';
@@ -73,7 +89,7 @@ import { startTelegramBot, stopTelegramBot, restartTelegramBot, isTelegramBotRun
 import {
   STATS_CACHE_TTL_MS, HOME_SECTIONS_CACHE_TTL_MS
 } from './constants.js';
-import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, analyzeDatabaseYielding, getSmtpSettings, getUserStats, getSetting, setSetting, invalidateSettingsCache, getSources, decryptValue, getMeta, setMeta, rebuildBooksFtsFromContent, ensureBooksFtsTriggers, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getTelegramSettings, invalidateBooksFtsHealthCache, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
+import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, setSetting, invalidateSettingsCache, getSources, decryptValue, getMeta, setMeta, rebuildBooksFtsFromContent, ensureBooksFtsTriggers, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getTelegramSettings, invalidateBooksFtsHealthCache, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
 import { runDbMaintenance, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess, shouldRefreshDbBreakdown } from './services/db-maintenance.js';
 import {
   backfillCatalogSearchFields,
@@ -139,55 +155,6 @@ let lastKnownIndexActive = false;
 let lastIndexProgressLog = 0;
 /** Редкие system-events о ходе индексации (для Live logs / «События»), без спама каждые 12 с. */
 let lastKeyIndexProgressEvent = 0;
-function readCgroupMemoryLimitBytes() {
-  try {
-    const v2 = fs.readFileSync('/sys/fs/cgroup/memory.max', 'utf8').trim();
-    if (v2 !== 'max') {
-      const n = Number(v2);
-      if (Number.isFinite(n) && n > 0 && n < Number.MAX_SAFE_INTEGER) return n;
-    }
-  } catch {}
-  try {
-    const v1 = fs.readFileSync('/sys/fs/cgroup/memory/memory.limit_in_bytes', 'utf8').trim();
-    const n = Number(v1);
-    if (Number.isFinite(n) && n > 0 && n < Number.MAX_SAFE_INTEGER) return n;
-  } catch {}
-  return null;
-}
-
-function readCgroupCpuCount() {
-  try {
-    const v2 = fs.readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim();
-    const parts = v2.split(/\s+/);
-    if (parts.length === 2) {
-      const quota = parts[0] === 'max' ? Infinity : Number(parts[0]);
-      const period = Number(parts[1]);
-      if (Number.isFinite(quota) && Number.isFinite(period) && period > 0 && quota > 0 && quota !== Infinity) {
-        return Math.max(1, quota / period);
-      }
-    }
-  } catch {}
-  try {
-    const quota = Number(fs.readFileSync('/sys/fs/cgroup/cpu/cpu.cfs_quota_us', 'utf8').trim());
-    const period = Number(fs.readFileSync('/sys/fs/cgroup/cpu/cpu.cfs_period_us', 'utf8').trim());
-    if (Number.isFinite(quota) && Number.isFinite(period) && period > 0 && quota > 0) {
-      return Math.max(1, quota / period);
-    }
-  } catch {}
-  return null;
-}
-
-/** Лимит памяти для контейнера (cgroup) или fallback на os.totalmem(). */
-function getSystemMemoryLimitMB() {
-  const cgroup = readCgroupMemoryLimitBytes();
-  if (cgroup) return Math.round(cgroup / 1024 / 1024);
-  return Math.round(os.totalmem() / 1024 / 1024);
-}
-
-/** Количество CPU для контейнера (cgroup) или fallback на os.cpus().length. */
-function getCpuCount() {
-  return readCgroupCpuCount() ?? Math.max(1, Array.isArray(os.cpus()) ? os.cpus().length : 1);
-}
 
 const operationsState = {
   reindexRunning: false,
@@ -205,114 +172,14 @@ const operationsState = {
   lastStopRequestedAt: null
 };
 
-let lastCpuSampleUsage = process.cpuUsage();
-let lastCpuSampleAtMs = Date.now();
-
-/**
- * Замер CPU: возвращает два значения.
- *   - `all`: % от общей мощности (нормирован на количество ядер). 100% = вся машина занята.
- *   - `single`: % от одного ядра (клипуется на 100%). Полезнее для нашей single-threaded
- *     архитектуры (Node + better-sqlite3 синхронно занимают одно ядро).
- */
-function sampleProcessCpuPercent() {
-  const nowMs = Date.now();
-  const usage = process.cpuUsage();
-  const elapsedMs = Math.max(1, nowMs - lastCpuSampleAtMs);
-  const deltaUser = usage.user - lastCpuSampleUsage.user;
-  const deltaSystem = usage.system - lastCpuSampleUsage.system;
-  const cpuCount = getCpuCount();
-  const totalMs = (deltaUser + deltaSystem) / 1000;
-  const ratioAll = totalMs / (elapsedMs * cpuCount);
-  const ratioSingle = totalMs / elapsedMs;
-  const percentAll = Math.max(0, Math.min(100, ratioAll * 100));
-  const percentSingle = Math.max(0, Math.min(100, ratioSingle * 100));
-  lastCpuSampleUsage = usage;
-  lastCpuSampleAtMs = nowMs;
-  return {
-    all: Number(percentAll.toFixed(1)),
-    single: Number(percentSingle.toFixed(1))
-  };
-}
-
-/*
- * Event-loop lag histogram — критически важная метрика для нашей синхронной архитектуры.
- * better-sqlite3 + Express всё блокируют один поток; если loop встал на сотни мс,
- * сервер «висит» для других запросов. Хистограмма раз сэмплируется на каждый
- * snapshot, потом ресетится — окно совпадает с тиком поллера (~5 сек).
- */
-const loopLagHist = monitorEventLoopDelay({ resolution: 20 });
-loopLagHist.enable();
-
-/* Отдельный детектор длинных остановок: пишет в runtime.log каждую блокировку loop дольше
-   порога (по умолчанию 2 с), чтобы жалобы «сервер завис» можно было сопоставить по времени
-   с операцией, а не гадать. Не зависит от histogram выше (тот сбрасывается на snapshot). */
-const LOOP_STALL_LOG_MS = Number(process.env.LOOP_STALL_LOG_MS) || 2000;
-{
-  const STALL_TICK_MS = 500;
-  /* Дольше 5 минут синхронный код не блокирует loop — это сон/гибернация машины или перевод
-     часов (Date.now прыгает). Логируем отдельно, чтобы не читалось как «сервер завис на 12 часов». */
-  const CLOCK_JUMP_MS = 5 * 60 * 1000;
-  let lastTick = Date.now();
-  const stallTimer = setInterval(() => {
-    const now = Date.now();
-    const stall = now - lastTick - STALL_TICK_MS;
-    lastTick = now;
-    if (stall >= CLOCK_JUMP_MS) {
-      console.warn(`[perf] clock jumped ${(stall / 1000).toFixed(0)} s (system sleep/resume or time sync, not an event-loop stall)`);
-    } else if (stall >= LOOP_STALL_LOG_MS) {
-      console.warn(`[perf] event loop stalled ${(stall / 1000).toFixed(1)} s (blocked main thread: heavy sync SQLite/IO); index=${getIndexStatus().active ? 'active' : 'idle'}; slow requests just before: ${recentSlowRequests(stall + 3000).join(' | ') || 'none (background task)'}`);
-    }
-  }, STALL_TICK_MS);
-  stallTimer.unref();
-}
-
-function sampleEventLoopLag() {
-  /* monitorEventLoopDelay возвращает наносекунды. Делим на 1e6 → миллисекунды. */
-  const p50 = loopLagHist.percentile(50) / 1e6;
-  const p99 = loopLagHist.percentile(99) / 1e6;
-  const max = loopLagHist.max / 1e6;
-  loopLagHist.reset();
-  return {
-    p50: Number.isFinite(p50) ? Number(p50.toFixed(1)) : 0,
-    p99: Number.isFinite(p99) ? Number(p99.toFixed(1)) : 0,
-    max: Number.isFinite(max) ? Number(max.toFixed(1)) : 0
-  };
-}
-
-function getDiskUsageForPath(targetPath) {
-  try {
-    if (typeof fs.statfsSync !== 'function') {
-      return null;
-    }
-    const stat = fs.statfsSync(path.dirname(targetPath));
-    const bsize = Number(stat?.bsize || 0);
-    const blocks = Number(stat?.blocks || 0);
-    const bfree = Number(stat?.bfree || 0);
-    if (!bsize || !blocks) {
-      return null;
-    }
-    const totalBytes = blocks * bsize;
-    const freeBytes = bfree * bsize;
-    return {
-      totalMB: Math.round(totalBytes / 1024 / 1024),
-      freeMB: Math.round(freeBytes / 1024 / 1024)
-    };
-  } catch {
-    return null;
-  }
-}
+startEventLoopStallDetector({ getIndexStatus, recentSlowRequests });
 
 export function gracefulExit(code = 0) {
   // Allow time for streaming responses, database checkpoints, and background jobs to complete
   const SHUTDOWN_TIMEOUT_MS = Number(process.env.SHUTDOWN_TIMEOUT_MS) || 8000;
   // Cancel pending maintenance timers to avoid DB ops after close
-  if (postIndexMaintenanceTimer) {
-    clearTimeout(postIndexMaintenanceTimer);
-    postIndexMaintenanceTimer = null;
-  }
+  cancelPostIndexMaintenance();
   stopTelegramBot();
-  try { seriesQualifierMergeChild?.kill(); } catch { /* ignore */ }
-  seriesQualifierMergeChild = null;
   const server = app.get('httpServer');
   const closeDb = () => {
     stopDbMaintenance();
@@ -339,32 +206,8 @@ export function gracefulExit(code = 0) {
 
 // --- Graceful shutdown on SIGTERM/SIGINT ---
 let shuttingDown = false;
-let postIndexMaintenanceTimer = null;
-let postIndexMaintenanceRunning = false;
-/* The boot-time qualifier merge scans and rewrites tens of thousands of series rows. Running it in
-   this process blocked the event loop for seconds per chunk, so it runs as a one-shot child process
-   and the web UI stays responsive while it works. */
-let seriesQualifierMergeChild = null;
 
-/** Check if post-index maintenance (ANALYZE etc.) is currently running. */
-export function isPostIndexMaintenanceRunning() {
-  return postIndexMaintenanceRunning;
-}
-
-/**
- * Wait until post-index maintenance finishes (max ~60s). `waitForStartMs` also waits while it is only
- * scheduled: the ANALYZE starts 2 s after the 3 s index-status poll notices the pass has ended.
- */
-export async function waitForPostIndexMaintenance(maxMs = 60_000, waitForStartMs = 0) {
-  const start = Date.now();
-  while (!postIndexMaintenanceRunning && Date.now() - start < waitForStartMs) {
-    await new Promise(r => setTimeout(r, 250));
-  }
-  if (!postIndexMaintenanceRunning) return;
-  while (postIndexMaintenanceRunning && Date.now() - start < maxMs) {
-    await new Promise(r => setTimeout(r, 500));
-  }
-}
+export { isPostIndexMaintenanceRunning, waitForPostIndexMaintenance };
 function handleShutdownSignal(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -993,228 +836,7 @@ app.use((req, res, next) => {
   }));
 });
 
-app.get('/admin/live-logs', requireAdminWeb, (req, res) => {
-  const title = t('admin.liveLogs.title');
-  const csrf = req.csrfToken || '';
-  const htmlLang = getLocale() === 'en' ? 'en' : 'ru';
-  /* Строки для клиентского скрипта; JSON экранируем от «</script>». */
-  const liveLogsI18n = JSON.stringify({
-    pause: t('admin.liveLogs.pause'),
-    resume: t('admin.liveLogs.resume'),
-    connecting: t('admin.liveLogs.connecting'),
-    live: t('admin.liveLogs.live'),
-    snapshot: t('admin.liveLogs.snapshot'),
-    reconnecting: t('admin.liveLogs.reconnecting'),
-    lines: t('admin.liveLogs.lines'),
-    filtered: t('admin.liveLogs.filtered'),
-    snapshotFailed: t('admin.liveLogs.snapshotFailed'),
-    context: t('admin.liveLogs.context')
-  }).replace(/</g, '\\u003c');
-  const html = `<!doctype html>
-<html lang="${htmlLang}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  ${csrf ? `<meta name="csrf-token" content="${csrf}">` : ''}
-  <title>${title}</title>
-  <style>
-    :root { --bg:#0f1218; --fg:#e6edf3; --muted:#9fb0c0; --border:#263140; --err:#ff6b6b; --warn:#ffcc66; --ok:#85d896; --panel:#141b24; --accent:#6cb3ff; }
-    * { box-sizing:border-box; }
-    body { margin:0; font:13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:var(--bg); color:var(--fg); }
-    .bar { position:sticky; top:0; z-index:10; display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 12px; border-bottom:1px solid var(--border); background:var(--panel); }
-    .ll-title { margin:0 8px 0 0; font:600 14px/1.2 inherit; color:var(--fg); }
-    .bar a,.bar button { color:var(--fg); background:#1d2733; border:1px solid var(--border); border-radius:6px; padding:6px 10px; text-decoration:none; cursor:pointer; font:inherit; }
-    .bar button:hover,.bar a:hover { background:#233142; }
-    .bar label { color:var(--muted); font-size:12px; display:flex; align-items:center; gap:4px; }
-    .bar select,.bar input[type="search"] { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:5px 8px; min-width:8rem; font:inherit; }
-    .bar input[type="search"] { min-width:10rem; }
-    .meta { margin-left:auto; color:var(--muted); font-size:12px; max-width:28rem; text-align:right; }
-    #logs { padding:10px 12px 24px; }
-    .line { padding:8px 0 10px; border-bottom:1px solid rgba(159,176,192,.12); }
-    .line-head { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:baseline; margin-bottom:4px; }
-    .line .t { color:var(--muted); font-size:12px; }
-    .line .iso { color:#6e7a87; font-size:11px; margin-left:4px; }
-    .badge { font-size:11px; padding:2px 7px; border-radius:4px; background:#1d2733; border:1px solid var(--border); color:var(--muted); }
-    .badge.lvl-error { border-color:#8b3a3a; color:var(--err); }
-    .badge.lvl-warn { border-color:#6b5a2a; color:var(--warn); }
-    .badge.lvl-debug { border-color:#2d5a3a; color:var(--ok); }
-    .badge.cat { border-color:#2a4a6b; color:var(--accent); }
-    .msg { white-space:pre-wrap; word-break:break-word; margin:2px 0 0; }
-    .line.error .msg { color:var(--err); }
-    .line.warn .msg { color:var(--warn); }
-    .line.debug .msg { color:var(--ok); }
-    details.ctx { margin-top:6px; font-size:12px; color:var(--muted); }
-    details.ctx summary { cursor:pointer; color:var(--accent); user-select:none; }
-    details.ctx pre { margin:6px 0 0; padding:8px 10px; background:#0d1117; border:1px solid var(--border); border-radius:6px; overflow:auto; max-height:22rem; color:var(--fg); font-size:11px; line-height:1.4; }
-  </style>
-</head>
-<body>
-  <div class="bar">
-    <h1 class="ll-title">${title}</h1>
-    <a href="/admin">${t('admin.liveLogs.back')}</a>
-    <a href="/api/admin/runtime-logs/download" target="_blank" rel="noopener noreferrer" title="${t('admin.liveLogs.download') + ' ' + t('common.newTab')}" aria-label="${t('admin.liveLogs.download') + ' ' + t('common.newTab')}">${t('admin.liveLogs.download')}</a>
-    <label>${t('admin.liveLogs.level')} <select id="levelF" aria-label="${t('admin.liveLogs.levelFilterAria')}"><option value="">${t('admin.liveLogs.levelAll')}</option><option value="error">error</option><option value="warn">warn</option><option value="info">info</option><option value="debug">debug</option></select></label>
-    <label>${t('admin.liveLogs.source')} <input type="search" id="srcF" placeholder="${t('admin.liveLogs.filterPlaceholder')}" autocomplete="off"></label>
-    <label>${t('admin.liveLogs.message')} <input type="search" id="msgF" placeholder="${t('admin.liveLogs.filterPlaceholder')}" autocomplete="off"></label>
-    <button id="pauseBtn" type="button">${t('admin.liveLogs.pause')}</button>
-    <button id="clearBtn" type="button">${t('admin.liveLogs.clear')}</button>
-    <span class="meta" id="meta">${t('admin.liveLogs.connecting')}</span>
-  </div>
-  <div id="logs"></div>
-  <script type="application/json" id="live-logs-i18n">${liveLogsI18n}</script>
-  <script>
-    const LL = JSON.parse(document.getElementById('live-logs-i18n').textContent || '{}');
-    /* {{key}}-подстановка без regex: inline-скрипт живёт в template literal сервера, где '\w' съедается. */
-    const llFmt = (tpl, vars) => Object.keys(vars).reduce((acc, key) => acc.split('{{' + key + '}}').join(String(vars[key])), String(tpl || ''));
-    const logsEl = document.getElementById('logs');
-    const metaEl = document.getElementById('meta');
-    const pauseBtn = document.getElementById('pauseBtn');
-    const clearBtn = document.getElementById('clearBtn');
-    const levelF = document.getElementById('levelF');
-    const srcF = document.getElementById('srcF');
-    const msgF = document.getElementById('msgF');
-    let autoscroll = true;
-    const maxBuffer = 5000;
-    const maxDomLines = 5000;
-    let buffer = [];
-    let streamState = LL.connecting || 'connecting';
-    function matches(entry) {
-      const lv = levelF.value;
-      const ns = (srcF.value || '').trim().toLowerCase();
-      const ms = (msgF.value || '').trim().toLowerCase();
-      if (lv && String(entry.level || '') !== lv) return false;
-      if (ns && !String(entry.source || '').toLowerCase().includes(ns)) return false;
-      if (ms && !String(entry.message || '').toLowerCase().includes(ms)) return false;
-      return true;
-    }
-    function trimDom() {
-      while (logsEl.childElementCount > maxDomLines) logsEl.removeChild(logsEl.firstChild);
-    }
-    function appendDomLine(entry) {
-      const lvl = String(entry.level || 'info');
-      const row = document.createElement('div');
-      row.className = 'line ' + lvl;
-      const head = document.createElement('div');
-      head.className = 'line-head';
-      const t = document.createElement('span');
-      t.className = 't';
-      t.textContent = '[' + (entry.createdAt || '') + ']';
-      if (entry.createdAtIso) {
-        const iso = document.createElement('span');
-        iso.className = 'iso';
-        iso.textContent = entry.createdAtIso;
-        t.appendChild(iso);
-      }
-      head.appendChild(t);
-      const bLvl = document.createElement('span');
-      bLvl.className = 'badge lvl-' + lvl;
-      bLvl.textContent = lvl.toUpperCase();
-      head.appendChild(bLvl);
-      const bSrc = document.createElement('span');
-      bSrc.className = 'badge';
-      bSrc.textContent = String(entry.source || 'app');
-      head.appendChild(bSrc);
-      if (entry.pid != null) {
-        const bPid = document.createElement('span');
-        bPid.className = 'badge';
-        bPid.textContent = 'pid ' + entry.pid;
-        head.appendChild(bPid);
-      }
-      if (entry.hostname) {
-        const bH = document.createElement('span');
-        bH.className = 'badge';
-        bH.textContent = entry.hostname;
-        head.appendChild(bH);
-      }
-      if (entry.uptimeSec != null) {
-        const bU = document.createElement('span');
-        bU.className = 'badge';
-        bU.textContent = 'uptime ' + entry.uptimeSec + 's';
-        head.appendChild(bU);
-      }
-      if (entry.meta && entry.meta.category) {
-        const bC = document.createElement('span');
-        bC.className = 'badge cat';
-        bC.textContent = String(entry.meta.category);
-        head.appendChild(bC);
-      }
-      row.appendChild(head);
-      const msg = document.createElement('div');
-      msg.className = 'msg';
-      msg.textContent = String(entry.message || '');
-      row.appendChild(msg);
-      if (entry.meta && Object.keys(entry.meta).length) {
-        let json = '';
-        try { json = JSON.stringify(entry.meta, null, 2); } catch (e) { json = String(e); }
-        if (json && json !== '{}') {
-          const det = document.createElement('details');
-          det.className = 'ctx';
-          const sum = document.createElement('summary');
-          sum.textContent = LL.context || 'Context';
-          det.appendChild(sum);
-          const pre = document.createElement('pre');
-          pre.textContent = json;
-          det.appendChild(pre);
-          row.appendChild(det);
-        }
-      }
-      logsEl.appendChild(row);
-      trimDom();
-      if (autoscroll) window.scrollTo({ top: document.body.scrollHeight, behavior: 'auto' });
-    }
-    function renderMeta() {
-      let matched = 0;
-      for (let i = 0; i < buffer.length; i++) {
-        if (matches(buffer[i])) matched++;
-      }
-      const total = buffer.length;
-      const hasF = !!(levelF.value || srcF.value.trim() || msgF.value.trim());
-      const cnt = hasF ? llFmt(LL.filtered, { matched, total }) : llFmt(LL.lines, { n: matched });
-      metaEl.textContent = streamState + ' · ' + cnt;
-    }
-    function renderAll() {
-      logsEl.innerHTML = '';
-      for (let i = 0; i < buffer.length; i++) {
-        if (matches(buffer[i])) appendDomLine(buffer[i]);
-      }
-      renderMeta();
-    }
-    function pushEntry(entry) {
-      buffer.push(entry);
-      while (buffer.length > maxBuffer) buffer.shift();
-      if (matches(entry)) appendDomLine(entry);
-      renderMeta();
-    }
-    function hydrate(list) {
-      buffer = (list || []).slice(-maxBuffer);
-      renderAll();
-    }
-    pauseBtn.addEventListener('click', () => {
-      autoscroll = !autoscroll;
-      pauseBtn.textContent = autoscroll ? LL.pause : LL.resume;
-    });
-    clearBtn.addEventListener('click', () => { buffer = []; logsEl.innerHTML = ''; renderMeta(); });
-    [levelF, srcF, msgF].forEach((el) => el.addEventListener('input', renderAll));
-    [levelF, srcF, msgF].forEach((el) => el.addEventListener('change', renderAll));
-    fetch('/api/admin/runtime-logs?limit=800', { credentials: 'same-origin' })
-      .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
-      .then(data => { streamState = LL.snapshot || 'snapshot'; hydrate(data.logs); })
-      .catch(err => { metaEl.textContent = llFmt(LL.snapshotFailed, { error: err.message }); });
-    const es = new EventSource('/api/admin/runtime-logs/stream?limit=800');
-    es.onopen = () => { streamState = LL.live || 'live'; renderMeta(); };
-    es.onmessage = (e) => {
-      try {
-        const payload = JSON.parse(e.data || '{}');
-        if (payload.type === 'snapshot') hydrate(payload.logs || []);
-        else if (payload.type === 'log' && payload.entry) pushEntry(payload.entry);
-      } catch (err) {}
-    };
-    es.onerror = () => { streamState = LL.reconnecting || 'reconnecting'; renderMeta(); };
-  </script>
-</body>
-</html>`;
-  res.type('text/html; charset=utf-8').send(html);
-});
+registerLiveLogsRoutes(app, { requireAdminWeb });
 
 registerLibraryRoutes(app, {
   getCachedStats,
@@ -1320,175 +942,6 @@ app.use((error, req, res, next) => {
   }
   res.status(500).send(t('errors.internal'));
 });
-
-/** После окончания индекса: задержка → checkpoint и ANALYZE в отдельном потоке → кэш и backfill. */
-function isBackfillEnabled() {
-  const raw = String(process.env.ENABLE_SEARCH_BACKFILL || '').trim().toLowerCase();
-  return ['1', 'true', 'yes', 'on'].includes(raw);
-}
-
-function schedulePostIndexMaintenance() {
-  const delayMs = config.postIndexMaintenanceDelayMs;
-  postIndexMaintenanceTimer = setTimeout(() => {
-    postIndexMaintenanceTimer = null;
-    postIndexMaintenanceRunning = true;
-    logSystemEvent('info', 'index', 'post-index maintenance started', {
-      delayMs,
-      walCheckpoint: 'PASSIVE'
-    });
-    const a0 = Date.now();
-    (async () => {
-      try {
-        await runDbMaintenance('checkpoint');
-      } catch (err) {
-        console.error('[index] post-index wal_checkpoint:', err.message);
-        logSystemEvent('warn', 'index', 'post-index WAL checkpoint failed', { error: err.message });
-        try { db.pragma('wal_checkpoint(PASSIVE)'); } catch (fallbackErr) {
-          console.error('[index] post-index wal_checkpoint fallback:', fallbackErr.message);
-        }
-      }
-      appendIndexDiaryLine('ANALYZE после индексации (отдельный поток)…');
-      console.log('[analyze] post-index ANALYZE (worker)…');
-      try {
-        await runDbMaintenance('analyze');
-      } catch (err) {
-        console.warn('[analyze] worker failed, inline fallback:', err.message);
-        await analyzeDatabaseYielding();
-      }
-      postIndexMaintenanceRunning = false;
-      const sec = ((Date.now() - a0) / 1000).toFixed(1);
-      console.log(`[analyze] post-index готово за ${sec} с`);
-      appendIndexDiaryLine(`ANALYZE готово за ${Date.now() - a0} ms`);
-      logSystemEvent('info', 'index', 'post-index ANALYZE completed', { seconds: Number(sec) });
-      clearPageDataCache();
-      warmSharedPageCaches();
-      import('./inpx.js').then((m) => {
-        try { m.clearWarmSearchBooksPages?.(); } catch { /* ignore */ }
-        try {
-          const warm = m.warmupSearchFts?.();
-          if (warm?.ok) {
-            console.log(`[search] FTS warmup after index (${warm.probes} probes)`);
-          }
-        } catch (err) {
-          console.warn('[search] FTS warmup failed:', err.message);
-        }
-      }).catch(() => {});
-      if (isBackfillEnabled()) {
-        try {
-          backfillCatalogSearchFields();
-          logSystemEvent('info', 'index', 'catalog search backfill ran after index');
-        } catch (err) {
-          console.error('[backfill] post-index error:', err.message);
-          logSystemEvent('warn', 'index', 'catalog search backfill failed', { error: err.message });
-        }
-      }
-    })().catch((err) => {
-      postIndexMaintenanceRunning = false;
-      console.error('[analyze] post-index error:', err.message);
-      logSystemEvent('error', 'index', 'post-index ANALYZE failed', { error: err.message });
-    });
-  }, delayMs);
-}
-
-/**
- * The indexers recreate the suffixed series rows, so the qualifier dedup has to run after every pass —
- * but a pass also schedules post-index ANALYZE, and a merge started inside it used to fail with
- * SQLITE_BUSY («database is locked») before the fingerprint was stored, so the dedup never applied.
- * Wait for the maintenance (it may only be scheduled yet) and retry a busy attempt.
- */
-async function mergeSeriesQualifiersAfterIndex() {
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    await waitForPostIndexMaintenance(60_000, 10_000);
-    try {
-      await mergeSeriesQualifierDuplicates();
-      return;
-    } catch (error) {
-      const busy = String(error?.code || '').startsWith('SQLITE_BUSY')
-        || /database is locked/i.test(String(error?.message || ''));
-      if (attempt === 3 || !busy) {
-        console.error('[series] qualifier merge:', error.message);
-        return;
-      }
-      console.warn(`[series] qualifier merge: database busy (attempt ${attempt}), retrying`);
-    }
-  }
-}
-
-function scheduleDeferredOptimize() {
-  const delayMs = 45_000;
-  const t = setTimeout(() => {
-    if (getIndexStatus().active) {
-      scheduleDeferredOptimize();
-      return;
-    }
-    runDbMaintenance('optimize').catch((err) => {
-      console.warn('[db] deferred optimize:', err.message);
-    });
-  }, delayMs);
-  if (typeof t.unref === 'function') t.unref();
-}
-
-/**
- * Периодический PASSIVE checkpoint в отдельном потоке; TRUNCATE только если читателей нет.
- * На медленном диске checkpoint занимает 0.5–3.5 с и держит writer-lock SQLite, из-за чего
- * коммит system_events в main thread может ждать его секундами. Поэтому под HTTP-нагрузкой
- * тик переносится: фоновая уборка WAL не конкурирует с запросами пользователей.
- */
-function schedulePeriodicWalCheckpoint(delayMs = 2 * 60 * 1000) {
-  const t = setTimeout(() => {
-    let nextDelay = 2 * 60 * 1000;
-    (async () => {
-      if (!shouldRunDbMaintenanceInThisProcess() || getIndexStatus().active) return;
-      if (hasActiveRequests()) {
-        nextDelay = 30_000; // повторим, когда запросы закончатся
-        return;
-      }
-      try {
-        const result = await runDbMaintenance('checkpoint');
-        if ((result.ms || 0) >= 500) {
-          console.log(`[db] WAL checkpoint ${result.ms}ms (worker)`);
-        }
-        const trunc = result.truncate;
-        if (trunc && !trunc.skipped && trunc.ok) {
-          console.log(`[db] WAL TRUNCATE ${trunc.size} → ${trunc.newSize} bytes`);
-        }
-      } catch (err) {
-        console.warn('[db] WAL checkpoint не удался:', err.message);
-      }
-    })().catch((err) => {
-      console.warn('[db] WAL checkpoint:', err.message);
-    }).finally(() => schedulePeriodicWalCheckpoint(nextDelay));
-  }, delayMs);
-  if (typeof t.unref === 'function') t.unref();
-}
-
-function runSeriesQualifierMergeDetached() {
-  if (seriesQualifierMergeChild) return false;
-  try {
-    const child = spawn(process.execPath, ['scripts/merge-series-qualifiers.js'], {
-      cwd: config.rootDir,
-      stdio: 'ignore'
-    });
-    seriesQualifierMergeChild = child;
-    logSystemEvent('info', 'index', 'series qualifier merge started in background process');
-    child.on('exit', (code) => {
-      if (seriesQualifierMergeChild === child) seriesQualifierMergeChild = null;
-      if (code === 0) {
-        logSystemEvent('info', 'index', 'series qualifier merge completed in background process');
-      } else {
-        logSystemEvent('error', 'index', 'series qualifier merge process failed', { code });
-      }
-    });
-    child.on('error', (error) => {
-      if (seriesQualifierMergeChild === child) seriesQualifierMergeChild = null;
-      logSystemEvent('error', 'index', 'series qualifier merge process error', { message: error.message });
-    });
-    return true;
-  } catch (error) {
-    logSystemEvent('error', 'index', 'series qualifier merge spawn failed', { message: error.message });
-    return false;
-  }
-}
 
 async function bootstrap() {
   initDb();
@@ -1735,7 +1188,7 @@ async function bootstrap() {
           ...(status.lastRunUnchanged ? { unchanged: true } : {})
         });
         // A pass that changed nothing needs no WAL checkpoint / ANALYZE.
-        if (!status.lastRunUnchanged) schedulePostIndexMaintenance();
+        if (!status.lastRunUnchanged) schedulePostIndexMaintenance({ warmSharedPageCaches });
       }
     }
     lastKnownIndexActive = status.active;

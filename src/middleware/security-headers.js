@@ -1,8 +1,32 @@
+import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+const cspNonceStore = new AsyncLocalStorage();
+
+/**
+ * Returns the per-request CSP nonce (base64) for the current async execution context,
+ * or an empty string when called outside an HTTP request (e.g. unit tests).
+ */
+export function getCspNonce() {
+  return cspNonceStore.getStore() || '';
+}
+
+/**
+ * Returns ` nonce="<value>"` when inside a request with a CSP nonce, or `""` otherwise.
+ */
+export function cspNonceAttr() {
+  const nonce = getCspNonce();
+  return nonce ? ` nonce="${nonce}"` : '';
+}
+
 /**
  * Security headers middleware.
- * Sets CSP, X-Content-Type-Options, X-Frame-Options, etc.
+ * Sets CSP (with per-request script nonce, no 'unsafe-inline' for scripts),
+ * X-Content-Type-Options, X-Frame-Options, etc.
  */
 export function securityHeaders(req, res, next) {
+  const nonce = crypto.randomBytes(16).toString('base64');
+  res.locals.cspNonce = nonce;
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('X-Frame-Options', 'SAMEORIGIN');
   res.set('X-XSS-Protection', '0');
@@ -10,7 +34,7 @@ export function securityHeaders(req, res, next) {
   res.set(
     'Content-Security-Policy',
     "default-src 'self'; " +
-    "script-src 'self' 'unsafe-inline' https://www.google.com https://www.gstatic.com; " +
+    `script-src 'self' 'nonce-${nonce}' https://www.google.com https://www.gstatic.com; ` +
     // blob: — foliate-js serves EPUB stylesheets and embedded fonts as blob URLs
     "style-src 'self' 'unsafe-inline' blob:; " +
     "img-src 'self' data: blob:; " +
@@ -22,5 +46,5 @@ export function securityHeaders(req, res, next) {
     "base-uri 'self'; " +
     "form-action 'self'"
   );
-  next();
+  cspNonceStore.run(nonce, next);
 }

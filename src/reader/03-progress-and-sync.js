@@ -1,0 +1,772 @@
+  /* ===== Progress ===== */
+  let currentTocHref = '';
+  let currentFraction = 0;
+  let fb2FlatToc = [];
+
+  /* FB2 <title> может состоять из нескольких <p> (автор + название, «Глава N» + заголовок):
+     общий конвертер (public/foliate/fb2.js) склеивает их textContent без разделителя —
+     «Глава 1В Альвидре все спокойно», «Сергей ПлотниковЧумной доктор». Разделяем по границам
+     «цифра→заглавная» и «строчная→заглавная»; только для FB2-пунктов с якорем (#), которые
+     строятся именно из таких многоабзацных title. */
+  function fb2TocLabel(label, href) {
+    const text = String(label || '').trim();
+    if (!text || !isFb2Active() || !String(href || '').includes('#')) return text;
+    return text
+      .replace(/(\d)([A-ZА-ЯЁ])/g, '$1 \u2014 $2')
+      .replace(/([a-zа-яё])([A-ZА-ЯЁ])/g, '$1 \u2014 $2');
+  }
+
+  function flattenTocForSeek(toc, out = []) {
+    for (const item of toc ?? []) {
+      if (item?.href != null && item.href !== '') out.push({ ...item, label: fb2TocLabel(item.label, item.href) });
+      if (item?.subitems?.length) flattenTocForSeek(item.subitems, out);
+    }
+    return out;
+  }
+
+  /** Flat TOC для подписи главы в диалоге: [{ href, label, startFraction }] в порядке чтения.
+   *  startFraction — доля по объёму текста (как Foliate считает fraction), чтобы глава
+   *  в диалоге была согласована с процентом. */
+  function flatTocForPrompt() {
+    const sections = view?.book?.sections || [];
+    const sizes = sections.map((s) => (s?.linear === 'no' ? 0 : Math.max(0, Number(s?.size) || 0)));
+    const total = sizes.reduce((a, b) => a + b, 0) || 1;
+    const cumStart = [];
+    let run = 0;
+    for (let i = 0; i < sizes.length; i++) { cumStart[i] = run / total; run += sizes[i]; }
+    const innerCount = {};
+    for (const t of fb2FlatToc) {
+      const [sStr, kStr] = String(t.href).split('#');
+      if (kStr != null) { const s = Number(sStr); innerCount[s] = (innerCount[s] || 0) + 1; }
+    }
+    /* One pass per section instead of one Range.toString() per TOC entry. On a 2500-section book
+       the old shape spent ~40 s here, ~22 s building those strings and ~66 s in GC before the
+       first page was drawn: every entry serialized the whole text before its marker, so the cost
+       was quadratic in the book size.
+       The offsets must stay identical to `String(range.toString()).replace(/[\t\n\f\r ]+/g, ' ')
+       .trim().length`, hence the incremental whitespace collapse: a run counts as one space, a
+       leading or trailing run counts as none. */
+    const sectionOffsets = new Map();
+    const isFb2Space = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r';
+    const offsetsForSection = (sectionIndex) => {
+      const cached = sectionOffsets.get(sectionIndex);
+      if (cached) return cached;
+      const found = new Map();
+      sectionOffsets.set(sectionIndex, found);
+      try {
+        const doc = sections[sectionIndex]?.createDocument?.();
+        if (!doc || !doc.body) return found;
+        const walker = doc.createTreeWalker(doc.body, 1 /* SHOW_ELEMENT */ | 4 /* SHOW_TEXT */);
+        let out = '';
+        let pendingSpace = false;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.nodeType === 1) {
+            const raw = node.getAttribute?.('data-foliate-id');
+            if (raw != null) {
+              const id = Number(raw);
+              if (!found.has(id)) found.set(id, out.length);
+            }
+            continue;
+          }
+          if (node.nodeType !== 3) continue;
+          const data = String(node.data || '');
+          for (let i = 0; i < data.length;) {
+            if (isFb2Space(data[i])) {
+              if (out.length) pendingSpace = true;
+              i++;
+              continue;
+            }
+            let j = i;
+            while (j < data.length && !isFb2Space(data[j])) j++;
+            if (pendingSpace) { out += ' '; pendingSpace = false; }
+            out += data.slice(i, j);
+            i = j;
+          }
+        }
+      } catch { /* a section that cannot be parsed has no offsets */ }
+      return found;
+    };
+    const textOffsetFor = (sectionIndex, fragmentIndex) => {
+      if (fragmentIndex == null) return 0;
+      return offsetsForSection(sectionIndex).get(Number(fragmentIndex)) ?? null;
+    };
+    return fb2FlatToc.map((t) => {
+      const [sStr, kStr] = String(t.href).split('#');
+      const s = Number(sStr);
+      const k = kStr != null ? Number(kStr) : null;
+      let startFraction = Number.isFinite(cumStart[s]) ? cumStart[s] : null;
+      if (startFraction != null && k != null) {
+        const secFrac = (sizes[s] || 0) / total;
+        const n = innerCount[s] || 1;
+        startFraction = cumStart[s] + secFrac * (Math.max(0, k) / n);
+      }
+      return {
+        href: t.href,
+        label: String(t.label || '').trim(),
+        startFraction,
+        sectionIndex: Number.isFinite(s) ? s : null,
+        textOffset: Number.isFinite(s) ? textOffsetFor(s, k) : null,
+        sectionStartFraction: Number.isFinite(cumStart[s]) ? cumStart[s] : null,
+        sectionFraction: Number.isFinite(sizes[s]) ? sizes[s] / total : null,
+        sectionTextLength: Number.isFinite(sizes[s]) ? sizes[s] : null,
+      };
+    });
+  }
+
+  function isFb2Active() {
+    // Формат книги известен серверу (__READER_BOOK_EXT) — доверяем расширению.
+    // Раньше приоритет был у view.book.isFB2; если foliate его не выставлял,
+    // FB2 сохранялась как EPUB-CFI (fb2_href=null) и ломался кросс-девайс restore.
+    const ext = String(effectiveBookExt || bookExt || '').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
+    if (ext === 'fb2' || ext === 'fbz') return true;
+    return Boolean(view?.book?.isFB2);
+  }
+
+  function fractionFromFb2TocHref(href) {
+    if (!href || fb2FlatToc.length < 2) return null;
+    const idx = fb2FlatToc.findIndex((t) => t.href === href);
+    if (idx < 0) return null;
+    return normalizeFraction(idx / fb2FlatToc.length);
+  }
+
+  /** Доля книги для отображения и сохранения — только Foliate loc.fraction (не TOC). */
+  function readingFractionFromLocation(loc) {
+    return normalizeFraction(loc?.fraction ?? 0);
+  }
+
+  function displayFractionFromLocation(loc) {
+    return readingFractionFromLocation(loc);
+  }
+
+  async function seekReaderToFraction(f) {
+    if (!view) return;
+    const frac = normalizeFraction(f);
+    // Size-based (по объёму текста, как считается сам fraction). Индексный пересчёт
+    // по TOC (floor(frac × N)) промахивается на неравных главах — 95% попадало бы
+    // в «Приложение» вместо Части VI.
+    await view.goToFraction(frac);
+  }
+
+  function updateSeekbar() {
+    if (!seekBar) return;
+    seekBar.style.setProperty('--seek-pct', (currentFraction * 100).toFixed(4) + '%');
+  }
+
+  function setProgress(pct, tocItem) {
+    setProgressFromFraction(pct / 100, tocItem);
+  }
+  function setProgressFromFraction(fraction, tocItem) {
+    const f = normalizeFraction(fraction);
+    if (!seekBarUserActive) {
+      currentFraction = f;
+      // fractionToProgress даёт 0.0001% для sync-контракта; людям показываем одну десятую.
+      const pctDisplay = (Math.round(fractionToProgress(f) * 10) / 10).toFixed(1).replace(/\.0$/, '');
+      if (seekBar) seekBar.value = f;
+      updateSeekbar();
+      if (pctLabel) pctLabel.textContent = pctDisplay + '%';
+      if (progressText) progressText.textContent = pctDisplay + '%';
+    }
+    const chapterLabel = tocItem?.label ? fb2TocLabel(tocItem.label, tocItem.href) : '';
+    if (chapterLabel) {
+      if (ftChapter) ftChapter.textContent = chapterLabel;
+      if (toolbarChapter) toolbarChapter.textContent = chapterLabel;
+    }
+    currentTocHref = tocItem?.href || currentTocHref;
+    updateTocHighlight();
+    updateTocBtnState();
+    updateSeekbar();
+    if (activePanelTab === 'bookmarks' && panelOverlay.classList.contains('is-open')) updateBmCard();
+  }
+
+  /* ===== Seekbar ===== */
+  let seekTimer = null;
+  let seekBarUserActive = false;
+  let seekNavToken = 0;
+
+  seekBar?.addEventListener('pointerdown', () => { seekBarUserActive = true; });
+  seekBar?.addEventListener('pointercancel', () => { seekBarUserActive = false; });
+
+  seekBar?.addEventListener('input', () => {
+    const f = parseFloat(seekBar.value);
+    if (pctLabel) pctLabel.textContent = fractionToProgress(f) + '%';
+    seekBar.style.setProperty('--seek-pct', (f * 100).toFixed(4) + '%');
+    scheduleChromeHide();
+    clearTimeout(seekTimer);
+    const token = ++seekNavToken;
+    seekTimer = setTimeout(() => {
+      seekTimer = null;
+      void (async () => {
+        if (!view || isNaN(f)) {
+          seekBarUserActive = false;
+          return;
+        }
+        try {
+          await seekReaderToFraction(f);
+          await waitForLayoutSettled(800);
+        } catch { /* */ }
+        if (token !== seekNavToken) return;
+        seekBarUserActive = false;
+        const loc = view?.lastLocation;
+        if (loc) {
+          setProgressFromFraction(readingFractionFromLocation(loc), loc.tocItem);
+        }
+      })();
+    }, 150);
+  });
+
+  seekBar?.addEventListener('pointerup', () => {
+    window.setTimeout(() => {
+      if (!seekTimer) seekBarUserActive = false;
+    }, 250);
+  });
+
+  /* ===== Position sync ===== */
+  let syncTimer = null;
+  let positionSaveEpoch = 0;
+  let positionSaveChain = Promise.resolve();
+  let autoReadToastShown = false;
+  const positionSaveSuppression = createSuppressionCounter();
+  const pendingStyleDocs = new Set();
+
+  async function applySectionStyles(doc) {
+    if (!doc) return;
+    await syncReaderGoogleFont(doc);
+    applyBookStyles();
+    await waitForLayoutSettled(3000);
+  }
+
+  async function flushPendingSectionStyles() {
+    const docs = pendingStyleDocs.size
+      ? [...pendingStyleDocs]
+      : (getLoadedSectionDoc() ? [getLoadedSectionDoc()] : []);
+    pendingStyleDocs.clear();
+    for (const doc of docs) {
+      await applySectionStyles(doc);
+    }
+  }
+
+  function isFb2Href(href) {
+    const h = String(href || '').trim();
+    if (!h) return false;
+    const hashPos = h.indexOf('#');
+    const section = hashPos === -1 ? h : h.slice(0, hashPos);
+    const id = hashPos === -1 ? '' : h.slice(hashPos + 1);
+    if (!section || Number.isNaN(Number(section))) return false;
+    if (id !== '' && Number.isNaN(Number(id))) return false;
+    return true;
+  }
+
+  function isFb2Book() {
+    const ext = String(effectiveBookExt || bookExt || '').toLowerCase();
+    if (ext.includes('fb2') || ext === 'fbz') return true;
+    return Boolean(view?.book && !view.book.resolveCFI);
+  }
+
+  function fb2ResolveHref(loc) {
+    return resolveFb2Href(loc, isFb2Book());
+  }
+
+  function fb2PositionFromLocation(loc) {
+    return sharedPositionFromLocation(loc, isFb2Active());
+  }
+
+  function savedFraction(saved) {
+    return sharedSavedFraction(saved);
+  }
+
+  function savedFractionLocal(saved) {
+    return savedFraction(saved);
+  }
+
+  function posSeenStorageKey() {
+    return `inpx_reader_pos_seen_${bookId}`;
+  }
+
+  function readPosSeenCtx() {
+    try {
+      const raw = localStorage.getItem(posSeenStorageKey());
+      const parsed = raw ? JSON.parse(raw) : null;
+      const normalized = normalizeSeenContext(parsed, { isFb2: isFb2Active() });
+      if (!raw || Number(parsed?.positionVersion) < POSITION_VERSION) writePosSeenCtx(normalized);
+      return normalized;
+    } catch {
+      return normalizeSeenContext(null, { isFb2: isFb2Active() });
+    }
+  }
+
+  function writePosSeenCtx(ctx) {
+    try {
+      localStorage.setItem(posSeenStorageKey(), JSON.stringify(
+        normalizeSeenContext(ctx, { isFb2: isFb2Active() }),
+      ));
+    } catch { /* */ }
+  }
+
+  function buildLocalCtxForPrompt() {
+    return readPosSeenCtx();
+  }
+
+  function rememberPosSeenFromServer(saved) {
+    if (!saved) return;
+    writePosSeenCtx(acceptServerPosition(readPosSeenCtx(), saved));
+  }
+
+  function rememberDismissedServerPosition(saved, localCtx) {
+    if (!saved) return;
+    writePosSeenCtx(dismissServerPosition(localCtx || readPosSeenCtx(), saved));
+  }
+
+  function savedToRestorePayload(saved) {
+    if (!saved) return null;
+    return {
+      ...positionFields(saved),
+      updatedAt: saved.updatedAt || null,
+      revision: Number(saved.revision) || 0,
+    };
+  }
+
+  function localCtxToRestorePayload(localCtx) {
+    if (!localCtx) return null;
+    return {
+      ...positionFields(localCtx),
+      updatedAt: localCtx.updatedAt || null,
+    };
+  }
+
+  let crossDevicePromptPromise = null;
+  let pendingCrossDevicePrompt = null;
+
+  function ensureCrossDevicePromptShell() {
+    let el = $('reader-cross-device-prompt');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'reader-cross-device-prompt';
+    el.className = 'reader-cross-device-prompt';
+    el.hidden = true;
+    el.setAttribute('role', 'alertdialog');
+    el.setAttribute('aria-modal', 'true');
+    el.innerHTML =
+      '<div class="reader-cross-device-backdrop" tabindex="-1"></div>' +
+      '<div class="reader-cross-device-panel">' +
+      `<p class="reader-cross-device-message">${esc(rt('readerJs.crossDevicePosition'))}</p>` +
+      '<div class="reader-cross-device-compare">' +
+      '<div class="reader-cross-device-row"><span class="reader-cross-device-label">Сейчас</span><span class="reader-cross-device-value" data-role="local-line"></span></div>' +
+      '<div class="reader-cross-device-row reader-cross-device-row-server"><span class="reader-cross-device-label">На другом устройстве</span><span class="reader-cross-device-value" data-role="server-line"></span></div>' +
+      '</div>' +
+      '<div class="reader-cross-device-actions">' +
+      `<button type="button" class="reader-cross-device-decline">${esc(rt('readerJs.crossDeviceStay'))}</button>` +
+      `<button type="button" class="reader-cross-device-accept">${esc(rt('readerJs.crossDeviceGo'))}</button>` +
+      '</div></div>';
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function confirmCrossDevicePosition(lines) {
+    if (crossDevicePromptPromise) return crossDevicePromptPromise;
+    crossDevicePromptPromise = new Promise((resolve) => {
+      const el = ensureCrossDevicePromptShell();
+      const localLineEl = el.querySelector('[data-role="local-line"]');
+      const serverLineEl = el.querySelector('[data-role="server-line"]');
+      if (localLineEl) localLineEl.textContent = lines?.localLine || '0%';
+      if (serverLineEl) serverLineEl.textContent = lines?.serverLine || '0%';
+      const acceptBtn = el.querySelector('.reader-cross-device-accept');
+      const declineBtn = el.querySelector('.reader-cross-device-decline');
+      const backdrop = el.querySelector('.reader-cross-device-backdrop');
+      if (!acceptBtn || !declineBtn) {
+        crossDevicePromptPromise = null;
+        resolve(null);
+        return;
+      }
+      let settled = false;
+      const finish = (accepted) => {
+        if (settled) return;
+        settled = true;
+        el.hidden = true;
+        document.body.classList.remove('reader-cross-device-open');
+        acceptBtn.removeEventListener('click', onAccept);
+        declineBtn.removeEventListener('click', onDecline);
+        backdrop?.removeEventListener('click', onDecline);
+        crossDevicePromptPromise = null;
+        resolve(accepted);
+      };
+      const onAccept = () => finish(true);
+      const onDecline = () => finish(false);
+      acceptBtn.addEventListener('click', onAccept);
+      declineBtn.addEventListener('click', onDecline);
+      backdrop?.addEventListener('click', onDecline);
+      el.hidden = false;
+      document.body.classList.add('reader-cross-device-open');
+      acceptBtn.focus();
+    });
+    return crossDevicePromptPromise;
+  }
+
+  async function maybeShowDeferredCrossDevicePrompt() {
+    const pending = pendingCrossDevicePrompt;
+    pendingCrossDevicePrompt = null;
+    if (!pending || !view) return false;
+    clearTimeout(syncTimer);
+    syncTimer = null;
+    try {
+      const liveLocal = view.lastLocation
+        ? { ...pending.localCtx, ...positionFromLocation(view.lastLocation) }
+        : pending.localCtx;
+      const accepted = await confirmCrossDevicePosition(
+        buildCrossDevicePromptLines(liveLocal, pending.saved, flatTocForPrompt()),
+      );
+      if (accepted === true) {
+        const serverTarget = savedToRestorePayload(pending.saved);
+        const restored = serverTarget
+          ? await restoreReadingPosition(serverTarget, null)
+          : false;
+        if (restored) {
+          rememberPosSeenFromServer(pending.saved);
+          return true;
+        }
+        writePosSeenCtx(observeServerConflict(pending.localCtx, pending.saved));
+        return false;
+      }
+      if (accepted === false) {
+        rememberDismissedServerPosition(pending.saved, pending.localCtx);
+      } else {
+        writePosSeenCtx(observeServerConflict(pending.localCtx, pending.saved));
+      }
+      return false;
+    } catch (err) {
+      console.warn('[reader] deferred cross-device prompt failed', err);
+      writePosSeenCtx(observeServerConflict(pending.localCtx, pending.saved));
+      return false;
+    }
+  }
+
+  /** Куда восстанавливать при открытии (учитывает pending-диалог и отклонённую правку). */
+  let crossDeviceRestoreTarget = null;
+
+  async function resolveCrossDevicePositionOnOpen(saved, urlPos) {
+    pendingCrossDevicePrompt = null;
+    crossDeviceRestoreTarget = saved;
+    if (urlPos || !saved) return saved;
+    try {
+      const localCtx = buildLocalCtxForPrompt();
+      const decision = decidePositionOnOpen(localCtx, saved);
+      if (decision === 'prompt') {
+        writePosSeenCtx(observeServerConflict(localCtx, saved));
+        pendingCrossDevicePrompt = { saved, localCtx };
+        // Local-first: открываем на локальной позиции, диалог предложит серверную.
+        crossDeviceRestoreTarget = localCtxToRestorePayload(localCtx);
+      } else if (decision === 'server') {
+        rememberPosSeenFromServer(saved);
+        crossDeviceRestoreTarget = saved;
+      } else {
+        if (
+          localCtx.positionDirty
+          || hasMeaningfulPosition(localCtx)
+          || (
+            localCtx.dismissedServerRevision != null
+            && Number(localCtx.dismissedServerRevision) === Number(saved.revision)
+          )
+        ) {
+          crossDeviceRestoreTarget = localCtxToRestorePayload(localCtx) || saved;
+        }
+        if (Number(saved.revision) > Number(localCtx.serverRevision)) {
+          writePosSeenCtx(observeServerConflict(localCtx, saved));
+        }
+      }
+    } catch (err) {
+      console.warn('[reader] cross-device position check failed', err);
+    }
+    return crossDeviceRestoreTarget;
+  }
+
+  function positionFromLocation(loc) {
+    const payload = fb2PositionFromLocation(loc);
+    const sectionIndex = Number(loc?.section?.current);
+    const page = Number(view?.renderer?.page);
+    const pages = Number(view?.renderer?.pages);
+    if (Number.isFinite(sectionIndex)) payload.sectionIndex = sectionIndex;
+    if (Number.isFinite(page)) payload.paginatorPage = page;
+    if (Number.isFinite(pages)) payload.paginatorPages = pages;
+    if (Number.isFinite(page) && Number.isFinite(pages) && pages > 2) {
+      payload.sectionPageFraction = normalizeFraction((page - 1) / (pages - 2));
+    }
+    payload.layoutMode = layoutMode();
+    return payload;
+  }
+
+  function buildPositionBody(payload) {
+    const f = sharedSavedFraction(payload);
+    return {
+      ...positionFields({ ...payload, fraction: f, progress: fractionToProgress(f) }),
+      positionVersion: POSITION_VERSION,
+      sessionId: readerSessionId,
+    };
+  }
+
+  function isReaderSessionIdle(nowMs = Date.now()) {
+    return (nowMs - lastUserActivityAt) > IDLE_MS;
+  }
+
+  function noteUserPositionActivity(reason) {
+    if (isUserPositionSaveReason(reason)) {
+      lastUserActivityAt = Date.now();
+    }
+  }
+
+  async function postPositionPayload(body, changedAt, baseRevision, allowRetry = true) {
+    if (!READER_AUTH) return;
+    const requestBody = { ...body, baseRevision };
+    try {
+      const response = await api('POST', '/position', requestBody);
+      writePosSeenCtx(acceptPositionSave(readPosSeenCtx(), body, response, changedAt));
+      if (response?.markedRead && !autoReadToastShown) {
+        autoReadToastShown = true;
+        toast(rt('readerJs.autoMarkedRead'));
+      }
+    } catch (error) {
+      if (error?.status === 409 && error?.data?.current) {
+        const current = error.data.current;
+        const localCtx = readPosSeenCtx();
+        if (shouldPromptLiveCrossDevice(readerSessionId, localCtx, current)) {
+          positionSaveEpoch += 1;
+          clearTimeout(syncTimer);
+          syncTimer = null;
+          writePosSeenCtx(observeServerConflict(localCtx, current));
+          pendingCrossDevicePrompt = { saved: current, localCtx };
+          await positionSaveSuppression.run(() => maybeShowDeferredCrossDevicePrompt());
+          return;
+        }
+        const adopted = adoptConflictBaseRevision(localCtx, current);
+        writePosSeenCtx(adopted);
+        if (allowRetry && shouldRetryPositionConflict(readerSessionId, current)) {
+          return postPositionPayload(body, changedAt, adopted.baseRevision, false);
+        }
+      }
+    }
+  }
+
+  let pendingPositionSave = null;
+
+  /**
+   * Tab closed / navigated away: give up this session's hold on the position, otherwise the
+   * next open (here or in the Android app) gets 409 until this session turns idle (4 min).
+   * A save still waiting for its debounce is sent now, with `releaseSession`.
+   */
+  function releasePositionSessionOnLeave() {
+    if (!READER_AUTH) return;
+    const base = globalThis.apiBookPath ? globalThis.apiBookPath(bookId) : `/api/books/${encodeURIComponent(bookId)}`;
+    /* Not conditional on the debounce timer any more: an idle save is recorded without a timer,
+       and it is exactly the case that used to be dropped on close (issue #39). */
+    const pending = pendingPositionSave;
+    clearTimeout(syncTimer);
+    syncTimer = null;
+    pendingPositionSave = null;
+    const path = pending ? '/position' : '/position/release';
+    const body = pending
+      ? { ...pending.body, baseRevision: pending.baseRevision, releaseSession: true }
+      : { sessionId: readerSessionId };
+    try {
+      void fetch(base + path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }).catch(() => {});
+    } catch { /* ignore */ }
+  }
+  window.addEventListener('pagehide', (e) => {
+    if (!e.persisted) releasePositionSessionOnLeave();
+  });
+
+  function savePositionPayload(payload, reason) {
+    if (positionSaveSuppression.isSuppressed()) return;
+    noteUserPositionActivity(reason);
+    clearTimeout(syncTimer);
+    const body = buildPositionBody(payload);
+    const changedAt = new Date().toISOString();
+    const epoch = positionSaveEpoch;
+    const dirty = markPositionDirty(readPosSeenCtx(), body, changedAt);
+    writePosSeenCtx(dirty);
+    const baseRevision = dirty.baseRevision;
+    /* Recorded BEFORE the idle check. An idle session must not schedule a save, but its last
+       position still has to survive a tab close: pagehide flushes `pendingPositionSave`. The old
+       order returned first, so there was nothing to flush and the position was lost silently
+       (issue #39). */
+    pendingPositionSave = { body, baseRevision };
+    if (isReaderSessionIdle()) return;
+    syncTimer = setTimeout(() => {
+      syncTimer = null;
+      if (isReaderSessionIdle()) return;
+      pendingPositionSave = null;
+      positionSaveChain = positionSaveChain
+        .then(() => {
+          if (epoch !== positionSaveEpoch) return undefined;
+          return postPositionPayload(body, changedAt, baseRevision);
+        })
+        .catch(() => {});
+    }, 1500);
+  }
+
+  async function loadSavedPosition() {
+    if (!READER_AUTH) return null;
+    try {
+      const d = await api('GET', '/position');
+      if (Number(d?.positionVersion) === POSITION_VERSION) return d;
+      const pos = String(d?.position || '').trim();
+      if (pos && !isAppReaderPosition(pos)) return d;
+      const fb2Href = String(d?.fb2Href || '').trim();
+      if (fb2Href && isFb2Href(fb2Href)) return d;
+      if (savedFraction(d) > 0) return d;
+      return null;
+    } catch { return null; }
+  }
+
+  function isAppReaderPosition(pos) {
+    return /^(?:app:)?ch\d+:p\d+$/.test(String(pos || '').trim());
+  }
+
+  function getLoadedSectionDoc() {
+    const contents = view?.renderer?.getContents?.() || [];
+    return contents[0]?.doc || null;
+  }
+
+  function waitForRelocateQuiet(quietMs = 400, maxMs = 3000) {
+    return new Promise((resolve) => {
+      let quietTimer = null;
+      const deadline = setTimeout(finish, maxMs);
+      function finish() {
+        clearTimeout(deadline);
+        clearTimeout(quietTimer);
+        view?.removeEventListener('relocate', onRelocate);
+        resolve();
+      }
+      function onRelocate() {
+        clearTimeout(quietTimer);
+        quietTimer = setTimeout(finish, quietMs);
+      }
+      view?.addEventListener('relocate', onRelocate);
+      quietTimer = setTimeout(finish, quietMs);
+    });
+  }
+
+  async function waitForFontsReady(doc, timeoutMs = 2000) {
+    if (!doc?.fonts?.ready) return;
+    try {
+      await Promise.race([
+        doc.fonts.ready,
+        new Promise((r) => setTimeout(r, timeoutMs)),
+      ]);
+    } catch { /* */ }
+  }
+
+  async function waitForLayoutSettled(timeoutMs = 3000) {
+    const doc = getLoadedSectionDoc();
+    await waitForFontsReady(doc, Math.min(2000, timeoutMs));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await waitForRelocateQuiet(Math.min(450, Math.max(200, timeoutMs / 5)), timeoutMs);
+  }
+
+  function isRestoredPositionVerified(saved) {
+    if (!saved || !hasMeaningfulPosition(saved)) return true;
+    const landed = view?.lastLocation;
+    if (!landed) return false;
+    const targetSectionIndex = Number(saved.sectionIndex);
+    const targetTextOffset = Number(saved.textOffset);
+    if (
+      Number.isInteger(targetSectionIndex)
+      && targetSectionIndex >= 0
+      && Number.isInteger(targetTextOffset)
+      && targetTextOffset >= 0
+    ) {
+      if (Number(landed?.section?.current) !== targetSectionIndex) return false;
+      const targetQuote = String(saved.textQuote || '').replace(/\s+/g, ' ').trim();
+      const visibleText = String(landed?.range?.toString?.() || '').replace(/\s+/g, ' ').trim();
+      const probe = targetQuote.slice(0, Math.min(32, targetQuote.length));
+      if (probe && visibleText.includes(probe)) return true;
+      return Math.abs(Number(landed?.textOffset) - targetTextOffset) <= 8;
+    }
+    const targetFraction = savedFraction(saved);
+    const landedFraction = savedFraction(positionFromLocation(landed));
+    if (targetFraction > 0) return Math.abs(targetFraction - landedFraction) <= 0.035;
+    const targetCfi = String(saved.position || '').trim();
+    if (targetCfi && !isAppReaderPosition(targetCfi)) {
+      return String(landed.cfi || '').trim() === targetCfi;
+    }
+    const targetFb2 = String(saved.fb2Href || '').trim();
+    if (targetFb2) return fb2ResolveHref(landed) === targetFb2;
+    if (Number.isFinite(Number(saved.sectionIndex))) {
+      return Number(landed?.section?.current) === Number(saved.sectionIndex);
+    }
+    if (Number.isFinite(Number(saved.paginatorPage))) {
+      return Math.abs(Number(view?.renderer?.page) - Number(saved.paginatorPage)) <= 1;
+    }
+    return false;
+  }
+
+  /** Стандартный Foliate: view.init({ lastLocation }) с CFI, href или fraction. */
+  async function restoreReadingPosition(rawSaved, urlPos) {
+    if (urlPos) {
+      try { await view.goTo(urlPos); } catch { await view.renderer.next(); }
+      return true;
+    }
+    if (!rawSaved) {
+      await view.renderer.next();
+      return true;
+    }
+    // Saved in the app's EPUB copy of this FB2 (or vice versa): only the fraction applies.
+    const formatSafe = positionForBookFormat(rawSaved, isFb2Active());
+    const saved = isFb2Active() ? resolveFb2Position(formatSafe, view.book) : formatSafe;
+    const cfi = String(saved.position || '').trim();
+    const fb2Href = String(saved.fb2Href || '').trim();
+    const frac = savedFraction(saved);
+    let verificationTarget = saved;
+    const hasCfi = cfi && !isAppReaderPosition(cfi);
+    try {
+      if (isFb2Active()) {
+        // v4 text anchor is layout-independent and exact. Fraction remains the
+        // book-wide display/fallback coordinate; fb2Href is the coarsest fallback.
+        const sectionIndex = saved.sectionIndex == null ? NaN : Number(saved.sectionIndex);
+        const textOffset = saved.textOffset == null ? NaN : Number(saved.textOffset);
+        const linearCount = view.book.sections.filter((s) => s.linear !== 'no').length;
+        const staleExplodedSection = (view.book.fb2FictionCount ?? linearCount) <= 1 && sectionIndex > 0;
+        let restoredByTextAnchor = false;
+        if (
+          Number.isInteger(sectionIndex)
+          && sectionIndex >= 0
+          && Number.isInteger(textOffset)
+          && textOffset >= 0
+          && !staleExplodedSection
+          && typeof view.goToTextAnchor === 'function'
+        ) {
+          try {
+            await view.goToTextAnchor(sectionIndex, textOffset, String(saved.textQuote || ''));
+            restoredByTextAnchor = true;
+          } catch { /* fall through to fraction/href */ }
+        }
+        if (restoredByTextAnchor) {
+          // Exact anchor restored.
+        } else if (frac > 0) {
+          verificationTarget = { fraction: frac };
+          await view.goToFraction(frac);
+        } else if (fb2Href && isFb2Href(fb2Href)) {
+          await view.init({ lastLocation: fb2Href });
+        } else if (hasCfi) {
+          await view.init({ lastLocation: cfi });
+        } else {
+          await view.renderer.next();
+        }
+      } else if (hasCfi) {
+        await view.init({ lastLocation: cfi });
+      } else if (fb2Href && isFb2Href(fb2Href)) {
+        await view.init({ lastLocation: fb2Href });
+      } else if (frac > 0) {
+        await view.goToFraction(frac);
+      } else {
+        await view.renderer.next();
+      }
+    } catch {
+      await view.renderer.next();
+    }
+    await waitForLayoutSettled(1200);
+    return isRestoredPositionVerified(verificationTarget);
+  }

@@ -10,6 +10,7 @@ import { formatAuthorLabel, authorInitials, localizeGenreLabel, formatLanguageLa
 import { getAvailableDownloadFormats, getConfiguredDownloadFormats, FORMAT_LABELS, isDownloadFormatEnabled } from '../conversion.js';
 import { resolveTelegramRuntimeConfig, getUserDownloadFormat } from '../db.js';
 import { config } from '../config.js';
+import { cspNonceAttr } from '../middleware/security-headers.js';
 import { BATCH_ZIP_MAX, TELEGRAM_BATCH_MAX } from '../constants.js';
 import { bookPagePath, readPagePath, apiBookPath, downloadBookPath, liteBookPagePath, liteReadPagePath, encodeBookRef, bookIdNeedsSafeUrl } from '../utils/book-ref.js';
 import { formatSingleAuthorName, splitAuthorValues, getFollowingNewCount, getInProgressBookMap } from '../inpx.js';
@@ -545,7 +546,7 @@ export function renderSortControl({ action, sort, order = '', options, query = '
       ${field ? `<input type="hidden" name="field" value="${escapeHtml(field)}">` : ''}
       ${genre ? `<input type="hidden" name="genre" value="${escapeHtml(genre)}">` : ''}
       ${extraFields}
-      <select name="sort" onchange="this.form.submit()" aria-label="${escapeHtml(t('sort.label'))}">
+      <select name="sort" data-auto-submit="1" aria-label="${escapeHtml(t('sort.label'))}">
         ${options.map((option) => `<option value="${escapeHtml(option.value)}" ${option.value === sort ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}
       </select>
       <button type="submit" name="order" value="${nextOrder}" class="button sort-control-order" title="${escapeHtml(toggleLabel)}" aria-label="${escapeHtml(toggleLabel)}">${icon}</button>
@@ -562,7 +563,7 @@ export function renderLangFilterControl({ action, lang = '', langs = [], extraHi
   return `
     <form class="search-form sort-control lang-filter-control" action="${action}" method="get">
       ${extraFields}
-      <select name="lang" onchange="this.form.submit()" aria-label="${escapeHtml(t('catalog.allLanguages'))}">
+      <select name="lang" data-auto-submit="1" aria-label="${escapeHtml(t('catalog.allLanguages'))}">
         <option value="">${escapeHtml(t('catalog.allLanguages'))}</option>
         ${options.map((code) => `<option value="${escapeHtml(code)}"${code === lang ? ' selected' : ''}>${escapeHtml(code.toUpperCase())}</option>`).join('')}
       </select>
@@ -1630,7 +1631,7 @@ export function renderSiteLogoImg(className = 'brand-logo') {
   if (ui.showLogo === false) return '';
   const fallback = bundledLogoUrl();
   const src = ui.logoUrl || fallback;
-  return `<img src="${escapeHtml(src)}" alt="" class="${className}" onerror="if(this.dataset.fallback!=='1'){this.dataset.fallback='1';this.src='${escapeHtml(fallback)}'}else{this.style.display='none'}">`;
+  return `<img src="${escapeHtml(src)}" alt="" class="${className}" data-img-error="fallback" data-fallback-src="${escapeHtml(fallback)}">`;
 }
 
 function renderBrandLogoImg(className = 'brand-logo') {
@@ -1652,7 +1653,7 @@ export function renderFaviconLinks() {
 
 /** Login has no app.js: keep its browser-chrome color in step with the boot-selected theme. */
 function renderThemeColorSyncScript() {
-  return `<script>
+  return `<script${cspNonceAttr()}>
     (() => {
       const meta = document.querySelector('meta[name="theme-color"]');
       if (!meta) return;
@@ -1668,6 +1669,15 @@ function renderThemeColorSyncScript() {
       new MutationObserver(apply).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     })();
   </script>`;
+}
+
+/**
+ * Delegated DOM handlers for declarative attributes (replaces inline on* handlers so CSP
+ * can drop 'unsafe-inline' from script-src). Placed in <head> so capture-phase image
+ * load/error listeners are active before any <img> renders.
+ */
+export function renderInlineDomBootScript() {
+  return `<script${cspNonceAttr()}>!function(){document.addEventListener('error',function(e){var el=e.target;if(!el||el.tagName!=='IMG')return;var m=el.dataset&&el.dataset.imgError;if(!m)return;if(m==='remove'){el.remove();return;}if(m==='hide'){el.style.display='none';return;}if(m==='remove-parent-fallback'){var p=el.parentElement;el.remove();if(p)p.classList.add('is-fallback');return;}if(m==='fallback'||m==='fallback-parent'){if(el.dataset.fallback!=='1'&&el.dataset.fallbackSrc){el.dataset.fallback='1';el.src=el.dataset.fallbackSrc;}else if(m==='fallback-parent'&&el.parentElement){el.parentElement.style.display='none';}else{el.style.display='none';}}},true);document.addEventListener('load',function(e){var el=e.target;if(el&&el.tagName==='IMG'&&el.dataset&&el.dataset.imgLoadedClass){el.classList.add(el.dataset.imgLoadedClass);}},true);document.addEventListener('change',function(e){var el=e.target;if(!el||!el.dataset)return;if(el.dataset.autoSubmit==='1'&&el.form){el.form.submit();return;}if(el.dataset.fileToTextarea&&el.form){var f=el.files&&el.files[0],ta=el.form.elements[el.dataset.fileToTextarea];if(f&&ta)f.text().then(function(s){ta.value=s;});}});document.addEventListener('click',function(e){var back=e.target&&e.target.closest&&e.target.closest('[data-history-back]');if(back){e.preventDefault();if(window.history.length>1){window.history.back();}else{var h=back.getAttribute('href');if(h)window.location.href=h;}return;}var tog=e.target&&e.target.closest&&e.target.closest('[data-toggle-parent-open]');if(tog&&!e.target.closest('input,button,a,label,select,textarea')){var p=tog.parentElement;if(p)p.dataset.open=p.dataset.open==='1'?'':'1';}});}()</script>`;
 }
 
 function renderWebFontLinks() {
@@ -1728,7 +1738,7 @@ function uiHtmlRootAttrs() {
 }
 
 function renderThemeBootScript() {
-  return `<script>
+  return `<script${cspNonceAttr()}>
     (() => {
       try {
         const savedTheme = localStorage.getItem('theme-preference');
@@ -1805,7 +1815,7 @@ function renderLoginLogoBlock() {
   if (ui.showLogo === false || !ui.showLogoOnLogin) return '';
   const fallback = bundledLogoUrl();
   const src = ui.logoUrl || fallback;
-  return `<div class="login-brand-logo"><img src="${escapeHtml(src)}" alt="" class="login-logo-img" onerror="if(this.dataset.fallback!=='1'){this.dataset.fallback='1';this.src='${escapeHtml(fallback)}'}else{this.parentElement.style.display='none'}"></div>`;
+  return `<div class="login-brand-logo"><img src="${escapeHtml(src)}" alt="" class="login-logo-img" data-img-error="fallback-parent" data-fallback-src="${escapeHtml(fallback)}"></div>`;
 }
 
 /** Sidebar QR: phone camera opens the Android app download page. */
@@ -1993,6 +2003,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   ${csrfToken ? `<meta name="csrf-token" content="${escapeHtml(csrfToken)}">` : ''}
   <title>${title !== siteDisplay ? escapeHtml(siteDisplay) + ' \u2014 ' + escapeHtml(title) : escapeHtml(title)}</title>
   ${renderThemeBootScript()}
+  ${renderInlineDomBootScript()}
   ${renderFaviconLinks()}
   <link rel="manifest" href="${escapeHtml(bundledManifestUrl())}">
   <meta name="theme-color" content="#1a1a2e">
@@ -2012,7 +2023,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
 <body data-download-allowed="${canDownloadInUi(user) ? '1' : '0'}" data-batch-zip-max="${BATCH_ZIP_MAX}">
 <div class="ui-decor" aria-hidden="true"></div>
   <div class="nav-progress" id="nav-progress"></div>
-  <script>!function(){var b=document.getElementById('nav-progress');if(!b)return;function done(){b.classList.remove('active')}done();window.addEventListener('pageshow',done);window.addEventListener('popstate',done);document.addEventListener('click',function(e){var a=e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href');if(!h||h.charAt(0)==='#'||a.target==='_blank'||e.ctrlKey||e.metaKey||e.shiftKey)return;b.classList.add('active')});document.addEventListener('submit',function(){b.classList.add('active')})}()</script>
+  <script${cspNonceAttr()}>!function(){var b=document.getElementById('nav-progress');if(!b)return;function done(){b.classList.remove('active')}done();window.addEventListener('pageshow',done);window.addEventListener('popstate',done);document.addEventListener('click',function(e){var a=e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href');if(!h||h.charAt(0)==='#'||a.target==='_blank'||e.ctrlKey||e.metaKey||e.shiftKey)return;b.classList.add('active')});document.addEventListener('submit',function(){b.classList.add('active')})}()</script>
   <script src="${clientI18nScriptUrl()}" defer></script>
   ${readBookIds && readBookIds.size ? `<script type="application/json" id="ui-read-ids">${JSON.stringify([...readBookIds])}</script>` : ''}
   ${renderReadProgressJson(user, isAdmin)}
@@ -2056,7 +2067,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   <script src="/book-ref.js?v=${STATIC_ASSET_VERSION}" defer></script>
   <script src="/${APP_ASSET_FILE}?v=${STATIC_ASSET_VERSION}" defer></script>
   <script src="/decor.js?v=${STATIC_ASSET_VERSION}" defer></script>
-  <script>
+  <script${cspNonceAttr()}>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
@@ -2072,7 +2083,7 @@ export function renderMaintenance({ user, stats, csrfToken = '' }) {
       <strong style="font-size:20px">${escapeHtml(t('maintenance.title'))}</strong>
       <span class="muted" style="margin-top:8px;max-width:440px;text-align:center">${escapeHtml(t('maintenance.text'))}</span>
     </div>
-    <script>setTimeout(function(){location.reload()},10000)</script>`;
+    <script${cspNonceAttr()}>setTimeout(function(){location.reload()},10000)</script>`;
   return pageShell({
     title: t('maintenance.title'),
     content,
@@ -2138,6 +2149,7 @@ export function renderLoginScreen({
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>${escapeHtml(siteDisplay)} \u2014 ${escapeHtml(title)}</title>
   ${renderThemeBootScript()}
+  ${renderInlineDomBootScript()}
   ${renderFaviconLinks()}
   <link rel="manifest" href="${escapeHtml(bundledManifestUrl())}">
   <meta name="theme-color" content="#1a1a2e">
@@ -2173,8 +2185,8 @@ export function renderLoginScreen({
       </div>
     </${hideForm ? 'div' : 'form'}>
   </main>
-  ${formFields && (!hidePasswordField || confirmPasswordField) ? PASSWORD_TOGGLE_SCRIPT : ''}
-  <script>
+  ${formFields && (!hidePasswordField || confirmPasswordField) ? renderPasswordToggleScript() : ''}
+  <script${cspNonceAttr()}>
     (function () {
       var root = document.documentElement;
       if (root.dataset.eink === '1' || root.dataset.uiManuscript === '0') return;
@@ -2209,7 +2221,9 @@ export function renderLoginScreen({
 </html>`;
 }
 
-const PASSWORD_TOGGLE_SCRIPT = `<script>document.querySelectorAll('[data-password-toggle]').forEach(function(b){b.addEventListener('click',function(){var i=document.getElementById(b.getAttribute('aria-controls'));var show=i.type==='password';i.type=show?'text':'password';b.setAttribute('aria-pressed',String(show));b.setAttribute('aria-label',show?b.dataset.labelHide:b.dataset.labelShow);});});</script>`;
+function renderPasswordToggleScript() {
+  return `<script${cspNonceAttr()}>document.querySelectorAll('[data-password-toggle]').forEach(function(b){b.addEventListener('click',function(){var i=document.getElementById(b.getAttribute('aria-controls'));var show=i.type==='password';i.type=show?'text':'password';b.setAttribute('aria-pressed',String(show));b.setAttribute('aria-label',show?b.dataset.labelHide:b.dataset.labelShow);});});</script>`;
+}
 
 function renderPasswordInput(name, autocomplete) {
   const show = escapeHtml(t('login.showPassword'));

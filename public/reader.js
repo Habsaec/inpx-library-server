@@ -46,8 +46,6 @@ import {
   resolveTapZone9,
 } from '/tap-zones.js';
 
-(function () {
-  'use strict';
   /* Anonymous readers may open the book; position/bookmarks/annotations need an account. */
   const READER_AUTH = Boolean(window.__READER_AUTH);
 
@@ -3999,4 +3997,3 @@ import {
       showBookOpenError(e);
     }
   })();
-})();

@@ -19,6 +19,7 @@ import {
   renderSiteLogoImg,
   STATIC_ASSET_VERSION,
   renderFaviconLinks,
+  renderInlineDomBootScript,
   renderPagination,
   parseGenreCodes,
   csrfHiddenField,
@@ -83,7 +84,7 @@ export function litePageShell({
   /* Кнопка «Назад»: history.back() как основной путь (мгновенно на e-ink),
      href — запасной вариант на случай прямого открытия страницы без истории. */
   const backBtn = backHref
-    ? `<a class="lite-icon-btn lite-back-btn" href="${backHref}" onclick="if(window.history.length>1){window.history.back();return false}" title="${backLabel}" aria-label="${backLabel}">←</a>`
+    ? `<a class="lite-icon-btn lite-back-btn" href="${backHref}" data-history-back="1" title="${backLabel}" aria-label="${backLabel}">←</a>`
     : '';
   const searchBtn = headerSearch
     ? `<a class="lite-icon-btn" href="${litePath('catalog')}" title="${escapeHtml(t('catalog.title'))}" aria-label="${escapeHtml(t('catalog.title'))}">⌕</a>`
@@ -99,6 +100,7 @@ export function litePageShell({
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(pageTitle)}</title>
   ${renderFaviconLinks()}
+  ${renderInlineDomBootScript()}
   <link rel="stylesheet" href="${liteCssHref()}">
 </head>
 <body class="lite-body" data-download-allowed="${canDownloadInUi(user) ? '1' : '0'}">
@@ -136,6 +138,7 @@ export function renderLiteLogin({ error = '', csrfToken = '' }) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(siteDisplay)} — ${escapeHtml(t('login.title'))}</title>
   ${renderFaviconLinks()}
+  ${renderInlineDomBootScript()}
   <link rel="stylesheet" href="${liteCssHref()}">
 </head>
 <body class="lite-body">

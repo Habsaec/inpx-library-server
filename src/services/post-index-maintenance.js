@@ -1,0 +1,219 @@
+import { spawn } from 'node:child_process';
+import { config } from '../config.js';
+import { db, analyzeDatabaseYielding } from '../db.js';
+import {
+  backfillCatalogSearchFields,
+  mergeSeriesQualifierDuplicates,
+  getIndexStatus
+} from '../inpx.js';
+import { clearPageDataCache } from './cache.js';
+import { runDbMaintenance, shouldRunDbMaintenanceInThisProcess } from './db-maintenance.js';
+import { appendIndexDiaryLine } from './file-log.js';
+import { hasActiveRequests } from './perf-metrics.js';
+import { logSystemEvent } from './system-events.js';
+
+let postIndexMaintenanceTimer = null;
+let postIndexMaintenanceRunning = false;
+/* The boot-time qualifier merge scans and rewrites tens of thousands of series rows. Running it in
+   this process blocked the event loop for seconds per chunk, so it runs as a one-shot child process
+   and the web UI stays responsive while it works. */
+let seriesQualifierMergeChild = null;
+
+/** Check if post-index maintenance (ANALYZE etc.) is currently running. */
+export function isPostIndexMaintenanceRunning() {
+  return postIndexMaintenanceRunning;
+}
+
+/**
+ * Wait until post-index maintenance finishes (max ~60s). `waitForStartMs` also waits while it is only
+ * scheduled: the ANALYZE starts 2 s after the 3 s index-status poll notices the pass has ended.
+ */
+export async function waitForPostIndexMaintenance(maxMs = 60_000, waitForStartMs = 0) {
+  const start = Date.now();
+  while (!postIndexMaintenanceRunning && Date.now() - start < waitForStartMs) {
+    await new Promise(r => setTimeout(r, 250));
+  }
+  if (!postIndexMaintenanceRunning) return;
+  while (postIndexMaintenanceRunning && Date.now() - start < maxMs) {
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+
+/** Cancel pending maintenance timers and background child processes on shutdown. */
+export function cancelPostIndexMaintenance() {
+  if (postIndexMaintenanceTimer) {
+    clearTimeout(postIndexMaintenanceTimer);
+    postIndexMaintenanceTimer = null;
+  }
+  try { seriesQualifierMergeChild?.kill(); } catch { /* ignore */ }
+  seriesQualifierMergeChild = null;
+}
+
+/** После окончания индекса: задержка → checkpoint и ANALYZE в отдельном потоке → кэш и backfill. */
+export function isBackfillEnabled() {
+  const raw = String(process.env.ENABLE_SEARCH_BACKFILL || '').trim().toLowerCase();
+  return ['1', 'true', 'yes', 'on'].includes(raw);
+}
+
+export function schedulePostIndexMaintenance({ warmSharedPageCaches } = {}) {
+  const delayMs = config.postIndexMaintenanceDelayMs;
+  postIndexMaintenanceTimer = setTimeout(() => {
+    postIndexMaintenanceTimer = null;
+    postIndexMaintenanceRunning = true;
+    logSystemEvent('info', 'index', 'post-index maintenance started', {
+      delayMs,
+      walCheckpoint: 'PASSIVE'
+    });
+    const a0 = Date.now();
+    (async () => {
+      try {
+        await runDbMaintenance('checkpoint');
+      } catch (err) {
+        console.error('[index] post-index wal_checkpoint:', err.message);
+        logSystemEvent('warn', 'index', 'post-index WAL checkpoint failed', { error: err.message });
+        try { db.pragma('wal_checkpoint(PASSIVE)'); } catch (fallbackErr) {
+          console.error('[index] post-index wal_checkpoint fallback:', fallbackErr.message);
+        }
+      }
+      appendIndexDiaryLine('ANALYZE после индексации (отдельный поток)…');
+      console.log('[analyze] post-index ANALYZE (worker)…');
+      try {
+        await runDbMaintenance('analyze');
+      } catch (err) {
+        console.warn('[analyze] worker failed, inline fallback:', err.message);
+        await analyzeDatabaseYielding();
+      }
+      postIndexMaintenanceRunning = false;
+      const sec = ((Date.now() - a0) / 1000).toFixed(1);
+      console.log(`[analyze] post-index готово за ${sec} с`);
+      appendIndexDiaryLine(`ANALYZE готово за ${Date.now() - a0} ms`);
+      logSystemEvent('info', 'index', 'post-index ANALYZE completed', { seconds: Number(sec) });
+      clearPageDataCache();
+      warmSharedPageCaches?.();
+      import('../inpx.js').then((m) => {
+        try { m.clearWarmSearchBooksPages?.(); } catch { /* ignore */ }
+        try {
+          const warm = m.warmupSearchFts?.();
+          if (warm?.ok) {
+            console.log(`[search] FTS warmup after index (${warm.probes} probes)`);
+          }
+        } catch (err) {
+          console.warn('[search] FTS warmup failed:', err.message);
+        }
+      }).catch(() => {});
+      if (isBackfillEnabled()) {
+        try {
+          backfillCatalogSearchFields();
+          logSystemEvent('info', 'index', 'catalog search backfill ran after index');
+        } catch (err) {
+          console.error('[backfill] post-index error:', err.message);
+          logSystemEvent('warn', 'index', 'catalog search backfill failed', { error: err.message });
+        }
+      }
+    })().catch((err) => {
+      postIndexMaintenanceRunning = false;
+      console.error('[analyze] post-index error:', err.message);
+      logSystemEvent('error', 'index', 'post-index ANALYZE failed', { error: err.message });
+    });
+  }, delayMs);
+}
+
+/**
+ * The indexers recreate the suffixed series rows, so the qualifier dedup has to run after every pass —
+ * but a pass also schedules post-index ANALYZE, and a merge started inside it used to fail with
+ * SQLITE_BUSY («database is locked») before the fingerprint was stored, so the dedup never applied.
+ * Wait for the maintenance (it may only be scheduled yet) and retry a busy attempt.
+ */
+export async function mergeSeriesQualifiersAfterIndex() {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await waitForPostIndexMaintenance(60_000, 10_000);
+    try {
+      await mergeSeriesQualifierDuplicates();
+      return;
+    } catch (error) {
+      const busy = String(error?.code || '').startsWith('SQLITE_BUSY')
+        || /database is locked/i.test(String(error?.message || ''));
+      if (attempt === 3 || !busy) {
+        console.error('[series] qualifier merge:', error.message);
+        return;
+      }
+      console.warn(`[series] qualifier merge: database busy (attempt ${attempt}), retrying`);
+    }
+  }
+}
+
+export function scheduleDeferredOptimize() {
+  const delayMs = 45_000;
+  const t = setTimeout(() => {
+    if (getIndexStatus().active) {
+      scheduleDeferredOptimize();
+      return;
+    }
+    runDbMaintenance('optimize').catch((err) => {
+      console.warn('[db] deferred optimize:', err.message);
+    });
+  }, delayMs);
+  if (typeof t.unref === 'function') t.unref();
+}
+
+/**
+ * Периодический PASSIVE checkpoint в отдельном потоке; TRUNCATE только если читателей нет.
+ * На медленном диске checkpoint занимает 0.5–3.5 с и держит writer-lock SQLite, из-за чего
+ * коммит system_events в main thread может ждать его секундами. Поэтому под HTTP-нагрузкой
+ * тик переносится: фоновая уборка WAL не конкурирует с запросами пользователей.
+ */
+export function schedulePeriodicWalCheckpoint(delayMs = 2 * 60 * 1000) {
+  const t = setTimeout(() => {
+    let nextDelay = 2 * 60 * 1000;
+    (async () => {
+      if (!shouldRunDbMaintenanceInThisProcess() || getIndexStatus().active) return;
+      if (hasActiveRequests()) {
+        nextDelay = 30_000; // повторим, когда запросы закончатся
+        return;
+      }
+      try {
+        const result = await runDbMaintenance('checkpoint');
+        if ((result.ms || 0) >= 500) {
+          console.log(`[db] WAL checkpoint ${result.ms}ms (worker)`);
+        }
+        const trunc = result.truncate;
+        if (trunc && !trunc.skipped && trunc.ok) {
+          console.log(`[db] WAL TRUNCATE ${trunc.size} → ${trunc.newSize} bytes`);
+        }
+      } catch (err) {
+        console.warn('[db] WAL checkpoint не удался:', err.message);
+      }
+    })().catch((err) => {
+      console.warn('[db] WAL checkpoint:', err.message);
+    }).finally(() => schedulePeriodicWalCheckpoint(nextDelay));
+  }, delayMs);
+  if (typeof t.unref === 'function') t.unref();
+}
+
+export function runSeriesQualifierMergeDetached() {
+  if (seriesQualifierMergeChild) return false;
+  try {
+    const child = spawn(process.execPath, ['scripts/merge-series-qualifiers.js'], {
+      cwd: config.rootDir,
+      stdio: 'ignore'
+    });
+    seriesQualifierMergeChild = child;
+    logSystemEvent('info', 'index', 'series qualifier merge started in background process');
+    child.on('exit', (code) => {
+      if (seriesQualifierMergeChild === child) seriesQualifierMergeChild = null;
+      if (code === 0) {
+        logSystemEvent('info', 'index', 'series qualifier merge completed in background process');
+      } else {
+        logSystemEvent('error', 'index', 'series qualifier merge process failed', { code });
+      }
+    });
+    child.on('error', (error) => {
+      if (seriesQualifierMergeChild === child) seriesQualifierMergeChild = null;
+      logSystemEvent('error', 'index', 'series qualifier merge process error', { message: error.message });
+    });
+    return true;
+  } catch (error) {
+    logSystemEvent('error', 'index', 'series qualifier merge spawn failed', { message: error.message });
+    return false;
+  }
+}

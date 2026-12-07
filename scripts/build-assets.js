@@ -10,6 +10,7 @@ const projectRoot = path.resolve(__dirname, '..');
 const publicDir = path.join(projectRoot, 'public');
 const stylesPartialsDir = path.join(projectRoot, 'src', 'styles');
 const clientPartialsDir = path.join(projectRoot, 'src', 'client');
+const readerPartialsDir = path.join(projectRoot, 'src', 'reader');
 
 const args = new Set(process.argv.slice(2));
 const watch = args.has('--watch');
@@ -76,6 +77,29 @@ function assembleAppJs() {
   return false;
 }
 
+function getReaderPartials() {
+  if (!existsSync(readerPartialsDir)) return [];
+  return readdirSync(readerPartialsDir)
+    .filter((name) => name.endsWith('.js'))
+    .sort()
+    .map((name) => path.join(readerPartialsDir, name));
+}
+
+function assembleReaderJs() {
+  const partials = getReaderPartials();
+  if (!partials.length) return false;
+  const readerOut = path.join(publicDir, 'reader.js');
+  const existing = existsSync(readerOut) ? readFileSync(readerOut, 'utf8') : '';
+  const eol = existing.includes('\r\n') ? '\r\n' : '\n';
+  const assembled = partials.map((file) => readFileSync(file, 'utf8')).join(eol);
+  if (assembled !== existing) {
+    writeFileSync(readerOut, assembled, 'utf8');
+    console.log(`[assets] assembled public/reader.js from ${partials.length} partials in src/reader/`);
+    return true;
+  }
+  return false;
+}
+
 function getReaderSharedFiles() {
   const dir = path.join(publicDir, 'reader-shared');
   if (!existsSync(dir)) return [];
@@ -101,17 +125,20 @@ function isSwFresh() {
 async function main() {
   const stylesPartials = getStylePartials();
   const clientPartials = getClientPartials();
+  const readerPartials = getReaderPartials();
   const stylesCssPath = path.join(publicDir, 'styles.css');
   const stylesMinCssPath = path.join(publicDir, 'styles.min.css');
   const appJsPath = path.join(publicDir, 'app.js');
   const appMinJsPath = path.join(publicDir, 'app.min.js');
+  const readerJsPath = path.join(publicDir, 'reader.js');
   if (ifStale && !watch) {
     const freshStylePartials = stylesPartials.every((src) => isOutputFresh(src, stylesMinCssPath));
     const freshClientPartials = clientPartials.every((src) => isOutputFresh(src, appMinJsPath));
+    const freshReaderPartials = readerPartials.every((src) => isOutputFresh(src, readerJsPath));
     const freshJs = freshClientPartials && isOutputFresh(appJsPath, appMinJsPath);
     const freshCss = freshStylePartials && isOutputFresh(stylesCssPath, stylesMinCssPath);
     const freshSw = isSwFresh();
-    if (freshJs && freshCss && freshSw) {
+    if (freshJs && freshCss && freshReaderPartials && freshSw) {
       console.log('[assets] up-to-date, skipping rebuild');
       return;
     }
@@ -119,6 +146,7 @@ async function main() {
   }
   assembleStylesCss();
   assembleAppJs();
+  assembleReaderJs();
   let esbuild;
   try {
     esbuild = await import('esbuild');

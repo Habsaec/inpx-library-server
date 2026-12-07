@@ -7,9 +7,9 @@
  * assignment to a constant, a comparison that is always true. Style rules stay out, so the config
  * does not fight the existing 66k lines.
  *
- * `no-undef` is deliberately NOT enabled: it needs an accurate list of Node and browser globals,
- * and a wrong list turns a useful check into noise. ESLint's own `recommended` is not extended
- * either — it drags style rules in.
+ * `no-undef` is enabled for server ESM modules (`src/**`, excluding `src/client/**`) with explicit
+ * Node globals, and deliberately NOT enabled for browser scripts where globals are shared across
+ * partials. ESLint's own `recommended` is not extended either — it drags style rules in.
  */
 const bugNetRules = {
   'no-dupe-keys': 'error',
@@ -43,6 +43,51 @@ const bugNetRules = {
   'require-atomic-updates': 'off'
 };
 
+const nodeGlobals = {
+  AbortController: 'readonly',
+  AbortSignal: 'readonly',
+  atob: 'readonly',
+  Blob: 'readonly',
+  BroadcastChannel: 'readonly',
+  btoa: 'readonly',
+  Buffer: 'readonly',
+  clearImmediate: 'readonly',
+  clearInterval: 'readonly',
+  clearTimeout: 'readonly',
+  console: 'readonly',
+  crypto: 'readonly',
+  DOMException: 'readonly',
+  Event: 'readonly',
+  EventTarget: 'readonly',
+  fetch: 'readonly',
+  File: 'readonly',
+  FormData: 'readonly',
+  global: 'readonly',
+  globalThis: 'readonly',
+  Headers: 'readonly',
+  MessageChannel: 'readonly',
+  MessagePort: 'readonly',
+  navigator: 'readonly',
+  performance: 'readonly',
+  process: 'readonly',
+  queueMicrotask: 'readonly',
+  ReadableStream: 'readonly',
+  Request: 'readonly',
+  Response: 'readonly',
+  setImmediate: 'readonly',
+  setInterval: 'readonly',
+  setTimeout: 'readonly',
+  structuredClone: 'readonly',
+  TextDecoder: 'readonly',
+  TextEncoder: 'readonly',
+  TransformStream: 'readonly',
+  URL: 'readonly',
+  URLSearchParams: 'readonly',
+  WebAssembly: 'readonly',
+  WebSocket: 'readonly',
+  WritableStream: 'readonly'
+};
+
 export default [
   {
     ignores: [
@@ -52,7 +97,28 @@ export default [
   },
   {
     files: [
-      'src/**/*.js',
+      'src/**/*.js'
+    ],
+    ignores: [
+      'src/client/**/*.js',
+      'src/reader/**/*.js'
+    ],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      globals: nodeGlobals
+    },
+    linterOptions: {
+      reportUnusedDisableDirectives: false
+    },
+    rules: {
+      ...bugNetRules,
+      'no-undef': 'error'
+    }
+  },
+  {
+    files: [
+      'src/reader/**/*.js',
       'public/position-sync.js',
       'public/reader.js',
       'public/tap-zones.js',

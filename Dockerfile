@@ -1,22 +1,23 @@
 # --- Build stage: полная Node image со всеми инструментами для сборки нативных модулей ---
-FROM node:20-bookworm AS builder
+FROM node:24-bookworm AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 # --- Assets stage: сборка минифицированных JS/CSS ---
-FROM node:20-bookworm-slim AS assets
+FROM node:24-bookworm-slim AS assets
 WORKDIR /build
 COPY package.json ./
 COPY public ./public
 COPY src/styles ./src/styles
 COPY src/client ./src/client
+COPY src/reader ./src/reader
 COPY scripts ./scripts
 COPY --from=builder /app/node_modules ./node_modules
 RUN node scripts/build-assets.js
 
 # --- Runtime stage: только slim-образ, без build-tools ---
-FROM node:20-bookworm-slim
+FROM node:24-bookworm-slim
 
 ARG FB2CNG_VERSION=v2.1.1
 ARG TARGETARCH
@@ -28,6 +29,8 @@ RUN apt-get update \
 WORKDIR /app-image
 
 COPY --from=builder /app/node_modules ./node_modules
+# Assets are already compiled in the `assets` stage; esbuild is not needed at runtime.
+RUN rm -rf ./node_modules/esbuild ./node_modules/@esbuild ./node_modules/.bin/esbuild
 COPY package.json ./
 COPY --from=assets /build/public ./public
 COPY scripts ./scripts
