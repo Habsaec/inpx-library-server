@@ -17,6 +17,7 @@ import {
   getReaderAnnotations, addReaderAnnotation, updateReaderAnnotation, deleteReaderAnnotation,
   upsertReadingHistoryEntry, deleteReadingHistoryEntry,
   getReaderBookSyncMeta, getUserReaderActivitySyncMeta, getReaderSyncIndex,
+  recordReadingTime, getReadingTimeSummary, MAX_READING_TIME_BATCH_SEC,
 } from '../db.js';
 import { invalidateUserPageCaches, clearPageDataCache } from '../services/cache.js';
 import { BOOK_RESOLVE_MAX_REFS, resolveBookRefs } from '../book-resolve.js';
@@ -438,4 +439,26 @@ export function registerReaderRoutes(app) {
     invalidateUserPageCaches(req.user.username);
     res.json({ ok: true });
   }));
+
+  /* ── Reading time & streaks ───────────────────────────────────── */
+
+  app.post('/api/books/:id/reading-time', requireApiAuth, asyncHandler(async (req, res) => {
+    const bookId = String(req.params.id || '');
+    if (!bookId) {
+      return apiFail(res, 400, ApiErrorCode.BOOK_INVALID_ID, t('api.book.invalidId'));
+    }
+    if (!readerBookKnown(bookId)) {
+      return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
+    }
+    const rawSec = Math.floor(Number(req.body?.seconds) || 0);
+    if (rawSec < 1 || rawSec > MAX_READING_TIME_BATCH_SEC) {
+      return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.validation.invalid'));
+    }
+    const addedSeconds = recordReadingTime(req.user.username, bookId, rawSec);
+    res.json({ ok: true, addedSeconds });
+  }));
+
+  app.get('/api/reading-stats/time', requireApiAuth, (req, res) => {
+    res.json(getReadingTimeSummary(req.user.username));
+  });
 }

@@ -395,6 +395,38 @@ export function renderProfile({ user, stats, indexStatus, userStats, review = nu
           <span class="profile-stat-label">${escapeHtml(tile.label)}</span>
         </a>`).join('');
 
+  const rt = userStats?.readingTime;
+  const formatDuration = (sec) => {
+    const mins = Math.max(1, Math.round(Number(sec || 0) / 60));
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    if (h > 0 && m > 0) return tp('profile.readingTime.hm', { h, m });
+    if (h > 0) return tp('profile.readingTime.h', { h });
+    return tp('profile.readingTime.m', { m });
+  };
+  const readingTimeSection = rt && rt.totalSeconds >= 60 ? `
+      <section class="profile-section profile-section-wide">
+        <div class="profile-section-head"><h2>${escapeHtml(t('profile.readingTime.title'))}</h2></div>
+        <div class="profile-stat-grid">
+          <div class="profile-stat-tile">
+            <span class="profile-stat-value">${escapeHtml(formatDuration(rt.totalSeconds))}</span>
+            <span class="profile-stat-label">${escapeHtml(t('profile.readingTime.total'))}</span>
+          </div>
+          ${rt.weekSeconds >= 60 ? `<div class="profile-stat-tile">
+            <span class="profile-stat-value">${escapeHtml(formatDuration(rt.weekSeconds))}</span>
+            <span class="profile-stat-label">${escapeHtml(t('profile.readingTime.week'))}</span>
+          </div>` : ''}
+          <div class="profile-stat-tile">
+            <span class="profile-stat-value">${count(rt.currentStreakDays || 0)}</span>
+            <span class="profile-stat-label">${escapeHtml(t('profile.readingTime.streak'))}</span>
+          </div>
+          ${rt.longestStreakDays > 0 ? `<div class="profile-stat-tile">
+            <span class="profile-stat-value">${count(rt.longestStreakDays)}</span>
+            <span class="profile-stat-label">${escapeHtml(t('profile.readingTime.longestStreak'))}</span>
+          </div>` : ''}
+        </div>
+      </section>` : '';
+
   const r = review || { year: new Date().getFullYear(), total: 0, covers: [], years: [] };
   const thisYear = new Date().getFullYear();
   /* the goal belongs to the current year: its form shows only there (progress is in the hero) */
@@ -417,6 +449,7 @@ export function renderProfile({ user, stats, indexStatus, userStats, review = nu
     <div class="profile-activity profile-year-review">
       ${renderYearReviewBody(r)}
       ${goalForm}
+      ${readingTimeSection}
       <section class="profile-section profile-section-wide">
         <div class="profile-section-head"><h2>${escapeHtml(t('profile.stats.collection'))}</h2></div>
         <div class="profile-stat-grid">${tilesHtml}

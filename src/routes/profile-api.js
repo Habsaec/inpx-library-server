@@ -3,7 +3,7 @@
  */
 import { requireApiAuth } from '../middleware/auth.js';
 import {
-  getUserStats, getAllReaderBookmarks, getAllReaderAnnotations, getUserByUsername,
+  getUserStats, getReadingTimeSummary, getAllReaderBookmarks, getAllReaderAnnotations, getUserByUsername,
   getUserHideRead, setUserHideRead, getUserDownloadFormat, setUserDownloadFormat,
   getUserTelegramDigest, setUserTelegramDigest
 } from '../db.js';
@@ -39,7 +39,10 @@ export function registerProfileApiRoutes(app) {
         email: getUserByUsername(username)?.email || '',
         ...readUserPreferences(username)
       },
-      userStats: getUserStats(username),
+      userStats: {
+        ...getUserStats(username),
+        readingTime: getReadingTimeSummary(username)
+      },
       recentBooks: getReadingHistory(username, 10).map((item) => ({
         ...item,
         authorsDisplay: formatAuthorLabel(item.authors)

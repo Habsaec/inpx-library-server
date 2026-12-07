@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import express from 'express';
+import {
+  initDb, db, createUser, deleteUser,
+  recordReadingTime, getReadingTimeSummary
+} from '../src/db.js';
+import { computeReadingStreaks } from '../src/db/reading-time.js';
+import { registerReaderRoutes } from '../src/routes/reader.js';
+import { registerProfileApiRoutes } from '../src/routes/profile-api.js';
+import { renderProfile } from '../src/templates/library/profile.js';
+
+function startTestServer(app) {
+  return new Promise((resolve) => {
+    const server = http.createServer(app);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      resolve({
+        baseUrl: `http://127.0.0.1:${port}`,
+        close: () => new Promise((r) => server.close(r))
+      });
+    });
+  });
+}
+
+test('computeReadingStreaks calculates current and longest streaks accurately', () => {
+  assert.deepEqual(computeReadingStreaks([], '2026-12-08'), { currentStreakDays: 0, longestStreakDays: 0 });
+  assert.deepEqual(computeReadingStreaks(['2026-12-08'], '2026-12-08'), { currentStreakDays: 1, longestStreakDays: 1 });
+  assert.deepEqual(
+    computeReadingStreaks(['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-06', '2026-12-07'], '2026-12-08'),
+    { currentStreakDays: 2, longestStreakDays: 4 }
+  );
+  assert.deepEqual(
+    computeReadingStreaks(['2026-12-01', '2026-12-02'], '2026-12-08'),
+    { currentStreakDays: 0, longestStreakDays: 2 }
+  );
+});
+
+test('reading time API, profile integration, template rendering, and deleteUser cleanup', async (t) => {
+  initDb();
+  if (!db.prepare('SELECT 1 FROM users WHERE username = ?').get('rt_user')) {
+    createUser({ username: 'rt_user', password: 'Password1!', role: 'user' });
+  }
+  db.prepare(`
+    INSERT OR REPLACE INTO sources (id, name, type, path, enabled)
+    VALUES (993, 'rt-src', 'folder', '/tmp/rt-src', 1)
+  `).run();
+  db.prepare(`
+    INSERT OR REPLACE INTO books (id, title, authors, title_search, authors_search, genres, ext, lang, archive_name, file_name, deleted, source_id)
+    VALUES ('rt-book-1', 'Time Book', 'Author T', 'time book', 'author t', 'sf', 'fb2', 'en', '', 't.fb2', 0, 993)
+  `).run();
+  db.prepare('DELETE FROM reading_time_daily WHERE username = ?').run('rt_user');
+
+  const app = express();
+  app.use(express.json());
+  app.use((req, res, next) => {
+    req.user = { username: 'rt_user', role: 'user' };
+    next();
+  });
+  registerReaderRoutes(app);
+  registerProfileApiRoutes(app);
+
+  const srv = await startTestServer(app);
+  t.after(() => srv.close());
+
+  // Validation & 404 checks
+  assert.equal((await fetch(`${srv.baseUrl}/api/books/missing-book/reading-time`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ seconds: 60 })
+  })).status, 404);
+
+  assert.equal((await fetch(`${srv.baseUrl}/api/books/rt-book-1/reading-time`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ seconds: 0 })
+  })).status, 400);
+
+  assert.equal((await fetch(`${srv.baseUrl}/api/books/rt-book-1/reading-time`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ seconds: 99999 })
+  })).status, 400);
+
+  // Valid heartbeat
+  const postRes = await fetch(`${srv.baseUrl}/api/books/rt-book-1/reading-time`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ seconds: 120 })
+  });
+  assert.equal(postRes.status, 200);
+  assert.deepEqual(await postRes.json(), { ok: true, addedSeconds: 120 });
+
+  // Add yesterday directly (2 x 1800s = 3600s; single call clamps at 1800s) to test 2-day streak
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  recordReadingTime('rt_user', 'rt-book-1', 1800, yesterday);
+  recordReadingTime('rt_user', 'rt-book-1', 1800, yesterday);
+
+  const statsRes = await fetch(`${srv.baseUrl}/api/reading-stats/time`);
+  assert.equal(statsRes.status, 200);
+  const stats = await statsRes.json();
+  assert.equal(stats.totalSeconds, 3720);
+  assert.equal(stats.todaySeconds, 120);
+  assert.equal(stats.currentStreakDays, 2);
+  assert.equal(stats.longestStreakDays, 2);
+
+  // Included in /api/profile
+  const profileRes = await fetch(`${srv.baseUrl}/api/profile`);
+  assert.equal(profileRes.status, 200);
+  const profileJson = await profileRes.json();
+  assert.equal(profileJson.userStats.readingTime.totalSeconds, 3720);
+  assert.equal(profileJson.userStats.readingTime.currentStreakDays, 2);
+
+  // Web profile template renders reading time section
+  const html = renderProfile({
+    user: { username: 'rt_user', role: 'user' },
+    stats: { totalBooks: 1 },
+    indexStatus: {},
+    userStats: profileJson.userStats
+  });
+  assert.match(html, /1h 2m|1 ч 2 мин/);
+
+  // deleteUser cleans reading_time_daily
+  deleteUser('rt_user');
+  const afterDelete = getReadingTimeSummary('rt_user');
+  assert.equal(afterDelete.totalSeconds, 0);
+});

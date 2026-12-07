@@ -1645,6 +1645,16 @@ WHERE rp.progress >= 99
       FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS reading_time_daily (
+      username TEXT NOT NULL,
+      book_id TEXT NOT NULL,
+      day TEXT NOT NULL,
+      seconds INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (username, book_id, day)
+    );
+    CREATE INDEX IF NOT EXISTS idx_reading_time_user_day ON reading_time_daily(username, day);
+
     /* Снимок последнего ручного поиска дубликатов (ключи title_sort + author_sort). */
     CREATE TABLE IF NOT EXISTS duplicate_scan_keys (
       title_sort TEXT NOT NULL,
@@ -2430,7 +2440,14 @@ export const {
 /* Meta and library stats snapshot moved to src/db/settings-meta.js. */
 
 import { createShelvesStore, SHELF_NAME_MAX_LENGTH, SHELF_DESCRIPTION_MAX_LENGTH } from './db/shelves.js';
-export { SHELF_NAME_MAX_LENGTH, SHELF_DESCRIPTION_MAX_LENGTH };
+import { createReadingTimeStore, MAX_READING_TIME_BATCH_SEC } from './db/reading-time.js';
+export { SHELF_NAME_MAX_LENGTH, SHELF_DESCRIPTION_MAX_LENGTH, MAX_READING_TIME_BATCH_SEC };
+
+const _readingTimeStore = createReadingTimeStore({ db });
+export const {
+  recordReadingTime,
+  getReadingTimeSummary
+} = _readingTimeStore;
 
 const _shelvesStore = createShelvesStore({ db });
 

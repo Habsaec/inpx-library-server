@@ -48,7 +48,7 @@ export const PORTABLE_BACKUP_VERSION = 1;
 const BOOK_TABLES = [
   'bookmarks', 'read_books', 'book_ratings', 'reading_history', 'reading_positions',
   'reader_bookmarks', 'reader_annotations', 'reader_book_revisions', 'want_to_read',
-  'user_downloads'
+  'user_downloads', 'reading_time_daily'
 ];
 const AUTO_ID_TABLES = new Set(['reader_bookmarks', 'reader_annotations']);
 

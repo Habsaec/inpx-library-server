@@ -650,6 +650,40 @@
 
   let pendingPositionSave = null;
 
+  /* ── Active reading time heartbeat (every 60s while visible & active) ── */
+  const READING_TIME_TICK_MS = 15_000;
+  const READING_TIME_FLUSH_SEC = 60;
+  let readingTimePendingSec = 0;
+
+  function flushReadingTime(minSec = READING_TIME_FLUSH_SEC, keepalive = false) {
+    if (!READER_AUTH || readingTimePendingSec < minSec) return;
+    const sec = Math.min(1800, Math.floor(readingTimePendingSec));
+    readingTimePendingSec = 0;
+    if (sec < 1) return;
+    const url = globalThis.apiBookPath ? globalThis.apiBookPath(bookId, 'reading-time') : `/api/books/${encodeURIComponent(bookId)}/reading-time`;
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ seconds: sec }),
+      keepalive
+    }).catch(() => {});
+  }
+
+  if (READER_AUTH) {
+    setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (isReaderSessionIdle()) return;
+      readingTimePendingSec += READING_TIME_TICK_MS / 1000;
+      if (readingTimePendingSec >= READING_TIME_FLUSH_SEC) {
+        flushReadingTime(READING_TIME_FLUSH_SEC, false);
+      }
+    }, READING_TIME_TICK_MS);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushReadingTime(15, true);
+    });
+    window.addEventListener('pagehide', () => flushReadingTime(15, true));
+  }
+
   /**
    * Tab closed / navigated away: give up this session's hold on the position, otherwise the
    * next open (here or in the Android app) gets 409 until this session turns idle (4 min).

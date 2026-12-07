@@ -12,7 +12,7 @@ import { getIndexStatus } from '../inpx.js';
 import { getUserContentLangs, setUserContentLangs, normalizeContentLangList, listEnabledContentLangs } from '../user-content-langs.js';
 import {
   getUserByUsername, getSetting, createUser, changePassword,
-  setEreaderEmail, getEreaderEmail, setUserAccountEmail, getUserStats,
+  setEreaderEmail, getEreaderEmail, setUserAccountEmail, getUserStats, getReadingTimeSummary,
   getUserBrowseViewPrefs, setUserBrowseViewPrefs,
   getUserYearReview, decryptValue,
   createTelegramLinkToken, unlinkTelegram, getTelegramBotUsername, resolveTelegramRuntimeConfig, resolveTelegramApiBase, setMeta,
@@ -128,7 +128,10 @@ export function registerAuthRoutes(app, deps) {
       user,
       stats: getCachedStats(),
       indexStatus: getIndexStatus(),
-      userStats: getUserStats(user.username),
+      userStats: {
+        ...getUserStats(user.username),
+        readingTime: getReadingTimeSummary(user.username)
+      },
       review,
       flash,
       csrfToken
@@ -143,7 +146,10 @@ export function registerAuthRoutes(app, deps) {
       user,
       stats: getCachedStats(),
       indexStatus: getIndexStatus(),
-      userStats: getUserStats(user.username),
+      userStats: {
+        ...getUserStats(user.username),
+        readingTime: getReadingTimeSummary(user.username)
+      },
       ereaderEmail: getEreaderEmail(user.username),
       accountEmail: fullUser?.email || '',
       homeView: browseView.homeView,
