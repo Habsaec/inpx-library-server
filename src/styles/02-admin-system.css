@@ -1,0 +1,973 @@
+/* ?? Admin panel design system ?? */
+.topbar-admin {
+  background: rgba(14, 12, 10, 0.88);
+}
+
+html[data-theme="light"] .topbar-admin {
+  background: rgba(232, 222, 206, 0.88);
+}
+
+.admin-sidebar-badge {
+  display: block !important;
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  opacity: 0.8;
+  margin-top: 4px;
+}
+
+.admin-card {
+  padding: 18px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel-soft-bg);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.admin-card-collapsible {
+  padding: 0;
+}
+
+.admin-card-collapsible > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 18px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admin-card-collapsible > summary::-webkit-details-marker {
+  display: none;
+}
+
+.admin-card-collapsible > summary .admin-card-title {
+  margin-bottom: 0;
+}
+
+.admin-card-collapsible > summary .admin-card-title::after {
+  content: '▸';
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
+  transition: transform 0.1s;
+}
+
+.admin-card-collapsible[open] > summary .admin-card-title::after {
+  transform: rotate(90deg);
+}
+
+.admin-card-collapsible-body {
+  padding: 0 24px 18px;
+}
+
+.admin-card:hover {
+  border-color: color-mix(in srgb, var(--border) 60%, var(--muted));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+}
+
+.admin-card-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-card-subtitle {
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: -8px;
+  margin-bottom: 14px;
+  line-height: 1.45;
+}
+
+.admin-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel-soft-bg);
+  margin-bottom: 18px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.admin-status-bar .admin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.admin-status-bar .admin-chip strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.admin-status-bar .admin-chip--warn {
+  color: var(--danger, #b45309);
+  font-weight: 600;
+}
+
+.admin-status-bar .admin-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+/* ?? ????? �?????????? ????????????� (admin/sources) ?? */
+.scan-schedule-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 480px;
+  margin-top: 12px;
+}
+
+.scan-schedule-fields .admin-field-group {
+  margin-bottom: 0;
+  /* gap ? ???????? ??? ???? ?????????? */
+}
+
+.scan-schedule-fields .admin-inline-row {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scan-schedule-fields select,
+.scan-schedule-fields input[type="number"],
+.scan-schedule-fields input[type="time"] {
+  max-width: 220px;
+}
+
+.scan-schedule-next {
+  margin-top: 14px;
+  padding: 8px 12px;
+  background: var(--panel-soft-bg);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  font-size: 0.8125rem;
+}
+
+.scan-schedule-log-wrap {
+  margin-top: 10px;
+}
+
+.scan-schedule-log-wrap summary {
+  cursor: pointer;
+  padding: 4px 0;
+  user-select: none;
+}
+
+.scan-schedule-log-wrap summary:hover {
+  color: var(--text);
+}
+
+.scan-schedule-log-wrap table {
+  margin-top: 8px;
+  width: 100%;
+  font-size: 0.8125rem;
+}
+
+/* ??? ?????? ? ????? ?????????? ???????????? ? ?????????? �pill�-????????. */
+.admin-dow-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.admin-dow-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--button-bg);
+  font-size: 0.75rem;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.admin-dow-chip:hover {
+  background: var(--button-bg-hover);
+  border-color: var(--button-border-hover);
+}
+
+.admin-dow-chip input[type="checkbox"] {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--accent-hover);
+}
+
+.admin-dow-chip:has(input:checked) {
+  background: var(--button-bg-hover);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  color: var(--text);
+}
+
+.admin-grid-2col {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  margin-bottom: 18px;
+}
+
+.admin-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+/* HTML-??????? [hidden] ????? user-agent-????? display:none, ?? ????? ?????
+   ? display:flex/grid ??? ?????????? ?? ?????????????. ?????????? ?????????
+   ????????? ??? ????????? ????? ?????. */
+.admin-field-group[hidden] {
+  display: none;
+}
+
+.admin-field-group label:not(.button) {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.admin-field-group input,
+.admin-field-group select,
+.admin-field-group textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--field-bg);
+  color: var(--text);
+  font-size: 0.875rem;
+  outline: none;
+}
+
+.admin-field-group input:focus,
+.admin-field-group select:focus,
+.admin-field-group textarea:focus {
+  border-color: var(--accent);
+}
+
+.admin-field-group textarea[name="manuscriptText"] {
+  min-height: 7.5rem;
+  resize: vertical;
+}
+
+.admin-field-group input[type="color"] {
+  width: 56px;
+  height: 40px;
+  min-width: 56px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.admin-field-group .admin-field-hint {
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+/* Server-rendered field errors: shown under the input, which is also marked aria-invalid. */
+.admin-field-error {
+  display: block;
+  margin-top: 4px;
+  color: var(--danger);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.admin-field-group input[aria-invalid="true"],
+.admin-field-group select[aria-invalid="true"],
+.admin-field-group textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.admin-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* Admin spacing scale: sibling blocks use one gap unless a grid already spaces them. */
+.admin-field-group + .admin-field-group {
+  margin-top: 12px;
+}
+
+.admin-form-grid > .admin-field-group {
+  margin-top: 0;
+}
+
+.admin-form-grid + .admin-form-grid {
+  margin-top: 12px;
+}
+
+.admin-card > .admin-actions-row {
+  margin-top: 10px;
+}
+
+/* ???????: ????? ???? (??????? ????? ????????????, ??? inline grid) */
+.admin-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.admin-form-grid--align-start {
+  align-items: start;
+}
+
+.admin-form-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.admin-form-grid--gap-12 {
+  gap: 12px;
+}
+
+.admin-action-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s;
+}
+
+.admin-action-item:last-child {
+  border-bottom: none;
+}
+
+.admin-action-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.admin-action-item>.admin-actions-row {
+  flex-shrink: 0;
+  min-width: 260px;
+  justify-content: flex-start;
+}
+
+.admin-action-item-info strong {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+  display: block;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.admin-action-item-info .muted {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+/* Admin → Dashboard → «Память базы данных»: now / recommended / new value */
+.db-memory-table {
+  width: 100%;
+  max-width: 760px;
+  margin: 12px 0 8px;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.db-memory-table th,
+.db-memory-table td {
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.db-memory-table thead th {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.db-memory-table tbody th {
+  font-weight: 600;
+  width: 45%;
+}
+
+.db-memory-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.6875rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.db-memory-now,
+.db-memory-rec {
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.db-memory-rec {
+  color: var(--link);
+}
+
+.db-memory-rec.is-match {
+  color: #4ac694;
+}
+
+.db-memory-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.db-memory-input input {
+  width: 96px;
+  min-width: 0;
+}
+
+@media (max-width: 600px) {
+  /* Phone card view: the 4-column «сейчас / рекомендуется / новое значение» table is
+     unreadable at 390px, so rows stack and cells get their labels from data-label. */
+  .db-memory-table thead {
+    display: none;
+  }
+
+  .db-memory-table,
+  .db-memory-table tbody,
+  .db-memory-table tr,
+  .db-memory-table th,
+  .db-memory-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .db-memory-table tr {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .db-memory-table tbody th {
+    width: auto;
+    padding: 0 0 6px;
+    border-bottom: none;
+  }
+
+  .db-memory-table th,
+  .db-memory-table td {
+    padding: 3px 0;
+  }
+
+  .db-memory-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: none;
+    text-align: right;
+  }
+
+  .db-memory-table td::before {
+    content: attr(data-label);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-align: left;
+    color: var(--muted);
+  }
+
+  .db-memory-input input {
+    width: 72px;
+  }
+}
+
+.monitor-grid {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.monitor-item {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--field-bg);
+}
+
+.monitor-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.monitor-label {
+  font-size: 0.6875rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.monitor-value {
+  font-size: 0.8125rem;
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.monitor-meter {
+  margin-top: 8px;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 25%, transparent);
+  overflow: hidden;
+}
+
+.monitor-meter>span {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3fb95e 0%, #7ec56b 100%);
+  transition: width .35s ease, background .25s ease;
+}
+
+.monitor-spark {
+  margin-top: 8px;
+  width: 100%;
+  height: 24px;
+  display: block;
+  overflow: visible;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+}
+
+/* ??????? ????????? ??? CPU / ?????? ? ?????? ?????? ????? ????? ??? ??????????
+   ????????? ????????? ??? ????????. */
+.monitor-spark--lg {
+  height: 72px;
+  flex: 1;
+}
+
+/* ??????? ??????? + ????? ?????. */
+.monitor-graph-wrap {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+  margin-top: 8px;
+}
+
+.monitor-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 0.6875rem;
+  color: var(--text);
+  opacity: 0.75;
+  text-align: right;
+  width: 36px;
+  line-height: 1;
+  padding: 2px 6px 2px 0;
+  border-right: 1px dashed color-mix(in srgb, var(--muted) 40%, transparent);
+}
+
+.monitor-scale span {
+  display: block;
+}
+
+/* ???????? ????????? ??? ?????? ?????? ? ?????????, ??? ??????? ?????? ? ??? ?????
+   ???????. ????? ??? hover, ????? ????? ????? ?? ?????, ??? ????? �event-loop lag�. */
+.monitor-hint {
+  display: block;
+  margin-top: 8px;
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+/* ???? �???? ??????�: ??????? ???????? ??? ?? ?????????? + ????????? ???????.
+   ?????? ?????? = ?????? ?? (100%), ???????? ? ????????????? ???? ?????????. */
+.db-stacked-bar {
+  display: flex;
+  margin-top: 8px;
+  height: 8px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--muted) 18%, transparent);
+}
+
+.db-stacked-bar>.db-seg {
+  display: block;
+  height: 100%;
+  min-width: 0;
+  transition: width .3s ease;
+}
+
+.db-legend {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+
+.db-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.db-seg-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.db-legend-label {
+  color: var(--text);
+}
+
+.db-legend-size {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ????? ????????? ? ????????? ???????, ????????? ??? admins ??? ?????????? ??????. */
+.db-seg-books {
+  background: #5b9bd5;
+}
+
+/* ????????? ????? */
+.db-seg-catalogs {
+  background: #70c08a;
+}
+
+/* ??????? */
+.db-seg-covers {
+  background: #e8a648;
+}
+
+/* ?????? ????????? */
+.db-seg-sidecar {
+  background: #b487d5;
+}
+
+/* ??????? */
+.db-seg-activity {
+  background: #e07a7a;
+}
+
+/* ??????-??????? */
+.db-seg-other {
+  background: #909090;
+}
+
+/* ??????????? ????? */
+
+/* ?? ???? �????�: ??????? ?????? ????????????? ? ?????????? ???????
+   ?? 75% / 90% ? ??????? ??????????? (???????????? / ???????? / ?????) ?? */
+.monitor-item--disk .disk-bar-track {
+  position: relative;
+  margin-top: 10px;
+  height: 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
+  overflow: hidden;
+}
+
+.disk-bar-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  transition: width .35s ease, background .25s ease;
+}
+
+.disk-bar-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+.disk-bar-tick--warn {
+  background: color-mix(in srgb, #e2bb4f 50%, transparent);
+}
+
+.disk-bar-tick--alert {
+  background: color-mix(in srgb, #d95050 60%, transparent);
+}
+
+.disk-bar-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 10px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.disk-bar-stat {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.disk-bar-stat .muted {
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.disk-bar-stat strong {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.monitor-spark text.spark-label {
+  fill: var(--muted);
+  font-size: 0.5625rem;
+  font-family: sans-serif;
+  text-anchor: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.monitor-spark path.spark-line {
+  fill: none;
+  stroke: #3fb95e;
+  /* ??????? severity-good, ?? ??????? ?? ???? (????????? ??????? ?? ?????? ? ???????) */
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.monitor-spark path.spark-fill {
+  fill: color-mix(in srgb, #3fb95e 12%, transparent);
+}
+
+/* ?????? ????? ?? 25 / 50 / 75 % ??? ?????????? ?????. */
+.monitor-spark line.spark-grid {
+  stroke: color-mix(in srgb, var(--muted) 30%, transparent);
+  stroke-width: 0.6;
+  stroke-dasharray: 2 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.monitor-spark line.spark-grid-mid {
+  stroke: color-mix(in srgb, var(--muted) 50%, transparent);
+}
+
+/* ?????????????? ????? ????? ?????? ? ????????. */
+.monitor-spark line.spark-axis {
+  stroke: color-mix(in srgb, var(--muted) 40%, transparent);
+  stroke-width: 0.8;
+  vector-effect: non-scaling-stroke;
+}
+
+/* ??? ?????????? ??? ????????: �?????? X% � min Y% � max Z%�. */
+.spark-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 6px;
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.spark-stats .spark-stat-now {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.monitor-foot {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+/* ?? Admin utility classes ?? */
+.admin-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 14px 0;
+}
+
+.admin-inline-form {
+  margin: 0;
+}
+
+.admin-compact-btn {
+  font-size: .85em;
+}
+
+/* Кнопки строк таблицы: читаемый шрифт и единая высота (а не .85em от родителя) */
+button.admin-compact-btn {
+  font-size: 0.75rem;
+  min-height: 32px;
+  padding: 5px 12px;
+  box-sizing: border-box;
+}
+
+.admin-inline-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.admin-input-sm {
+  width: 80px;
+}
+
+.admin-input-xs {
+  width: 64px;
+}
+
+.admin-checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+
+/* --- Unsaved-changes indicator --- */
+form.is-dirty button[type="submit"] {
+  box-shadow: 0 0 0 2px var(--accent, #4a90d9);
+  position: relative;
+}
+
+form.is-dirty button[type="submit"]::after {
+  content: '*';
+  color: var(--accent-text, var(--accent, #4a90d9));
+  margin-left: 4px;
+  font-weight: bold;
+}
+
+.admin-section-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin-bottom: 6px;
+}
+
+.admin-sidecar-diagnostics {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.admin-sidecar-diag-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-sidecar-diag-row input {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.admin-sidecar-diag-output {
+  margin: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--field-bg);
+  color: var(--text);
+}
+
+.admin-table {
+  border-collapse: collapse;
+  font-size: .9em;
+}
+
+/* Tables without the card-view fallback (rare, narrow columns): scroll instead of clipping. */
+.admin-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.admin-table thead th {
+  font-weight: 600;
+  font-size: .85em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.admin-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.admin-table tbody tr {
+  transition: background 0.12s;
+}
+
+.admin-table tbody tr:hover {
+  background: var(--surface-hover);
+}
+
+.admin-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--surface) 60%, var(--panel-soft-bg));
+}
+
+.admin-table tbody tr:nth-child(even):hover {
+  background: var(--surface-hover);
+}

@@ -1,0 +1,2304 @@
+/* ?? Book cover grid ?? */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 32px 22px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  height: 100%;
+  align-self: stretch;
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  padding: 0;
+  overflow: visible;
+  border: none;
+}
+
+.card:hover {
+  background: transparent;
+}
+
+.card-cover {
+  position: relative;
+  transition: transform 0.35s var(--ease-premium);
+}
+
+/* The cover reacts to the pointer over the cover only, not over the title/author below.
+   .card-cover-hit is the still hover target, so a moving .card-cover can't flicker at its edges. */
+@media (hover: hover) and (pointer: fine) {
+  .card-cover-hit:hover .card-cover {
+    transform: translateY(-8px);
+  }
+
+  .card-cover-hit:hover .cover {
+    box-shadow: var(--card-cover-shadow-hover);
+  }
+}
+
+.card-cover-hit:active .card-cover {
+  transform: translateY(-1px) scale(0.99);
+}
+
+.card:hover,
+.card:focus-within {
+  z-index: 5;
+}
+
+.card:has(.download-menu[open]) {
+  z-index: 12;
+}
+
+.book-detail-shell:has(.download-menu[open]) {
+  position: relative;
+  z-index: 12;
+}
+
+.card:has(.author-popover:popover-open) {
+  z-index: 12;
+}
+
+.card:has(.series-popover:popover-open) {
+  z-index: 12;
+}
+
+.cover {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  background: var(--card-cover-bg);
+  position: relative;
+  /* Корешок слева — лёгкое скругление; справа — чуть мягче обреза */
+  border-radius: 1px 4px 4px 1px;
+  display: block;
+  isolation: isolate;
+  container-type: inline-size;
+  box-shadow: var(--card-cover-shadow);
+  transition: transform 0.35s var(--ease-premium), box-shadow 0.35s var(--ease-premium);
+  /* Long-press on the cover toggles "read" ? suppress native callout/selection/drag
+     so iOS/Android Chrome don't hijack the gesture with image preview menus. */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.cover img {
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+/* Indeterminate progress bar for indexing phases without measurable progress
+   (e.g., post-index ANALYZE / cache warmup). Slides a translucent highlight
+   across the filled bar so users see the pipeline is still working. */
+@keyframes indexBarIndeterminate {
+  0% {
+    background-position: -200% 0;
+  }
+
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.progress-indeterminate {
+  background-image: linear-gradient(90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.55) 50%,
+      transparent 100%);
+  background-size: 50% 100%;
+  background-repeat: no-repeat;
+  animation: indexBarIndeterminate 1.4s linear infinite;
+}
+
+/* Long-press visual feedback ? replaces unreliable Android haptics with a guaranteed
+   visual cue at the moment the "mark as read" toggle fires. */
+@keyframes coverLongPressFlash {
+  0% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+
+  35% {
+    transform: scale(0.95);
+    filter: brightness(1.25);
+  }
+
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}
+
+.cover.cover-longpress-flash {
+  animation: coverLongPressFlash 280ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cover.cover-longpress-flash {
+    animation: none;
+  }
+}
+
+html[data-theme="light"] .cover {
+  box-shadow: var(--card-cover-shadow);
+}
+
+.cover-inner {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  z-index: 1;
+}
+
+/* Spine highlight + cover lighting overlay - sits on top of image */
+.cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    /* Subtle top sheen */
+    linear-gradient(to bottom,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(255, 255, 255, 0) 25%,
+      rgba(0, 0, 0, 0) 75%,
+      rgba(0, 0, 0, 0.06) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+/* Dark theme: a light veil on the existing overlay layer, so bright covers do not glare in a dark grid
+   (no `filter` on dozens of images); full brightness on hover / focus. Admin → Effects can turn it off. */
+html[data-theme="dark"]:not([data-ui-cover-dim="0"]):not([data-eink="1"]) .cover::after {
+  background-color: rgba(0, 0, 0, 0.1);
+  transition: background-color 0.2s ease;
+}
+
+html[data-theme="dark"]:not([data-ui-cover-dim="0"]) .cover:hover::after,
+html[data-theme="dark"]:not([data-ui-cover-dim="0"]) .cover:focus-visible::after,
+html[data-theme="dark"]:not([data-ui-cover-dim="0"]) .card:hover .cover::after {
+  background-color: transparent;
+}
+
+/* Spine groove on left edge - imitates the binding fold */
+.cover::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  z-index: 4;
+  pointer-events: none;
+  background:
+    linear-gradient(to right,
+      rgba(0, 0, 0, 0.18) 0%,
+      rgba(0, 0, 0, 0.05) 25%,
+      rgba(255, 255, 255, 0.08) 50%,
+      rgba(0, 0, 0, 0.10) 75%,
+      rgba(255, 255, 255, 0.04) 100%);
+}
+
+/* ???????? ????????? ????: ??? absolute flex ?????? ???? ??????? ?????? ? img ?? ?????????. */
+@keyframes cover-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.cover-image {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: transparent;
+  opacity: 0;
+  visibility: visible;
+  border-radius: inherit;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.cover:active .cover-image {
+  transform: scale(1.02);
+}
+
+.cover-image.is-loaded {
+  opacity: 1;
+}
+
+/* ── Seasonal decoration (Admin → Appearance → Effects, part of theme sets) ──
+   public/decor.js draws snow / tumbling leaves on a canvas inside this fixed layer under the content. */
+.ui-decor {
+  display: none;
+}
+
+html[data-ui-decor~="snow"] .ui-decor,
+html[data-ui-decor~="leaves"] .ui-decor {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Garland (decor.js appends it to <body>): fixed along the very top of the window, full width, over the
+   sidebar and the header picture; a twisted wire on clips, C9 bulbs with a metal socket, glass lit from
+   inside and a soft halo. Real string lights are steady: nothing sways, only a few bulbs
+   (.ui-garland-tw) dim a little now and then. */
+.ui-garland {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  /* above the sticky top bar (90) and the fixed sidebar (100), under menus, toasts and modals (1000) */
+  z-index: 101;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ui-garland svg {
+  display: block;
+  overflow: visible;
+}
+
+.ui-garland-wire {
+  fill: none;
+  stroke: #1c2618;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.ui-garland-wire-twist {
+  fill: none;
+  stroke: #40583a;
+  stroke-width: 1.1;
+  stroke-dasharray: 3.2 2.4;
+  stroke-linecap: round;
+}
+
+.ui-garland-hook rect { fill: #2a3424; }
+.ui-garland-hook circle { fill: #59654f; }
+
+.ui-garland-shine {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 0.9;
+  stroke-linecap: round;
+}
+
+.ui-garland-tw .ui-garland-halo {
+  animation: ui-garland-halo-tw var(--t, 8s) ease-in-out var(--d, 0s) infinite;
+}
+
+.ui-garland-tw .ui-garland-glass {
+  animation: ui-garland-glass-tw var(--t, 8s) ease-in-out var(--d, 0s) infinite;
+}
+
+/* lit most of the time, a slow soft dip, back up */
+@keyframes ui-garland-halo-tw {
+  0%, 62%, 100% { opacity: 1; }
+  78% { opacity: 0.4; }
+}
+
+@keyframes ui-garland-glass-tw {
+  0%, 62%, 100% { opacity: 1; }
+  78% { opacity: 0.72; }
+}
+
+html[data-theme="light"] .ui-garland-halo {
+  /* on parchment a wide halo looks like a stain: keep it tight */
+  transform-box: fill-box;
+  transform-origin: center;
+  scale: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-garland-halo,
+  .ui-garland-glass {
+    animation: none !important;
+  }
+}
+
+.ui-decor-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui-decor] .ui-decor {
+    display: none !important;
+  }
+}
+
+html[data-eink="1"] .ui-decor {
+  display: none !important;
+}
+
+/* ── «Итоги года» (/library/year) ── */
+.year-hero {
+  text-align: center;
+  padding: 28px 16px 20px;
+}
+
+.year-hero-kicker {
+  margin: 0;
+  color: var(--accent-text, var(--accent));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: var(--font-size-sm, 0.85rem);
+}
+
+.year-hero-number {
+  margin: 4px 0 0;
+  font-family: var(--font-display, inherit);
+  font-size: clamp(3.5rem, 12vw, 6.5rem);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, var(--text) 30%, var(--accent) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.year-hero-caption {
+  margin: 6px 0 0;
+  font-size: 1.15rem;
+  color: var(--muted);
+}
+
+.year-hero-goal {
+  margin: 10px 0 0;
+  font-weight: 600;
+}
+
+.year-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.year-switch-item {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.year-switch-item.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.year-mosaic {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 6px;
+  margin: 8px 0 6px;
+}
+
+.year-cover {
+  display: block;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 4px;
+  background-color: var(--surface-hover);
+  background-size: 100% 100%;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.year-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.year-mosaic-more {
+  text-align: right;
+  margin: 0 0 16px;
+}
+
+.year-panel,
+.year-facts,
+.year-tops {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+}
+
+.year-months .profile-month.is-peak .profile-month-bar > span {
+  background: var(--accent);
+}
+
+/* «Всё время»: a bar per year (≤ 12), each a link to that year */
+.year-months--years {
+  grid-template-columns: repeat(var(--bars, 12), minmax(0, 56px));
+  justify-content: center;
+}
+
+.year-months a.profile-month {
+  color: inherit;
+  text-decoration: none;
+}
+
+.year-months a.profile-month:hover .profile-month-bar > span,
+.year-months a.profile-month:focus-visible .profile-month-bar > span {
+  background: var(--accent);
+}
+
+/* profile statistics tab: the review sits in the profile column */
+.profile-year-review .year-hero {
+  padding-top: 8px;
+}
+
+.year-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.year-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.year-fact-label {
+  color: var(--muted);
+  font-size: var(--font-size-sm, 0.85rem);
+}
+
+.year-fact-favorite {
+  flex-direction: row;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.year-cover-favorite {
+  flex: 0 0 56px;
+  width: 56px;
+}
+
+.year-tops {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.year-top h2,
+.year-top h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.year-top ol {
+  margin: 0;
+  padding-left: 1.3em;
+  display: grid;
+  gap: 4px;
+}
+
+/* keep list-item display (flex would drop the numbers); the count floats right */
+.year-top li > .muted {
+  float: right;
+  margin-left: 8px;
+}
+
+.profile-goal-review {
+  margin: 12px 0 0;
+}
+
+html[data-eink="1"] .year-hero-number {
+  background: none;
+  color: #000;
+}
+
+/* ── Genre rows: a patterned tile per genre group (renderGenreSwatch; same motifs in the Android app) ── */
+.genre-swatch {
+  --gc: hsla(var(--gh), 45%, 55%, 0.6);
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  margin-right: 12px;
+  border-radius: 7px;
+  background-color: hsla(var(--gh), 40%, 50%, 0.16);
+}
+
+.genre-swatch.gm-0 { background-image: repeating-linear-gradient(45deg, var(--gc) 0 3px, transparent 3px 7px); }
+.genre-swatch.gm-1 { background-image: radial-gradient(var(--gc) 1.4px, transparent 1.7px); background-size: 6px 6px; }
+.genre-swatch.gm-2 { background-image: linear-gradient(var(--gc) 1px, transparent 1px), linear-gradient(90deg, var(--gc) 1px, transparent 1px); background-size: 6px 6px; }
+.genre-swatch.gm-3 { background-image: radial-gradient(circle at 50% 0, transparent 3px, var(--gc) 3.5px 4.5px, transparent 5px); background-size: 8px 6px; }
+.genre-swatch.gm-4 { background-image: linear-gradient(135deg, var(--gc) 25%, transparent 25%), linear-gradient(225deg, var(--gc) 25%, transparent 25%); background-size: 8px 8px; }
+.genre-swatch.gm-5 { background-image: conic-gradient(var(--gc) 25%, transparent 0 50%, var(--gc) 0 75%, transparent 0); background-size: 8px 8px; }
+.genre-swatch.gm-6 { background-image: repeating-radial-gradient(circle at 30% 30%, var(--gc) 0 1.2px, transparent 1.2px 4px); }
+.genre-swatch.gm-7 { background-image: repeating-linear-gradient(45deg, var(--gc) 0 1px, transparent 1px 5px), repeating-linear-gradient(-45deg, var(--gc) 0 1px, transparent 1px 5px); }
+
+html[data-eink="1"] .genre-swatch {
+  background-color: transparent;
+  border: 1px solid #000;
+  --gc: #000;
+}
+
+/* ── Author page without a portrait: a fan of the author's covers ── */
+.book-detail-cover.has-cover-fan .cover {
+  overflow: visible;
+  background: none;
+  box-shadow: none;
+}
+
+.book-detail-cover.has-cover-fan .cover::before,
+.book-detail-cover.has-cover-fan .cover::after {
+  display: none;
+}
+
+.author-cover-fan {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.author-cover-fan-item {
+  --mid: calc((var(--n) - 1) / 2);
+  --off: calc(var(--i) - var(--mid));
+  /* one cover nearly fills the box, a full fan of five leaves room for the tilt */
+  --w: calc(86% - min(var(--n) - 1, 2) * 12%);
+  position: absolute;
+  left: 50%;
+  /* the box and the cover share the 2:3 shape, so width % and height % line up */
+  bottom: calc((100% - var(--w)) / 2 - min(var(--n) - 1, 2) * 3%);
+  width: var(--w);
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-sm, 4px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.3);
+  transform-origin: 50% 110%;
+  transform: translateX(calc(-50% + var(--off) * 11%)) rotate(calc(var(--off) * 8deg));
+  /* the middle card on top, the outer ones under it */
+  z-index: calc(10 - max(var(--off), -1 * var(--off)) * 2);
+  background-color: var(--surface-hover);
+}
+
+html[data-theme="light"] .author-cover-fan-item {
+  box-shadow: 0 6px 16px rgba(55, 40, 24, 0.22), 0 1px 3px rgba(55, 40, 24, 0.2);
+}
+
+html[data-eink="1"] .author-cover-fan-item {
+  box-shadow: none;
+  border: 1px solid #000;
+}
+
+/* ── Page transitions (cross-document View Transitions, Chrome 126+) ──
+   The book page cover is always named; the list card is named by the head boot script (pageswap /
+   pagereveal) only for the one book being opened or returned to. Browsers without support ignore all of
+   it. Off with reduced motion here, and via skipTransition() for the admin switch and E-Ink mode. */
+@view-transition {
+  navigation: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+}
+
+.book-detail-shell:not(.series-facet-hero):not(.author-facet-hero) .book-detail-cover .cover {
+  view-transition-name: book-cover;
+}
+
+::view-transition-group(book-cover) {
+  animation-duration: 0.38s;
+  animation-timing-function: cubic-bezier(0.2, 0.75, 0.2, 1);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.2s;
+}
+
+/* Blurred 8×12 placeholder (cover tones) was removed: the leather fallback under the image already
+   fills the loading state, so a second placeholder only duplicated it. */
+
+/* Book page: a soft wash of the cover's vivid color from where the cover sits (centred on top on
+   phones, on the left in the wide layout). */
+.book-detail-shell.has-cover-tone .book-detail-main {
+  --cover-tone-at: 50% 12%;
+  --cover-tone-size: 95% 55%;
+  --cover-tone-mix: 30%;
+  background:
+    radial-gradient(ellipse var(--cover-tone-size) at var(--cover-tone-at), color-mix(in srgb, var(--cover-tone) var(--cover-tone-mix), transparent) 0%, transparent 72%),
+    color-mix(in srgb, var(--surface) 88%, transparent);
+}
+
+html[data-theme="light"] .book-detail-shell.has-cover-tone .book-detail-main {
+  --cover-tone-mix: 20%;
+}
+
+@media (min-width: 901px) {
+  .book-detail-shell.has-cover-tone .book-detail-main {
+    --cover-tone-at: 14% 32%;
+    --cover-tone-size: 60% 95%;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .book-detail-shell.has-cover-tone .book-detail-main {
+    background: var(--surface);
+  }
+}
+
+/*
+ * Two-state cover model:
+ *   - .cover-fallback is ALWAYS rendered visible (z-index:1, beneath the img).
+ *   - .cover-image starts with opacity:0; once it loads, JS adds .is-loaded
+ *     and the picture fades in on top (z-index:2), occluding the fallback.
+ *   - On error, .is-loaded never gets added ? fallback simply stays visible.
+ */
+
+.cover-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+.cover-fallback-image,
+.cover-fallback-overlay {
+  position: absolute;
+  inset: 0;
+}
+
+.cover-fallback-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cover-fallback-image--light {
+  display: none;
+}
+
+html[data-theme="light"] .cover-fallback-image--dark {
+  display: none;
+}
+
+html[data-theme="light"] .cover-fallback-image--light {
+  display: block;
+}
+
+.cover-fallback-overlay {
+  background: linear-gradient(180deg, rgba(13, 13, 20, 0.18) 0%, rgba(13, 13, 20, 0.48) 100%);
+}
+
+html[data-theme="light"] .cover-fallback-overlay {
+  background: linear-gradient(180deg, rgba(255, 250, 242, 0.06) 0%, rgba(109, 79, 42, 0.18) 100%);
+}
+
+.cover-fallback-copy {
+  position: absolute;
+  /* ?????????? ???? ?????? ????????? book-fallback.png */
+  inset: 21% 11% 30% 19%;
+  width: auto;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.42em;
+  padding: 0.15em 0 0;
+  text-align: center;
+  box-sizing: border-box;
+  overflow: hidden;
+  translate: calc(var(--cover-title-x, 0) * 1cqi) calc(var(--cover-title-y, 0) * 1.5cqi);
+}
+
+.cover-fallback-title,
+.cover-fallback-author {
+  width: 100%;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  hyphens: auto;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cover-fallback-title {
+  font-family: var(--cover-title-font, var(--display-font));
+  font-size: calc(clamp(0.6875rem, 7cqi, 1.25rem) * var(--cover-title-scale, 1));
+  line-height: 1.16;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  color: var(--cover-title-color, #f6f1e6);
+  text-shadow:
+    0 1px 3px rgb(0 0 0 / calc(0.65 * var(--cover-title-shadow, 0) / 100)),
+    0 0 1px rgb(0 0 0 / calc(0.4 * var(--cover-title-shadow, 0) / 100));
+  -webkit-line-clamp: 7;
+  line-clamp: 7;
+}
+
+.cover-fallback-author {
+  font-family: var(--cover-title-font, var(--display-font));
+  font-size: clamp(0.5rem, 4.2cqi, 0.8125rem);
+  line-height: 1.22;
+  font-weight: 400;
+  font-style: italic;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--cover-title-color, #f6f1e6) 78%, transparent);
+  text-shadow: 0 1px 2px rgb(0 0 0 / calc(0.55 * var(--cover-title-shadow, 0) / 100));
+  margin-top: 0.15em;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+html[data-theme="light"] .cover-fallback-title {
+  color: var(--cover-title-color-light, var(--cover-title-color, #2a2014));
+}
+
+html[data-theme="light"] .cover-fallback-author {
+  color: color-mix(in srgb, var(--cover-title-color-light, var(--cover-title-color, #2a2014)) 78%, transparent);
+}
+
+/* ???????? ???????? ? ???? ??????????, ?? ??????? */
+.card .cover-fallback-copy {
+  inset: 22% 11% 32% 19%;
+}
+
+.card .cover-fallback-title {
+  font-size: calc(clamp(0.625rem, 6.5cqi, 1rem) * var(--cover-title-scale, 1));
+  -webkit-line-clamp: 8;
+  line-clamp: 8;
+}
+
+.card .cover-fallback-author {
+  font-size: clamp(0.4375rem, 3.8cqi, 0.6875rem);
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+/* ???????? ????? ? ??????? �?????????� ??????? */
+.book-detail-cover .cover-fallback-copy {
+  inset: 20% 9% 32% 17%;
+  gap: 0.55em;
+  padding-top: 0.1em;
+}
+
+.book-detail-cover .cover-fallback-title {
+  font-size: calc(clamp(1rem, 7.2cqi, 1.625rem) * var(--cover-title-scale, 1));
+  line-height: 1.12;
+  -webkit-line-clamp: 9;
+  line-clamp: 9;
+}
+
+.book-detail-cover .cover-fallback-author {
+  font-size: clamp(0.625rem, 4.2cqi, 0.9375rem);
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.hero-cover-link .cover-fallback-copy {
+  inset: 23% 8% 20% 16%;
+}
+
+.hero-cover-link .cover-fallback-title {
+  font-size: calc(clamp(0.75rem, 5.5cqi, 1.25rem) * var(--cover-title-scale, 1));
+}
+
+.cover-fallback-sample {
+  width: 168px;
+  margin: 0 0 16px;
+  pointer-events: none;
+}
+
+.cover-fallback-sample.card {
+  height: auto;
+}
+
+.meta {
+  display: grid;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.meta h3 {
+  font-size: 0.90625rem;
+  font-weight: 600;
+  margin: 0;
+  line-height: 1.34;
+  letter-spacing: -0.01em;
+  min-height: 0;
+  max-height: calc(1.34em * 3);
+  overflow: hidden;
+}
+
+.meta h3 a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+.meta h3 a:hover {
+  color: var(--link-hover);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link-hover) 40%, transparent);
+}
+
+.meta .author {
+  color: var(--text);
+  font-size: 0.75rem;
+  margin: 0;
+  min-height: 0;
+  max-height: calc(1.35em * 2);
+  overflow: hidden;
+  line-height: 1.38;
+  opacity: 0.78;
+}
+
+.meta .author a {
+  color: var(--link);
+  text-decoration: none;
+  opacity: 1;
+}
+
+.meta .author a:hover {
+  color: var(--link-hover);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link-hover) 40%, transparent);
+}
+
+.meta .annotation {
+  display: none;
+}
+
+.meta h3 a,
+.meta .author a,
+.meta .author,
+.card-series a,
+.card-series {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.meta h3 a {
+  line-clamp: 3;
+  -webkit-line-clamp: 3;
+}
+
+.meta .author a,
+.meta .author {
+  line-clamp: 2;
+  -webkit-line-clamp: 2;
+}
+
+.card .meta h3,
+.card .meta .author,
+.card .card-series {
+  padding: 0 2px;
+}
+
+/* ????????? ??????? ??????? ???? ? �???????� ?? ????? ????? ? ???? ???????? */
+.card .meta {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.card .meta .card-actions {
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.card-lang {
+  margin-top: -4px;
+}
+
+.book-lang-badge {
+  display: inline-block;
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  color: var(--muted);
+}
+
+.author-flibusta-meta-sep {
+  margin: 0 0.35em;
+}
+
+.profile-lang-prefs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 8px 0 12px;
+}
+
+.profile-lang-pref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+}
+
+/* Profile → view «Главная страница»: one row per home block. */
+.home-layout-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  max-width: 420px;
+}
+
+.home-layout-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.home-layout-row:last-child {
+  border-bottom: 0;
+}
+
+.home-layout-move {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.home-layout-move button {
+  min-width: 40px;
+  min-height: 36px;
+  padding: 0 10px;
+}
+
+.home-layout-row .admin-checkbox-label,
+.home-layout-title {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Drag handle of [data-sortable] lists; ▲▼ stay only for pages without JS. */
+.sort-handle {
+  display: none;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  min-height: 40px;
+  margin-left: -6px;
+  border-radius: 8px;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.sort-handle:hover,
+.sort-handle:focus-visible {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.is-sortable .sort-handle {
+  display: inline-flex;
+}
+
+.is-sortable .home-layout-move {
+  display: none;
+}
+
+.is-sortable .home-layout-row {
+  justify-content: flex-start;
+}
+
+.is-sortable > .shelf-list-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+/* Rows' offsetTop is measured from the list (drag-and-drop reorders by it). */
+.is-sortable {
+  position: relative;
+}
+
+.is-sortable > .is-dragging {
+  position: relative;
+  z-index: 2;
+  will-change: transform;
+  background: var(--surface);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+  outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 8px;
+}
+
+.is-sortable > .is-dragging .sort-handle {
+  cursor: grabbing;
+}
+
+.is-sortable.is-saving {
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-layout-row {
+    transition: box-shadow 0.15s ease;
+  }
+}
+
+.card-series {
+  font-size: 0.6875rem;
+  color: var(--muted);
+  min-height: 0;
+  line-height: 1.34;
+  opacity: 0.84;
+  line-clamp: 2;
+  -webkit-line-clamp: 2;
+}
+
+html[data-theme="light"] .meta .author,
+html[data-theme="light"] .card-series {
+  opacity: 0.92;
+}
+
+.card-series a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+.card-series a:hover {
+  color: var(--link-hover);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link-hover) 40%, transparent);
+}
+
+.card-series a:active,
+.meta h3 a:active,
+.meta .author a:active {
+  opacity: 0.8;
+}
+
+.author-visible {
+  display: inline;
+}
+
+.author-popover-trigger {
+  display: inline;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  margin-left: 2px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dashed;
+  font-family: inherit;
+}
+
+.author-popover-trigger:hover {
+  color: var(--text);
+}
+
+.author-inline {
+  display: inline;
+  cursor: pointer;
+}
+
+.author-inline-check {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.author-inline-trigger {
+  display: inline;
+  color: var(--muted);
+  font-size: inherit;
+  user-select: none;
+}
+
+.author-inline:hover .author-inline-trigger {
+  color: var(--text);
+}
+
+.author-inline:has(.author-inline-check:checked) .author-inline-trigger {
+  color: var(--link);
+  font-weight: 500;
+}
+
+.author-inline-trigger .author-inline-arrow::after {
+  content: ' \25bc';
+  font-size: 0.625rem;
+}
+
+.author-inline:has(.author-inline-check:checked) .author-inline-trigger .author-inline-arrow::after {
+  content: ' \25b2';
+}
+
+.author-inline-rest {
+  display: block;
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  margin-top: 0;
+  transition: max-height 0.3s ease-out, opacity 0.2s ease-out;
+}
+
+.author-inline:has(.author-inline-check:checked) .author-inline-rest {
+  max-height: 1200px;
+  opacity: 1;
+}
+
+.author-popover {
+  background: var(--ui-glass-menu-bg, var(--ui-glass-panel-bg, var(--surface)));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 10px 14px;
+  box-shadow: var(--shadow-lg);
+  min-width: 180px;
+  max-width: min(90vw, 640px);
+  position-area: bottom span-right;
+  margin-top: 4px;
+  backdrop-filter: var(--ui-panel-backdrop, none);
+  -webkit-backdrop-filter: var(--ui-panel-backdrop, none);
+}
+
+.author-popover-inner {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.author-popover-inner a {
+  display: inline;
+  padding: 4px 8px;
+  margin: 0 -2px;
+  border-radius: calc(var(--radius) - 2px);
+  color: var(--link);
+  font-size: 0.8125rem;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.1s, color 0.1s;
+}
+
+.author-popover-inner a:hover {
+  color: var(--link-hover);
+  background: var(--ui-glass-active-bg, color-mix(in srgb, var(--accent) 18%, var(--surface)));
+  box-shadow: inset 0 0 0 1px var(--ui-glass-highlight-inset, color-mix(in srgb, var(--accent) 24%, transparent));
+}
+
+.series-visible {
+  display: inline;
+}
+
+.series-popover-trigger {
+  display: inline;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.6875rem;
+  margin-left: 2px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dashed;
+  font-family: inherit;
+}
+
+.series-popover-trigger:hover {
+  color: var(--text);
+}
+
+/* WCAG 2.2 target size: the tiny inline «+N» triggers get an invisible ≥24×24 hit-area from
+   their own padding; the negative margins keep the glyph exactly where it was (verified: card
+   layout, author line and link rects do not move). */
+.author-popover-trigger,
+.series-popover-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding: 6px;
+  margin: -6px -6px -6px -4px;
+}
+
+.series-popover {
+  background: var(--ui-glass-menu-bg, var(--ui-glass-panel-bg, var(--surface)));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 10px 14px;
+  box-shadow: var(--shadow-lg);
+  min-width: 180px;
+  max-width: min(90vw, 640px);
+  position-area: bottom span-right;
+  margin-top: 4px;
+  backdrop-filter: var(--ui-panel-backdrop, none);
+  -webkit-backdrop-filter: var(--ui-panel-backdrop, none);
+}
+
+.series-popover-inner {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.series-popover-inner a {
+  display: inline;
+  padding: 4px 8px;
+  margin: 0 -2px;
+  border-radius: calc(var(--radius) - 2px);
+  color: var(--link);
+  font-size: 0.8125rem;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.1s, color 0.1s;
+}
+
+.series-popover-inner a:hover {
+  color: var(--link-hover);
+  background: var(--ui-glass-active-bg, color-mix(in srgb, var(--accent) 18%, var(--surface)));
+  box-shadow: inset 0 0 0 1px var(--ui-glass-highlight-inset, color-mix(in srgb, var(--accent) 24%, transparent));
+}
+
+.card-read-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.read-progress-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.read-progress-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent, #3b82f6);
+  transition: width 0.3s ease;
+}
+
+/* Book page: «Прочитано N%» under «Ваша оценка» for a started book. */
+.book-detail-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 360px;
+  margin: 4px 0 12px;
+}
+
+/* List rows (series / author / catalog lists): started book percent. */
+.author-flibusta-progress {
+  flex-shrink: 0;
+}
+
+/* Series page: «Прочитано N из M» + «Читать следующую» */
+.series-progress {
+  display: grid;
+  gap: 8px;
+  max-width: 560px;
+  margin: 4px 0 16px;
+}
+
+.series-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 0.875rem;
+}
+
+.series-progress-label {
+  font-weight: 600;
+}
+
+.series-progress-done {
+  color: #4ac694;
+  font-weight: 600;
+}
+
+.series-progress-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.series-progress-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent, #3b82f6);
+}
+
+.series-progress-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.series-progress-next-title {
+  color: var(--link);
+  text-decoration: none;
+  font-size: 0.875rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.series-progress-next-title:hover {
+  text-decoration: underline;
+}
+
+.read-progress-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--link);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ?? Cover rating badge (bookmark ribbon, fixed height, bottom-up stars) ?? */
+.cover-rating-wrapper {
+  position: absolute;
+  top: 0;
+  left: 5px;
+  /* ???? 6px, ???????? */
+  z-index: 4;
+  pointer-events: none;
+  filter:
+    drop-shadow(1px 2px 2px rgba(0, 0, 0, 0.55)) drop-shadow(2px 5px 6px rgba(0, 0, 0, 0.35)) drop-shadow(0 8px 14px rgba(0, 0, 0, 0.2));
+}
+
+.cover-rating-badge {
+  width: 17px;
+  /* ???? 20px (20 � 0.85 = 17) */
+  height: 75px;
+  /* ???? 88px (88 � 0.85 = 74.8 ? 75) */
+  padding: 3px 2px 14px;
+  /* ???? 4px 2px 16px */
+  font-size: 0.625rem;
+  /* ???? 12px (12 � 0.85 = 10.2 ? 10) */
+  font-weight: 800;
+  line-height: 1;
+  color: #fff;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%);
+  border-radius: 0 0 2px 2px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1px;
+  /* ???? 2px */
+  position: relative;
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.25),
+    inset 0 -2px 3px rgba(0, 0, 0, 0.12),
+    0 2px 3px rgba(0, 0, 0, 0.18);
+}
+
+/* ???? ????????? ?????? ??????????? */
+.cover-rating-badge::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ???????????? ????????? */
+.cover-rating-badge::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-left: 0.5px dashed rgba(255, 255, 255, 0.45);
+  border-right: 0.5px dashed rgba(255, 255, 255, 0.45);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%);
+  pointer-events: none;
+}
+
+.cover-rating-badge>span {
+  height: 10px;
+  /* ???? 12px (12 � 0.85 = 10.2 ? 10) */
+  line-height: 10px;
+  /* ???? 12px */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffe14d;
+}
+
+.cover-rating-badge .star-active {
+  color: #ffe14d;
+}
+
+.cover-rating-badge .star-inactive {
+  visibility: hidden;
+}
+
+/* ????? ????? ???????? ???? ? ??? ????????? */
+.cover-rating-1,
+.cover-rating-2,
+.cover-rating-3,
+.cover-rating-4,
+.cover-rating-5 {
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+/* 5 ????? */
+.cover-rating-5 {
+  background:
+    repeating-linear-gradient(-30deg, rgba(255, 255, 255, 0.04) 0px, rgba(255, 255, 255, 0.04) 1px, transparent 1px, transparent 0.3px),
+    repeating-linear-gradient(60deg, rgba(0, 0, 0, 0.03) 0px, rgba(0, 0, 0, 0.03) 1px, transparent 1px, transparent 0.3px),
+    linear-gradient(180deg, #1bc459 0%, #0a6327 100%);
+}
+
+.cover-rating-5::before {
+  /* ??????? ???? ? ?????? ?????? ?????? ??????? ~???????? ?????? ?????? ?
+     ????????? ?????????????? ??? �????? ?????????? ? ???????�. ?????????
+     ???????? ?????: ???? 25% ? 8%, ?????? ?????? 6px ? 2px. */
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0) 2px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 8%, rgba(0, 0, 0, 0) 65%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+/* 4 ?????? */
+.cover-rating-4 {
+  background:
+    repeating-linear-gradient(-30deg, rgba(255, 255, 255, 0.04) 0px, rgba(255, 255, 255, 0.04) 1px, transparent 1px, transparent 0.3px),
+    repeating-linear-gradient(60deg, rgba(0, 0, 0, 0.03) 0px, rgba(0, 0, 0, 0.03) 1px, transparent 1px, transparent 0.3px),
+    linear-gradient(180deg, #ff9500 0%, #a84200 100%);
+}
+
+.cover-rating-4::before {
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0) 2px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 8%, rgba(0, 0, 0, 0) 65%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+/* 3 ?????? */
+.cover-rating-3 {
+  background:
+    repeating-linear-gradient(-30deg, rgba(255, 255, 255, 0.04) 0px, rgba(255, 255, 255, 0.04) 1px, transparent 1px, transparent 0.3px),
+    repeating-linear-gradient(60deg, rgba(0, 0, 0, 0.03) 0px, rgba(0, 0, 0, 0.03) 1px, transparent 1px, transparent 0.3px),
+    linear-gradient(180deg, #b83030 0%, #661212 100%);
+}
+
+.cover-rating-3::before {
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0) 2px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0) 7%, rgba(0, 0, 0, 0) 65%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+/* 2 ?????? */
+.cover-rating-2 {
+  background:
+    repeating-linear-gradient(-30deg, rgba(255, 255, 255, 0.04) 0px, rgba(255, 255, 255, 0.04) 1px, transparent 1px, transparent 0.3px),
+    repeating-linear-gradient(60deg, rgba(0, 0, 0, 0.03) 0px, rgba(0, 0, 0, 0.03) 1px, transparent 1px, transparent 0.3px),
+    linear-gradient(180deg, #822f08 0%, #391002 100%);
+}
+
+.cover-rating-2::before {
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0) 2px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0) 7%, rgba(0, 0, 0, 0) 65%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+/* 1 ?????? */
+.cover-rating-1 {
+  background:
+    repeating-linear-gradient(-30deg, rgba(255, 255, 255, 0.04) 0px, rgba(255, 255, 255, 0.04) 1px, transparent 1px, transparent 0.3px),
+    repeating-linear-gradient(60deg, rgba(0, 0, 0, 0.03) 0px, rgba(0, 0, 0, 0.03) 1px, transparent 1px, transparent 0.3px),
+    linear-gradient(180deg, #241410 0%, #0d0503 100%);
+}
+
+.cover-rating-1::before {
+  background:
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0) 2px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 7%, rgba(0, 0, 0, 0) 65%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+
+/* Deleted (INPX DEL) badge on covers / titles */
+.deleted-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 6;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(120, 40, 40, 0.92);
+  color: #fff;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  pointer-events: none;
+  text-transform: uppercase;
+}
+
+.deleted-badge--inline {
+  position: static;
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 8px;
+  pointer-events: auto;
+  text-transform: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.book-deleted-note {
+  margin: 0 0 8px;
+  font-size: 0.8125rem;
+}
+
+/* ?? Read badge (large checkmark stamp on covers) ?? */
+.read-badge {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(1.5px);
+  -webkit-backdrop-filter: blur(1.5px);
+  pointer-events: none;
+}
+
+.read-badge svg {
+  width: 42%;
+  aspect-ratio: 1;
+  padding: 10%;
+  border-radius: 50%;
+  background: rgba(16, 185, 129, 0.95);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Read indicator in entity lists (series, etc.) */
+.read-series-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(34, 160, 100, 0.88);
+  vertical-align: middle;
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+
+.read-series-badge svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  margin-top: 2px;
+  padding: 0 2px;
+}
+
+.card-actions-favorites {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.card-actions-read {
+  gap: 6px;
+}
+
+.card-remove-favorite-action,
+.card-remove-reading-action {
+  font-size: 0.6875rem;
+  padding: 4px 10px;
+}
+
+.download-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.download-menu summary {
+  list-style: none;
+}
+
+.download-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.download-menu-trigger {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 0.75rem;
+  user-select: none;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s, transform 0.1s;
+}
+
+.download-menu-trigger:hover {
+  background: color-mix(in srgb, var(--button-bg-hover) 85%, transparent);
+}
+
+.download-menu-trigger:active {
+  transform: scale(0.97);
+}
+
+.download-menu-trigger-compact {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 0.6875rem;
+}
+
+.download-menu-compact .download-menu-popover {
+  left: auto;
+  right: 0;
+}
+
+@keyframes popover-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.download-menu-popover {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 40;
+  min-width: 108px;
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--ui-glass-menu-bg, var(--ui-glass-panel-bg, var(--surface)));
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: var(--ui-panel-backdrop, none);
+  -webkit-backdrop-filter: var(--ui-panel-backdrop, none);
+  animation: popover-enter 0.15s ease-out;
+}
+
+.download-format-link {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--link);
+  font-size: 0.8125rem;
+  text-decoration: none;
+}
+
+.download-format-link:hover {
+  color: var(--link-hover);
+  background: var(--ui-glass-active-bg, color-mix(in srgb, var(--accent) 18%, var(--surface)));
+  box-shadow: inset 0 0 0 1px var(--ui-glass-highlight-inset, color-mix(in srgb, var(--accent) 24%, transparent));
+}
+
+button.download-format-link {
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+}
+
+.batch-select-scope {
+  display: block;
+  width: 100%;
+}
+
+/* ?????? ??????: ? ?????? ????????; ?????? ??? ? ?????????? UI, ???? ?????? */
+.batch-download-bar {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 14px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.batch-download-bar .batch-download-cluster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 10px;
+  max-width: 100%;
+}
+
+.batch-download-bar .batch-download-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  gap: 8px 10px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.batch-download-bar button {
+  white-space: nowrap;
+}
+
+/* ??? ?????????? ???? ? ?????? ?????? (??????? / ?? email) ? ??????? ? ??????? ???? ?????? */
+.batch-download-bar .download-menu-popover {
+  left: auto;
+  right: 0;
+}
+
+/* ???? �???????�: ????? ZIP + ?????? ???????? */
+.batch-download-bar .download-menu-popover--batch {
+  min-width: 148px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 4px;
+}
+
+/* Floating batch actions — appear when books are checked (above mobile bottom-nav) */
+.batch-fab {
+  position: fixed;
+  z-index: 960;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%) translateY(calc(100% + 24px));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.22s ease, opacity 0.18s ease;
+  width: max-content;
+  min-width: min(520px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+}
+
+.batch-fab.is-visible {
+  transform: translateX(-50%) translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+body:has(.bottom-nav) .batch-fab {
+  bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+}
+
+.batch-fab-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.28),
+    0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+/* Blur only while the bar is shown: hidden (opacity 0) it would still be redrawn on every scroll frame */
+.batch-fab.is-visible .batch-fab-inner {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.batch-fab-count {
+  flex: 1 1 auto;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 40px;
+  white-space: nowrap;
+  color: var(--text);
+  min-width: 0;
+}
+
+/* One size for clear / download / email — overrides .download-menu-trigger compact styles */
+.batch-fab .batch-fab-btn,
+.batch-fab .download-menu-trigger.batch-fab-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  height: 40px;
+  padding: 0 14px;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.batch-fab-clear,
+.batch-fab-select-all {
+  flex: 0 0 auto;
+}
+
+.batch-fab .download-menu {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
+.batch-fab .download-menu>.batch-fab-btn {
+  width: 100%;
+}
+
+.batch-fab .download-menu-popover {
+  left: 50%;
+  right: auto;
+  bottom: calc(100% + 8px);
+  top: auto;
+  transform: translateX(-50%);
+  min-width: 168px;
+  max-width: min(280px, calc(100vw - 32px));
+}
+
+.batch-fab .download-menu-popover--batch {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 4px;
+}
+
+.batch-fab .batch-email-menu .download-menu-popover {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.batch-send-group-label {
+  padding: 6px 10px 2px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.batch-email-menu .batch-send-group-label ~ .batch-send-telegram-btn {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 8px 8px;
+}
+
+.batch-email-menu .download-format-link.is-last-used {
+  font-weight: 700;
+}
+
+.batch-per-book-zip-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border-radius: 8px;
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.batch-per-book-zip-option:hover {
+  background: var(--button-bg);
+  border-color: var(--border);
+}
+
+.batch-per-book-zip-option:has(input:focus-visible) {
+  outline: none;
+  border-color: var(--button-border-hover);
+  background: var(--button-bg-hover);
+}
+
+.batch-per-book-zip-option input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+  accent-color: var(--link);
+}
+
+.batch-per-book-zip-option span {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.batch-per-book-zip-option:has(input:checked) span {
+  color: var(--text);
+}
+
+.batch-download-format-list {
+  display: grid;
+  gap: 2px;
+  padding: 4px 0 2px;
+  margin: 0;
+  border-top: 1px solid var(--border);
+}
+
+.batch-selected-count {
+  font-size: 0.6875rem;
+  white-space: nowrap;
+  opacity: 0.92;
+}
+
+.batch-select-hit {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  border: 2px solid color-mix(in srgb, var(--text) 30%, transparent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+}
+
+/* Top-right on covers: the top-left corner holds the rating ribbon and the «Удалена» badge */
+.card .batch-select-hit {
+  left: auto;
+  right: 8px;
+}
+
+@media (hover: none),
+(pointer: coarse) {
+  .batch-select-hit {
+    opacity: 0.75;
+    pointer-events: auto;
+  }
+}
+
+.batch-select-hit input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.batch-select-hit::after {
+  content: '';
+  box-sizing: border-box;
+  width: 6px;
+  height: 12px;
+  border: 2px solid var(--accent-contrast);
+  border-top: 0;
+  border-left: 0;
+  transform: rotate(45deg) scale(0.5);
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+  margin-top: -3px;
+}
+
+.card:hover .batch-select-hit,
+.batch-select-hit:has(input:checked),
+.batch-select-hit:has(input:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.batch-select-hit:hover {
+  transform: scale(1.05);
+}
+
+.batch-select-hit:active {
+  transform: scale(0.95);
+}
+
+.batch-select-hit:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.batch-select-hit:has(input:checked)::after {
+  opacity: 1;
+  transform: rotate(45deg) scale(1);
+}
+
+.batch-select-hit:has(input:focus-visible) {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+}
+
+/* Tags */
+.tags {
+  display: none;
+}
+
+.tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(74, 198, 148, 0.1);
+  color: var(--accent-text, var(--accent));
+  font-size: 0.625rem;
+  border: 1px solid rgba(74, 198, 148, 0.2);
+}
+
+.table-row-clickable {
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.table-row-clickable:hover {
+  background: var(--surface-hover);
+}
+
+/* Actions */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.actions a,
+.actions button {
+  font-size: 0.75rem;
+  padding: 5px 12px;
+  min-height: 32px;
+  box-sizing: border-box;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s, transform 0.1s ease;
+}
+
+.actions a:active,
+.actions button:active {
+  transform: scale(0.97);
+}
+
+.actions-primary {
+  margin-top: 10px;
+  align-items: stretch;
+}
+
+.actions-primary {
+  gap: 10px;
+}
+
+.actions-primary .button,
+.actions-primary .download-menu-trigger {
+  min-height: 40px;
+  padding: 0 20px;
+  font-size: var(--btn-font-size, 0.84375rem);
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.actions-secondary {
+  display: none;
+}
+
+.card .actions-primary,
+.card .actions-secondary {
+  display: none;
+}
+
+
+.stat-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 20px;
+  align-items: center;
+  justify-content: center;
+}
+
+.page-link {
+  color: var(--text);
+  padding: 6px 12px;
+  min-height: 32px;
+  border-radius: var(--radius-button, 999px);
+  background: var(--button-bg);
+  border: 1px solid var(--border);
+  text-decoration: none;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.1s, background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.page-link:hover {
+  background: color-mix(in srgb, var(--button-bg-hover) 85%, transparent);
+  border-color: var(--button-border-hover);
+  color: var(--text);
+}
+
+.page-link:active {
+  transform: scale(0.97);
+}
+
+.page-link-active {
+  background: var(--accent);
+  color: var(--accent-contrast) !important;
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+html[data-theme="light"] .page-link-active {
+  color: var(--accent-contrast) !important;
+}
+
+.page-link-prev,
+.page-link-next {
+  font-weight: 500;
+  padding: 6px 16px;
+}
+
+.page-link-prev:hover,
+.page-link-next:hover {
+  background: var(--button-bg-hover);
+}
+
+.page-ellipsis {
+  padding: 2px 4px;
+  user-select: none;
+}
+
+/* The current page is an input (type a number, Enter): an accent-tinted field with an accent frame — pale in the light
+   theme, deep in the dark one — so it reads as a place to type, not as a pressed button. No fake blinking caret: with
+   the real caret of whatever field was clicked there were two blinking on the page. */
+.page-jump {
+  position: relative;
+  display: inline-flex;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Colours come from the theme tokens only (surface, text, accent), so a custom palette from Admin → Appearance
+   tints the field too: the theme surface with a share of the accent, the theme text colour. */
+.page-jump-input {
+  --page-jump-bg: color-mix(in srgb, var(--accent) 20%, var(--surface));
+  --page-jump-fg: var(--text);
+}
+
+.page-jump-input {
+  min-width: 2.75rem;
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: var(--radius-button, 999px);
+  border: 1.5px solid var(--accent);
+  background-color: var(--page-jump-bg);
+  color: var(--page-jump-fg);
+  caret-color: var(--page-jump-fg);
+  cursor: text;
+  font: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  font-variant-numeric: inherit;
+  text-align: center;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.page-jump-input:hover {
+  border-color: color-mix(in srgb, var(--accent) 80%, var(--page-jump-fg));
+}
+
+.page-jump-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.page-jump-input::selection {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--page-jump-fg);
+}

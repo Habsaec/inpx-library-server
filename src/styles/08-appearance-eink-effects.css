@@ -1,0 +1,4117 @@
+/* ?? UI customization (admin appearance) ?? */
+/* Layers over a background image, bottom to top (all in the root stacking context):
+   z -2  body::before  the picture (blur, size, position)
+   z -2  .main-wrap::after  content veil under the whole right column — keeps text outside panels readable
+   z -2  body::after   overlay tinted with the theme (last in tree order, so above both)
+   z -1  decorative washes (aurora, manuscript, blurred covers)
+   z  0  page content and glass panels */
+html[data-ui-bg="1"] {
+  --shell-bg: transparent;
+  --bg: transparent;
+  /* --bg is transparent here; things that need a real page color (focus ring gap, edge shades, book spines) use this. */
+  --bg-solid: var(--surface);
+}
+
+html[data-ui-bg="1"] body {
+  position: relative;
+}
+
+html[data-ui-bg="1"] body::before {
+  content: '';
+  position: fixed;
+  /* Grown and scaled only while blurred, to hide the soft edges of the filter. */
+  inset: var(--ui-bg-inset, 0);
+  z-index: -2;
+  background-image: var(--ui-bg-image);
+  background-size: var(--ui-bg-size, cover);
+  background-position: var(--ui-bg-position, center);
+  background-repeat: var(--ui-bg-repeat, no-repeat);
+  filter: blur(var(--ui-bg-blur, 0px));
+  transform: var(--ui-bg-transform, none);
+  pointer-events: none;
+}
+
+html[data-ui-bg="1"] body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+}
+
+/* Content veil: the whole right column (breadcrumbs, index status, alerts, page) gets the panel glass too,
+   a bit lighter, so headings and captions that are not inside a card stay readable however vivid the
+   picture is — and there is no seam between the breadcrumbs and the page. Follows «Прозрачность панелей». */
+html[data-ui-bg="1"] .main-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ui-glass-bg, var(--surface)) calc(var(--ui-glass-fill-opacity, 88) * 0.75%), transparent);
+  backdrop-filter: var(--ui-panel-backdrop, none);
+  -webkit-backdrop-filter: var(--ui-panel-backdrop, none);
+}
+
+html[data-ui-bg="1"][data-theme="dark"] body::after {
+  /* Overlay strength (--ui-bg-overlay 0?80) is independent of panel glass; tint comes from theme. */
+  background: color-mix(in srgb, var(--ui-theme-dark-bg-overlay-color, #1a1612) calc(min(100, var(--ui-bg-overlay, 0) * 100 / 80) * 1%), transparent);
+}
+
+html[data-ui-bg="1"][data-theme="light"] body::after {
+  background: color-mix(in srgb, var(--ui-theme-light-bg-overlay-color, #fffdf8) calc(min(100, var(--ui-bg-overlay, 0) * 100 / 80) * 1%), transparent);
+}
+
+html[data-ui-theme="1"][data-theme="dark"] {
+  --ui-glass-bg: var(--ui-theme-dark-surface, #141210);
+  --text: var(--ui-theme-dark-text, #ece6dc);
+  --muted: var(--ui-theme-dark-muted, #a89888);
+  --accent: var(--ui-theme-dark-accent, #9a8e7e);
+  --accent-hover: var(--ui-theme-dark-accent-hover, #a1671b);
+  --accent-text: var(--ui-theme-dark-accent-text, var(--accent));
+  --accent-contrast: var(--ui-theme-dark-accent-on, #1a1612);
+  --link-contrast: var(--ui-theme-dark-link-on, #1a1612);
+  --link: var(--ui-theme-dark-link, #d4ac5c);
+  --link-hover: var(--ui-theme-dark-link-hover, #efc06f);
+  --surface: var(--ui-theme-dark-surface, #141210);
+  --surface-hover: var(--ui-theme-dark-surface-hover, #231f1a);
+  --bg: var(--ui-theme-dark-bg, var(--ui-theme-dark-shell-bg, #1c1814));
+  --bg-side: var(--ui-theme-dark-sidebar-bg, #141210);
+  --shell-bg: var(--ui-theme-dark-shell-bg, #1c1814);
+  --sidebar-bg: var(--ui-theme-dark-sidebar-bg, #141210);
+  --topbar-bg: var(--ui-theme-dark-topbar-bg, #141210);
+  --border: var(--ui-theme-dark-border, rgba(255, 255, 255, 0.11));
+  --sidebar-brand-border: var(--ui-theme-dark-sidebar-brand-border, rgba(255, 255, 255, 0.11));
+  --topbar-border: var(--ui-theme-dark-topbar-border, rgba(255, 255, 255, 0.11));
+  --field-bg: var(--ui-theme-dark-field-bg, rgba(255, 255, 255, 0.07));
+  --panel-soft-bg: var(--ui-theme-dark-panel-soft-bg, rgba(255, 255, 255, 0.09));
+  --button-bg: var(--ui-theme-dark-button-bg, rgba(255, 255, 255, 0.08));
+  --button-bg-hover: var(--ui-theme-dark-button-bg-hover, rgba(255, 255, 255, 0.14));
+  --button-border-hover: var(--ui-theme-dark-button-border-hover, rgba(255, 255, 255, 0.16));
+  --card-bg: var(--ui-theme-dark-card-bg, rgba(255, 255, 255, 0.04));
+  --card-bg-hover: var(--ui-theme-dark-card-bg-hover, rgba(255, 255, 255, 0.08));
+  --card-cover-bg: var(--ui-theme-dark-card-cover-bg);
+  --card-cover-fallback-bg: var(--ui-theme-dark-card-cover-fallback-bg);
+  --card-cover-border: var(--ui-theme-dark-card-cover-border, rgba(255, 255, 255, 0.1));
+  --select-list-bg: var(--ui-glass-bg);
+  --select-list-bg-active: var(--surface-hover);
+}
+
+html[data-ui-theme="1"][data-theme="light"] {
+  --ui-glass-bg: var(--ui-theme-light-surface, #f7f4ef);
+  --text: var(--ui-theme-light-text, #2a2218);
+  --muted: var(--ui-theme-light-muted, #6e5e4c);
+  --accent: var(--ui-theme-light-accent, #7a6a58);
+  --accent-hover: var(--ui-theme-light-accent-hover, #a1671b);
+  --accent-text: var(--ui-theme-light-accent-text, var(--accent));
+  --accent-contrast: var(--ui-theme-light-accent-on, #fffdf8);
+  --link-contrast: var(--ui-theme-light-link-on, #fffdf8);
+  --link: var(--ui-theme-light-link, #8b5a12);
+  --link-hover: var(--ui-theme-light-link-hover, #a86a0a);
+  --surface: var(--ui-theme-light-surface, #f7f4ef);
+  --surface-hover: var(--ui-theme-light-surface-hover, #f4ecdf);
+  --bg: var(--ui-theme-light-bg, var(--ui-theme-light-shell-bg, #f5f0e8));
+  --bg-side: var(--ui-theme-light-sidebar-bg, #f7f4ef);
+  --shell-bg: var(--ui-theme-light-shell-bg, #f5f0e8);
+  --sidebar-bg: var(--ui-theme-light-sidebar-bg, #f7f4ef);
+  --topbar-bg: var(--ui-theme-light-topbar-bg, #f7f4ef);
+  --border: var(--ui-theme-light-border, rgba(42, 34, 24, 0.12));
+  --sidebar-brand-border: var(--ui-theme-light-sidebar-brand-border, rgba(42, 34, 24, 0.12));
+  --topbar-border: var(--ui-theme-light-topbar-border, rgba(42, 34, 24, 0.12));
+  --field-bg: var(--ui-theme-light-field-bg, rgba(255, 255, 255, 0.72));
+  --panel-soft-bg: var(--ui-theme-light-panel-soft-bg, rgba(255, 255, 255, 0.52));
+  --button-bg: var(--ui-theme-light-button-bg, rgba(255, 255, 255, 0.58));
+  --button-bg-hover: var(--ui-theme-light-button-bg-hover, rgba(255, 255, 255, 0.78));
+  --button-border-hover: var(--ui-theme-light-button-border-hover, rgba(42, 34, 24, 0.18));
+  --card-bg: var(--ui-theme-light-card-bg, rgba(255, 255, 255, 0.5));
+  --card-bg-hover: var(--ui-theme-light-card-bg-hover, rgba(255, 255, 255, 0.75));
+  --card-cover-bg: var(--ui-theme-light-card-cover-bg);
+  --card-cover-fallback-bg: var(--ui-theme-light-card-cover-fallback-bg);
+  --card-cover-border: var(--ui-theme-light-card-cover-border, rgba(42, 34, 24, 0.12));
+  --select-list-bg: var(--ui-glass-bg);
+  --select-list-bg-active: var(--surface-hover);
+}
+
+html[data-ui-bg="1"][data-ui-theme="1"][data-theme="dark"],
+html[data-ui-bg="1"][data-ui-theme="1"][data-theme="light"] {
+  --shell-bg: transparent;
+  --bg: transparent;
+  --bg-side: transparent;
+}
+
+html[data-ui-sliders="1"] {
+  --ui-glass-fill-opacity: var(--ui-surface-opacity, 88);
+  --ui-glass-menu-fill-opacity: min(100, calc(var(--ui-glass-fill-opacity) + 12));
+  --ui-glass-panel-bg: color-mix(in srgb, var(--ui-glass-bg, var(--surface)) calc(var(--ui-glass-fill-opacity) * 1%), transparent);
+  --ui-glass-menu-bg: color-mix(in srgb, var(--ui-glass-bg, var(--surface)) calc(var(--ui-glass-menu-fill-opacity) * 1%), transparent);
+  --ui-glass-hover-bg: color-mix(in srgb, var(--ui-glass-bg, var(--surface-hover)) calc(var(--ui-glass-fill-opacity) * 1%), transparent);
+  --ui-glass-active-bg: color-mix(in srgb, var(--accent) 38%, var(--ui-glass-panel-bg));
+  --ui-glass-menu-active-bg: color-mix(in srgb, var(--accent) 38%, var(--ui-glass-menu-bg));
+  --ui-glass-active-hover-bg: color-mix(in srgb, var(--accent) 46%, var(--ui-glass-hover-bg));
+  --ui-glass-active-border: color-mix(in srgb, var(--accent) 64%, transparent);
+  --ui-glass-highlight-inset: color-mix(in srgb, var(--accent) 24%, transparent);
+  --ui-glass-accent-bg: color-mix(in srgb, var(--link) calc(var(--ui-glass-fill-opacity) * 1%), transparent);
+  --ui-glass-accent-border: color-mix(in srgb, var(--link) calc(var(--ui-glass-fill-opacity) * 1%), transparent);
+  --ui-glass-accent-hover-bg: color-mix(in srgb, var(--link-hover) calc(var(--ui-glass-fill-opacity) * 1%), transparent);
+}
+
+html[data-ui-sliders="1"] .search-suggest-dropdown .suggest-item:hover,
+html[data-ui-sliders="1"] .search-suggest-dropdown .suggest-item.suggest-active,
+html[data-ui-sliders="1"] .download-menu-popover .download-format-link:hover,
+html[data-ui-sliders="1"] .author-popover-inner a:hover,
+html[data-ui-sliders="1"] .series-popover-inner a:hover,
+html[data-ui-sliders="1"] select option:hover,
+html[data-ui-sliders="1"] select option:checked,
+html[data-ui-sliders="1"] select option:focus,
+html[data-ui-sliders="1"] select option:focus-visible {
+  background-color: var(--ui-glass-menu-active-bg, var(--ui-glass-active-bg, color-mix(in srgb, var(--accent) 18%, var(--surface))));
+  box-shadow: inset 0 0 0 1px var(--ui-glass-highlight-inset, color-mix(in srgb, var(--accent) 24%, transparent));
+}
+
+html[data-ui-sliders="1"] .sidebar,
+html[data-ui-sliders="1"] .topbar,
+html[data-ui-sliders="1"] .topbar.topbar-admin,
+html[data-ui-sliders="1"] .login-card,
+html[data-ui-sliders="1"] .admin-card,
+html[data-ui-sliders="1"] .entity-list .table-row {
+  background: var(--ui-glass-panel-bg);
+  backdrop-filter: var(--ui-panel-backdrop, none);
+  -webkit-backdrop-filter: var(--ui-panel-backdrop, none);
+}
+
+html[data-ui-sliders="1"] .entity-list .table-row:hover:not(.table-row-stack):not(.profile-form-row) {
+  background: var(--ui-glass-hover-bg, var(--surface-hover));
+}
+
+html[data-ui-sliders="1"] .catalog-page-intro:has(> .browse-filter) > .browse-filter input,
+html[data-ui-sliders="1"] .catalog-page-intro:has(> .browse-filter) > .browse-filter .button,
+html[data-ui-sliders="1"] .catalog-page-intro:has(> .browse-filter) > .browse-filter button,
+html[data-ui-sliders="1"] .catalog-page-intro:has(> .browse-filter) > .actions .sort-control select,
+html[data-ui-sliders="1"] .catalog-page-intro:has(> .browse-filter) > .actions .sort-control-order {
+  background: var(--ui-glass-panel-bg);
+  backdrop-filter: var(--ui-panel-backdrop, none);
+  -webkit-backdrop-filter: var(--ui-panel-backdrop, none);
+}
+
+html[data-ui-sliders="1"] .catalog-page-intro:has(> .browse-filter) > .browse-filter .button:hover,
+html[data-ui-sliders="1"] .catalog-page-intro:has(> .browse-filter) > .browse-filter button:hover,
+html[data-ui-sliders="1"] .catalog-page-intro:has(> .browse-filter) > .actions .sort-control-order:hover {
+  background: var(--ui-glass-hover-bg, var(--button-bg-hover));
+}
+
+.login-brand-logo {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.login-logo-img {
+  max-width: 140px;
+  max-height: 72px;
+  object-fit: contain;
+}
+
+.ui-asset-block {
+  padding: 12px 0;
+}
+
+.ui-asset-block-meta strong {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ui-asset-block-meta .muted {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.ui-asset-block-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px 20px;
+  align-items: start;
+  margin-top: 10px;
+}
+
+.ui-asset-block-preview {
+  min-height: 132px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.ui-asset-block-preview .muted {
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.ui-asset-block-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  width: min(100%, 220px);
+  align-items: stretch;
+  justify-self: end;
+}
+
+.ui-asset-block-buttons {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
+.ui-asset-pick-btn {
+  cursor: pointer;
+  flex-shrink: 0;
+  width: 100%;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.ui-asset-remove-form {
+  display: flex;
+  margin: 0;
+  flex-shrink: 0;
+  width: 100%;
+}
+
+.ui-asset-remove-form button {
+  width: 100%;
+  justify-content: center;
+}
+
+.ui-asset-remove-form[hidden] {
+  display: none;
+}
+
+.ui-asset-block-status {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  min-height: 2.8em;
+  max-width: 36em;
+}
+
+.ui-asset-block-extra {
+  margin-top: 2px;
+}
+
+.ui-asset-checkbox {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.ui-asset-checkbox input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+
+.ui-asset-preview {
+  display: block;
+  max-width: 180px;
+  max-height: 72px;
+  object-fit: contain;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--field-bg);
+  padding: 6px;
+}
+
+.ui-asset-preview--favicon {
+  max-width: 48px;
+  max-height: 48px;
+  padding: 4px;
+}
+
+.ui-asset-preview--bg {
+  max-width: 280px;
+  max-height: 120px;
+}
+
+@media (max-width: 720px) {
+  .ui-asset-block-row {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .ui-asset-block-preview {
+    min-height: 0;
+  }
+
+  .ui-asset-block-controls {
+    width: 100%;
+    justify-self: stretch;
+  }
+}
+
+.ui-glass-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.ui-glass-theme-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel-soft-bg);
+}
+
+.ui-glass-theme-card-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+
+.ui-glass-preview {
+  min-height: 72px;
+  border-radius: var(--radius);
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 500;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.ui-glass-preview-main {
+  font-weight: 600;
+}
+
+.ui-glass-preview-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ui-glass-preview-accent {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 12px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--preview-accent, var(--accent));
+  color: var(--preview-accent, var(--accent));
+  background: color-mix(in srgb, var(--preview-accent, var(--accent)) 14%, transparent);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.ui-color-rows {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ui-color-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.ui-color-row-label {
+  font-size: 0.8125rem;
+  color: var(--text);
+  min-width: 0;
+}
+
+.ui-color-row-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-color-row-value input[type="color"] {
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ui-color-row-value input[type="color"]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ui-color-row-value code {
+  font-size: 0.75rem;
+  color: var(--muted);
+  min-width: 4.6em;
+}
+
+.ui-color-row-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ui-contrast-badge {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #2f7d46;
+  background: rgba(47, 125, 70, 0.14);
+  white-space: nowrap;
+}
+
+html:not([data-theme="light"]) .ui-contrast-badge {
+  color: #7fd197;
+  background: rgba(127, 209, 151, 0.12);
+}
+
+.ui-contrast-badge.is-low {
+  color: #b53848;
+  background: rgba(181, 56, 72, 0.14);
+}
+
+html:not([data-theme="light"]) .ui-contrast-badge.is-low {
+  color: #f08a96;
+  background: rgba(240, 138, 150, 0.14);
+}
+
+/* ── Admin → Appearance (theme list + editor) ── */
+
+.ui-theme-set-schedule,
+.ui-theme-set-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.ui-theme-set-schedule {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.ui-theme-set-modes {
+  display: grid;
+  gap: 8px;
+}
+
+.ui-theme-set-rotate-only {
+  display: grid;
+  gap: 10px;
+}
+
+/* Fields of the other mode follow the chosen radio (without :has support everything stays visible). */
+.ui-set-options > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 4px;
+}
+
+.ui-set-options[open] > summary {
+  margin-bottom: 10px;
+}
+
+.ui-theme-set-schedule:has(input[name="mode"]:not([value="calendar"]):checked) .ui-theme-set-calendar-only,
+.ui-theme-set-schedule:has(input[name="mode"]:not([value="rotate"]):checked) .ui-theme-set-rotate-only {
+  display: none;
+}
+
+.ui-theme-set-every {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.ui-theme-set-every input[type="number"] {
+  width: 6em;
+}
+
+.ui-theme-set-every select {
+  width: auto;
+}
+
+/* ── Theme editor head: which set the tabs below edit ── */
+.ui-theme-editor-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 22px;
+}
+
+.ui-theme-editor-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+
+.ui-theme-editor-meta .admin-field-hint {
+  flex-basis: 100%;
+}
+
+.ui-theme-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.ui-theme-editor-actions form {
+  margin: 0;
+}
+
+.ui-theme-editor-status {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  font-size: 0.9em;
+}
+
+.ui-theme-editor-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.ui-theme-editor-scope {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--panel-soft-bg, transparent);
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.ui-theme-editor-props {
+  margin-top: 12px;
+}
+
+.ui-theme-editor-props > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 4px;
+}
+
+.ui-theme-editor-props[open] > summary {
+  margin-bottom: 10px;
+}
+
+/* Two pages: the theme list (site content + cards + schedule) and the editor of one theme. */
+.admin-page-intro {
+  max-width: 70ch;
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+
+.admin-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 0.9em;
+  text-decoration: none;
+}
+
+.admin-back-link:hover,
+.admin-back-link:focus-visible {
+  color: var(--text);
+}
+
+.ui-theme-cards-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.ui-theme-cards-head form {
+  margin: 0;
+}
+
+.ui-site-settings-form .admin-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-scope-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--panel-soft-bg, color-mix(in srgb, var(--accent) 10%, transparent));
+  color: var(--muted);
+  font-size: 0.78em;
+  font-weight: 600;
+  text-transform: none;
+}
+
+/* ── Theme cards: a look preview, status and actions per set ── */
+.ui-theme-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 14px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ui-theme-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 12px);
+  background: var(--surface, var(--bg-solid, var(--bg)));
+}
+
+.ui-theme-card.is-active {
+  border-color: var(--accent);
+}
+
+.ui-theme-card.is-main {
+  border-style: dashed;
+}
+
+.ui-theme-card-preview {
+  position: relative;
+  height: 118px;
+  overflow: hidden;
+  background: var(--card-dark, #1a1612);
+}
+
+.ui-theme-card-preview::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--card-bg, none);
+  background-size: cover;
+  background-position: center;
+  opacity: 0.5;
+}
+
+.ui-theme-card-preview-head {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 34%;
+  background-color: color-mix(in srgb, var(--card-accent, #c4a35a) 26%, var(--card-dark, #1a1612));
+  background-image: var(--card-header, none);
+  background-size: cover;
+  background-position: center;
+}
+
+.ui-theme-card-preview-panel {
+  position: absolute;
+  inset: 48% 8% 10% 42%;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--card-light, #fff9f0) 86%, transparent);
+}
+
+.ui-theme-card-preview-cover {
+  position: absolute;
+  left: 16%;
+  top: 46%;
+  width: 22%;
+  aspect-ratio: 2 / 3;
+  border-radius: 3px;
+  background: linear-gradient(155deg, var(--card-accent, #c4a35a), color-mix(in srgb, var(--card-accent, #c4a35a) 35%, var(--card-dark, #1a1612)));
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
+}
+
+.ui-theme-card-body {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.ui-theme-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.ui-theme-card-meta {
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.ui-theme-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.ui-theme-card-actions form {
+  margin: 0;
+}
+
+.ui-theme-card-actions--muted .button {
+  padding-block: 3px;
+}
+
+.ui-theme-set-badge--edit {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+}
+
+/* Admin previewing a theme set on the real site (pageShell): a bar above the page content. */
+.theme-set-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md, 10px);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface, var(--bg-solid, var(--bg))));
+  color: var(--text);
+}
+
+.theme-set-preview-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.theme-set-preview-bar-actions form {
+  margin: 0;
+}
+
+.ui-theme-set-schedule .admin-field-hint {
+  display: block;
+}
+
+.ui-theme-set-upcoming {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.ui-theme-set-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: var(--font-size-sm, 0.85rem);
+  font-weight: 600;
+}
+
+/* «Panels are quite transparent» note under a theme color card: its own block, set off from the hint. */
+.ui-glass-contrast-warning:not([hidden]) {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--panel-soft-bg, transparent);
+  color: var(--text);
+}
+
+@media (max-width: 520px) {
+  .ui-color-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+  }
+  .ui-color-row-label {
+    grid-column: 1 / -1;
+  }
+}
+
+.ui-glass-preview-meta {
+  display: flex;
+  gap: 12px;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.ui-color-field label {
+  display: block;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin-bottom: 6px;
+}
+
+.ui-color-field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ui-color-field-row input[type="color"] {
+  width: 56px;
+  height: 40px;
+  min-width: 56px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--field-bg);
+  cursor: pointer;
+}
+
+.ui-color-field-row code {
+  font-family: ui-monospace, 'Cascadia Code', 'Consolas', monospace;
+  font-size: 0.8125rem;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+
+.ui-glass-auto-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.ui-glass-auto-label input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+
+.ui-font-preview {
+  display: flex;
+  align-items: center;
+  min-height: 72px;
+  padding: var(--space-md, 14px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel-soft-bg);
+  font-size: var(--font-size-lg, 1rem);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.admin-typography-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ui-font-upload-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-font-upload-btn {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.ui-font-upload-preview {
+  display: flex;
+  align-items: center;
+  min-height: 0;
+}
+
+.ui-font-upload-preview .ui-font-preview {
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 12px;
+}
+
+.ui-font-upload-preview>.muted {
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.ui-font-upload-toolbar+.ui-font-upload-preview {
+  margin-top: 2px;
+}
+
+.ui-font-upload-toolbar~.ui-asset-block-status {
+  min-height: 0;
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .ui-glass-theme-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ?? ??????????????? ????? ??? ??????? ???? ??? ????????? ????? ?? */
+html[data-ui-shape="1"][data-theme="light"] {
+  --shadow-sm: var(--shadow-light-sm, 0 1px 2px rgba(32, 24, 14, 0.08));
+  --shadow-md: var(--shadow-light-md, 0 6px 18px -4px rgba(32, 24, 14, 0.16));
+  --shadow-lg: var(--shadow-light-lg, 0 16px 36px -12px rgba(32, 24, 14, 0.24));
+  --card-cover-shadow: var(--shadow-light-card-cover-shadow, 0 1px 1px rgba(32, 24, 14, 0.35), 2px 3px 3px rgba(32, 24, 14, 0.22), 5px 8px 12px rgba(32, 24, 14, 0.18), 10px 18px 24px rgba(32, 24, 14, 0.14));
+  --card-cover-shadow-hover: var(--shadow-light-card-cover-shadow-hover, 0 2px 2px rgba(32, 24, 14, 0.42), 4px 6px 6px rgba(32, 24, 14, 0.28), 12px 18px 24px rgba(32, 24, 14, 0.24), 24px 38px 48px rgba(32, 24, 14, 0.18));
+}
+
+/* ?? ??????????? ? ????????? (????????? ?? ???????) ?? */
+html[data-ui-typography="1"] .shell {
+  font-size: var(--font-size-base);
+}
+
+/* Кнопки масштабируются через --btn-font-size (см. .button, button), а не принудительным
+   font-size: иначе правило перебивает все компактные кнопки (чипы, пейджер, карточки). */
+html[data-ui-typography="1"] {
+  --btn-font-size: calc(var(--font-size-base) * 0.93);
+}
+
+html[data-ui-typography="1"] .shell :is(input, select, textarea,
+  .admin-card, .panel, .login-card,
+  .topbar-search input, .topbar-search select,
+  .suggest-item, .suggest-empty, .download-format-link,
+  .table-row, .meta h3, .book-detail-shell) {
+  font-size: var(--font-size-base);
+}
+
+html[data-ui-typography="1"] .shell :is(.muted, .admin-field-hint, .admin-card-subtitle,
+  .topbar-right a, .topbar-lang, .suggest-item-sub,
+  .meta .author, .card-series, .sidenav-section,
+  .admin-sidebar-badge, .role-badge-admin, .role-badge-user) {
+  font-size: var(--font-size-sm);
+}
+
+html[data-ui-typography="1"] .shell :is(.admin-card-title, .sidebar .brand h1, .sidebar .brand h2,
+  .welcome-hero-title, .book-detail-shell h1:not(.book-detail-title)) {
+  font-size: var(--font-size-lg);
+}
+
+html[data-ui-typography="1"] .shell :is(.welcome-hero-banner h1, .premium-hero-card .hero-card-title) {
+  font-size: var(--font-size-xl);
+}
+
+/* Заголовки с собственным размером в rem: базовый размер и масштаб заголовков. */
+html[data-ui-typography="1"] .shell .section-title h1,
+html[data-ui-typography="1"] .shell .section-title h2 {
+  font-size: calc(1.5rem * var(--ui-font-scale, 1) * var(--ui-heading-scale, 1));
+}
+
+html[data-ui-typography="1"] .shell .library-shelf .section-title h2 {
+  font-size: calc(1.125rem * var(--ui-font-scale, 1) * var(--ui-heading-scale, 1));
+}
+
+/* Эти заголовки уже крупные. Масштаб из настроек добавляет только треть прироста,
+   иначе при увеличении полок на главной каталог и название книги раздуваются. */
+html[data-ui-typography="1"] .shell .page-intro-copy h1 {
+  font-size: calc(clamp(1.75rem, 3vw, 2.125rem) * var(--ui-font-scale, 1) * (1 + (var(--ui-heading-scale, 1) - 1) * 0.3));
+}
+
+html[data-ui-typography="1"] .shell .book-detail-title {
+  font-size: calc(clamp(1.625rem, 2.8vw, 2.125rem) * var(--ui-font-scale, 1) * (1 + (var(--ui-heading-scale, 1) - 1) * 0.3));
+}
+
+html[data-ui-typography="1"] .shell .author-facet-shared-heading,
+html[data-ui-typography="1"] .shell .author-flibusta-series-title {
+  font-size: calc(1.08rem * var(--ui-font-scale, 1) * var(--ui-heading-scale, 1));
+}
+
+html[data-ui-typography="1"] .shell .welcome-hero-author {
+  font-size: calc(0.9375rem * var(--ui-font-scale, 1) * var(--ui-heading-scale, 1));
+}
+
+html[data-ui-typography="1"] .shell .admin-card {
+  padding: var(--space-md) var(--space-lg);
+}
+
+html[data-ui-typography="1"] .shell .admin-card-title {
+  margin-bottom: var(--space-sm);
+  gap: var(--space-xs);
+}
+
+html[data-ui-typography="1"] .shell .admin-card-subtitle {
+  margin-bottom: var(--space-md);
+}
+
+html[data-ui-typography="1"] .admin-appearance-layout {
+  gap: var(--space-lg);
+}
+
+html[data-ui-typography="1"] .shell .admin-form-grid {
+  gap: var(--space-md);
+}
+
+html[data-ui-typography="1"] .shell .panel {
+  padding: var(--space-lg) var(--space-xl) var(--space-xl);
+}
+
+html[data-ui-typography="1"] .shell .grid {
+  gap: var(--space-xl) var(--space-lg);
+}
+
+html[data-ui-typography="1"] .shell .card {
+  gap: var(--space-sm);
+}
+
+html[data-ui-typography="1"] .shell .sidenav-links {
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-sm);
+}
+
+/* Первый пункт сайдбара — на одной линии с поиском и кнопками топбара (64px: (64 − 32) / 2). */
+@media (min-width: 901px) {
+  .sidenav-links,
+  html[data-ui-typography="1"] .shell .sidenav-links {
+    padding-top: 16px;
+  }
+}
+
+html[data-ui-typography="1"] .shell .sidenav a {
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--font-size-base);
+}
+
+html[data-ui-typography="1"] .shell .topbar {
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+}
+
+html[data-ui-typography="1"] .shell .topbar-search {
+  gap: var(--space-sm);
+}
+
+html[data-ui-typography="1"] .login-card {
+  font-size: var(--font-size-base);
+  padding: var(--space-xl) var(--space-lg);
+}
+
+/* ?? ???????? ??????????: ?????? ????? ?????? ?? */
+.admin-appearance-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.admin-appearance-layout>.admin-card {
+  margin: 0;
+}
+
+.ui-shape-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.ui-shape-preview-label {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.ui-shape-preview-chip {
+  width: 72px;
+  height: 34px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--ui-glass-panel-bg, var(--surface));
+  box-shadow: var(--shadow-md);
+}
+
+.ui-shape-preview-chip--soft {
+  width: 54px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Live preview status bar */
+.admin-appearance-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--text);
+  font-size: 0.8125rem;
+  box-shadow: var(--shadow-sm);
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+}
+
+.admin-appearance-preview-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent);
+  animation: ui-preview-pulse 1.8s ease-out infinite;
+  flex: none;
+}
+
+@keyframes ui-preview-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+
+  100% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-appearance-preview-dot {
+    animation: none;
+  }
+}
+
+/* Theme presets */
+.ui-preset-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 10px;
+  margin: 4px 0 8px;
+}
+
+.ui-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px;
+  min-height: 64px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  background: var(--button-bg);
+  color: var(--text);
+  font-size: 0.8125rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.05s ease;
+}
+
+.ui-preset-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: var(--button-bg-hover);
+}
+
+.ui-preset-btn:active {
+  transform: translateY(1px);
+}
+
+.ui-preset-btn.is-active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.ui-preset-swatch {
+  position: relative;
+  width: 100%;
+  height: 28px;
+  border-radius: 6px;
+  flex: none;
+  background: linear-gradient(90deg, var(--preset-dark, #222) 0 50%, var(--preset-light, #eee) 50% 100%);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+/* Accent dot of each mode on its own half. */
+.ui-preset-swatch::before,
+.ui-preset-swatch::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 50%;
+}
+
+.ui-preset-swatch::before {
+  left: calc(25% - 5px);
+  background: var(--preset-accent-dark, #c4a35a);
+}
+
+.ui-preset-swatch::after {
+  left: calc(75% - 5px);
+  background: var(--preset-accent-light, #8a6230);
+}
+
+.ui-preset-custom {
+  align-self: center;
+  justify-self: start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px dashed var(--accent);
+  color: var(--accent-text, var(--accent));
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.ui-preset-name {
+  font-size: 0.75rem;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.ui-color-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ui-accent-auto-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+
+/* ????? ???????? ? ??????? ?????? ? ?????? ???????????? ?? ???? ??????? */
+.ui-color-field input[type="color"]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.admin-card-reset {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.admin-card-reset--inline {
+  margin-top: 10px;
+  padding-top: 0;
+  border-top: 0;
+  justify-content: flex-start;
+}
+
+/* ?????? ??? ?????????? ????? ???????? ?????????? */
+.admin-appearance-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  margin-top: 2px;
+  padding: 14px 0;
+  background: linear-gradient(to top, var(--shell-bg) 60%, transparent);
+}
+
+.ui-theme-editor .admin-field-hint {
+  flex-basis: 100%;
+}
+
+.admin-appearance-save-target {
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.admin-appearance-save-btn {
+  font-size: 0.9375rem;
+  padding: 11px 32px;
+}
+
+.admin-appearance-save-btn.button-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.admin-appearance-save-btn.button-primary:hover {
+  background: var(--btn-primary-hover);
+  border-color: var(--btn-primary-hover);
+  color: #fffdf8;
+}
+
+@media (max-width: 720px) {
+  .admin-appearance-save-btn {
+    width: auto;
+    max-width: calc(100% - 64px);
+  }
+}
+
+/* ?? E-Ink mode (cookie eink=1 ? html[data-eink="1"]) ?? */
+html[data-eink="1"] {
+  color-scheme: light;
+  scroll-behavior: auto;
+  --bg: #ffffff;
+  --bg-side: #ffffff;
+  --surface: #ffffff;
+  --surface-hover: #f4f4f4;
+  --shell-bg: #ffffff;
+  --sidebar-bg: #ffffff;
+  --topbar-bg: #ffffff;
+  --text: #000000;
+  --muted: #222222;
+  --link: #000000;
+  --link-hover: #000000;
+  --accent: #000000;
+  --accent-hover: #000000;
+  --accent-text: #000000;
+  --accent-contrast: #ffffff;
+  --link-contrast: #ffffff;
+  --border: #000000;
+  --ui-surface-blur: 0px;
+  --ui-bg-blur: 0px;
+  --ui-bg-overlay: 0;
+  --card-cover-shadow: none;
+  --card-cover-shadow-hover: none;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+}
+
+html[data-eink="1"] body {
+  background: #ffffff !important;
+  color: #000000 !important;
+}
+
+html[data-eink="1"] body::before,
+html[data-eink="1"] body::after {
+  display: none !important;
+}
+
+html[data-eink="1"] *,
+html[data-eink="1"] *::before,
+html[data-eink="1"] *::after {
+  animation: none !important;
+  transition: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-eink="1"] .welcome-hero-banner,
+html[data-eink="1"] .nav-progress {
+  display: none !important;
+}
+
+html[data-eink="1"] .sidebar,
+html[data-eink="1"] .topbar,
+html[data-eink="1"] .panel,
+html[data-eink="1"] .book-detail-main,
+html[data-eink="1"] .login-card,
+html[data-eink="1"] .card,
+html[data-eink="1"] .admin-card {
+  background: #ffffff !important;
+  border-color: #000000 !important;
+  box-shadow: none !important;
+}
+
+html[data-eink="1"] a {
+  color: #000000 !important;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+html[data-eink="1"] .sidenav-links a {
+  color: #000000 !important;
+  text-decoration: none !important;
+  border: 1px solid transparent;
+  border-radius: 0;
+}
+
+html[data-eink="1"] .sidenav-links a:hover {
+  background: #eeeeee !important;
+  color: #000000 !important;
+  border-color: #000000;
+}
+
+html[data-eink="1"] .sidenav-links a.active {
+  background: #000000 !important;
+  color: #ffffff !important;
+  font-weight: 700;
+  border-color: #000000;
+  text-decoration: none !important;
+}
+
+html[data-eink="1"] .sidebar .brand-home-link,
+html[data-eink="1"] .sidebar .brand-home-link h1,
+html[data-eink="1"] .sidebar .brand-home-link h2 {
+  text-decoration: none !important;
+}
+
+html[data-eink="1"] .sidenav-section {
+  color: #000000 !important;
+  opacity: 1;
+}
+
+html[data-eink="1"] a.button,
+html[data-eink="1"] .button,
+html[data-eink="1"] button,
+html[data-eink="1"] input,
+html[data-eink="1"] select,
+html[data-eink="1"] textarea {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  min-height: 44px;
+}
+
+html[data-eink="1"] .theme-toggle,
+html[data-eink="1"] .eink-toggle {
+  min-height: 36px;
+  min-width: 36px;
+  border-width: 2px !important;
+}
+
+html[data-eink="1"] .eink-toggle.is-active {
+  background: #000000 !important;
+  color: #ffffff !important;
+}
+
+html[data-eink="1"] .eink-toggle.is-active span {
+  color: #ffffff !important;
+}
+
+html[data-eink="1"] .cover {
+  background: #ffffff !important;
+  border: 1px solid #000000;
+  box-shadow: none !important;
+}
+
+html[data-eink="1"] .cover img,
+html[data-eink="1"] .brand-logo,
+html[data-eink="1"] .login-logo-img {
+  filter: grayscale(100%) contrast(115%);
+}
+
+html[data-eink="1"] .cover-fallback-overlay {
+  background: rgba(255, 255, 255, 0.5) !important;
+}
+
+html[data-eink="1"] .cover-fallback-title,
+html[data-eink="1"] .cover-fallback-author {
+  color: #000000 !important;
+}
+
+html[data-eink="1"] .cover-image.is-loaded {
+  opacity: 1 !important;
+}
+
+html[data-eink="1"] .cover-rating-wrapper {
+  filter: none;
+}
+
+html[data-eink="1"] .read-badge {
+  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  height: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.45) !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+html[data-eink="1"] .read-badge svg {
+  width: 42%;
+  aspect-ratio: 1;
+  height: auto;
+  padding: 10%;
+  border-radius: 50%;
+  background: #ffffff !important;
+  border: 2px solid #000000;
+  box-shadow: none !important;
+  stroke: #000000 !important;
+}
+
+html[data-eink="1"] .read-series-badge {
+  background: #ffffff !important;
+  border: 2px solid #000000;
+}
+
+html[data-eink="1"] .read-series-badge svg {
+  stroke: #000000 !important;
+}
+
+html[data-eink="1"] .cover-rating-badge,
+html[data-eink="1"] .cover-rating-1,
+html[data-eink="1"] .cover-rating-2,
+html[data-eink="1"] .cover-rating-3,
+html[data-eink="1"] .cover-rating-4,
+html[data-eink="1"] .cover-rating-5,
+html[data-eink="1"] .detail-rating-badge,
+html[data-eink="1"] .detail-rating-1,
+html[data-eink="1"] .detail-rating-2,
+html[data-eink="1"] .detail-rating-3,
+html[data-eink="1"] .detail-rating-4,
+html[data-eink="1"] .detail-rating-5 {
+  background: #ffffff !important;
+  background-image: none !important;
+  color: #000000 !important;
+  border: 1px solid #000000;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+html[data-eink="1"] .cover-rating-badge::before,
+html[data-eink="1"] .cover-rating-badge::after {
+  display: none !important;
+}
+
+html[data-eink="1"] .cover-rating-badge>span,
+html[data-eink="1"] .cover-rating-badge .star-active {
+  color: #000000 !important;
+}
+
+html[data-eink="1"] .spinner {
+  border-color: rgba(0, 0, 0, 0.15) !important;
+  border-top-color: #000000 !important;
+}
+
+html[data-eink="1"] .topbar-lang-link.is-active {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* Catalog header matches novinki / recommendations: title left, controls on the right.
+   The open panel is a real flex item (not display:contents) so it can span the row. */
+.catalog-page-intro {
+  position: relative;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: end;
+  column-gap: 10px;
+  row-gap: 12px;
+}
+
+.catalog-page-intro > .page-intro-copy {
+  margin-right: auto;
+}
+
+.catalog-page-intro > .actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  flex: 0 0 auto;
+  height: 36px;
+}
+
+.catalog-page-intro > .browse-filter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  max-width: 320px;
+  height: 36px;
+  flex: 0 1 280px;
+}
+
+.catalog-page-intro > .browse-filter input {
+  box-sizing: border-box;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+}
+
+.catalog-page-intro > .browse-filter .button,
+.catalog-page-intro > .browse-filter button {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+}
+
+.catalog-page-intro > .catalog-filter-panel {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  flex: 0 0 auto;
+  height: 36px;
+}
+
+.catalog-page-intro .catalog-filter-active {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.catalog-page-intro .catalog-filter-shell > .catalog-filter-summary,
+.catalog-page-intro .catalog-filter-shell[open] > .catalog-filter-summary {
+  box-sizing: border-box;
+  height: 36px;
+}
+
+.catalog-page-intro > .catalog-filter-body {
+  display: none;
+}
+
+.catalog-page-intro:has(.catalog-filter-shell[open]) > .catalog-filter-body {
+  display: grid;
+  flex: 1 1 100%;
+  order: 5;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+}
+
+.catalog-page-intro:has(.catalog-filter-shell[open]) .catalog-filter-row {
+  width: 100%;
+}
+
+/* The button stays in the header; the open shell must not grow into a second card. */
+.catalog-page-intro .catalog-filter-shell[open] {
+  flex: 0 0 auto;
+  order: 0;
+  width: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 0;
+}
+
+.catalog-page-intro .catalog-filter-shell[open] > .catalog-filter-summary {
+  margin: 0;
+  padding: 9px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button, 999px);
+  background: var(--button-bg);
+  color: var(--text);
+}
+
+/* Phones: .page-intro turns into a column there, but the rules above size the header for a row (fixed 36px heights,
+   flex-basis 280px — as a column that made the quick filter 280px tall and laid the sort row over the filter chips).
+   Keep a wrapping row: heading, then the filter / chips on their own line, then the sort controls on the right. */
+@media (max-width: 600px) {
+  .catalog-page-intro {
+    flex-direction: row;
+    align-items: center;
+    column-gap: 6px;
+  }
+
+  .catalog-page-intro > .page-intro-copy {
+    flex: 1 1 100%;
+    margin-right: 0;
+  }
+
+  .catalog-page-intro > .catalog-filter-panel {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 44px;
+  }
+
+  .catalog-page-intro > .browse-filter {
+    flex: 1 1 100%;
+    flex-direction: row;
+    max-width: none;
+  }
+
+  .catalog-page-intro > .browse-filter input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .catalog-page-intro > .actions {
+    margin-left: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+    height: auto;
+    min-height: 44px;
+    justify-content: flex-end;
+  }
+
+  /* Phone tap targets: keep the catalog controls at 44px without changing desktop density. */
+  .catalog-page-intro > .actions .button,
+  .catalog-page-intro > .actions select,
+  .catalog-page-intro > .actions .view-toggle,
+  .catalog-page-intro > .actions .sort-control-order,
+  .catalog-page-intro .catalog-filter-shell > .catalog-filter-summary,
+  .alpha-index-letters a {
+    min-height: 44px;
+  }
+
+  .catalog-page-intro > .actions .view-toggle,
+  .catalog-page-intro > .actions .sort-control-order {
+    min-width: 44px;
+  }
+}
+
+/* Catalog multi-filter panel — collapsed by default */
+.catalog-filter-panel {
+  margin: 8px 0 14px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.catalog-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.catalog-filter-shell {
+  margin: 0;
+  min-width: 0;
+}
+
+.catalog-filter-shell>.catalog-filter-summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.catalog-filter-shell>.catalog-filter-summary::-webkit-details-marker {
+  display: none;
+}
+
+.catalog-filter-shell>.catalog-filter-summary::after {
+  content: '';
+  width: 0.45em;
+  height: 0.45em;
+  margin-top: -0.15em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  opacity: 0.7;
+}
+
+.catalog-filter-shell[open]>.catalog-filter-summary::after {
+  margin-top: 0.15em;
+  transform: rotate(-135deg);
+}
+
+.catalog-filter-shell[open] {
+  flex: 1 1 100%;
+  order: 3;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 12px);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+}
+
+.catalog-filter-shell[open]>.catalog-filter-summary {
+  margin-bottom: 10px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 0;
+}
+
+.catalog-filter-body {
+  display: grid;
+  gap: 10px;
+}
+
+.catalog-filter-reset {
+  color: var(--link);
+  text-decoration: none;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.catalog-filter-reset:hover {
+  color: var(--link-hover);
+}
+
+.catalog-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.catalog-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--button-bg);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.8125rem;
+}
+
+.catalog-filter-chip:hover {
+  background: var(--button-bg-hover);
+  border-color: var(--button-border-hover);
+}
+
+.catalog-filter-details {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.catalog-filter-details>summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+
+.catalog-filter-details>summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Свой шеврон вместо системного ▸ — поворачивается при раскрытии */
+.catalog-filter-details>summary::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-right: 1.6px solid var(--muted);
+  border-bottom: 1.6px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.2s var(--ease-premium);
+}
+
+.catalog-filter-details[open]>summary::before {
+  transform: rotate(45deg);
+}
+
+.catalog-genre-panel {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.catalog-genre-search {
+  width: 100%;
+  max-width: none;
+}
+
+.catalog-genre-search-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.catalog-genre-search-row .catalog-genre-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+select.catalog-genre-mode {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.catalog-genre-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--field-bg);
+}
+
+.catalog-genre-option {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 12px;
+  min-height: 40px;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border);
+}
+
+.catalog-genre-option:last-child {
+  border-bottom: none;
+}
+
+.catalog-genre-option:hover {
+  background: var(--surface-hover);
+}
+
+.catalog-genre-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.catalog-genre-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalog-genre-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.catalog-genre-option[hidden] {
+  display: none !important;
+}
+
+.catalog-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: end;
+}
+
+.catalog-filter-row-inline .catalog-filter-field {
+  flex: 1 1 110px;
+  min-width: 100px;
+}
+
+.catalog-filter-row-inline .catalog-filter-field-narrow {
+  flex: 1 1 90px;
+  min-width: 84px;
+}
+
+.catalog-filter-field {
+  display: grid;
+  gap: 4px;
+  min-width: 120px;
+  flex: 1 1 140px;
+  margin: 0;
+}
+
+.catalog-filter-field-narrow {
+  flex: 0 1 110px;
+  min-width: 90px;
+}
+
+.catalog-filter-field select,
+.catalog-filter-field input {
+  width: 100%;
+}
+
+.catalog-filter-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.empty-state-actions {
+  justify-content: center;
+  margin-top: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Hover actions on the cover: download and details. */
+.card-cover::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 46%;
+  z-index: 5;
+  border-radius: 0 0 4px 1px;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(to top,
+      color-mix(in srgb, #0c0a08 90%, transparent) 0%,
+      color-mix(in srgb, #0c0a08 70%, transparent) 45%,
+      color-mix(in srgb, #0c0a08 24%, transparent) 78%,
+      transparent 100%);
+  transition: opacity 0.16s ease-out;
+}
+
+html[data-theme="light"] .card-cover::after {
+  background: linear-gradient(to top,
+      color-mix(in srgb, #2a2014 78%, transparent) 0%,
+      color-mix(in srgb, #2a2014 52%, transparent) 45%,
+      color-mix(in srgb, #2a2014 16%, transparent) 78%,
+      transparent 100%);
+}
+
+.card-cover-actions {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease-out;
+}
+
+.card-cover-actions .download-menu,
+.card-cover-actions .download-direct-link,
+.card-cover-actions .card-cover-action {
+  width: 100%;
+}
+
+.card-cover-actions .download-menu-trigger,
+.card-cover-actions .card-cover-action {
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+/* Подробнее: тонкое стекло, чтобы не спорить с главной кнопкой.
+   Blur only while the actions are shown (hover block below): a hidden backdrop-filter on every
+   card still costs a render pass per frame while the page scrolls over the fixed background. */
+.card-cover-actions .card-cover-action {
+  background-color: color-mix(in srgb, #14110e 46%, transparent);
+  color: #f6f1e6;
+  border-color: color-mix(in srgb, #f6f1e6 30%, transparent);
+}
+
+/* Наведение как у остальных кнопок: тёмная тема — тёплый акцентный оттенок, светлая — темнее */
+.card-cover-actions .card-cover-action:hover {
+  background-color: color-mix(in srgb, var(--accent) 24%, color-mix(in srgb, #14110e 52%, transparent));
+  color: #f6f1e6;
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+/* Скачать: главная кнопка, акцентная заливка и иконка */
+.card-cover-actions .download-menu-trigger {
+  --btn-sheen: var(--magic-sheen);
+  background-color: var(--link);
+  color: #1a1612;
+  border-color: var(--link);
+}
+
+.card-cover-actions .download-menu-trigger:hover {
+  background-color: var(--btn-primary-hover);
+  border-color: var(--btn-primary-hover);
+  color: #1a1612;
+}
+
+.card-cover-actions .download-menu-trigger::before {
+  content: "";
+  flex: none;
+  width: 13px;
+  height: 13px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11'/%3E%3Cpath d='m7 11 5 5 5-5'/%3E%3Cpath d='M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11'/%3E%3Cpath d='m7 11 5 5 5-5'/%3E%3Cpath d='M5 20h14'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+html[data-theme="light"] .card-cover-actions .card-cover-action {
+  /* Непрозрачный состав как у обычной кнопки на фоне страницы — иначе обложка затемняет стекло */
+  background-color: color-mix(in srgb, #fff 88%, var(--bg));
+  color: var(--text);
+  border-color: var(--border);
+}
+
+html[data-theme="light"] .card-cover-actions .card-cover-action:hover {
+  background-color: var(--button-bg-hover);
+  color: var(--text);
+  border-color: var(--button-border-hover);
+}
+
+html[data-theme="light"] .card-cover-actions .download-menu-trigger,
+html[data-theme="light"] .card-cover-actions .download-menu-trigger:hover {
+  color: #fffdf8;
+}
+
+.card-cover-actions .download-menu-popover {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  min-width: 0;
+}
+
+/* Preferred-format split button: the menu hangs off the narrow ▾ caret, and left/right 0 made it exactly as wide
+   as the caret — «Markdown» touched the edge and the hovered item stuck out of the menu. Size it by the longest
+   format instead, right-aligned to the caret (it grows to the left, over the cover). */
+.card-cover-actions .download-split .download-menu-popover {
+  left: auto;
+  right: 0;
+  width: max-content;
+  min-width: 100%;
+  max-width: min(260px, calc(100vw - 24px));
+}
+
+.card-cover-actions .download-split .download-format-link {
+  white-space: nowrap;
+}
+
+/* Hover actions show on hover, keyboard focus (:focus-visible) or an open menu. Plain :focus-within kept them
+   shown on a card after a mouse click there, until the next click elsewhere. */
+@media (hover: hover) and (pointer: fine) {
+  .card:hover .card-cover::after,
+  .card:has(.card-cover-actions :focus-visible) .card-cover::after,
+  .card:has(.download-menu[open]) .card-cover::after,
+  .card:hover .card-cover-actions,
+  .card-cover-actions:has(:focus-visible),
+  .card:has(.download-menu[open]) .card-cover-actions {
+    opacity: 1;
+  }
+
+  .card:hover .card-cover-actions,
+  .card-cover-actions:has(:focus-visible),
+  .card:has(.download-menu[open]) .card-cover-actions {
+    pointer-events: auto;
+  }
+
+  .card:hover .card-cover-actions .card-cover-action,
+  .card-cover-actions:has(:focus-visible) .card-cover-action,
+  .card:has(.download-menu[open]) .card-cover-actions .card-cover-action {
+    backdrop-filter: blur(12px) saturate(1.2);
+    -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .card-cover::after,
+  .card-cover-actions {
+    opacity: 1;
+  }
+
+  .card-cover-actions {
+    pointer-events: auto;
+  }
+
+  /* Always shown on touch, so no glass (dozens of blurred buttons scroll at once): a denser fill instead */
+  .card-cover-actions .card-cover-action {
+    background-color: color-mix(in srgb, #14110e 64%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-cover,
+  .card-cover::after,
+  .card-cover-actions {
+    transition: none;
+  }
+}
+
+/* ?? Micro-feedback ?? */
+@keyframes ui-feedback-pulse {
+  0% {
+    transform: scale(1);
+  }
+
+  40% {
+    transform: scale(1.06);
+  }
+
+  100% {
+    transform: scale(1);
+  }
+}
+
+.ui-feedback-pulse {
+  animation: ui-feedback-pulse .32s ease;
+}
+
+@keyframes progress-pulse-kf {
+
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+
+  50% {
+    filter: brightness(1.25);
+  }
+}
+
+.progress-pulse {
+  animation: progress-pulse-kf .45s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .ui-feedback-pulse,
+  .progress-pulse {
+    animation: none;
+  }
+}
+
+/* ?? Mobile bottom nav ?? */
+.bottom-nav {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-nav);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: var(--topbar-bg, var(--surface));
+    border-top: none;
+    backdrop-filter: blur(10px);
+  }
+
+  .bottom-nav::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 14px;
+    pointer-events: none;
+    background: linear-gradient(to top, color-mix(in srgb, var(--bg-solid, var(--bg)) 42%, transparent), transparent);
+  }
+
+  .bottom-nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 4px 2px;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 0.6875rem;
+    line-height: 1.2;
+    text-align: center;
+  }
+
+  .bottom-nav-item.is-active {
+    color: var(--link);
+    font-weight: 600;
+  }
+
+  body:has(.bottom-nav) .shell {
+    padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+  }
+
+  body:has(.bottom-nav) .toast-host {
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+  }
+
+  body:has(.bottom-nav) .scroll-to-top {
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .bottom-nav:has(.bottom-nav-item:nth-child(3):last-child) {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --ui-surface-blur: 0px;
+    --topbar-bg: var(--surface);
+  }
+
+  .topbar,
+  .bottom-nav,
+  .search-suggest-dropdown,
+  .download-menu-popover,
+  .batch-fab-inner,
+  .sidebar-overlay,
+  .modal-panel,
+  .admin-card {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .topbar,
+  .bottom-nav,
+  .search-suggest-dropdown,
+  .download-menu-popover,
+  .batch-fab-inner,
+  .modal-panel {
+    background: var(--surface);
+  }
+
+  .sidebar-overlay {
+    background: rgba(0, 0, 0, 0.72);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .topbar,
+  .bottom-nav,
+  .button,
+  button,
+  .sidenav-links a,
+  .admin-card,
+  .search-suggest-dropdown,
+  .download-menu-popover,
+  .modal-panel,
+  input,
+  select,
+  textarea {
+    border-color: color-mix(in srgb, var(--text) 72%, transparent);
+  }
+
+  .topbar,
+  .bottom-nav,
+  .search-suggest-dropdown,
+  .download-menu-popover,
+  .modal-panel,
+  .admin-card {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .topbar {
+    border-bottom: 1px solid color-mix(in srgb, var(--text) 72%, transparent);
+  }
+
+  .topbar::after,
+  .bottom-nav::before {
+    display: none;
+  }
+
+  .bottom-nav {
+    border-top: 1px solid color-mix(in srgb, var(--text) 72%, transparent);
+  }
+}
+
+/* ── Magic layer: warm glow, palimpsest, spotlight, beam ──
+   Additive on top of the reading-room world. Every effect derives from
+   --accent so Admin → UI palettes keep driving it; e-ink, reduced motion
+   and high contrast switch it off at the end of this block. */
+@property --beam-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+:root {
+  --magic-glow: color-mix(in srgb, var(--accent) 34%, transparent);
+  --magic-glow-strong: color-mix(in srgb, var(--accent) 58%, transparent);
+  --magic-ember: color-mix(in srgb, var(--accent) 52%, #b5482c);
+  --magic-ink: color-mix(in srgb, color-mix(in srgb, var(--text) 58%, var(--accent)) calc(var(--magic-ink-strength, 2) * 1%), transparent);
+  --magic-manuscript: "Не лѣпо ли ны бяшетъ, братіе, начати старыми словесы трудныхъ повѣстій о пълку Игоревѣ, Игоря Святъславлича? Начати же ся тъй пѣсни по былинамъ сего времени, а не по замышленію Бояню. Боянъ бо вѣщій, аще кому хотяше пѣснь творити, то растѣкашется мыслію по древу, сѣрымъ вълкомъ по земли, шизымъ орломъ подъ облакы. О Руская землѣ, уже за шеломянемъ еси! Длъго ночь мркнетъ. Заря свѣтъ запала, мгла поля покрыла. Щекотъ славій успе, говоръ галичь убуди. Русичи великая поля чрьлеными щиты прегородиша, ищучи себѣ чести, а князю славы. Съ заранія въ пятъкъ потопташа поганыя плъкы половецкыя. На рѣцѣ на Каялѣ тьма свѣтъ покрыла. Яръ туре Всеволодѣ! Стоиши на борони, прыщеши на вои стрѣлами, гремлеши о шеломы мечи харалужными. Не лѣпо ли ны бяшетъ, братіе, начати старыми словесы трудныхъ повѣстій о пълку Игоревѣ.";
+  --magic-sheen: rgba(255, 246, 228, 0.42);
+  --magic-sheen-soft: rgba(255, 238, 205, 0.2);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  accent-color: var(--accent);
+}
+
+html[data-theme="light"] {
+  --magic-glow: color-mix(in srgb, var(--accent) 24%, transparent);
+  --magic-glow-strong: color-mix(in srgb, var(--accent) 42%, transparent);
+  --magic-ink: color-mix(in srgb, color-mix(in srgb, var(--text) 48%, var(--accent)) calc(var(--magic-ink-strength, 2) * 1%), transparent);
+  --magic-sheen: rgba(255, 252, 244, 0.5);
+  --magic-sheen-soft: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--text);
+}
+
+input,
+textarea {
+  caret-color: var(--accent);
+}
+
+/* Pochaevsk ustav for the Tale wash. The file is already spaced like a penned page. */
+@font-face {
+  font-family: 'Pochaevsk';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/pochaevsk_ucs_spacedout.ttf') format('truetype');
+}
+
+/* Palimpsest + warm aurora behind the top of every page.
+   The shell paints its ground on the canvas so z-index:-1 layers stay visible. */
+body:has(> .shell) {
+  background: var(--shell-bg);
+}
+
+.shell {
+  background: transparent;
+}
+
+.main-wrap {
+  position: relative;
+}
+
+.main-wrap::before,
+.login-shell::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 620px;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 46% 60% at 22% 0%, var(--magic-glow), transparent 70%),
+    radial-gradient(ellipse 34% 48% at 78% 4%, color-mix(in srgb, var(--magic-ember) 22%, transparent), transparent 72%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 100% at 50% 0%, #000 30%, transparent 78%);
+  mask-image: radial-gradient(ellipse 80% 100% at 50% 0%, #000 30%, transparent 78%);
+}
+
+/* Opening of the Tale, written as a quill hand. No drop cap. */
+.magic-manuscript {
+  position: absolute;
+  inset: 0 0 4% 0;
+  z-index: -1;
+  overflow: hidden;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 76px 48px 0;
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--magic-manuscript-font, 'Pochaevsk', 'Source Serif 4', serif);
+  font-size: calc(1.35rem * var(--magic-manuscript-scale, 1));
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.7;
+  letter-spacing: 0;
+  text-align: left;
+  overflow-wrap: break-word;
+  column-count: 2;
+  column-gap: 3rem;
+  color: var(--magic-ink);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 8%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 8%, transparent 100%);
+}
+
+html[data-ui-manuscript="0"] .magic-manuscript {
+  display: none !important;
+}
+
+/* Search: glowing ring on focus */
+.topbar-search input {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 6%, transparent);
+}
+
+.topbar-search input:focus {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 0 0 5px color-mix(in srgb, var(--accent) 12%, transparent),
+    0 12px 32px -14px var(--magic-glow-strong);
+}
+
+/* Sidebar: active item glows instead of sitting flat */
+.sidenav-links a.active {
+  background: linear-gradient(100deg, color-mix(in srgb, var(--accent) 22%, var(--button-bg)) 0%, color-mix(in srgb, var(--accent) 6%, transparent) 100%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 10px 24px -14px var(--magic-glow-strong);
+}
+
+/* Home quote mirrors the continue-reading card (cover column + text column) so the swap does not jump */
+.welcome-hero-banner {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 40px;
+  align-items: center;
+  padding: 32px 36px;
+}
+
+.welcome-hero-cover {
+  position: relative;
+  z-index: 1;
+  justify-self: center;
+  width: 100%;
+  max-width: 200px;
+}
+
+.welcome-hero-content {
+  display: grid;
+  gap: 10px;
+  max-width: none;
+  min-width: 0;
+}
+
+.welcome-hero-quote {
+  font-size: clamp(1.5rem, 2.7vw, 2rem);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  max-width: 34ch;
+  text-wrap: pretty;
+}
+
+html[data-ui-typography="1"] .shell .welcome-hero-quote {
+  font-size: var(--font-size-xl);
+}
+
+.welcome-hero-banner.home-reveal .welcome-hero-quote,
+.welcome-hero-banner.home-reveal .welcome-hero-author {
+  opacity: 0;
+  filter: blur(6px);
+  transform: translateY(8px);
+  transition: opacity 0.5s var(--ease-out-expo), filter 0.5s var(--ease-out-expo), transform 0.5s var(--ease-out-expo);
+}
+
+.welcome-hero-banner.home-reveal .welcome-hero-author {
+  transition-delay: 0.12s;
+}
+
+.welcome-hero-banner.home-reveal-active .welcome-hero-quote,
+.welcome-hero-banner.home-reveal-active .welcome-hero-author {
+  opacity: 1;
+  filter: none;
+  transform: none;
+}
+
+.welcome-hero-banner.home-reveal-active.is-quote-swapping .welcome-hero-quote,
+.welcome-hero-banner.home-reveal-active.is-quote-swapping .welcome-hero-author {
+  opacity: 0;
+  filter: blur(8px);
+  transform: translateY(-6px);
+  transition-duration: 0.55s;
+  transition-delay: 0s;
+}
+
+.welcome-hero-mark-title {
+  display: none;
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 3;
+  padding: 2.4em 10% 9%;
+  background: linear-gradient(180deg, transparent 0%, rgba(13, 13, 20, 0.55) 45%, rgba(13, 13, 20, 0.82) 100%);
+  font-family: var(--cover-title-font, var(--display-font));
+  font-size: calc(clamp(0.6875rem, 8cqi, 1.25rem) * var(--cover-title-scale, 1));
+  line-height: 1.16;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  color: #f6f1e6;
+  text-align: center;
+  text-wrap: balance;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+  pointer-events: none;
+}
+
+.welcome-hero-mark .cover-image.is-loaded ~ .welcome-hero-mark-title {
+  display: block;
+}
+
+.welcome-hero-banner .welcome-hero-cover {
+  transition: opacity 0.55s var(--ease-out-expo), filter 0.55s var(--ease-out-expo);
+}
+
+.welcome-hero-banner.home-reveal-active.is-quote-swapping .welcome-hero-cover {
+  opacity: 0;
+  filter: blur(8px);
+}
+
+.welcome-hero-author {
+  margin-top: 0;
+  font-family: inherit;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.welcome-hero-author::before {
+  content: '\2014\00a0';
+  color: var(--muted);
+}
+
+/* Continue reading: progress bar carries a moving sheen */
+.hero-card-progress-fill {
+  background:
+    linear-gradient(100deg, transparent 30%, var(--magic-sheen) 50%, transparent 70%) 0 0 / 220% 100% no-repeat,
+    linear-gradient(90deg, var(--accent), var(--magic-ember));
+  animation: magic-sheen 3.2s var(--ease-premium) infinite;
+  box-shadow: 0 0 14px -2px var(--magic-glow-strong);
+}
+
+@keyframes magic-sheen {
+  0% { background-position: 160% 0, 0 0; }
+  60%, 100% { background-position: -60% 0, 0 0; }
+}
+
+/* Buttons: единое поведение при наведении.
+   Наведение: фон/рамка плавно меняются за 0.2s, блик проходит один раз слева направо (0.9s),
+   снизу появляется тёплое свечение. Уход курсора: блик сбрасывается мгновенно (transition 0s в
+   обычном состоянии), поэтому он не «возвращается» после того, как курсор убрали.
+   Направление смены цвета: тёмная тема — светлее, светлая тема — темнее (главные кнопки: --btn-primary-hover). */
+:is(.button, button):not(.password-toggle, .author-popover-trigger, .series-popover-trigger, .sidebar-toggle),
+.page-link,
+details:not([open])>.catalog-filter-summary,
+.premium-hero-card .button-primary,
+.card-actions-read .button-primary,
+.actions-primary .button-primary,
+.shelf-link,
+.actions a.shelf-link {
+  background-image: linear-gradient(110deg, transparent 35%, var(--btn-sheen, var(--magic-sheen-soft)) 50%, transparent 65%);
+  background-size: 260% 100%;
+  background-position: 130% 0;
+  background-repeat: no-repeat;
+  transition: background-position 0s, box-shadow 0.25s var(--ease-premium), border-color 0.2s, color 0.2s, background-color 0.2s, transform 0.1s ease-out;
+}
+
+:is(.button, button):not(.password-toggle, .author-popover-trigger, .series-popover-trigger, .sidebar-toggle):hover:not(:disabled),
+.page-link:hover,
+details:not([open])>.catalog-filter-summary:hover,
+.premium-hero-card .button-primary:hover,
+.card-actions-read .button-primary:hover,
+.actions-primary .button-primary:hover,
+.shelf-link:hover,
+.actions a.shelf-link:hover {
+  /* Картинка повторена здесь: hover-правила с `background:` (герой, вкладки, «Сохранить»)
+     иначе обнуляют блик ровно в момент наведения. */
+  background-image: linear-gradient(110deg, transparent 35%, var(--btn-sheen, var(--magic-sheen-soft)) 50%, transparent 65%);
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
+  background-position: -30% 0;
+  box-shadow: 0 10px 26px -12px var(--magic-glow-strong), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition: background-position 0.9s var(--ease-out-expo), box-shadow 0.25s var(--ease-premium), border-color 0.2s, color 0.2s, background-color 0.2s, transform 0.1s ease-out;
+}
+
+/* Главные кнопки при наведении: тёмная тема светлее, светлая темнее (не зависит от --link-hover темы) */
+:root {
+  --btn-primary-hover: color-mix(in srgb, var(--link) 80%, #fff);
+}
+
+html[data-theme="light"] {
+  --btn-primary-hover: color-mix(in srgb, var(--link) 82%, #000);
+}
+
+.button-primary {
+  --btn-sheen: var(--magic-sheen);
+}
+
+/* Главное действие формы (Сохранить / Войти / Применить): акцентная заливка.
+   background-color, а не background — иначе пропадает блик из правила выше. */
+:is(.button, button).button-primary,
+.modal-form-submit {
+  background-color: var(--link);
+  border-color: var(--link);
+  color: #1a1612;
+  font-weight: 650;
+}
+
+:is(.button, button).button-primary:hover:not(:disabled),
+.modal-form-submit:hover:not(:disabled) {
+  background-color: var(--btn-primary-hover);
+  border-color: var(--btn-primary-hover);
+  color: #1a1612;
+}
+
+html[data-theme="light"] :is(.button, button).button-primary,
+html[data-theme="light"] :is(.button, button).button-primary:hover:not(:disabled),
+html[data-theme="light"] .modal-form-submit,
+html[data-theme="light"] .modal-form-submit:hover:not(:disabled) {
+  color: #fffdf8;
+}
+
+/* Shelf heading link: pill with an arrow that slides on hover */
+.shelf-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  border-radius: 999px;
+  background-color: var(--button-bg);
+  text-decoration: none;
+}
+
+.shelf-link::after {
+  content: '';
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M13 6l6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M13 6l6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform 0.35s var(--ease-out-expo);
+}
+
+.shelf-link:hover {
+  text-decoration: none;
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  background-color: var(--button-bg-hover);
+  color: var(--link-hover);
+}
+
+.shelf-link:hover::after {
+  transform: translateX(3px);
+}
+
+/* Covers: light follows the pointer, warm glow pools underneath */
+@property --spot {
+  syntax: '<number>';
+  initial-value: 0;
+  inherits: true;
+}
+
+.cover {
+  transition: transform 0.35s var(--ease-premium), box-shadow 0.35s var(--ease-premium), --spot 0.35s var(--ease-premium);
+}
+
+.cover::after {
+  background:
+    radial-gradient(240px circle at var(--mx, 50%) var(--my, 0%), rgb(255 244 222 / calc(var(--spot) * 0.3)), transparent 60%),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 25%, rgba(0, 0, 0, 0) 75%, rgba(0, 0, 0, 0.06) 100%);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .card-cover-hit:hover .cover,
+  .hero-card-cover-side:hover .hero-cover-link.cover,
+  .welcome-hero-cover:hover .cover,
+  .book-detail-cover .cover:hover {
+    --spot: 1;
+  }
+
+  .card-cover-hit:hover .cover,
+  .hero-card-cover-side:hover .hero-cover-link.cover,
+  .welcome-hero-cover:hover .cover {
+    box-shadow: var(--card-cover-shadow-hover), 0 22px 44px -20px var(--magic-glow-strong);
+  }
+}
+
+/* Panels: a border that lights up where the pointer is (admin cards, book detail) */
+.admin-card,
+.book-detail-main {
+  position: relative;
+}
+
+.admin-card::before,
+.book-detail-main::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(360px circle at var(--mx, -999px) var(--my, -999px), var(--magic-glow-strong), transparent 62%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0;
+  transition: opacity 0.35s var(--ease-premium);
+}
+
+.admin-card:hover::before,
+.book-detail-main:hover::before {
+  opacity: 1;
+}
+
+/* Book detail: the cover itself becomes a soft ambient backdrop */
+.book-detail-shell {
+  position: relative;
+  overflow: visible;
+}
+
+.book-detail-shell::before {
+  content: '';
+  position: absolute;
+  inset: -48px -32px auto;
+  height: 680px;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--detail-cover, none) center 30% / cover no-repeat;
+  filter: blur(64px) saturate(1.6);
+  opacity: 0.25;
+  -webkit-mask-image: radial-gradient(ellipse 74% 68% at 24% 30%, #000 22%, transparent 72%);
+  mask-image: radial-gradient(ellipse 74% 68% at 24% 30%, #000 22%, transparent 72%);
+}
+
+/* Continue-reading hero: the same blurred cover, held to the card */
+.hero-cover-wash {
+  position: absolute;
+  inset: -48px -32px -24px;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--hero-cover, none) center 30% / cover no-repeat;
+  filter: blur(64px) saturate(1.6);
+  opacity: 0.25;
+  transition: opacity 0.9s var(--ease-out-expo);
+  -webkit-mask-image: radial-gradient(ellipse 72% 64% at 22% 28%, #000 12%, transparent 58%);
+  mask-image: radial-gradient(ellipse 72% 64% at 22% 28%, #000 12%, transparent 58%);
+}
+
+html[data-theme="light"] .book-detail-shell::before,
+html[data-theme="light"] .hero-cover-wash {
+  opacity: 0.15;
+}
+
+.hero-carousel.is-hero-swapping .hero-cover-wash {
+  opacity: 0;
+  transition-duration: 0.55s;
+}
+
+/* Clear over the cover column, dense under the text so body copy keeps ≥4.5:1 */
+.book-detail-shell > .book-detail-main {
+  --detail-veil-clear: color-mix(in srgb, var(--surface) 18%, transparent);
+  --detail-veil-dense: color-mix(in srgb, var(--surface) 74%, transparent);
+  background: linear-gradient(90deg, var(--detail-veil-clear) 0, var(--detail-veil-clear) 220px, var(--detail-veil-dense) 300px);
+}
+
+html[data-theme="light"] .book-detail-shell > .book-detail-main {
+  --detail-veil-clear: color-mix(in srgb, var(--surface) 30%, transparent);
+  --detail-veil-dense: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+
+@media (max-width: 900px) {
+  .book-detail-shell > .book-detail-main {
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+  }
+
+  .book-detail-shell::before {
+    height: 320px;
+    inset: -24px -16px auto;
+    -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 0%, #000 8%, transparent 68%);
+    mask-image: radial-gradient(ellipse 70% 80% at 50% 0%, #000 8%, transparent 68%);
+  }
+}
+
+.book-detail-cover .cover {
+  box-shadow: var(--card-cover-shadow-hover), 0 30px 60px -28px var(--magic-glow-strong);
+}
+
+/* Login: same palimpsest field, card framed by a travelling beam */
+.login-shell {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.login-shell::before {
+  height: 100%;
+  -webkit-mask-image: radial-gradient(ellipse 70% 70% at 50% 40%, #000 25%, transparent 80%);
+  mask-image: radial-gradient(ellipse 70% 70% at 50% 40%, #000 25%, transparent 80%);
+}
+
+.login-card {
+  position: relative;
+  box-shadow: var(--shadow-lg), 0 40px 80px -40px var(--magic-glow-strong);
+}
+
+.login-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(from var(--beam-angle), transparent 0deg 250deg, var(--magic-ember) 300deg, var(--accent) 340deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: magic-beam 7s linear infinite;
+}
+
+@keyframes magic-beam {
+  to { --beam-angle: 360deg; }
+}
+
+@media (max-width: 900px) {
+  .welcome-hero-banner {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding: 24px 20px;
+    text-align: center;
+  }
+
+  .welcome-hero-cover {
+    max-width: 120px;
+  }
+
+  .welcome-hero-content {
+    justify-items: center;
+  }
+
+  .welcome-hero-quote {
+    font-size: 1.375rem;
+  }
+}
+
+@media (max-width: 900px) {
+  .magic-manuscript {
+    column-count: 1;
+    padding: 24px 24px 36px;
+  }
+}
+
+@media (max-width: 600px) {
+  .main-wrap::before,
+  .login-shell::before {
+    height: 420px;
+  }
+
+  .magic-manuscript {
+    padding: 18px 16px 28px;
+    font-size: calc(1.05rem * var(--magic-manuscript-scale, 1));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-card-progress-fill,
+  .login-card::before {
+    animation: none;
+  }
+
+  .welcome-hero-banner.home-reveal .welcome-hero-quote,
+  .welcome-hero-banner.home-reveal .welcome-hero-author {
+    opacity: 1;
+    filter: none;
+    transform: none;
+    transition: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .main-wrap::before,
+  .login-shell::before,
+  .magic-manuscript,
+  .book-detail-shell::before,
+  .hero-cover-wash {
+    display: none;
+  }
+
+  .cover {
+    --spot: 0 !important;
+  }
+}
+
+html[data-eink="1"] .main-wrap::before,
+html[data-eink="1"] .login-shell::before,
+html[data-eink="1"] .magic-manuscript,
+html[data-eink="1"] .login-card::before,
+html[data-eink="1"] .book-detail-shell::before,
+html[data-eink="1"] .hero-cover-wash,
+html[data-eink="1"] .admin-card::before,
+html[data-eink="1"] .book-detail-main::before {
+  display: none !important;
+}
+
+html[data-eink="1"] .hero-card-progress-fill {
+  background: #000;
+  box-shadow: none;
+}
+
+html[data-eink="1"] .cover {
+  --spot: 0 !important;
+}
+
+html[data-eink="1"] :is(.button, button) {
+  background-image: none !important;
+}
+/* ── Admin layout: заголовок страницы, группы сайдбара, вкладки, ритм карточек ── */
+.topbar-page-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidenav-group-label {
+  margin: 12px 0 0;
+  padding: 14px 14px 4px;
+  border-top: 1px solid var(--border);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-text, var(--accent));
+}
+
+/* Карточки админки без инлайновых отступов не должны слипаться. */
+.admin-card + .admin-card,
+.admin-tab-panel > .admin-card + .admin-card {
+  margin-top: 16px;
+}
+
+.admin-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 16px;
+}
+
+.admin-tab {
+  font-size: 0.8125rem;
+}
+
+.admin-tab.is-active {
+  background-color: color-mix(in srgb, var(--accent) 14%, var(--button-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--text);
+}
+
+.admin-tab-panel[hidden] {
+  display: none;
+}
+
+/* Одноколоночные формы (Mail, Telegram) не растягиваем на всю ширину. */
+.admin-card--form {
+  max-width: 820px;
+}
+
+.admin-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-card-head > :first-child {
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .topbar-page-title {
+    font-size: 0.9375rem;
+  }
+}
+
+.admin-action-item--stack {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* Admin → Контент: чипы форматов, подразделы, фильтр списков */
+.admin-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-chip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button, 999px);
+  background: var(--field-bg);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.18s, border-color 0.18s, color 0.18s;
+}
+
+.admin-chip-toggle input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.admin-chip-toggle:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--field-bg));
+  color: var(--text);
+}
+
+.admin-subsection + .admin-subsection {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.admin-subsection-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.admin-list-filter {
+  margin-left: auto;
+  width: 200px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.acg-table tr.is-filtered-out {
+  display: none !important;
+}
+
+.acg.is-filtered-out {
+  display: none;
+}
+
+/* Admin → Оформление: вкладки внутри общего flex-контейнера */
+.admin-appearance-layout .admin-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.admin-appearance-layout .admin-tab-panel[hidden] {
+  display: none;
+}
+
+.admin-appearance-layout .admin-tab-panel > .admin-card {
+  margin: 0;
+}
+
+html[data-ui-typography="1"] .admin-appearance-layout .admin-tab-panel {
+  gap: var(--space-lg);
+}
+
+.admin-appearance-layout > .admin-tabs {
+  margin: 0;
+}
+
+/* Profile: statistics */
+.profile-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.profile-stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--button-bg);
+  color: inherit;
+  text-decoration: none;
+  transition: background 0.22s var(--ease-premium), border-color 0.22s var(--ease-premium);
+}
+
+.profile-stat-tile:hover {
+  background: var(--button-bg-hover);
+  border-color: var(--button-border-hover);
+}
+
+.profile-stat-value {
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-stat-label {
+  font-size: 0.75rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-bar-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 0.8125rem;
+}
+
+.profile-bar-label {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--button-bg);
+  overflow: hidden;
+}
+
+.profile-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.profile-bar-value {
+  min-width: 2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-top-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  color: var(--text);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.profile-top-row:hover .profile-top-name {
+  color: var(--link);
+}
+
+.profile-top-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Ссылка-строка была block с min-height 72px — заголовок прилипал к верху, снизу пустота. */
+.my-library-list a.table-row-link {
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+}
+
+.my-library-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+/* ── Notes page ─────────────────────────────────────────────── */
+.notes-page [hidden] {
+  display: none !important;
+}
+
+.notes-page {
+  --note-yellow: #e6b800;
+  --note-green: #34b27b;
+  --note-blue: #4a90e2;
+  --note-pink: #e0559a;
+  --note-underline: #8a8a8a;
+}
+
+.notes-swatch {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--note-yellow);
+}
+
+.notes-swatch-green { background: var(--note-green); }
+.notes-swatch-blue { background: var(--note-blue); }
+.notes-swatch-pink { background: var(--note-pink); }
+.notes-swatch-underline {
+  border-radius: 2px;
+  height: 3px;
+  margin-top: 6px;
+  background: var(--note-underline);
+}
+
+.notes-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.notes-filter input[type="search"] {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.notes-filter select {
+  flex: 0 1 190px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.notes-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.notes-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 0.8125rem;
+  text-decoration: none;
+  background: var(--button-bg);
+}
+
+.notes-chip:hover {
+  border-color: var(--accent);
+}
+
+.notes-chip.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  font-weight: 600;
+}
+
+.notes-chip-count {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.notes-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.notes-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.notes-selected {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.notes-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.notes-toolbar .button,
+.notes-toolbar .download-menu-trigger {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 0.75rem;
+}
+
+.notes-color-option {
+  gap: 8px;
+}
+
+.notes-list {
+  display: grid;
+  gap: 22px;
+  margin-top: 16px;
+}
+
+.notes-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.notes-group-book:hover strong {
+  color: var(--link);
+}
+
+.notes-group-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.notes-group-text .muted {
+  font-size: 0.8125rem;
+}
+
+.notes-group-list {
+  display: grid;
+  gap: 8px;
+}
+
+.note-card {
+  --note-color: var(--note-yellow);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: start;
+  padding: 12px 12px 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--note-color);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.note-card-green { --note-color: var(--note-green); }
+.note-card-blue { --note-color: var(--note-blue); }
+.note-card-pink { --note-color: var(--note-pink); }
+.note-card-underline { --note-color: var(--note-underline); }
+
+.note-card.is-selected {
+  background: color-mix(in srgb, var(--note-color) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--note-color) 55%, var(--border));
+}
+
+.note-check {
+  display: flex;
+  padding-top: 2px;
+  cursor: pointer;
+}
+
+.note-main {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.note-quote {
+  color: var(--text);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.note-quote:hover {
+  color: var(--link);
+}
+
+.note-card-underline .note-quote {
+  text-decoration: underline;
+  text-decoration-color: var(--note-underline);
+  text-underline-offset: 3px;
+}
+
+.note-comment {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--note-color) 12%, transparent);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.note-meta-book {
+  color: var(--muted);
+}
+
+.note-meta-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.note-meta-color .notes-swatch {
+  width: 8px;
+  height: 8px;
+}
+
+.note-meta-color .notes-swatch-underline {
+  height: 3px;
+  margin-top: 0;
+}
+
+.note-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.note-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.note-action:hover {
+  background: var(--button-bg);
+  color: var(--text);
+}
+
+.note-action-danger:hover {
+  color: #e5484d;
+}
+
+.note-edit {
+  grid-column: 2 / -1;
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.note-edit textarea {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+}
+
+.note-edit-colors {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.note-color-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.note-color-pick input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  cursor: pointer;
+}
+
+.note-color-pick .notes-swatch {
+  width: 16px;
+  height: 16px;
+}
+
+.note-color-pick .notes-swatch-underline {
+  width: 16px;
+  height: 4px;
+  margin-top: 0;
+}
+
+.note-color-pick:has(input:checked) {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.note-color-pick:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.note-edit-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .note-card {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .note-actions {
+    grid-column: 2;
+    justify-content: flex-end;
+  }
+
+  .notes-toolbar-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+
+/* 3D book covers (mouse + motion allowed only): flat at rest, the book turns on hover.
+   Wrapper gets a page edge (::before) and a back plate (::after); cards: .card-cover wraps
+   cover + hover actions, all lifted in front of the page edge.
+   At rest a cover is plain 2D — no preserve-3d, no translateZ, no edge / plate boxes — so a page
+   with hundreds of covers is not hundreds of GPU layers (that made every page sluggish on weaker
+   GPUs or without hardware acceleration). 3D switches on only for the book under the pointer and
+   switches off once it has turned back: the discrete properties (transform-style, display) and
+   the children's translateZ change after the 0.6 s turn (`allow-discrete` + delay). */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  html:not([data-ui-book3d="0"]) .book-3d-body,
+  html:not([data-ui-book3d="0"]) .card-cover {
+    /* Thickness scales with the cover width (cqw of this container), so it looks the same everywhere. */
+    --bk-depth: 10.5cqw;
+    --bk-persp: 900px;
+    --bk-tilt: 0deg;
+    --bk-lift: 0px;
+    container-type: inline-size;
+    position: relative;
+    transition: transform 0.6s var(--ease-premium), transform-style 0s linear 0.6s;
+    transition-behavior: allow-discrete;
+  }
+
+  html:not([data-ui-book3d="0"]) .book-detail-cover .book-3d-body {
+    --bk-persp: 1200px;
+  }
+
+  /* The turning book: the outer .book-3d / .card-cover-hit stays still and catches the pointer,
+     so the turning body can't flicker at its edges. Keyboard focus (:focus-visible) turns a card too; plain
+     :focus-within kept the book turned after a mouse click on its download menu until the next click elsewhere. */
+  html:not([data-ui-book3d="0"]) .book-3d:hover .book-3d-body,
+  html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover,
+  html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover {
+    transform-style: preserve-3d;
+    transform: perspective(var(--bk-persp)) translateY(var(--bk-lift)) rotateY(var(--bk-tilt));
+    transition-delay: 0s;
+  }
+
+  html:not([data-ui-book3d="0"]) .book-3d:hover .book-3d-body {
+    --bk-tilt: -20deg;
+  }
+
+  /* Hero covers also lift. */
+  html:not([data-ui-book3d="0"]) .hero-card-cover-side.book-3d:hover .book-3d-body {
+    --bk-lift: -8px;
+  }
+
+  html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover,
+  html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover {
+    --bk-tilt: -20deg;
+    --bk-lift: -8px;
+  }
+
+  html:not([data-ui-book3d="0"]) .card-cover-hit:active .card-cover {
+    --bk-lift: -1px;
+    transform: perspective(var(--bk-persp)) translateY(var(--bk-lift)) rotateY(var(--bk-tilt));
+  }
+
+  /* Page edge and back plate: generated only while the book is in 3D (display: none at rest, kept
+     until the turn back has finished). */
+  html:not([data-ui-book3d="0"]) .book-3d-body::before,
+  html:not([data-ui-book3d="0"]) .card-cover::before {
+    content: '';
+    display: none;
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: calc(100% - var(--bk-depth) / 2);
+    width: var(--bk-depth);
+    transform: rotateY(90deg);
+    background: repeating-linear-gradient(90deg, #f4eedf 0 1px, #e3dac4 1px 2px);
+    pointer-events: none;
+    transition: display 0s linear 0.6s;
+    transition-behavior: allow-discrete;
+  }
+
+  /* Back plate. On cards it replaces the old gradient (.card-cover::after), which moves to
+     .card-cover-actions::before below. */
+  html:not([data-ui-book3d="0"]) .book-3d-body::after,
+  html:not([data-ui-book3d="0"]) .card .card-cover::after {
+    content: '';
+    display: none;
+    position: absolute;
+    inset: 0;
+    height: auto;
+    transform: translateZ(calc(var(--bk-depth) / -2));
+    border-radius: 1px 4px 4px 1px;
+    background: #14110d;
+    box-shadow: 0 22px 36px -16px rgba(0, 0, 0, 0.55);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.45s var(--ease-premium), display 0s linear 0.6s;
+    transition-behavior: allow-discrete;
+  }
+
+  html:not([data-ui-book3d="0"]) .book-3d:hover .book-3d-body::before,
+  html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover::before,
+  html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover::before {
+    display: block;
+    transition-delay: 0s;
+  }
+
+  html:not([data-ui-book3d="0"]) .book-3d:hover .book-3d-body::after,
+  html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover::after,
+  html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover::after {
+    display: block;
+    opacity: 1;
+    transition-delay: 0s;
+  }
+
+  @starting-style {
+    html:not([data-ui-book3d="0"]) .book-3d:hover .book-3d-body::after,
+    html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover::after,
+    html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover::after {
+      opacity: 0;
+    }
+  }
+
+  /* The cover and the hover actions sit in front of the edge only while turning; afterwards they
+     drop back flat (the cover keeps its spotlight / shadow transitions). */
+  html:not([data-ui-book3d="0"]) .book-3d-body > .cover,
+  html:not([data-ui-book3d="0"]) .card-cover > .cover {
+    transition: transform 0s linear 0.6s, box-shadow 0.35s var(--ease-premium), --spot 0.35s var(--ease-premium);
+  }
+
+  html:not([data-ui-book3d="0"]) .card-cover-actions {
+    transition: opacity 0.16s ease-out, transform 0s linear 0.6s;
+  }
+
+  html:not([data-ui-book3d="0"]) .book-3d:hover .book-3d-body > .cover,
+  html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover > .cover,
+  html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover > .cover {
+    transform: translateZ(calc(var(--bk-depth) / 2));
+    transition-delay: 0s;
+  }
+
+  html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover-actions,
+  html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover-actions {
+    transform: translateZ(calc(var(--bk-depth) / 2 + 1px));
+    transition-delay: 0s;
+  }
+
+  html:not([data-ui-book3d="0"]) .card-cover-actions::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    left: -8px;
+    right: -8px;
+    bottom: -8px;
+    aspect-ratio: 1 / 0.69;
+    border-radius: 0 0 4px 1px;
+    pointer-events: none;
+    background: linear-gradient(to top,
+        color-mix(in srgb, #0c0a08 90%, transparent) 0%,
+        color-mix(in srgb, #0c0a08 70%, transparent) 45%,
+        color-mix(in srgb, #0c0a08 24%, transparent) 78%,
+        transparent 100%);
+  }
+
+  html[data-theme="light"]:not([data-ui-book3d="0"]) .card-cover-actions::before {
+    background: linear-gradient(to top,
+        color-mix(in srgb, #2a2014 78%, transparent) 0%,
+        color-mix(in srgb, #2a2014 52%, transparent) 45%,
+        color-mix(in srgb, #2a2014 16%, transparent) 78%,
+        transparent 100%);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (max-width: 900px) {
+  html:not([data-ui-book3d="0"]) .book-detail-cover.book-3d {
+    max-width: 320px;
+    margin-inline: auto;
+  }
+
+  html:not([data-ui-book3d="0"]) .book-detail-cover.book-3d .cover {
+    max-width: none;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (max-width: 600px) {
+  html:not([data-ui-book3d="0"]) .card-cover-actions::before {
+    left: -6px;
+    right: -6px;
+    bottom: -6px;
+  }
+
+  html:not([data-ui-book3d="0"]) .book-detail-cover.book-3d {
+    max-width: 280px;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (max-width: 360px) {
+  html:not([data-ui-book3d="0"]) .book-detail-cover.book-3d {
+    max-width: 240px;
+  }
+}
+
+/* Logo: a small zoom and a warm glow on hover (mouse + motion allowed only). */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .brand-logo,
+  .topbar-brand-logo {
+    transition: transform 0.28s var(--ease-premium), filter 0.35s ease;
+  }
+
+  .sidebar .brand-home-link:hover .brand-logo,
+  .brand-home-link:hover .topbar-brand-logo {
+    transform: scale(1.08);
+    filter: drop-shadow(0 2px 10px color-mix(in srgb, var(--accent) 55%, transparent));
+  }
+}
+
+/* System «reduce transparency» / «more contrast» beat the admin glass settings: solid panels,
+   solid content veil, no backdrop blur. Higher specificity than html[data-ui-sliders="1"] rules. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html[data-ui-sliders="1"],
+  html[data-ui-bg="1"] {
+    --ui-glass-fill-opacity: 100;
+    --ui-glass-menu-fill-opacity: 100;
+    --ui-panel-backdrop: none;
+  }
+
+  html[data-ui-bg="1"] .main-wrap::after {
+    background: var(--ui-glass-bg, var(--surface));
+  }
+}
+
+/* ── «Скрыть прочитанное» toggle ── */
+.hide-read-toggle.is-active {
+  color: var(--accent-text, var(--accent));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--button-bg));
+}
+
+/* ── Preferred-format download: main button + caret with the other formats ── */
+.download-split {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+}
+
+.download-split .download-split-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.download-split .download-split-more {
+  position: relative;
+}
+
+.download-split .download-split-caret {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  padding-left: 8px;
+  padding-right: 8px;
+  list-style: none;
+}
+
+.download-split .download-split-caret::-webkit-details-marker {
+  display: none;
+}
+
+.download-format-link.is-preferred {
+  font-weight: 700;
+}
+
+/* ── «Ваша оценка» on the book page ── */
+.book-my-rating {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 10px 0 4px;
+}
+
+.book-my-rating-label {
+  margin-right: 8px;
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+}
+
+.my-rating-star {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 2px;
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+  color: color-mix(in srgb, var(--muted) 45%, transparent);
+  transition: color 0.12s ease, transform 0.12s ease;
+}
+
+.my-rating-star.is-on {
+  color: #e0a526;
+}
+
+.book-my-rating:hover .my-rating-star {
+  color: #e0a526;
+}
+
+.book-my-rating .my-rating-star:hover ~ .my-rating-star {
+  color: color-mix(in srgb, var(--muted) 45%, transparent);
+}
+
+.my-rating-star:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ── Profile: yearly goal and months ── */
+.profile-goal-line {
+  margin: 0 0 8px;
+}
+
+.profile-goal-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  overflow: hidden;
+}
+
+.profile-goal-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+}
+
+.profile-months {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+  height: 96px;
+  margin: 16px 0 4px;
+}
+
+.profile-month {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+
+.profile-month-bar {
+  flex: 1;
+  width: 100%;
+  max-width: 22px;
+  display: flex;
+  align-items: flex-end;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.profile-month-bar > span {
+  display: block;
+  width: 100%;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 80%, transparent);
+}
+
+.profile-month-label {
+  font-size: 0.6875rem;
+  color: var(--muted);
+}
+
+.profile-goal-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.profile-goal-form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+}
+
+.profile-goal-form input[type="number"] {
+  width: 7em;
+}
+
+/* ── CSV import report ── */
+.import-report-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  max-height: 320px;
+  overflow: auto;
+  font-size: var(--font-size-sm);
+}
+
+/* Very narrow phones: only the initial, so the search button and the menu keep their room */
+@media (max-width: 340px) {
+  .topbar-user-name {
+    display: none;
+  }
+
+  .topbar-user-chip {
+    padding: 0 4px;
+  }
+}
+
+/* Admin → Effects: the seasonal decoration checkboxes in a row */
+.ui-decor-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 6px 0 4px;
+}
+
+@media (display-mode: standalone) {
+  .topbar { padding-top: env(safe-area-inset-top, 0px); }
+  .sidebar { padding-top: env(safe-area-inset-top, 0px); }
+}
+
+html {-webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;}
+button, a, [role="button"] {touch-action: manipulation;}
+button, [role="button"] {-webkit-touch-callout: none; user-select: none; -webkit-user-select: none;}

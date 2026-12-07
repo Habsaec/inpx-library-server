@@ -1,0 +1,630 @@
+/* === Private reading room — premium bookish Operate UI === */
+:root {
+  --bg: #14110e;
+  --bg-side: #12100d;
+  --surface: #1a1612;
+  --surface-hover: #241f19;
+  --border: rgba(196, 163, 90, 0.12);
+  --text: #f2ebe0;
+  --muted: #a89884;
+  --accent: #c4a35a;
+  --accent-hover: #d4b56e;
+  /* Accent used as a text color (AA); text on a solid accent / link fill. Themes override them. */
+  --accent-text: var(--accent);
+  --accent-contrast: #1a1612;
+  --link-contrast: #1a1612;
+  --link: #d4b06a;
+  --link-hover: #e8c984;
+  --danger: #d6453d;
+  --shell-bg: #16130f;
+  --sidebar-bg: #12100d;
+  --sidebar-brand-border: rgba(196, 163, 90, 0.10);
+  --topbar-bg: rgba(18, 16, 13, 0.82);
+  --topbar-border: rgba(196, 163, 90, 0.10);
+  --field-bg: rgba(196, 163, 90, 0.05);
+  --button-bg: rgba(196, 163, 90, 0.08);
+  --button-bg-hover: rgba(196, 163, 90, 0.16);
+  --button-border-hover: rgba(196, 163, 90, 0.28);
+  --card-cover-bg: linear-gradient(145deg, #1e1a15 0%, #12100d 100%);
+  --card-cover-fallback-bg: linear-gradient(180deg, #1a1612 0%, #0e0c0a 100%);
+  --card-cover-border: rgba(196, 163, 90, 0.12);
+  --card-cover-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 8px 20px -6px rgba(0, 0, 0, 0.55),
+    0 22px 40px -12px rgba(0, 0, 0, 0.45);
+  --card-cover-shadow-hover:
+    0 2px 4px rgba(0, 0, 0, 0.5),
+    0 14px 28px -8px rgba(0, 0, 0, 0.6),
+    0 36px 56px -16px rgba(0, 0, 0, 0.5);
+  --panel-soft-bg: rgba(196, 163, 90, 0.07);
+  --flash-bg: rgba(16, 185, 129, 0.08);
+  --flash-border: rgba(16, 185, 129, 0.2);
+  --login-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.65);
+  --radius-sm: 8px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  /* Match theme-engine RADIUS_PRESETS.rounded (pill = 999px only when admin chooses it) */
+  --radius-button: 10px;
+  --radius-card: 6px;
+  --select-list-bg: #221c16;
+  --select-list-bg-active: #2e261e;
+  --font-size-sm: 0.75rem;
+  --font-size-base: 0.90625rem;
+  --font-size-lg: 1rem;
+  --font-size-xl: 1.3125rem;
+  --font-size-2xl: 1.75rem;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 36px;
+  --sidenav-w: 232px;
+  --topbar-h: 64px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 8px 24px -8px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 20px 48px -16px rgba(0, 0, 0, 0.55);
+  --card-bg: rgba(196, 163, 90, 0.03);
+  --card-bg-hover: rgba(196, 163, 90, 0.07);
+  --display-font: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --ease-premium: cubic-bezier(0.32, 0.72, 0, 1);
+  --focus-ring: 0 0 0 2px var(--bg-solid, var(--bg)), 0 0 0 4px color-mix(in srgb, var(--accent) 65%, transparent);
+  --z-sticky: 20;
+  --z-nav: 900;
+  --z-fab: 960;
+  --z-modal: 1000;
+  --z-toast: 1100;
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3ebe0;
+  --bg-side: #ebe1d2;
+  --surface: #fff9f0;
+  --surface-hover: #f5ebdc;
+  --border: rgba(55, 40, 24, 0.12);
+  --text: #1f1810;
+  --muted: #6b5a48;
+  --accent: #8a6230;
+  --accent-hover: #6e4c24;
+  --accent-text: var(--accent);
+  --accent-contrast: #fffdf8;
+  --link-contrast: #fffdf8;
+  --link: #7a5218;
+  --link-hover: #5c3c10;
+  --danger: #b53848;
+  --shell-bg: #efe6d8;
+  --sidebar-bg: #e8dccb;
+  --sidebar-brand-border: rgba(55, 40, 24, 0.10);
+  --topbar-bg: rgba(255, 249, 240, 0.78);
+  --topbar-border: rgba(55, 40, 24, 0.10);
+  --field-bg: rgba(255, 255, 255, 0.88);
+  --button-bg: rgba(255, 255, 255, 0.88);
+  --button-bg-hover: rgba(245, 235, 220, 0.98);
+  --button-border-hover: rgba(55, 40, 24, 0.18);
+  --card-cover-bg: linear-gradient(145deg, #e8dcc7 0%, #d4c4ab 100%);
+  --card-cover-fallback-bg: linear-gradient(180deg, #efe5d5 0%, #dccdb6 100%);
+  --card-cover-border: rgba(55, 40, 24, 0.10);
+  --card-cover-shadow:
+    0 1px 2px rgba(32, 24, 14, 0.12),
+    0 10px 24px -10px rgba(32, 24, 14, 0.22),
+    0 24px 40px -18px rgba(32, 24, 14, 0.16);
+  --card-cover-shadow-hover:
+    0 2px 4px rgba(32, 24, 14, 0.14),
+    0 16px 32px -12px rgba(32, 24, 14, 0.28),
+    0 36px 56px -20px rgba(32, 24, 14, 0.2);
+  --panel-soft-bg: rgba(255, 255, 255, 0.55);
+  --flash-bg: rgba(16, 185, 129, 0.05);
+  --flash-border: rgba(16, 185, 129, 0.15);
+  --login-shadow: 0 28px 56px -20px rgba(32, 24, 14, 0.28);
+  --shadow-sm: 0 1px 2px rgba(32, 24, 14, 0.06);
+  --shadow-md: 0 10px 28px -12px rgba(32, 24, 14, 0.14);
+  --shadow-lg: 0 24px 48px -20px rgba(32, 24, 14, 0.2);
+  --card-bg: rgba(255, 255, 255, 0.45);
+  --card-bg-hover: rgba(255, 255, 255, 0.78);
+  --select-list-bg: var(--surface);
+  --select-list-bg-active: var(--surface-hover);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+
+html {
+  font-size: 100%;
+  overflow-x: clip;
+  max-width: 100%;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-family: var(--ui-font-family, 'Source Sans 3', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-base);
+  line-height: 1.55;
+  letter-spacing: 0.005em;
+}
+
+/* ?? ????????? ?????? (???? ????, ??? ????) ?? */
+a {
+  color: var(--link);
+  text-decoration: none;
+  transition: color 0.2s var(--ease-premium), text-decoration-color 0.2s var(--ease-premium);
+}
+
+a:hover {
+  color: var(--link-hover);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link-hover) 40%, transparent);
+  text-underline-offset: 0.28em;
+}
+
+a:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: 4px;
+}
+
+a.button {
+  text-decoration: none;
+  color: var(--text);
+}
+
+a.button:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+label.button {
+  text-decoration: none;
+  color: var(--text);
+}
+
+/* ??????? ???????? ? ??? ????????????? */
+a.cover {
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+a.cover:hover {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.cover:active {
+  transform: scale(0.98);
+}
+
+/* ?????? ??????? ? ??????? ???????? ????????? */
+a.table-row-link {
+  text-decoration: none;
+  color: inherit;
+  transition: transform 0.1s ease, background 0.12s, border-color 0.15s;
+}
+
+a.table-row-link:hover {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.table-row-link:active {
+  transform: scale(0.99);
+}
+
+/* ?? Shell: sidenav + main area ?? */
+.shell {
+  display: flex;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--shell-bg);
+}
+
+/* ?? Side navigation ?? */
+.sidebar {
+  width: var(--sidenav-w);
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--border);
+  padding: 14px 0;
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  overflow-y: auto;
+  z-index: 100;
+}
+
+.sidebar .brand {
+  padding: 4px 18px 18px;
+}
+
+.sidebar .brand-home-link {
+  text-align: center;
+}
+
+.sidebar .brand-logo {
+  display: block;
+  max-width: 100%;
+  max-height: 48px;
+  margin: 0 auto 10px;
+  object-fit: contain;
+  transition: transform 0.28s var(--ease-premium);
+}
+
+.sidebar .brand-home-link:hover .brand-logo {
+  transform: scale(1.03);
+}
+
+.sidebar .brand h1,
+.sidebar .brand h2,
+.sidebar .brand .brand-title {
+  font-family: var(--display-font);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  text-align: center;
+  display: block;
+}
+
+.sidebar .brand p {
+  display: none;
+}
+
+.sidebar.sidebar-admin {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+.sidebar-admin-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 0;
+}
+
+.admin-sidebar-footer {
+  flex-shrink: 0;
+  margin-top: auto;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--sidebar-brand-border);
+}
+
+.admin-sidebar-version {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--button-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.admin-sidebar-version:hover {
+  color: var(--link-hover);
+}
+
+.sidebar.sidebar-user {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-right: none;
+}
+
+.sidebar-user-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 0;
+  /* Thin visible scrollbar: on short windows the last items (Заметки) sit below the QR footer */
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 22%, transparent) transparent;
+}
+
+.sidebar-user-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sidebar-user-scroll::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 22%, transparent);
+}
+
+/* Шапка справа: бренд сайдбара той же высоты, меню начинается у панели поиска */
+@media (min-width: 901px) {
+  html[data-ui-header="1"] .sidebar-user-scroll {
+    padding-top: 0;
+  }
+
+  html[data-ui-header="1"] .sidebar.sidebar-user .brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: var(--site-header-h, 0px);
+    padding: 12px 16px;
+  }
+
+  html[data-ui-header="1"][data-ui-header-fit="cover"] .sidebar.sidebar-user .brand {
+    min-height: var(--site-header-h, var(--ui-header-height, 180px));
+  }
+
+  html[data-ui-header="1"] .sidebar.sidebar-user .brand-home-link {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+  }
+
+  html[data-ui-header="1"] .sidebar.sidebar-user .brand-logo {
+    max-height: min(84px, calc(var(--site-header-h, 160px) * 0.42));
+    margin-bottom: 10px;
+  }
+}
+
+.sidebar-footer {
+  flex-shrink: 0;
+  margin-top: auto;
+  padding: 10px 12px 14px;
+  display: flex;
+  justify-content: center;
+}
+
+.sidebar-app-download-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.sidebar-app-download-btn:hover {
+  color: var(--text);
+}
+
+.sidebar-app-download-qr,
+.app-pair-qr-wrap {
+  display: block;
+  line-height: 0;
+}
+
+.sidebar-app-download-qr svg,
+.app-pair-qr-wrap svg,
+.app-pair-modal-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.sidebar-app-download-qr {
+  width: 72px;
+  height: 72px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  transition: border-color 0.15s ease, transform 0.1s ease;
+}
+
+.sidebar-app-download-btn:hover .sidebar-app-download-qr {
+  border-color: var(--accent-hover, #a1671b);
+  transform: scale(1.04);
+}
+
+.sidebar-app-download-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.app-pair-hint {
+  margin: 4px 0 8px;
+  font-size: 0.75rem;
+}
+
+.app-pair-app-link {
+  margin: 0 0 12px;
+  font-size: 0.8125rem;
+}
+
+.app-pair-app-link a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.app-pair-app-link a:hover {
+  color: var(--link-hover);
+}
+
+.app-pair-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.app-pair-qr-wrap {
+  width: 180px;
+  max-width: 100%;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.app-pair-meta {
+  flex: 1;
+  min-width: 180px;
+}
+
+.app-pair-meta-row {
+  margin: 0 0 6px;
+  font-size: 0.8125rem;
+  word-break: break-all;
+}
+
+.app-pair-expires {
+  margin: 8px 0;
+  font-size: 0.75rem;
+}
+
+.app-pair-error {
+  margin: 0 0 8px;
+  color: var(--danger, #c0392b);
+  font-size: 0.75rem;
+}
+
+.app-pair-modal {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.app-pair-modal[hidden] {
+  display: none !important;
+}
+
+.app-pair-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.app-pair-modal-card {
+  position: relative;
+  z-index: 1;
+  width: min(360px, 100%);
+  background: var(--panel-bg, var(--sidebar-bg));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+.app-pair-modal-title {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.app-pair-modal-qr {
+  width: min(256px, 100%);
+  margin: 12px auto;
+  padding: 10px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.app-pair-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.sidenav-links {
+  padding: 12px 10px;
+  display: grid;
+  gap: 3px;
+}
+
+.sidenav-links a {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 0.84375rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background 0.22s var(--ease-premium), color 0.22s var(--ease-premium), transform 0.1s ease-out;
+}
+
+/* Unseen count next to «Новое у любимых» */
+.sidenav-links .nav-badge {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+}
+
+@media (min-width: 901px) {
+  .sidenav-links a {
+    min-height: 32px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+
+.sidenav-links a:hover {
+  background: var(--button-bg);
+  color: var(--text);
+}
+
+.sidenav-links a:active {
+  transform: scale(0.98);
+}
+
+.sidenav-links a.active {
+  background: color-mix(in srgb, var(--accent) 14%, var(--button-bg));
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.sidenav-section {
+  padding: 18px 16px 8px;
+  font-size: 0.6875rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
