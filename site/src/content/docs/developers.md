@@ -13,9 +13,9 @@ Stack: Node.js (ESM), Express, SQLite (better-sqlite3), vanilla JS / CSS without
 
 ## Documentation in the repository
 
-- [`AGENTS.md`](https://github.com/Habsaec/inpx-library-server/blob/master/AGENTS.md) — API for Android and project rules;
-- [`docs/architecture`](https://github.com/Habsaec/inpx-library-server/tree/master/docs/architecture) — indexing, INPX, search, OPDS;
-- [`docs/decisions`](https://github.com/Habsaec/inpx-library-server/tree/master/docs/decisions) — decisions taken;
+- [`AGENTS.md`](https://github.com/Habsaec/inpx-library-server/blob/master/AGENTS.md) — project rules and subsystem map;
+- [`docs/agents`](https://github.com/Habsaec/inpx-library-server/tree/master/docs/agents) — per-subsystem specifications;
+- [`docs/architecture`](https://github.com/Habsaec/inpx-library-server/tree/master/docs/architecture) — INPX format and search pipeline;
 - [`CHANGELOG.md`](https://github.com/Habsaec/inpx-library-server/blob/master/CHANGELOG.md) — change history.
 
 API errors carry a stable `code` field — clients should rely on it. Issues and pull requests in English are welcome.

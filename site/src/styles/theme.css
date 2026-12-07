@@ -1,4 +1,4 @@
-/* Palette taken from the app (DESIGN.md): book-leather dark, parchment light, ink-gold accent. */
+/* Palette taken from the app (docs/agents/appearance.md): book-leather dark, parchment light, ink-gold accent. */
 :root {
   --sl-font-system: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --sl-font: var(--sl-font-system);

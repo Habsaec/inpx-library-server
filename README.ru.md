@@ -318,7 +318,7 @@ npm run dev      # перезапуск при изменениях
 npm test
 ```
 
-Node.js (ESM), Express, SQLite (better-sqlite3), vanilla JS / CSS без фреймворков. Документация: [`AGENTS.md`](AGENTS.md) (API для Android и правила проекта), [`docs/architecture`](docs/architecture) (индексация, INPX, поиск, OPDS), [`docs/decisions`](docs/decisions). Ошибки API содержат стабильное поле `code` — клиентам стоит опираться на него.
+Node.js (ESM), Express, SQLite (better-sqlite3), vanilla JS / CSS без фреймворков. Документация: [`AGENTS.md`](AGENTS.md) (правила проекта и карта подсистем), [`docs/agents`](docs/agents) (спецификации подсистем), [`docs/architecture`](docs/architecture) (формат INPX и поиск). Ошибки API содержат стабильное поле `code` — клиентам стоит опираться на него.
 
 ## Связанные проекты
 

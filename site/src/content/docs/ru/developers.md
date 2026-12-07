@@ -15,9 +15,9 @@ npm test
 
 Преимущественно на английском:
 
-- [`AGENTS.md`](https://github.com/Habsaec/inpx-library-server/blob/master/AGENTS.md) — API для Android и правила проекта;
-- [`docs/architecture`](https://github.com/Habsaec/inpx-library-server/tree/master/docs/architecture) — индексация, INPX, поиск, OPDS;
-- [`docs/decisions`](https://github.com/Habsaec/inpx-library-server/tree/master/docs/decisions) — принятые решения;
+- [`AGENTS.md`](https://github.com/Habsaec/inpx-library-server/blob/master/AGENTS.md) — правила проекта и карта подсистем;
+- [`docs/agents`](https://github.com/Habsaec/inpx-library-server/tree/master/docs/agents) — спецификации подсистем;
+- [`docs/architecture`](https://github.com/Habsaec/inpx-library-server/tree/master/docs/architecture) — формат INPX и архитектура поиска;
 - [`CHANGELOG.md`](https://github.com/Habsaec/inpx-library-server/blob/master/CHANGELOG.md) — история изменений.
 
 Ошибки API содержат стабильное поле `code` — клиентам стоит опираться на него. Issues и pull request’ы приветствуются.

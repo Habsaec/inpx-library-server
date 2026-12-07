@@ -318,7 +318,7 @@ npm run dev      # restarts on changes
 npm test
 ```
 
-Node.js (ESM), Express, SQLite (better-sqlite3), vanilla JS / CSS without frameworks. Documentation (mostly in English): [`AGENTS.md`](AGENTS.md) (API for Android and project rules), [`docs/architecture`](docs/architecture) (indexing, INPX, search, OPDS), [`docs/decisions`](docs/decisions). API errors carry a stable `code` field — clients should rely on it. Issues and pull requests in English are welcome.
+Node.js (ESM), Express, SQLite (better-sqlite3), vanilla JS / CSS without frameworks. Documentation (mostly in English): [`AGENTS.md`](AGENTS.md) (project rules and subsystem map), [`docs/agents`](docs/agents) (subsystem specs), [`docs/architecture`](docs/architecture) (INPX format and search). API errors carry a stable `code` field — clients should rely on it. Issues and pull requests in English are welcome.
 
 ## Related projects
 
