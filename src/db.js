@@ -618,12 +618,15 @@ function ensureFlibustaSidecarSchema() {
 
 const ALLOWED_CATALOG_TABLES = new Set(['authors', 'series_catalog', 'genres_catalog']);
 
-/** `on_home` — полка (обычная и умная) закреплена на главной странице пользователя. */
+/** `on_home` — полка закреплена на главной; `is_shared` — общая полка (видна всем пользователям). */
 function ensureShelfHomeColumns() {
   for (const table of ['shelves', 'smart_shelves']) {
     const names = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
     if (names.size && !names.has('on_home')) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN on_home INTEGER NOT NULL DEFAULT 0`);
+    }
+    if (table === 'shelves' && names.size && !names.has('is_shared')) {
+      db.exec('ALTER TABLE shelves ADD COLUMN is_shared INTEGER NOT NULL DEFAULT 0');
     }
   }
 }
@@ -2433,14 +2436,18 @@ const _shelvesStore = createShelvesStore({ db });
 
 export const {
   getUserShelves,
+  getSharedShelves,
   getShelfById,
+  getVisibleShelfById,
   createShelf,
   updateShelf,
   setShelfOnHome,
+  setShelfShared,
   deleteShelf,
   addBookToShelf,
   removeBookFromShelf,
   getShelfBooks,
+  getVisibleShelfBooks,
   getBookShelves
 } = _shelvesStore;
 

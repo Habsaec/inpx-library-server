@@ -18,7 +18,9 @@ function normalizeShelfDescription(description) {
 
 export function createShelvesStore({ db }) {
   let _stmtGetUserShelves = null;
+  let _stmtGetSharedShelves = null;
   let _stmtGetShelfById = null;
+  let _stmtGetVisibleShelfById = null;
   let _stmtCreateShelfDup = null;
   let _stmtCreateShelfInsert = null;
   let _stmtUpdateShelfDup = null;
@@ -27,10 +29,12 @@ export function createShelvesStore({ db }) {
   let _stmtAddBookToShelf = null;
   let _stmtRemoveBookFromShelf = null;
   let _stmtGetShelfBooks = null;
+  let _stmtGetVisibleShelfBooks = null;
 
   function getUserShelves(username) {
     _stmtGetUserShelves ??= db.prepare(`
       SELECT s.id, s.name, s.description, s.created_at AS createdAt, s.on_home AS onHome,
+             s.is_shared AS isShared,
              (SELECT COUNT(*) FROM shelf_books sb WHERE sb.shelf_id = s.id AND EXISTS (SELECT 1 FROM active_books bb WHERE bb.id = sb.book_id)) AS bookCount,
              (SELECT GROUP_CONCAT(sb2.book_id, '|') FROM (
                 SELECT sb2.book_id FROM shelf_books sb2
@@ -49,12 +53,44 @@ export function createShelvesStore({ db }) {
     return rows;
   }
 
+  function getSharedShelves(excludeUsername = '') {
+    _stmtGetSharedShelves ??= db.prepare(`
+      SELECT s.id, s.username AS owner, s.name, s.description, s.created_at AS createdAt,
+             s.is_shared AS isShared,
+             (SELECT COUNT(*) FROM shelf_books sb WHERE sb.shelf_id = s.id AND EXISTS (SELECT 1 FROM active_books bb WHERE bb.id = sb.book_id)) AS bookCount,
+             (SELECT GROUP_CONCAT(sb2.book_id, '|') FROM (
+                SELECT sb2.book_id FROM shelf_books sb2
+                JOIN active_books b ON b.id = sb2.book_id
+                WHERE sb2.shelf_id = s.id
+                ORDER BY sb2.added_at DESC LIMIT 20
+             ) sb2) AS previewBookIds
+      FROM shelves s
+      WHERE s.is_shared = 1 AND (? = '' OR s.username != ?)
+      ORDER BY s.name COLLATE NOCASE
+    `);
+    const rows = _stmtGetSharedShelves.all(excludeUsername, excludeUsername);
+    for (const row of rows) {
+      row.previewBookIds = row.previewBookIds ? row.previewBookIds.split('|') : [];
+    }
+    return rows;
+  }
+
   function getShelfById(shelfId, username) {
     _stmtGetShelfById ??= db.prepare(`
-      SELECT id, username, name, description, created_at AS createdAt
+      SELECT id, username, name, description, created_at AS createdAt, on_home AS onHome, is_shared AS isShared
       FROM shelves WHERE id = ? AND username = ?
     `);
     return _stmtGetShelfById.get(shelfId, username);
+  }
+
+  function getVisibleShelfById(shelfId, username) {
+    _stmtGetVisibleShelfById ??= db.prepare(`
+      SELECT id, username, name, description, created_at AS createdAt, on_home AS onHome, is_shared AS isShared
+      FROM shelves WHERE id = ? AND (username = ? OR is_shared = 1)
+    `);
+    const row = _stmtGetVisibleShelfById.get(shelfId, username);
+    if (!row) return undefined;
+    return { ...row, owner: row.username, isOwner: row.username === username };
   }
 
   function createShelf(username, name, description = '') {
@@ -80,6 +116,10 @@ export function createShelvesStore({ db }) {
 
   function setShelfOnHome(shelfId, username, onHome) {
     return db.prepare('UPDATE shelves SET on_home = ? WHERE id = ? AND username = ?').run(onHome ? 1 : 0, shelfId, username).changes;
+  }
+
+  function setShelfShared(shelfId, username, isShared) {
+    return db.prepare('UPDATE shelves SET is_shared = ? WHERE id = ? AND username = ?').run(isShared ? 1 : 0, shelfId, username).changes;
   }
 
   function deleteShelf(shelfId, username) {
@@ -110,6 +150,19 @@ export function createShelvesStore({ db }) {
     return _stmtGetShelfBooks.all(username, shelfId);
   }
 
+  function getVisibleShelfBooks(shelfId, username) {
+    _stmtGetVisibleShelfBooks ??= db.prepare(`
+      SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
+             b.archive_name AS archiveName, sb.added_at AS addedAt
+      FROM shelf_books sb
+      JOIN active_books b ON b.id = sb.book_id
+      JOIN shelves s ON s.id = sb.shelf_id AND (s.username = ? OR s.is_shared = 1)
+      WHERE sb.shelf_id = ?
+      ORDER BY sb.added_at DESC
+    `);
+    return _stmtGetVisibleShelfBooks.all(username, shelfId);
+  }
+
   function getBookShelves(username, bookId) {
     return db.prepare(`
       SELECT s.id, s.name,
@@ -122,19 +175,25 @@ export function createShelvesStore({ db }) {
 
   function resetStatements() {
     _stmtGetUserShelves = null;
+    _stmtGetSharedShelves = null;
     _stmtGetShelfBooks = null;
+    _stmtGetVisibleShelfBooks = null;
   }
 
   return {
     getUserShelves,
+    getSharedShelves,
     getShelfById,
+    getVisibleShelfById,
     createShelf,
     updateShelf,
     setShelfOnHome,
+    setShelfShared,
     deleteShelf,
     addBookToShelf,
     removeBookFromShelf,
     getShelfBooks,
+    getVisibleShelfBooks,
     getBookShelves,
     resetStatements
   };

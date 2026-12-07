@@ -4,8 +4,8 @@ import { requireApiAuth } from '../middleware/auth.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { isKindleEmailAddress, isKindleEmailFormat } from '../utils/book-format.js';
 import {
-  db, getUserShelves, getShelfById, createShelf, updateShelf, deleteShelf, setShelfOnHome,
-  addBookToShelf, removeBookFromShelf, getShelfBooks, getBookShelves,
+  db, getUserShelves, getSharedShelves, getShelfById, getVisibleShelfById, createShelf, updateShelf, deleteShelf, setShelfOnHome, setShelfShared,
+  addBookToShelf, removeBookFromShelf, getShelfBooks, getVisibleShelfBooks, getBookShelves,
   SHELF_NAME_MAX_LENGTH, SHELF_DESCRIPTION_MAX_LENGTH,
   getEreaderEmail, setEreaderEmail, setUserAccountEmail, getSmtpSettings, getUserByUsername, isEreaderEmailAllowedForUser,
   createAppPairingToken, consumeAppPairingToken,
@@ -472,6 +472,10 @@ export function registerUserApiRoutes(app, deps) {
       .map(({ kind, ...s }) => s));
   });
 
+  app.get('/api/shelves/shared', requireApiAuth, (req, res) => {
+    res.json(getSharedShelves(req.user.username));
+  });
+
   app.post('/api/shelves', requireApiAuth, (req, res) => {
     if (validateShelfPayload(res, req.body.name, req.body.description)) return;
     try {
@@ -511,10 +515,19 @@ export function registerUserApiRoutes(app, deps) {
     res.json({ ok: true, onHome: on ? 1 : 0 });
   });
 
+  /* Share shelf with all server users (read-only for others): { on } → { ok, isShared }. */
+  app.post('/api/shelves/:id/shared', requireApiAuth, (req, res) => {
+    const on = [true, 1, '1', 'true'].includes(req.body?.on);
+    if (!setShelfShared(Number(req.params.id), req.user.username, on)) {
+      return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
+    }
+    res.json({ ok: true, isShared: on ? 1 : 0 });
+  });
+
   app.get('/api/shelves/:id/books', requireApiAuth, (req, res) => {
-    const shelf = getShelfById(Number(req.params.id), req.user.username);
+    const shelf = getVisibleShelfById(Number(req.params.id), req.user.username);
     if (!shelf) return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
-    res.json(getShelfBooks(shelf.id, req.user.username));
+    res.json(getVisibleShelfBooks(shelf.id, req.user.username));
   });
 
   app.post('/api/shelves/:id/books', requireApiAuth, (req, res) => {

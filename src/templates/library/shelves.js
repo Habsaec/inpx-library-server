@@ -41,6 +41,19 @@ function renderShelfHomeForm(action, onHome, csrfToken, next = '') {
     </form>`;
 }
 
+/** «Общая полка» as a users icon (lit when shared with all server users). */
+function renderShelfSharedForm(action, isShared, csrfToken, next = '') {
+  const active = Boolean(isShared);
+  const label = t(active ? 'shelves.shared.disable' : 'shelves.shared.enable');
+  return `
+    <form method="post" action="${escapeHtml(action)}" class="admin-inline-form">
+      ${csrfHiddenField(csrfToken)}
+      ${next ? `<input type="hidden" name="next" value="${escapeHtml(next)}">` : ''}
+      <input type="hidden" name="on" value="${active ? '0' : '1'}">
+      <button type="submit" class="shelf-home-toggle${active ? ' is-active' : ''}" aria-pressed="${active ? 'true' : 'false'}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="${active ? '2.4' : '1.75'}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></button>
+    </form>`;
+}
+
 const SMART_SHELF_ICON = '<svg class="shelf-smart-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
 
 /** One row of the shelves list: a regular shelf, or a smart one (saved catalog filter, search icon). */
@@ -56,7 +69,8 @@ function renderShelfListRow(shelf, { sortable, csrfToken }) {
                   ${csrfHiddenField(csrfToken)}
                   <button type="submit" class="profile-remove-btn account-list-remove" title="${escapeHtml(t('smartShelves.delete'))}" aria-label="${escapeHtml(t('smartShelves.delete'))}">&times;</button>
                 </form>`
-    : `${renderShelfHomeForm(`/shelves/${shelf.id}/home`, shelf.onHome, csrfToken)}
+    : `${renderShelfSharedForm(`/shelves/${shelf.id}/shared`, shelf.isShared, csrfToken)}
+                ${renderShelfHomeForm(`/shelves/${shelf.id}/home`, shelf.onHome, csrfToken)}
                 ${renderListRemoveBtn({
                   titleKey: 'shelves.delete',
                   extraAttrs: `data-shelf-delete="${shelf.id}" data-shelf-name="${escapeHtml(shelf.name)}" data-shelf-description="${escapeHtml(shelf.description || '')}"`
@@ -82,12 +96,36 @@ function renderShelfListRow(shelf, { sortable, csrfToken }) {
  * /shelves: one list of regular and smart shelves (smart ones marked by a search icon) in the
  * user's order (`homeLayout.shelfOrder`), drag-sortable as a whole — the home page follows it.
  */
-export function renderShelves({ shelves = [], smartShelves = [], shelfOrder = [], user, stats, indexStatus, csrfToken = '' }) {
+export function renderShelves({ shelves = [], sharedShelves = [], smartShelves = [], shelfOrder = [], user, stats, indexStatus, csrfToken = '' }) {
   const all = orderShelves([
     ...shelves.map((shelf) => ({ ...shelf, kind: 'shelf' })),
     ...smartShelves.map((shelf) => ({ ...shelf, kind: 'smart' }))
   ], shelfOrder);
   const sortable = all.length > 1;
+  const sharedSection = sharedShelves.length ? `
+    <section class="library-shelf">
+      <div class="section-title">
+        <h2>${escapeHtml(t('shelves.sharedTitle'))}</h2>
+      </div>
+      <p class="muted shelf-sort-hint">${escapeHtml(t('shelves.sharedSubtitle'))}</p>
+      <div class="table-list entity-list">
+        ${sharedShelves.map((shelf) => {
+          const covers = shelf.previewBookIds && shelf.previewBookIds.length ? `
+            <div class="shelf-covers-preview">
+              ${shelf.previewBookIds.map((bookId) => `<img class="shelf-cover-thumb" src="${apiBookPath(bookId, 'cover-thumb')}" alt="" loading="lazy" data-img-error="hide">`).join('')}
+            </div>` : '';
+          return `
+            <div class="table-row table-row-clickable account-list-row shelf-list-row" data-href="/shelves/${shelf.id}">
+              <div class="account-list-row-main shelf-row-info">
+                <strong><a class="shelf-row-link" href="/shelves/${shelf.id}">${escapeHtml(shelf.name)}</a></strong>
+                <br><span class="muted">${escapeHtml(tp('shelves.sharedBy', { owner: shelf.owner || '' }))}${shelf.bookCount != null ? ` · ${countLabel('book', shelf.bookCount)}` : ''}</span>
+                ${shelf.description ? `<br><span class="muted">${escapeHtml(shelf.description)}</span>` : ''}
+                ${covers}
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
+    </section>` : '';
   const content = `
     <section class="page-intro page-intro-slim">
       <div class="page-intro-copy">
@@ -110,7 +148,8 @@ export function renderShelves({ shelves = [], smartShelves = [], shelfOrder = []
           ${all.map((shelf) => renderShelfListRow(shelf, { sortable, csrfToken })).join('')}
         </div>
       ` : renderEmptyState({ kind: 'shelf', title: t('shelves.emptyTitle'), text: t('shelves.emptyText') })}
-    </section>`;
+    </section>
+    ${sharedSection}`;
   return pageShell({ title: t('shelves.title'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('nav.home'), href: '/' }, { label: t('shelves.title') }], currentPath: '/shelves', csrfToken });
 }
 
@@ -218,14 +257,20 @@ export function renderCollection({ collection, listView = false, user, stats, in
 
 export function renderShelfDetail({ shelf, books = [], user, stats, indexStatus, csrfToken = '', readBookIds = null }) {
   const uniqueBooks = uniqueBooksById(books);
+  const isOwner = shelf.isOwner !== false;
   const shelfBatch = Boolean(uniqueBooks.length && canDownloadInUi(user));
+  const ownerLine = !isOwner && (shelf.owner || shelf.username)
+    ? `<p class="muted">${escapeHtml(tp('shelves.sharedBy', { owner: shelf.owner || shelf.username }))}</p>`
+    : '';
   const content = `
     ${shelfBatch ? '<div class="batch-select-scope">' : ''}
     <section class="page-intro page-intro-slim">
       <div class="page-intro-copy">
         <h1>${escapeHtml(shelf.name)}</h1>
+        ${ownerLine}
         ${shelf.description ? `<p>${escapeHtml(shelf.description)}</p>` : `<p class="muted">${countLabel('book', uniqueBooks.length)} ${escapeHtml(t('shelves.onShelf'))}</p>`}
       </div>
+      ${isOwner ? `<div class="page-intro-actions">${renderShelfSharedForm(`/shelves/${shelf.id}/shared`, shelf.isShared, csrfToken, `/shelves/${shelf.id}`)}</div>` : ''}
     </section>
     ${shelfBatch ? renderBatchDownloadToolbar({ shelf: shelf.id }, { user }) : ''}
     ${uniqueBooks.length ? `
@@ -239,9 +284,9 @@ export function renderShelfDetail({ shelf, books = [], user, stats, indexStatus,
               <h3><a href="${bookPagePath(book.id)}">${escapeHtml(book.title)}</a></h3>
               <div class="author">${book.authors ? renderAuthorLinks(book.authorsList, { limit: 1, bookAuthors: book.authors, popoverId: `shelf-a-${book.id}` }) : escapeHtml(t('book.authorUnknown'))}</div>
               ${book.seriesList?.length ? `<div class="card-series">${renderSeriesLinks(book.seriesList, { limit: 1, popoverId: `shelf-s-${book.id}` })}</div>` : ''}
-              <div class="card-actions card-actions-favorites">
+              ${isOwner ? `<div class="card-actions card-actions-favorites">
                 <button class="button card-remove-favorite-action" type="button" data-shelf-remove-book="${escapeHtml(book.id)}" data-shelf-id="${shelf.id}">${escapeHtml(t('book.remove'))}</button>
-              </div>
+              </div>` : ''}
             </div>
           </article>
         `).join('')}
