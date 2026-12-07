@@ -19,3 +19,17 @@ test('src/styles/*.css partials reassemble cleanly to public/styles.css', () => 
     .join(eol);
   assert.equal(assembled, publicCss, 'Run `node scripts/build-assets.js` after editing src/styles/*.css');
 });
+
+test('src/client/*.js partials reassemble cleanly to public/app.js', () => {
+  const partialsDir = path.join(root, 'src', 'client');
+  const files = fs.readdirSync(partialsDir)
+    .filter((name) => name.endsWith('.js'))
+    .sort();
+  assert.ok(files.length >= 4, 'expected multiple thematic client JS partials');
+  const publicJs = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
+  const eol = publicJs.includes('\r\n') ? '\r\n' : '\n';
+  const assembled = files
+    .map((name) => fs.readFileSync(path.join(partialsDir, name), 'utf8').replace(/\r?\n/g, eol))
+    .join(eol);
+  assert.equal(assembled, publicJs, 'Run `node scripts/build-assets.js` after editing src/client/*.js');
+});

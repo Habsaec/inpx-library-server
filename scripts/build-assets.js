@@ -9,6 +9,7 @@ const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
 const publicDir = path.join(projectRoot, 'public');
 const stylesPartialsDir = path.join(projectRoot, 'src', 'styles');
+const clientPartialsDir = path.join(projectRoot, 'src', 'client');
 
 const args = new Set(process.argv.slice(2));
 const watch = args.has('--watch');
@@ -52,6 +53,29 @@ function assembleStylesCss() {
   return false;
 }
 
+function getClientPartials() {
+  if (!existsSync(clientPartialsDir)) return [];
+  return readdirSync(clientPartialsDir)
+    .filter((name) => name.endsWith('.js'))
+    .sort()
+    .map((name) => path.join(clientPartialsDir, name));
+}
+
+function assembleAppJs() {
+  const partials = getClientPartials();
+  if (!partials.length) return false;
+  const appOut = path.join(publicDir, 'app.js');
+  const existing = existsSync(appOut) ? readFileSync(appOut, 'utf8') : '';
+  const eol = existing.includes('\r\n') ? '\r\n' : '\n';
+  const assembled = partials.map((file) => readFileSync(file, 'utf8')).join(eol);
+  if (assembled !== existing) {
+    writeFileSync(appOut, assembled, 'utf8');
+    console.log(`[assets] assembled public/app.js from ${partials.length} partials in src/client/`);
+    return true;
+  }
+  return false;
+}
+
 function getReaderSharedFiles() {
   const dir = path.join(publicDir, 'reader-shared');
   if (!existsSync(dir)) return [];
@@ -76,12 +100,16 @@ function isSwFresh() {
 
 async function main() {
   const stylesPartials = getStylePartials();
+  const clientPartials = getClientPartials();
   const stylesCssPath = path.join(publicDir, 'styles.css');
   const stylesMinCssPath = path.join(publicDir, 'styles.min.css');
+  const appJsPath = path.join(publicDir, 'app.js');
+  const appMinJsPath = path.join(publicDir, 'app.min.js');
   if (ifStale && !watch) {
-    const freshPartials = stylesPartials.every((src) => isOutputFresh(src, stylesMinCssPath));
-    const freshJs = isOutputFresh(path.join(publicDir, 'app.js'), path.join(publicDir, 'app.min.js'));
-    const freshCss = freshPartials && isOutputFresh(stylesCssPath, stylesMinCssPath);
+    const freshStylePartials = stylesPartials.every((src) => isOutputFresh(src, stylesMinCssPath));
+    const freshClientPartials = clientPartials.every((src) => isOutputFresh(src, appMinJsPath));
+    const freshJs = freshClientPartials && isOutputFresh(appJsPath, appMinJsPath);
+    const freshCss = freshStylePartials && isOutputFresh(stylesCssPath, stylesMinCssPath);
     const freshSw = isSwFresh();
     if (freshJs && freshCss && freshSw) {
       console.log('[assets] up-to-date, skipping rebuild');
@@ -90,6 +118,7 @@ async function main() {
     console.log('[assets] source newer than bundle — rebuilding…');
   }
   assembleStylesCss();
+  assembleAppJs();
   let esbuild;
   try {
     esbuild = await import('esbuild');

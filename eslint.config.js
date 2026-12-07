@@ -69,6 +69,7 @@ export default [
   },
   {
     files: [
+      'src/client/**/*.js',
       'public/app.js',
       'public/book-ref.js',
       'public/decor.js',
