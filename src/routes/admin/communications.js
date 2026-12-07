@@ -3,7 +3,7 @@ import { validateNewBooksAnnounceTemplate } from '../../telegram-bot-defaults.js
 import { parseBotButtons } from '../../telegram-bot-buttons.js';
 import { t, tp } from '../../i18n.js';
 import { requireAdminWeb } from '../../middleware/auth.js';
-import { verifySmtpConnection } from '../../services/email.js';
+import { verifySmtpConnection, formatSmtpErrorMeta } from '../../services/email.js';
 import { logSystemEvent } from '../../services/system-events.js';
 import {
   setSmtpSettings, getTelegramSettings, setTelegramSettings,
@@ -35,6 +35,12 @@ export function registerAdminCommunicationRoutes(app, {
         await verifySmtpConnection();
         return res.redirect('/admin/smtp?flash=' + encodeURIComponent(t('admin.smtp.flashOk')));
       } catch (err) {
+        logSystemEvent('warn', 'smtp', 'smtp connection check failed', {
+          actor: req.user?.username || '',
+          host: String(host || ''),
+          port: Number(port) || 587,
+          ...formatSmtpErrorMeta(err)
+        });
         return res.redirect('/admin/smtp?flash=' + encodeURIComponent(tp('admin.smtp.flashErr', { message: err.message })));
       }
     }

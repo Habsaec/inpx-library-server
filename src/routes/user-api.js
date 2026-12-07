@@ -31,7 +31,7 @@ import {
 import { safePage } from '../utils/safe-int.js';
 import { resolveDownload } from '../conversion.js';
 import { EMAIL_FILENAME_STYLE } from '../download-filename.js';
-import { createSmtpTransport } from '../services/email.js';
+import { createSmtpTransport, formatSmtpErrorMeta } from '../services/email.js';
 import { invalidateUserPageCaches } from '../services/cache.js';
 import { invalidateRecommendationsCache } from '../services/recommendations.js';
 import { logSystemEvent } from '../services/system-events.js';
@@ -703,13 +703,17 @@ export function registerUserApiRoutes(app, deps) {
         const { transporter, senderEmail } = createSmtpTransport();
         const safeName = String(archiveName || 'books').replace(/[\\/:*?"<>|]+/g, '_').trim().slice(0, 100) || 'books';
 
-        await transporter.sendMail({
-          from: senderEmail,
-          to: ereaderEmail,
-          subject: tp('api.email.batchSubject', { name: safeName, books: countLabel('book', attachments.length) }),
-          text: tp('api.email.batchBody', { name: safeName, count: attachments.length, format: format.toUpperCase() }),
-          attachments
-        });
+        try {
+          await transporter.sendMail({
+            from: senderEmail,
+            to: ereaderEmail,
+            subject: tp('api.email.batchSubject', { name: safeName, books: countLabel('book', attachments.length) }),
+            text: tp('api.email.batchBody', { name: safeName, count: attachments.length, format: format.toUpperCase() }),
+            attachments
+          });
+        } finally {
+          try { transporter.close(); } catch { /* ignore */ }
+        }
 
         const attached = attachments.length;
         const skipped = requested - attached;
@@ -736,6 +740,12 @@ export function registerUserApiRoutes(app, deps) {
       }
     } catch (error) {
       console.error('Batch send to ereader error:', error);
+      if (error?.code !== 'FB2CNG_NOT_CONFIGURED') {
+        logSystemEvent('error', 'ereader', 'batch send to ereader failed', {
+          user: req.user?.username || '',
+          ...formatSmtpErrorMeta(error)
+        });
+      }
       let msg = translateKnownErrorMessage(error.message) || t('api.error.unknown');
       if (msg.includes('ECONNREFUSED') || msg.includes('ENOTFOUND') || msg.includes('getaddrinfo')) {
         msg = t('api.email.err.smtpConnect');
@@ -781,13 +791,17 @@ export function registerUserApiRoutes(app, deps) {
           ? { filename: download.fileName, path: download.filePath, contentType: download.mimeType }
           : { filename: download.fileName, content: download.content, contentType: download.mimeType };
 
-        await transporter.sendMail({
-          from: senderEmail,
-          to: ereaderEmail,
-          subject: download.fileName,
-          text: `${book.title} — ${book.authors || t('book.authorUnknown')}`,
-          attachments: [attachment]
-        });
+        try {
+          await transporter.sendMail({
+            from: senderEmail,
+            to: ereaderEmail,
+            subject: download.fileName,
+            text: `${book.title} — ${book.authors || t('book.authorUnknown')}`,
+            attachments: [attachment]
+          });
+        } finally {
+          try { transporter.close(); } catch { /* ignore */ }
+        }
 
         if (req.user?.username) {
           try {
@@ -809,9 +823,16 @@ export function registerUserApiRoutes(app, deps) {
         return apiFail(res, 404, ApiErrorCode.BOOK_FILE_MISSING, t('errors.bookFileMissing'));
       }
       console.error('Send to ereader error:', error);
+      if (error?.code !== 'FB2CNG_NOT_CONFIGURED') {
+        logSystemEvent('error', 'ereader', 'send to ereader failed', {
+          user: req.user?.username || '',
+          book: req.params?.id || '',
+          ...formatSmtpErrorMeta(error)
+        });
+      }
       let msg = translateKnownErrorMessage(error.message) || t('api.error.unknown');
       if (msg.includes('ECONNREFUSED') || msg.includes('ENOTFOUND') || msg.includes('getaddrinfo')) {
-        msg = t('api.email.err.recipientConnect');
+        msg = t('api.email.err.smtpConnect');
       } else if (msg.includes('EENVELOPE') || msg.includes('rejected')) {
         msg = t('api.email.err.smtpRejected');
       } else if (error?.code === 'FB2CNG_NOT_CONFIGURED') {

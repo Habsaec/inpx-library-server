@@ -51,3 +51,36 @@ test('i18n resolveLocale, t, tp, and plural work for RU and EN', () => {
     setDefaultLocale(prevDefault);
   }
 });
+
+test('locale bundles have no single-brace {var} typos and matching {{var}} sets across RU and EN', () => {
+  const singleBraceRe = /(?<!\{)\{[a-zA-Z0-9_]+\}(?!\})/g;
+  const extractVars = (str) => [...new Set((String(str).match(/\{\{[a-zA-Z0-9_]+\}\}/g) || []))].sort().join(',');
+
+  for (const [lang, bundle] of Object.entries(LOCALE_BUNDLES)) {
+    for (const [key, val] of Object.entries(bundle)) {
+      if (typeof val !== 'string') continue;
+      const bad = val.match(singleBraceRe);
+      assert.equal(bad, null, `${lang}:${key} uses single-brace placeholder ${bad?.join(', ')} instead of {{...}}`);
+    }
+  }
+
+  for (const key of Object.keys(LOCALE_BUNDLES.ru)) {
+    if (key.startsWith('plural.')) continue;
+    assert.equal(
+      extractVars(LOCALE_BUNDLES.ru[key]),
+      extractVars(LOCALE_BUNDLES.en[key]),
+      `Placeholder mismatch between RU and EN for ${key}`
+    );
+  }
+
+  for (const lang of ['ru', 'en']) {
+    runWithLocaleLang(lang, () => {
+      const subj = tp('passwordReset.emailSubject', { site: 'Моя библиотека' });
+      const greet = tp('passwordReset.emailGreeting', { site: 'Моя библиотека' });
+      const exp = tp('passwordReset.emailExpiry', { hours: '1' });
+      assert.ok(subj.includes('Моя библиотека') && !subj.includes('{site}'));
+      assert.ok(greet.includes('Моя библиотека') && !greet.includes('{site}'));
+      assert.ok(exp.includes('1') && !exp.includes('{hours}'));
+    });
+  }
+});

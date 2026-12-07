@@ -6,7 +6,7 @@ import {
   READER_ANNOTATION_COLORS, queryReaderAnnotations, deleteReaderAnnotationsBulk, setReaderAnnotationsColorBulk,
   getEreaderEmail, getSmtpSettings, getUserByUsername, isEreaderEmailAllowedForUser
 } from '../db.js';
-import { createSmtpTransport } from '../services/email.js';
+import { createSmtpTransport, formatSmtpErrorMeta } from '../services/email.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { parseNotesFilter, buildNotesExport, getExportBranding, NOTES_EXPORT_FORMATS } from '../services/reader-notes.js';
 
@@ -77,13 +77,17 @@ export function registerNotesRoutes(app, { batchEmailLocks }) {
         const branding = await getExportBranding();
         const file = buildNotesExport(items, { format, group: filter.group, branding });
         const { transporter, senderEmail } = createSmtpTransport();
-        await transporter.sendMail({
-          from: senderEmail,
-          to: email,
-          subject: `${branding.siteName} — ${t('notes.export.title')}`,
-          text: tp('notes.send.body', { count: items.length }),
-          attachments: [{ filename: file.fileName, content: file.content, contentType: file.mimeType }]
-        });
+        try {
+          await transporter.sendMail({
+            from: senderEmail,
+            to: email,
+            subject: `${branding.siteName} — ${t('notes.export.title')}`,
+            text: tp('notes.send.body', { count: items.length }),
+            attachments: [{ filename: file.fileName, content: file.content, contentType: file.mimeType }]
+          });
+        } finally {
+          try { transporter.close(); } catch { /* ignore */ }
+        }
         logSystemEvent('info', 'ereader', 'notes sent by email', { user: username, count: items.length, format, to: email });
         res.json({ ok: true, count: items.length, message: tp('notes.send.sent', { count: items.length, email }) });
       } finally {
@@ -91,6 +95,10 @@ export function registerNotesRoutes(app, { batchEmailLocks }) {
       }
     } catch (error) {
       console.error('Notes send error:', error);
+      logSystemEvent('error', 'ereader', 'notes send by email failed', {
+        user: req.user?.username || '',
+        ...formatSmtpErrorMeta(error)
+      });
       let msg = translateKnownErrorMessage(error.message) || t('api.error.unknown');
       if (msg.includes('ECONNREFUSED') || msg.includes('ENOTFOUND') || msg.includes('getaddrinfo')) {
         msg = t('api.email.err.smtpConnect');

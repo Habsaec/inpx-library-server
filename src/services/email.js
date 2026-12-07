@@ -20,12 +20,27 @@ export function createSmtpTransport() {
     port: smtp.port,
     secure: smtp.secure,
     auth: smtp.user ? { user: smtp.user, pass: (smtp.pass || '').replace(/\s/g, '') } : undefined,
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 10000
+    dnsTimeout: 10_000,
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 60_000
   });
   const senderEmail = smtp.from || smtp.user || 'library@localhost';
   return { transporter, senderEmail };
+}
+
+/**
+ * Extract non-sensitive SMTP error fields for system_events diagnostics.
+ * Never includes credentials or auth payloads.
+ */
+export function formatSmtpErrorMeta(error) {
+  const meta = { error: String(error?.message || error || 'unknown error').slice(0, 500) };
+  if (error?.code) meta.code = String(error.code);
+  if (error?.command) meta.command = String(error.command);
+  if (Number.isFinite(error?.responseCode)) meta.responseCode = Number(error.responseCode);
+  if (error?.errno !== undefined) meta.errno = String(error.errno);
+  if (error?.syscall) meta.syscall = String(error.syscall);
+  return meta;
 }
 
 /**
@@ -34,8 +49,15 @@ export function createSmtpTransport() {
  */
 export async function verifySmtpConnection() {
   const { transporter } = createSmtpTransport();
-  const timeout = new Promise((_, reject) =>
-    setTimeout(() => reject(new Error('SMTP connection timeout (10s)')), 10000)
-  );
-  await Promise.race([transporter.verify(), timeout]);
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('SMTP connection timeout (15s)')), 15_000);
+    timer.unref?.();
+  });
+  try {
+    await Promise.race([transporter.verify(), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    try { transporter.close(); } catch { /* ignore */ }
+  }
 }

@@ -45,10 +45,14 @@ export async function sendPasswordResetEmail({ to, resetUrl, username }) {
     t('passwordReset.emailIgnore')
   ].join('\n');
 
-  await transporter.sendMail({
-    from: senderEmail,
-    to,
-    subject,
-    text
-  });
+  try {
+    await transporter.sendMail({
+      from: senderEmail,
+      to,
+      subject,
+      text
+    });
+  } finally {
+    try { transporter.close(); } catch { /* ignore */ }
+  }
 }

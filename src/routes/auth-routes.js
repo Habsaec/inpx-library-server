@@ -39,6 +39,7 @@ function lastFormValue(value) {
 import { isOidcConfigured } from '../services/oidc.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { resolveConfiguredPublicBaseUrl, resolvePublicBaseUrl, sendPasswordResetEmail } from '../services/password-reset.js';
+import { formatSmtpErrorMeta } from '../services/email.js';
 import { createKosyncPassword, hasKosyncPassword, revokeKosyncPassword } from '../kosync.js';
 import { getUserHomeLayout, setUserHomeLayout, moveHomeSection, reorderHomeSections, WEB_HOME_SECTION_IDS } from '../home-layout.js';
 import { DEVICE_TOKEN_LIMIT, listDeviceTokens, revokeDeviceToken } from '../services/device-tokens.js';
@@ -309,7 +310,7 @@ export function registerAuthRoutes(app, deps) {
         logSystemEvent('error', 'auth', 'password reset email failed', {
           username: user.username,
           client: getClientKey(req),
-          error: error.message
+          ...formatSmtpErrorMeta(error)
         });
       }
     } else {
