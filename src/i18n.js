@@ -90,8 +90,8 @@ function ruPluralFormIndex(n) {
 
 /**
  * Склоняемое слово по типу: book, author, series, genre, language, record, archive, user, admin, shelf, title, source.
- * В en.json для каждого типа: plural.TYPE.one, plural.TYPE.other
- * В ru.json: plural.TYPE.one, .few, .many
+ * В src/locales/en.js для каждого типа: plural.TYPE.one, plural.TYPE.other
+ * В src/locales/ru.js: plural.TYPE.one, .few, .many
  */
 export function plural(type, n) {
   const lang = getLocale();

@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { LOCALE_BUNDLES } from '../src/locale-bundles.js';
 import {
   getDefaultLocale,
@@ -24,15 +23,6 @@ test('RU and EN locale bundles have identical non-plural keys', () => {
 
   assert.deepEqual(missingInEn, [], `Keys missing in EN: ${missingInEn.join(', ')}`);
   assert.deepEqual(missingInRu, [], `Keys missing in RU: ${missingInRu.join(', ')}`);
-});
-
-test('src/locales/*.json snapshots stay in sync with LOCALE_BUNDLES', () => {
-  for (const loc of ['ru', 'en']) {
-    const json = JSON.parse(
-      fs.readFileSync(new URL(`../src/locales/${loc}.json`, import.meta.url), 'utf8')
-    );
-    assert.deepEqual(json, LOCALE_BUNDLES[loc], `src/locales/${loc}.json drifted from LOCALE_BUNDLES.${loc}`);
-  }
 });
 
 test('i18n resolveLocale, t, tp, and plural work for RU and EN', () => {
