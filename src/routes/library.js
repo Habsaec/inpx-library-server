@@ -407,7 +407,7 @@ export function registerLibraryRoutes(app, deps) {
       if (items.length) genreOptions = items;
       else if (genreOptionsLazy) genreOptions = [];
     }
-    const searchNav = query.trim()
+    const baseSearchNav = query.trim()
       ? getCachedPageData(
         `catalog:search-nav:${query.trim()}`,
         () => {
@@ -426,6 +426,9 @@ export function registerLibraryRoutes(app, deps) {
         PAGE_CACHE_TTL_MS
       )
       : null;
+    const searchNav = baseSearchNav && user?.username
+      ? { ...baseSearchNav, notes: { total: queryReaderAnnotations(user.username, { q: query.trim(), limit: 1 }).total || 0 } }
+      : baseSearchNav;
     const listView = isListBrowseView({ username: user?.username || '', queryView: req.query.view, scope: 'catalog' });
     res.send(renderCatalog({
       ...result, page, pageSize, query, field, sort, order, genre, genres, genreMode, letter, lang, format, year,

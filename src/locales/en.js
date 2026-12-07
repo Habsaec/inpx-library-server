@@ -1210,6 +1210,7 @@ export const en = {
   'search.books': 'Books',
   'search.authors': 'Authors',
   'search.series': 'Series',
+  'search.notes': 'Notes',
   'search.submit': 'Search',
   'search.recentTitle': 'Recent searches',
   'search.recentClear': 'Clear',

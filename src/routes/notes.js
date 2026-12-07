@@ -30,6 +30,18 @@ function collectNotes(username, src) {
  * Reader notes API: export (md/html), send to the profile e-reader email, bulk delete / recolor.
  */
 export function registerNotesRoutes(app, { batchEmailLocks }) {
+  app.get('/api/reader-notes', requireApiAuth, (req, res) => {
+    const filter = parseNotesFilter(req.query);
+    const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const pageSize = Math.max(1, Math.min(100, Math.floor(Number(req.query.pageSize) || 30)));
+    const { items, total } = queryReaderAnnotations(req.user.username, {
+      ...filter,
+      limit: pageSize,
+      offset: (page - 1) * pageSize
+    });
+    res.json({ items, total, page, pageSize });
+  });
+
   app.get('/api/reader-notes/export', requireApiAuth, asyncHandler(async (req, res) => {
     const format = String(req.query.format || 'md');
     if (!NOTES_EXPORT_FORMATS[format]) {

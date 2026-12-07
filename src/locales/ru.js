@@ -1212,6 +1212,7 @@ export const ru = {
   'search.books': 'Книги',
   'search.authors': 'Авторы',
   'search.series': 'Серии',
+  'search.notes': 'Заметки',
   'search.submit': 'Найти',
   'search.recentTitle': 'Недавние запросы',
   'search.recentClear': 'Очистить',

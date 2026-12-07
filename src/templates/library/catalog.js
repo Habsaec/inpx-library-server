@@ -399,7 +399,11 @@ function renderSearchNav(searchNav, { query = '', field = 'books' } = {}) {
     const ariaCurrent = field === row.field ? ' aria-current="page"' : '';
     return `<a class="search-nav-link${active}" href="${escapeHtml(href)}"${ariaCurrent}>${escapeHtml(row.label)} <span class="search-nav-count muted">${countLabel}</span></a>`;
   }).join('');
-  return `<nav class="search-nav" aria-label="${escapeHtml(t('search.navLabel'))}">${links}</nav>`;
+  const notesTotal = Number(searchNav?.notes?.total || 0);
+  const notesLink = notesTotal > 0
+    ? `<a class="search-nav-link" href="${escapeHtml(`/library/notes?${new URLSearchParams({ q }).toString()}`)}">${escapeHtml(t('search.notes'))} <span class="search-nav-count muted">${formatLocaleInt(notesTotal)}</span></a>`
+    : '';
+  return `<nav class="search-nav" aria-label="${escapeHtml(t('search.navLabel'))}">${links}${notesLink}</nav>`;
 }
 
 export function renderCatalog({

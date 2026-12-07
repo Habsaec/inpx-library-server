@@ -2,6 +2,7 @@
  * JSON API каталога и подсказок поиска (браузерный каталог).
  */
 import { ApiErrorCode, apiFail } from '../api-errors.js';
+import { queryReaderAnnotations } from '../db.js';
 import { PAGE_CACHE_TTL_MS } from '../constants.js';
 import { effectiveContentLangs, resolveContentLangFilter, contentLangCacheKey } from '../user-content-langs.js';
 import { resolveHideReadUser } from '../hide-read.js';
@@ -83,7 +84,10 @@ export function registerBrowseApiRoutes(app) {
     }
     const cacheKey = `api:search:overview:${q}`;
     const result = getCachedPageData(cacheKey, () => searchOverview({ query: q }), PAGE_CACHE_TTL_MS);
-    res.json(result);
+    const username = req.user?.username || '';
+    if (!username) return res.json(result);
+    const notesTotal = queryReaderAnnotations(username, { q, limit: 1 }).total || 0;
+    res.json({ ...result, notes: { total: notesTotal } });
   });
 
   /** Genres present in books matching q + filters (excludes genre filter for faceting). */
