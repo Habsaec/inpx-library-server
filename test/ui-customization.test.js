@@ -110,6 +110,32 @@ test('showHeader and showLogo can be turned off', () => {
   saveUiSettings({ showHeader: true, showLogo: true });
 });
 
+test('showAppDownload is on by default and follows the toggle', () => {
+  invalidateUiCustomizationCache();
+  setSetting('ui_show_app_download', '');
+  invalidateUiCustomizationCache();
+  assert.equal(getUiCustomization().showAppDownload, true, 'the widget is on by default');
+  assert.equal(getPublicUiSettingsJson().showAppDownload, true);
+
+  setSetting('ui_show_app_download', '0');
+  invalidateUiCustomizationCache();
+  assert.equal(getUiCustomization().showAppDownload, false);
+  assert.equal(getPublicUiSettingsJson().showAppDownload, false);
+
+  setSetting('ui_show_app_download', '1');
+  invalidateUiCustomizationCache();
+  assert.equal(getUiCustomization().showAppDownload, true);
+  assert.equal(getPublicUiSettingsJson().showAppDownload, true);
+
+  /* The admin write path round-trips the flag through saveUiSettings. */
+  saveUiSettings({ showAppDownload: false });
+  assert.equal(getUiCustomization().showAppDownload, false);
+  assert.equal(getPublicUiSettingsJson().showAppDownload, false);
+  saveUiSettings({ showAppDownload: true });
+  assert.equal(getUiCustomization().showAppDownload, true);
+  assert.equal(getPublicUiSettingsJson().showAppDownload, true);
+});
+
 test('saveUiAsset stores header banner and public UI exposes it', async () => {
   invalidateUiCustomizationCache();
   await saveUiAsset('header', await tinyPngBuffer());

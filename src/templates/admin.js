@@ -2327,6 +2327,11 @@ export function renderAdminAppearanceTheme({
           </label>`)}
         <hr class="admin-divider">
         ${assetBlock('favicon', t('admin.ui.faviconTitle'), t('admin.ui.faviconHint'), faviconPreview, Boolean(ui.faviconUrl))}
+        <hr class="admin-divider">
+        <label class="admin-checkbox-label">
+          <input type="checkbox" form="ui-main-form" name="showAppDownload" value="1" ${ui.showAppDownload !== false ? 'checked' : ''}>
+          ${escapeHtml(t('admin.ui.showAppDownload'))}
+        </label>
       </div>
 
       <div class="admin-card">
