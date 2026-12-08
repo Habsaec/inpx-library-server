@@ -103,12 +103,10 @@ function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCo
           <input id="admin-home-newest-count" name="homeNewestCount" type="number" min="1" max="200" step="1" value="${escapeHtml(homeNewestCount)}" placeholder="${escapeHtml(String(homeNewestCountDefault))}" autocomplete="off">
           <span class="admin-field-hint">${escapeHtml(tp('admin.homeNewestCountHint', { default: homeNewestCountDefault }))}</span>
         </div>
-        <div class="admin-field-group">
-          <label class="admin-checkbox-label">
-            <input type="checkbox" name="showAppDownload" value="1" ${showAppDownload !== false ? 'checked' : ''}>
-            ${escapeHtml(t('admin.ui.showAppDownload'))}
-          </label>
-        </div>
+        <label class="admin-checkbox-label">
+          <input type="checkbox" name="showAppDownload" value="1" ${showAppDownload !== false ? 'checked' : ''}>
+          ${escapeHtml(t('admin.ui.showAppDownload'))}
+        </label>
         <div class="admin-actions-row">
           <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </div>
