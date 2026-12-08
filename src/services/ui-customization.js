@@ -875,6 +875,7 @@ export function getUiCustomization() {
   const showLogoOnLogin = uiSetting('ui_show_logo_login') !== '0';
   const showLogo = uiSetting('ui_show_logo') !== '0';
   const showHeader = uiSetting('ui_show_header') !== '0';
+  const showAppDownload = uiSetting('ui_show_app_download') !== '0';
   const manuscriptWash = uiSetting('ui_manuscript') !== '0';
   const book3d = uiSetting('ui_book_3d') !== '0';
   const pageTransitions = uiSetting('ui_page_transitions') !== '0';
@@ -970,6 +971,7 @@ export function getUiCustomization() {
     showLogoOnLogin,
     showLogo,
     showHeader,
+    showAppDownload,
     manuscriptWash,
     book3d,
     pageTransitions,
@@ -1383,6 +1385,7 @@ export function saveUiSettings({
   showHeader,
   showLogo,
   showLogoOnLogin,
+  showAppDownload,
   manuscriptWash,
   book3d,
   pageTransitions,
@@ -1512,6 +1515,9 @@ export function saveUiSettings({
   }
   if (showLogoOnLogin !== undefined) {
     uiSetSetting('ui_show_logo_login', showLogoOnLogin ? '1' : '0');
+  }
+  if (showAppDownload !== undefined) {
+    uiSetSetting('ui_show_app_download', showAppDownload ? '1' : '0');
   }
   if (manuscriptWash !== undefined) {
     uiSetSetting('ui_manuscript', manuscriptWash ? '1' : '0');
@@ -1901,6 +1907,7 @@ export function getUiAppearanceFormState() {
     showHeader: ui.showHeader,
     showLogo: ui.showLogo,
     showLogoOnLogin: ui.showLogoOnLogin,
+    showAppDownload: ui.showAppDownload,
     glassColorDark: ui.glassColorDark,
     glassColorLight: ui.glassColorLight,
     glassTextDark: ui.glassTextDark,
@@ -1992,6 +1999,8 @@ export function getPublicUiSettingsJson() {
     hasCustomHeader: ui.hasCustomHeader,
     showHeader: ui.showHeader,
     showLogo: ui.showLogo,
+    /* additive: whether the sidebar shows the app-download QR widget (Admin → Appearance → Brand) */
+    showAppDownload: ui.showAppDownload,
     /* additive: dim covers a little in the dark theme (Admin → Appearance → Effects); the app follows it */
     coverDim: ui.coverDim !== false,
     coverFallbackUrl: ui.coverFallbackUrl || bundledCoverUrl('dark'),

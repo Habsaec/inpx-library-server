@@ -4,7 +4,7 @@
  *   - theme colors (glass surfaces / text / muted / links, accents, overlay colors, bg palette),
  *   - background picture + its sliders + panel glass,
  *   - two headers (light / dark) + header layout / `ui_show_header`,
- *   - logo / favicons + `ui_show_logo` / `ui_show_logo_login`,
+ *   - logo / favicons + `ui_show_logo` / `ui_show_logo_login`, the sidebar app-download QR widget (`ui_show_app_download`),
  *   - fonts and typography, radius / shadows, placeholder cover + title, manuscript,
  *   - effects (dim covers, 3D covers, page transitions) and the seasonal decoration.
  *
@@ -55,8 +55,8 @@ export const THEME_SET_KEYS = Object.freeze([
   'ui_surface_opacity', 'ui_surface_blur', 'ui_panel_opacity', 'ui_topbar_opacity', 'ui_sidebar_opacity',
   /* headers */
   'ui_header_height', 'ui_header_position', 'ui_header_size', 'ui_show_header',
-  /* logo */
-  'ui_show_logo', 'ui_show_logo_login',
+  /* logo and app download widget */
+  'ui_show_logo', 'ui_show_logo_login', 'ui_show_app_download',
   /* fonts, scale and density */
   'ui_font_family', 'ui_font_size', 'ui_font_scale', 'ui_heading_scale', 'ui_density',
   'ui_custom_font_name', 'ui_custom_font_ext',

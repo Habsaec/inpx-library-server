@@ -101,6 +101,7 @@ function uiSettingsInputFromForm(body, dynamicThemeFromBg = isFormFlagEnabled(bo
     showHeader: isFormFlagEnabled(body.showHeader),
     showLogo: isFormFlagEnabled(body.showLogo),
     showLogoOnLogin: isFormFlagEnabled(body.showLogoOnLogin),
+    showAppDownload: isFormFlagEnabled(body.showAppDownload),
     manuscriptWash: isFormFlagEnabled(body.manuscriptWash),
     book3d: isFormFlagEnabled(body.book3d),
     pageTransitions: isFormFlagEnabled(body.pageTransitions),

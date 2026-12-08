@@ -136,6 +136,7 @@ export const en = {
   'admin.ui.flashBgPaletteRefreshed': 'Palette updated.',
   'admin.ui.errorNoBackground': 'Upload a background image first',
   'admin.ui.showLogo': 'Show logo',
+  'admin.ui.showAppDownload': 'Show the app download QR widget',
   'admin.ui.showHeader': 'Show header',
   'admin.ui.showLogoOnLogin': 'Show logo above login and registration forms',
   'admin.ui.pickFile': 'Choose file',

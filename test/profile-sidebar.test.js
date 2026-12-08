@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import { initDb, db, getUserReadingStats } from '../src/db.js';
+import { initDb, db, getUserReadingStats, setSetting } from '../src/db.js';
 import { parseLine, enrichBookRow } from '../src/inpx.js';
 import { pageShell } from '../src/templates/shared.js';
+import { invalidateUiCustomizationCache } from '../src/services/ui-customization.js';
 import {
   renderProfile, renderFavorites, renderMyLibrary,
   renderReaderBookmarksPage, renderReaderNotesPage
@@ -114,6 +115,21 @@ test('sidebar groups personal sections for a signed-in user', () => {
 test('sidebar keeps the active state for paths with a query string', () => {
   const html = pageShell({ title: 'T', content: '', user: alice, stats, currentPath: '/library/read?sort=title' });
   assert.match(html, /<a class="active" href="\/library\/read">/);
+});
+
+test('the app-download QR widget follows the toggle', () => {
+  const sidebar = (toggle) => {
+    setSetting('ui_show_app_download', toggle);
+    invalidateUiCustomizationCache();
+    return pageShell({ title: 'T', content: '', user: alice, stats, currentPath: '/favorites' });
+  };
+
+  assert.match(sidebar('1'), /sidebar-app-download/, 'the widget renders by default');
+  const off = sidebar('0');
+  assert.ok(!off.includes('sidebar-app-download'), 'the widget must not render when the toggle is off');
+  assert.ok(!off.includes('sidebar-footer'), 'the footer is dropped with the widget');
+
+  sidebar('1');
 });
 
 test('sidebar hides personal sections for anonymous visitors', () => {

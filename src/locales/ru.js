@@ -137,6 +137,7 @@ export const ru = {
   'admin.ui.flashBgPaletteRefreshed': 'Палитра обновлена.',
   'admin.ui.errorNoBackground': 'Сначала загрузите фоновое изображение',
   'admin.ui.showLogo': 'Показывать логотип',
+  'admin.ui.showAppDownload': 'Показывать QR-виджет скачивания приложения',
   'admin.ui.showHeader': 'Показывать шапку',
   'admin.ui.showLogoOnLogin': 'Показывать логотип над формами входа и регистрации',
   'admin.ui.pickFile': 'Выбрать файл',

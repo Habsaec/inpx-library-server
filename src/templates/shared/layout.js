@@ -248,7 +248,12 @@ function renderUserSidebar({
   canAccessAdmin = false,
   csrfToken = ''
 }) {
-  const appDownloadFooter = `<div class="sidebar-footer">${renderAppDownloadWidget()}</div>`;
+  const ui = getUiCustomization();
+  /* The QR widget and its footer live only here: hiding the widget removes both, so an off
+     setting leaves an empty footer behind. */
+  const appDownloadFooter = ui.showAppDownload === false
+    ? ''
+    : `<div class="sidebar-footer">${renderAppDownloadWidget()}</div>`;
   return `
     <aside class="sidebar sidebar-user" aria-label="${escapeHtml(t('aria.sidebar'))}">
       <div class="sidebar-user-scroll">
