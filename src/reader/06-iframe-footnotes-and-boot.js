@@ -545,14 +545,14 @@
       /* Мышь: горизонтальный свайп с любого места (как у многих десктоп-ридеров). Перо: только с края — иначе мешает выделению. */
       if (adx > 30 && adx > ady * 2 && dt < 800) {
         if (e.pointerType === 'mouse') {
-          if (dx < 0) view?.goRight(); else view?.goLeft();
+          if (dx < 0) goNextPage(); else goPrevPage();
           void acquireReaderWakeLock();
           return;
         }
         if (e.pointerType === 'pen') {
           const zStart = tapCoordsInHost(startX, startY, doc)?.zone || '';
           if (zStart.endsWith('l') || zStart.endsWith('r')) {
-            if (dx < 0) view?.goRight(); else view?.goLeft();
+            if (dx < 0) goNextPage(); else goPrevPage();
             void acquireReaderWakeLock();
             return;
           }
@@ -593,8 +593,8 @@
       if (e.deltaMode === 0 && mag < WHEEL_FLIP_PX) return;
       e.preventDefault();
       const dominant = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
-      if (dominant > 0) view?.goRight();
-      else if (dominant < 0) view?.goLeft();
+      if (dominant > 0) goNextPage();
+      else if (dominant < 0) goPrevPage();
       void acquireReaderWakeLock();
     }, { passive: false });
 

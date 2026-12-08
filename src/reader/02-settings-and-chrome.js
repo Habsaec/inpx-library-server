@@ -500,8 +500,8 @@
     if (!action || action === 'none') return;
     void acquireReaderWakeLock();
     switch (action) {
-      case 'prevPage': view?.goLeft?.(); break;
-      case 'nextPage': view?.goRight?.(); break;
+      case 'prevPage': goPrevPage(); break;
+      case 'nextPage': goNextPage(); break;
       case 'toggleChrome': toggleChromeFromCenterTap(); break;
       case 'toc': openPanel('toc'); break;
       case 'search': openPanel('search'); break;

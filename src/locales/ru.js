@@ -2602,6 +2602,7 @@ export const ru = {
   'reader.finish.nextSeries': 'Следующая в серии',
   'reader.finish.readNext': 'Читать следующую',
   'reader.finish.toBook': 'К карточке книги',
+  'reader.finish.backToBook': 'Вернуться к тексту',
   'reader.finish.close': 'Закрыть',
   'readerJs.positionPct': 'Позиция {{n}}%',
   'readerJs.pctOfBook': '{{n}}% книги',

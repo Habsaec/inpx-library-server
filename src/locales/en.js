@@ -2597,6 +2597,7 @@ export const en = {
   'reader.finish.nextSeries': 'Next in series',
   'reader.finish.readNext': 'Read next',
   'reader.finish.toBook': 'Book page',
+  'reader.finish.backToBook': 'Back to text',
   'reader.finish.close': 'Close',
   'readerJs.positionPct': 'Position {{n}}%',
   'readerJs.pctOfBook': '{{n}}% of book',

@@ -950,8 +950,8 @@ import {
     if (!action || action === 'none') return;
     void acquireReaderWakeLock();
     switch (action) {
-      case 'prevPage': view?.goLeft?.(); break;
-      case 'nextPage': view?.goRight?.(); break;
+      case 'prevPage': goPrevPage(); break;
+      case 'nextPage': goNextPage(); break;
       case 'toggleChrome': toggleChromeFromCenterTap(); break;
       case 'toc': openPanel('toc'); break;
       case 'search': openPanel('search'); break;
@@ -1701,7 +1701,6 @@ import {
       if (response?.markedRead && !autoReadToastShown) {
         autoReadToastShown = true;
         toast(rt('readerJs.autoMarkedRead'));
-        void openFinishDialog();
       }
     } catch (error) {
       if (error?.status === 409 && error?.data?.current) {
@@ -1760,15 +1759,56 @@ import {
     }
   }
 
+  function isFinishDialogOpen() {
+    const overlay = $('finish-overlay');
+    return Boolean(overlay && !overlay.hidden);
+  }
+
+  function goNextPage() {
+    if (!view) return;
+    if (isFinishDialogOpen()) return;
+    if (view.renderer?.atEnd) {
+      void openFinishDialog();
+      return;
+    }
+    view.goRight?.();
+  }
+
+  function goPrevPage() {
+    if (isFinishDialogOpen()) {
+      closeFinishDialog();
+      return;
+    }
+    view?.goLeft?.();
+  }
+
   function wireFinishDialogOnce() {
     if (finishDialogWired) return;
     finishDialogWired = true;
     $('finish-backdrop')?.addEventListener('click', closeFinishDialog);
     $('finish-close-x')?.addEventListener('click', closeFinishDialog);
     $('finish-close-btn')?.addEventListener('click', closeFinishDialog);
+    const overlay = $('finish-overlay');
+    if (overlay) {
+      let sx = 0;
+      let sy = 0;
+      overlay.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }
+      }, { passive: true });
+      overlay.addEventListener('touchend', (e) => {
+        if (!sx || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - sx;
+        const dy = e.changedTouches[0].clientY - sy;
+        sx = 0; sy = 0;
+        if (dx > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) closeFinishDialog();
+      }, { passive: true });
+    }
     document.addEventListener('keydown', (e) => {
-      const overlay = $('finish-overlay');
-      if (e.key === 'Escape' && overlay && !overlay.hidden) closeFinishDialog();
+      if (!isFinishDialogOpen()) return;
+      if (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'h') {
+        e.preventDefault();
+        closeFinishDialog();
+      }
     });
     $('finish-stars')?.addEventListener('click', (e) => {
       const btn = e.target?.closest?.('[data-finish-star]');
@@ -1782,6 +1822,17 @@ import {
     const overlay = $('finish-overlay');
     if (!overlay) return;
     wireFinishDialogOnce();
+    if (typeof getEffectiveBgColor === 'function' && typeof getEffectiveTextColor === 'function') {
+      const bg = getEffectiveBgColor();
+      const fg = getEffectiveTextColor();
+      overlay.style.background = bg;
+      overlay.style.color = fg;
+      const card = overlay.querySelector('.finish-card');
+      if (card) {
+        card.style.background = bg;
+        card.style.color = fg;
+      }
+    }
     overlay.hidden = false;
     const nextWrap = $('finish-next-wrap');
     if (nextWrap) nextWrap.hidden = true;
@@ -3240,8 +3291,8 @@ import {
       scheduleChromeHide();
       return;
     }
-    if (k === 'ArrowLeft' || k === 'h') { e.preventDefault(); view?.goLeft(); }
-    if (k === 'ArrowRight' || k === 'l' || k === ' ') { e.preventDefault(); view?.goRight(); }
+    if (k === 'ArrowLeft' || k === 'h') { e.preventDefault(); goPrevPage(); }
+    if (k === 'ArrowRight' || k === 'l' || k === ' ') { e.preventDefault(); goNextPage(); }
   }
   document.addEventListener('keydown', handleKeydown);
 
@@ -3792,14 +3843,14 @@ import {
       /* Мышь: горизонтальный свайп с любого места (как у многих десктоп-ридеров). Перо: только с края — иначе мешает выделению. */
       if (adx > 30 && adx > ady * 2 && dt < 800) {
         if (e.pointerType === 'mouse') {
-          if (dx < 0) view?.goRight(); else view?.goLeft();
+          if (dx < 0) goNextPage(); else goPrevPage();
           void acquireReaderWakeLock();
           return;
         }
         if (e.pointerType === 'pen') {
           const zStart = tapCoordsInHost(startX, startY, doc)?.zone || '';
           if (zStart.endsWith('l') || zStart.endsWith('r')) {
-            if (dx < 0) view?.goRight(); else view?.goLeft();
+            if (dx < 0) goNextPage(); else goPrevPage();
             void acquireReaderWakeLock();
             return;
           }
@@ -3840,8 +3891,8 @@ import {
       if (e.deltaMode === 0 && mag < WHEEL_FLIP_PX) return;
       e.preventDefault();
       const dominant = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
-      if (dominant > 0) view?.goRight();
-      else if (dominant < 0) view?.goLeft();
+      if (dominant > 0) goNextPage();
+      else if (dominant < 0) goPrevPage();
       void acquireReaderWakeLock();
     }, { passive: false });
 

@@ -521,7 +521,6 @@
       if (response?.markedRead && !autoReadToastShown) {
         autoReadToastShown = true;
         toast(rt('readerJs.autoMarkedRead'));
-        void openFinishDialog();
       }
     } catch (error) {
       if (error?.status === 409 && error?.data?.current) {
@@ -580,15 +579,56 @@
     }
   }
 
+  function isFinishDialogOpen() {
+    const overlay = $('finish-overlay');
+    return Boolean(overlay && !overlay.hidden);
+  }
+
+  function goNextPage() {
+    if (!view) return;
+    if (isFinishDialogOpen()) return;
+    if (view.renderer?.atEnd) {
+      void openFinishDialog();
+      return;
+    }
+    view.goRight?.();
+  }
+
+  function goPrevPage() {
+    if (isFinishDialogOpen()) {
+      closeFinishDialog();
+      return;
+    }
+    view?.goLeft?.();
+  }
+
   function wireFinishDialogOnce() {
     if (finishDialogWired) return;
     finishDialogWired = true;
     $('finish-backdrop')?.addEventListener('click', closeFinishDialog);
     $('finish-close-x')?.addEventListener('click', closeFinishDialog);
     $('finish-close-btn')?.addEventListener('click', closeFinishDialog);
+    const overlay = $('finish-overlay');
+    if (overlay) {
+      let sx = 0;
+      let sy = 0;
+      overlay.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }
+      }, { passive: true });
+      overlay.addEventListener('touchend', (e) => {
+        if (!sx || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - sx;
+        const dy = e.changedTouches[0].clientY - sy;
+        sx = 0; sy = 0;
+        if (dx > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) closeFinishDialog();
+      }, { passive: true });
+    }
     document.addEventListener('keydown', (e) => {
-      const overlay = $('finish-overlay');
-      if (e.key === 'Escape' && overlay && !overlay.hidden) closeFinishDialog();
+      if (!isFinishDialogOpen()) return;
+      if (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'h') {
+        e.preventDefault();
+        closeFinishDialog();
+      }
     });
     $('finish-stars')?.addEventListener('click', (e) => {
       const btn = e.target?.closest?.('[data-finish-star]');
@@ -602,6 +642,17 @@
     const overlay = $('finish-overlay');
     if (!overlay) return;
     wireFinishDialogOnce();
+    if (typeof getEffectiveBgColor === 'function' && typeof getEffectiveTextColor === 'function') {
+      const bg = getEffectiveBgColor();
+      const fg = getEffectiveTextColor();
+      overlay.style.background = bg;
+      overlay.style.color = fg;
+      const card = overlay.querySelector('.finish-card');
+      if (card) {
+        card.style.background = bg;
+        card.style.color = fg;
+      }
+    }
     overlay.hidden = false;
     const nextWrap = $('finish-next-wrap');
     if (nextWrap) nextWrap.hidden = true;

@@ -701,7 +701,7 @@
       scheduleChromeHide();
       return;
     }
-    if (k === 'ArrowLeft' || k === 'h') { e.preventDefault(); view?.goLeft(); }
-    if (k === 'ArrowRight' || k === 'l' || k === ' ') { e.preventDefault(); view?.goRight(); }
+    if (k === 'ArrowLeft' || k === 'h') { e.preventDefault(); goPrevPage(); }
+    if (k === 'ArrowRight' || k === 'l' || k === ' ') { e.preventDefault(); goNextPage(); }
   }
   document.addEventListener('keydown', handleKeydown);
