@@ -127,7 +127,7 @@ test('background scheduling waits for an active request', async () => {
     await delay(80);
     assert.deepEqual(state(), { dirty: 1, generation });
   } finally { release(); }
-  await waitFor(isActiveBooksProjectionFresh);
+  await waitFor(() => isActiveBooksProjectionFresh() && !isBackgroundMaintenanceBusy());
 });
 
 test('source enable changes require a full pass; unchanged values do not', async () => {
@@ -163,7 +163,7 @@ test('scheduled projection maintenance waits for a live indexing process', async
     setMeta('index_pid', '');
     setMeta('index_heartbeat', '');
   }
-  await waitFor(isActiveBooksProjectionFresh);
+  await waitFor(() => isActiveBooksProjectionFresh() && !isBackgroundMaintenanceBusy());
 });
 
 test('a filter change during a pass is rebuilt before the new fingerprint is published', async () => {
@@ -178,6 +178,7 @@ test('a filter change during a pass is rebuilt before the new fingerprint is pub
       changing = rebuildActiveBooksView();
     } });
     await changing;
+    assert.equal(changed, true);
     assert.equal(isActiveBooksProjectionFresh(), true);
     assert.equal(visible('projection-a'), true);
     assert.equal(visible('projection-b'), false);
