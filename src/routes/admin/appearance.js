@@ -101,7 +101,6 @@ function uiSettingsInputFromForm(body, dynamicThemeFromBg = isFormFlagEnabled(bo
     showHeader: isFormFlagEnabled(body.showHeader),
     showLogo: isFormFlagEnabled(body.showLogo),
     showLogoOnLogin: isFormFlagEnabled(body.showLogoOnLogin),
-    showAppDownload: isFormFlagEnabled(body.showAppDownload),
     manuscriptWash: isFormFlagEnabled(body.manuscriptWash),
     book3d: isFormFlagEnabled(body.book3d),
     pageTransitions: isFormFlagEnabled(body.pageTransitions),
@@ -176,6 +175,7 @@ export function registerAdminAppearanceRoutes(app, {
       homeSubtitle: getSetting('home_subtitle') || '',
       homeNewestCount: getSetting('home_newest_count') || '',
       homeNewestCountDefault: config.homeNewestCount,
+      showAppDownload: getSetting('ui_show_app_download') !== '0',
       mainLook: {
         backgroundUrl: main.backgroundUrl,
         headerUrl: main.headerUrl,
@@ -231,11 +231,14 @@ export function registerAdminAppearanceRoutes(app, {
         const homeNewestCount = Math.max(1, Math.min(200, Math.floor(Number(rawHomeNewestCount) || config.homeNewestCount)));
         setSetting('home_newest_count', String(homeNewestCount));
       }
+      const showAppDownload = isFormFlagEnabled(req.body.showAppDownload);
+      setSetting('ui_show_app_download', showAppDownload ? '1' : '0');
       afterAppearanceChange();
       logSystemEvent('info', 'settings', 'ui site settings updated', {
         actor: req.user.username,
         siteName: name || '(default)',
         homeSubtitle: subtitle || '(default)',
+        showAppDownload,
       });
       res.redirect(listPath(t('admin.ui.flashSaved')));
     } catch (error) {

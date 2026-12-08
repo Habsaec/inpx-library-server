@@ -82,7 +82,7 @@ function renderAppearanceEditorHead(editedTheme = null, themeSets = {}, csrfToke
 }
 
 /** The site-wide content card: its own form, never part of a theme. */
-function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCount = '', homeNewestCountDefault = 12, csrfToken = '' }) {
+function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCount = '', homeNewestCountDefault = 12, showAppDownload = true, csrfToken = '' }) {
   return `
       <form class="admin-card ui-site-settings-form" method="post" action="/admin/settings/site">
         ${csrfHiddenField(csrfToken)}
@@ -102,6 +102,12 @@ function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCo
           <label for="admin-home-newest-count">${escapeHtml(t('admin.homeNewestCount'))}</label>
           <input id="admin-home-newest-count" name="homeNewestCount" type="number" min="1" max="200" step="1" value="${escapeHtml(homeNewestCount)}" placeholder="${escapeHtml(String(homeNewestCountDefault))}" autocomplete="off">
           <span class="admin-field-hint">${escapeHtml(tp('admin.homeNewestCountHint', { default: homeNewestCountDefault }))}</span>
+        </div>
+        <div class="admin-field-group">
+          <label class="admin-checkbox-label">
+            <input type="checkbox" name="showAppDownload" value="1" ${showAppDownload !== false ? 'checked' : ''}>
+            ${escapeHtml(t('admin.ui.showAppDownload'))}
+          </label>
         </div>
         <div class="admin-actions-row">
           <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
@@ -289,7 +295,7 @@ function renderScheduleSection({ schedule = {}, upcoming = [] } = {}, csrfToken 
 /** Page 1 of Admin → Appearance: what the site shows, site-wide content, every theme and the schedule. */
 export function renderAdminAppearance({
   user, stats, indexStatus, siteName = '', homeSubtitle = '', homeNewestCount = '',
-  homeNewestCountDefault = 12, mainLook = {}, flash = '', csrfToken = '',
+  homeNewestCountDefault = 12, showAppDownload = true, mainLook = {}, flash = '', csrfToken = '',
   themeSets = { sets: [], schedule: { mode: 'off' }, active: null, upcoming: [] },
 }) {
   const flashType = flash === t('admin.ui.sets.errorNotFound') ? 'error' : 'success';
@@ -297,7 +303,7 @@ export function renderAdminAppearance({
     ${flash ? renderAlert(flashType, flash) : ''}
     <div class="admin-appearance-layout">
       <p class="admin-page-intro">${escapeHtml(t('admin.ui.sets.listIntro'))}</p>
-      ${renderSiteSettingsCard({ siteName, homeSubtitle, homeNewestCount, homeNewestCountDefault, csrfToken })}
+      ${renderSiteSettingsCard({ siteName, homeSubtitle, homeNewestCount, homeNewestCountDefault, showAppDownload, csrfToken })}
       ${renderThemeCardsSection({ sets: themeSets.sets || [], schedule: themeSets.schedule || {}, active: themeSets.active || null, mainLook, csrfToken })}
       ${renderScheduleSection({ schedule: themeSets.schedule || {}, upcoming: themeSets.upcoming || [] }, csrfToken)}
     </div>`;
@@ -522,11 +528,6 @@ export function renderAdminAppearanceTheme({
           </label>`)}
         <hr class="admin-divider">
         ${assetBlock('favicon', t('admin.ui.faviconTitle'), t('admin.ui.faviconHint'), faviconPreview, Boolean(ui.faviconUrl))}
-        <hr class="admin-divider">
-        <label class="admin-checkbox-label">
-          <input type="checkbox" form="ui-main-form" name="showAppDownload" value="1" ${ui.showAppDownload !== false ? 'checked' : ''}>
-          ${escapeHtml(t('admin.ui.showAppDownload'))}
-        </label>
       </div>
 
       <div class="admin-card">

@@ -516,18 +516,18 @@ test('seasonal decoration is an appearance setting carried by themes', () => {
   setSetting('ui_decor', '');
 });
 
-test('the app-download QR toggle is carried by themes', () => {
-  assert.ok(THEME_SET_KEYS.includes('ui_show_app_download'));
-  saveUiSettings({ showAppDownload: true });
+test('the app-download QR toggle is site-wide and not owned by theme sets', () => {
+  assert.ok(!THEME_SET_KEYS.includes('ui_show_app_download'));
+  saveUiSettings({ showAppDownload: false });
   const theme = createThemeSet({ name: 'QR' });
   try {
-    assert.equal(theme.settings.ui_show_app_download, '1', 'a new set copies the main value');
-    updateThemeSetSettings(theme.id, { ui_show_app_download: '0' });
-    const edited = getThemeSet(theme.id);
-    assert.equal(edited.settings.ui_show_app_download, '0');
-    runWithThemeSetPreview(edited, () => {
-      assert.equal(themeSetSetting('ui_show_app_download'), '0', 'the set value wins over the main look');
-      runWithBaseAppearance(() => assert.equal(themeSetSetting('ui_show_app_download'), '1', 'the main look is untouched'));
+    assert.equal(theme.settings.ui_show_app_download, undefined, 'theme sets do not snapshot the site-wide QR toggle');
+    runWithThemeSetPreview(theme, () => {
+      assert.equal(getUiCustomization().showAppDownload, false, 'site-wide setting applies inside a theme preview');
+    });
+    saveUiSettings({ showAppDownload: true });
+    runWithThemeSetPreview(theme, () => {
+      assert.equal(getUiCustomization().showAppDownload, true, 'toggling the site-wide setting updates every theme');
     });
   } finally {
     deleteThemeSet(theme.id);
