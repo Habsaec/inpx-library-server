@@ -645,6 +645,10 @@
 
   /* ===== Keyboard ===== */
   function handleKeydown(e) {
+    if (lookupDialog.open) {
+      if (e.key === 'Escape') selectionLookup.close();
+      return;
+    }
     if (isFootnoteOverlayOpen()) {
       if (e.key === 'Escape') {
         e.preventDefault();

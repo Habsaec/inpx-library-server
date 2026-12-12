@@ -112,8 +112,19 @@ ${renderInlineDomBootScript()}
   <span class="rsm-sep"></span>
   <button type="button" class="rsm-btn" id="rsm-note" title="${escapeHtml(t('readerJs.addNote'))}">${escapeHtml(t('readerJs.addNote'))}</button>` : ''}
   <button type="button" class="rsm-btn" id="rsm-copy" title="${escapeHtml(t('readerJs.copy'))}">${escapeHtml(t('readerJs.copy'))}</button>
+  <button type="button" class="rsm-btn" id="rsm-mentions" title="${escapeHtml(t('readerJs.earlierMentions'))}">${escapeHtml(t('readerJs.earlierMentions'))}</button>
+  <button type="button" class="rsm-btn" id="rsm-dict" title="${escapeHtml(t('readerJs.dictionary'))}">${escapeHtml(t('readerJs.dictionary'))}</button>
   <button type="button" class="rsm-btn rsm-btn-danger" id="rsm-remove" title="${escapeHtml(t('readerJs.remove'))}" hidden>${escapeHtml(t('readerJs.remove'))}</button>
 </div>
+
+<dialog id="reader-lookup" class="reader-lookup" aria-labelledby="lookup-title">
+  <header class="lookup-header">
+    <h2 id="lookup-title" data-lookup-title></h2>
+    <button type="button" class="panel-close" data-lookup-close aria-label="${escapeHtml(t('reader.close'))}">&times;</button>
+  </header>
+  <div class="lookup-word" data-lookup-word></div>
+  <div class="lookup-results" data-lookup-results role="status" aria-live="polite"></div>
+</dialog>
 
 <div class="reader-note-editor" id="reader-note-editor" aria-hidden="true">
   <div class="rne-card">

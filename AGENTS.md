@@ -49,6 +49,8 @@ in `docs/agents/<topic>.md` plus one row in the table below.
 - Product priority: web UI and Android reader are **equal clients** — a user-facing feature is done only when it works in both (see «Feature parity» above). Admin and server-maintenance features stay web-only
 
 FB2 position and bookmark compatibility across section layouts is specified in `docs/agents/reader-sync.md`.
+Selection dictionary and spoiler-safe previous mentions share public/reader-shared/selection-lookup.js with Android. The dictionary API and range-bound excerpt contract are in docs/agents/reader-sync.md.
+
 Book-scoped bookmark and annotation mutations require the matching book id. An already absent row returns 404, which both clients treat as a completed deletion.
 
 TTS player/voice selection and speech errors are shared by web and Android in `public/reader-shared/reader-tts.js`. Android screen-off playback, media volume keys and foreground-service lifecycle are native-only; see `docs/agents/android-app.md`. These require no server API.

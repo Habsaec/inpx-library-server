@@ -1,5 +1,6 @@
 import '/foliate/view.js?v=tts-hl1';
 import { Overlayer } from '/foliate/overlayer.js?v=fb2seek4';
+import { createSelectionLookup } from '/reader-shared/selection-lookup.js';
 import {
   FootnoteHandler,
   footnoteTargetFragmentFromHref,
@@ -2365,7 +2366,7 @@ import {
   function maybeShowSelMenu(doc) {
     // Подсветка озвучки рисуется оверлеем, не Selection: выделение во время TTS — от пользователя
     // (в меню есть «Читать отсюда»).
-    if (panelOverlay.classList.contains('is-open') || isFootnoteOverlayOpen()) { hideSelMenu(); return; }
+    if (lookupDialog.open || panelOverlay.classList.contains('is-open') || isFootnoteOverlayOpen()) { hideSelMenu(); return; }
     const sel = doc.getSelection?.();
     if (!sel || sel.isCollapsed || !sel.rangeCount) {
       if (!activeSel?.existing) { hideSelMenu(); activeSel = null; }
@@ -2434,6 +2435,24 @@ import {
     if (!text) return;
     try { await navigator.clipboard.writeText(text); toast(rt('readerJs.copied')); }
     catch { toast(rt('readerJs.copyFailed')); }
+  }
+  const lookupDialog = $('reader-lookup');
+  const selectionLookup = createSelectionLookup({
+    dialog: lookupDialog, t: rt, getLocale: rLocale,
+    async lookupDictionary({ word, lang, target }, signal) {
+      const params = new URLSearchParams({ word, lang, target });
+      const response = await fetch('/api/reader-dictionary?' + params, { credentials: 'same-origin', signal });
+      if (!response.ok) throw new Error('Dictionary unavailable');
+      return response.json();
+    },
+  });
+  function openSelectionLookup(mode) {
+    if (!activeSel || !view) return;
+    const selection = activeSel;
+    hideSelMenu();
+    activeSel = null;
+    selection.doc?.getSelection()?.removeAllRanges();
+    void selectionLookup.open(mode, selection, view);
   }
   async function removeActiveAnnotation() {
     const a = activeSel?.existing;
@@ -2556,6 +2575,8 @@ import {
     m?.querySelectorAll('.rsm-color').forEach(b => b.addEventListener('click', () => createHighlightFromSel(b.dataset.color)));
     $('rsm-note')?.addEventListener('click', openNoteEditor);
     $('rsm-copy')?.addEventListener('click', copySelText);
+    $('rsm-mentions')?.addEventListener('click', () => openSelectionLookup('mentions'));
+    $('rsm-dict')?.addEventListener('click', () => openSelectionLookup('dictionary'));
     $('rsm-remove')?.addEventListener('click', removeActiveAnnotation);
     $('rne-cancel')?.addEventListener('click', closeNoteEditor);
     $('rne-save')?.addEventListener('click', saveNoteEditor);
@@ -3235,6 +3256,10 @@ import {
 
   /* ===== Keyboard ===== */
   function handleKeydown(e) {
+    if (lookupDialog.open) {
+      if (e.key === 'Escape') selectionLookup.close();
+      return;
+    }
     if (isFootnoteOverlayOpen()) {
       if (e.key === 'Escape') {
         e.preventDefault();

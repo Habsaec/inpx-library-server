@@ -225,7 +225,7 @@ Keep your books in [Calibre](https://calibre-ebook.com)? Add the library folder 
 | | |
 |---|---|
 | **Catalog and search** | Full-text search with suggestions and typo correction · authors, series, genres, languages · filters (genre AND / OR, language, format, year, rating) · new arrivals, recommendations, similar books · curated lists (classics, school curriculum, science fiction and your own lists) |
-| **Reading** | FB2 and EPUB in the browser: themes, fonts, bookmarks, color-coded notes, read aloud · position syncs with your phone without «jumps» · export notes to Markdown / HTML |
+| **Reading** | FB2 and EPUB in the browser: themes, fonts, bookmarks, color-coded notes, read aloud, dictionary / translation and mentions before the selected word · position syncs with your phone without «jumps» · export notes to Markdown / HTML |
 | **Personal library** | Reading · Want to read · Finished · My ratings · favorite authors and series · «New from favorites» · shelves and smart shelves · yearly goal and stats · import from Goodreads / LiveLib |
 | **Delivery** | FB2, FB2.ZIP; from FB2 via [fb2cng](https://github.com/rupor-github/fb2cng): EPUB 2/3, KEPUB, KFX, AZW8, AZW3, PDF, TXT, Markdown (no MOBI conversion — MOBI files are served as is) · batch ZIP · send to an e-reader by e-mail (Kindle, PocketBook, Kobo) and to Telegram |
 | **Clients** | Android app · OPDS 1.x / 2 with reading progress · KOReader progress sync (KOSync) · Telegram bot with search |
@@ -233,6 +233,8 @@ Keep your books in [Calibre](https://calibre-ebook.com)? Add the library folder 
 | **Admin** | Users and permissions, anonymous access, OIDC / SSO · SMTP and Telegram · look and feel (full themes: palette, background, light and dark headers, logo and font, seasonal decoration) · monitoring, log, backup, update from ZIP |
 
 The interface is available in English and Russian, with light, dark and automatic themes. Rebuilding the index or removing a source never loses users' bookmarks, positions or shelves.
+
+Select a word in the book and choose **Dictionary / Translation** or **Earlier mentions** in the web or Android reader. The dictionary uses Wiktionary / Free Dictionary through the server and caches the result. Definitions or translations follow the interface language when available, with an English fallback. Earlier mentions shows up to 40 nearest matches before the selection, with excerpts clipped at the same boundary. On Android this search works offline, while dictionary lookup needs a server connection.
 
 ## Android app
 

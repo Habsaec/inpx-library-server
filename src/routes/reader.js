@@ -4,7 +4,9 @@ import {
   progressToFraction,
   shouldIdleSteal,
 } from '../../public/position-sync.js';
-import { requireApiAuth } from '../middleware/auth.js';
+import { requireApiAuth, requireBrowseAuth } from '../middleware/auth.js';
+import { getDictionaryStatus, lookupLocalDictionary } from '../services/stardict-dictionary.js';
+import { dictionaryQuery, lookupDictionary } from '../services/reader-dictionary.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { t } from '../i18n.js';
 import { asyncHandler } from '../utils/async-handler.js';
@@ -39,6 +41,28 @@ function readerBookKnown(bookId) {
  * Reader-related API routes: position tracking, bookmarks, reading history.
  */
 export function registerReaderRoutes(app) {
+  /* ── Reader dictionary ────────────────────────────────────────── */
+
+  app.get('/api/reader-dictionary/status', requireBrowseAuth, (req, res) => {
+    res.set('Cache-Control', 'private, max-age=30').json(getDictionaryStatus());
+  });
+
+  app.get('/api/reader-dictionary', requireBrowseAuth, asyncHandler(async (req, res) => {
+    if (req.query.target === undefined && req.query.lang === undefined) {
+      // Older clients explicitly use the local StarDict catalog.
+      const result = lookupLocalDictionary(req.query.word);
+      if (!result) return apiFail(res, 400, ApiErrorCode.VALIDATION, t('readerJs.dictionaryInvalid'));
+      return res.set('Cache-Control', 'private, max-age=300').json(result);
+    }
+    const query = dictionaryQuery(req.query);
+    if (!query) return apiFail(res, 400, ApiErrorCode.VALIDATION, t('readerJs.dictionaryInvalid'));
+    try {
+      return res.set('Cache-Control', 'private, no-store').json(await lookupDictionary(query));
+    } catch {
+      return apiFail(res, 503, ApiErrorCode.SERVICE_UNAVAILABLE, t('readerJs.lookupUnavailable'));
+    }
+  }));
+
   /* ── Reading position ──────────────────────────────────────────── */
 
   app.get('/api/books/:id/position', requireApiAuth, asyncHandler(async (req, res) => {

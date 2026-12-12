@@ -1,5 +1,6 @@
 import '/foliate/view.js?v=tts-hl1';
 import { Overlayer } from '/foliate/overlayer.js?v=fb2seek4';
+import { createSelectionLookup } from '/reader-shared/selection-lookup.js';
 import {
   FootnoteHandler,
   footnoteTargetFragmentFromHref,

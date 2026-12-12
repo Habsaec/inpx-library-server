@@ -1637,3 +1637,21 @@ html[data-eink="1"] .finish-backdrop{background:rgba(0,0,0,.25)}
 html[data-eink="1"] .finish-card{box-shadow:none;border:2px solid var(--r-fg,#000)}
 html[data-eink="1"] .finish-star.is-active{color:var(--r-fg,#000)}
 html[data-eink="1"] .finish-btn-primary{background:var(--r-fg,#000);color:var(--r-bg,#fff)}
+
+/* Word lookup and spoiler-safe previous mentions, shared with Android. */
+.reader-lookup{box-sizing:border-box;width:min(520px,calc(100vw - 32px));max-height:80dvh;padding:20px;border:1px solid var(--r-border);border-radius:12px;background:var(--r-bg);color:var(--r-fg);font:16px/1.5 system-ui,sans-serif;overflow:auto}
+.reader-lookup::backdrop{background:rgba(0,0,0,.4)}
+.lookup-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.lookup-header h2{margin:0;font:600 16px/1.4 system-ui,sans-serif}
+.lookup-word{font-size:22px;font-weight:600;overflow-wrap:anywhere;margin:12px 0}
+.lookup-results{overflow-wrap:anywhere}
+.lookup-results ol{padding-left:24px;margin:0}
+.lookup-results li+li{margin-top:12px}
+.lookup-results small{display:block;margin-top:16px;color:var(--r-muted)}
+.lookup-results a{color:var(--r-accent)}
+.lookup-results mark{background:var(--r-accent);color:var(--r-bg);padding:0 2px}
+html[data-eink="1"] .reader-lookup{border:2px solid var(--r-fg);border-radius:0;box-shadow:none}
+
+.reader-sel-menu{flex-wrap:wrap;max-width:calc(100vw - 32px);border-radius:16px;box-sizing:border-box}
+
+.reader-lookup{margin:auto;inset:0}

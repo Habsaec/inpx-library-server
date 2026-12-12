@@ -15,3 +15,5 @@ description: INPX Book Reader — an Android reader for your server.
 Reading position, bookmarks, notes, Reading, Want to read, ratings, shelves and favorites live on the server and are shared by the web and the app. Positions sync without «jumps»: if a book is open on another device, the app asks which position to take.
 
 You can keep several accounts and switch between them in **Profile → Switch**: downloaded books are shared, while each account's data is kept separately.
+
+Select a word in the book and choose **Dictionary / Translation** or **Earlier mentions** in the web or Android reader. The dictionary uses Wiktionary / Free Dictionary through the server and caches the result. Definitions or translations follow the interface language when available, with an English fallback. Earlier mentions shows up to 40 nearest matches before the selection, with excerpts clipped at the same boundary. On Android this search works offline, while dictionary lookup needs a server connection.
