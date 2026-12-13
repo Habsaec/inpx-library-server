@@ -204,6 +204,13 @@ async function loadReflowPage(page) {
     return { html: pageTextHtml(paras), size: Math.max(1, text.length) }
 }
 
+async function createPageTextDocument(pdf, index) {
+    const page = await pdf.getPage(index + 1)
+    const content = await page.getTextContent()
+    const paras = linesToParas(textLines(content.items || []))
+    return new DOMParser().parseFromString(pageTextHtml(paras), 'text/html')
+}
+
 function pageBook(pdf) {
     const book = { rendition: { layout: 'pre-paginated', spread: 'none' }, pdfMode: 'page' }
     const cache = new Map()
@@ -216,6 +223,7 @@ function pageBook(pdf) {
             cache.set(i, url)
             return url
         },
+        createDocument: () => createPageTextDocument(pdf, i),
         size: 1000,
     }))
     book.isExternal = uri => /^\w+:/i.test(uri)
@@ -260,6 +268,7 @@ function reflowBook(pdf) {
             cache.set(i, value)
             return value
         },
+        createDocument: () => createPageTextDocument(pdf, i),
         size: 1200,
         linear: 'yes',
     }))

@@ -2,7 +2,7 @@
  * Очередь обслуживания SQLite в отдельном потоке.
  * Поток HTTP только отправляет задание и принимает ответ.
  */
-import cluster from 'node:cluster';
+import { isClusterLeader } from '../utils/cluster-leader.js';
 import { Worker } from 'node:worker_threads';
 import { config } from '../config.js';
 
@@ -16,7 +16,7 @@ const pending = new Map();
 
 /** Периодический checkpoint и прогрев статистики — в одном процессе кластера. */
 export function shouldRunDbMaintenanceInThisProcess() {
-  return !cluster.isWorker || cluster.worker.id === 1;
+  return isClusterLeader();
 }
 
 function failPending(err) {

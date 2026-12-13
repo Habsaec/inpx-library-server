@@ -555,6 +555,7 @@ export class Paginator extends HTMLElement {
     #textOffset = null
     #textQuote = ''
     #layoutHeld = false
+    #loadingView = false
     /** Share of the current section, 0–1. Updated on user page turns; re-applied after reflow. */
     #sectionFrac = null
     #justAnchored = false
@@ -822,7 +823,7 @@ export class Paginator extends HTMLElement {
                 // Images/fonts grow the column strip. Re-seeking the text pin
                 // here flips pages back and forth while the user is reading,
                 // except when the initial render landed on leading sentinel page 0.
-                if (!this.scrolled && this.pages > 2 && this.page === 0) {
+                if (!this.#loadingView && !this.#touchScrolled && !this.scrolled && this.pages > 2 && this.page === 0) {
                     void this.#scrollToPage(1, 'expand')
                 }
             },
@@ -965,19 +966,15 @@ export class Paginator extends HTMLElement {
             && Math.abs(inline - this.#lastBoxInline) < 1
             && Math.abs(block - this.#lastBoxBlock) < 1
         if (unchanged) return
-        const prevInline = this.#lastBoxInline
-        const prevBlock = this.#lastBoxBlock
+        const hadLayout = this.#lastBoxInline > 0
         this.#view.render(this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,
+            background: this.#view.docBackground,
         }))
         this.#lastBoxInline = inline
         this.#lastBoxBlock = block
-        if (this.#layoutHeld) return
-        const viewportChanged = prevInline > 8 && (
-            Math.abs(inline - prevInline) > 8 || Math.abs(block - prevBlock) > 8
-        )
-        if (!viewportChanged) return
+        if (this.#layoutHeld || this.#loadingView || !hadLayout) return
         this.#restoreAfterReflow()
     }
     get scrolled() {
@@ -1174,16 +1171,16 @@ export class Paginator extends HTMLElement {
             this.containerPosition + delta))
     }
 
-    snap(vx, vy) {
+    snap(vx, vy, touch = this.#touchState) {
         if (!this.#scrollBounds) return
         const velocity = this.#vertical ? vy : vx
         const { pages, size } = this
         if (!(size > 0)) return
 
-        const startPage = this.#touchState?.startPage != null ? this.#touchState.startPage : this.page
+        const startPage = touch?.startPage ?? this.page
         const startOffset = size * (this.#rtl ? -startPage : startPage)
         const displacement = (this.containerPosition - startOffset) * (this.#rtl ? -1 : 1)
-        const v = (isNaN(velocity) ? 0 : velocity) * (this.#rtl ? -1 : 1)
+        const v = (Number.isFinite(velocity) ? velocity : 0) * (this.#rtl ? -1 : 1)
 
         let pageDelta = 0
         if (displacement > size * 0.18 || v > 0.15) {
@@ -1197,9 +1194,15 @@ export class Paginator extends HTMLElement {
         const hasNext = this.#adjacentIndex(1) != null
         const minPage = hasPrev || pages <= 2 ? 0 : 1
         const maxPage = hasNext || pages <= 2 ? Math.max(0, pages - 1) : Math.max(1, pages - 2)
+        const drag = (this.#vertical ? touch?.dy : touch?.dx) * (this.#rtl ? -1 : 1)
+        const pastEnd = !hasNext && startPage >= maxPage && (pageDelta > 0 || drag > 56)
         page = Math.max(minPage, Math.min(maxPage, page))
 
         this.#scrollToPage(page, 'snap').then(() => {
+            if (pastEnd) {
+                this.dispatchEvent(new Event('book-end'))
+                return
+            }
             const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
             if (!dir || this.#adjacentIndex(dir) == null) return
             this.#beginSectionTurn(dir < 0)
@@ -1305,7 +1308,7 @@ export class Paginator extends HTMLElement {
         const touch = e.changedTouches[0]
         const x = touch.screenX, y = touch.screenY
         const dx = state.x - x, dy = state.y - y
-        const dt = e.timeStamp - state.t
+        const dt = Math.max(1, e.timeStamp - state.t)
         state.dx += dx
         state.dy += dy
 
@@ -1349,7 +1352,7 @@ export class Paginator extends HTMLElement {
             state.t = e.timeStamp
             return
         }
-        if (!this.#touchScrolled && held > 350 && travel < 18 && Math.abs(totalDy) >= Math.abs(totalDx)) {
+        if (!this.#touchScrolled && held > 350 && travel < 18) {
             state.selecting = true
             if (this.#selectionPin == null) this.#selectionPin = state.startPos
             return
@@ -1389,21 +1392,28 @@ export class Paginator extends HTMLElement {
         }
         if (this.scrolled) {
             const thresh = 56
-            if (overscroll > thresh && this.#adjacentIndex(1) != null) void this.next()
+            if (overscroll > thresh) {
+                if (this.atEnd) this.dispatchEvent(new Event('book-end'))
+                else if (this.#adjacentIndex(1) != null) void this.next()
+            }
             else if (overscroll < -thresh && this.#adjacentIndex(-1) != null) void this.prev()
             return
         }
         if (e?.defaultPrevented) return
-        // Whole gesture must be horizontal, not last-sample lift-off jitter.
-        if (!this.#vertical && state && Math.abs(state.dy || 0) > Math.abs(state.dx || 0)) return
-        if (!touchScrolled) return
+        if (!touchScrolled || !state) return
+        // A diagonal lift-off after the container already started scrolling: snap back to the
+        // starting page instead of leaving the text stuck between two columns.
+        if (!this.#vertical && Math.abs(state.dy) > Math.abs(state.dx)) {
+            void this.#scrollToPage(state.startPage, 'snap')
+            return
+        }
 
         // XXX: Firefox seems to report scale as 1... sometimes...?
         // at this point I'm basically throwing `requestAnimationFrame` at
         // anything that doesn't work
         requestAnimationFrame(() => {
-            if (globalThis.visualViewport.scale === 1)
-                this.snap(this.#touchState.vx, this.#touchState.vy)
+            if (globalThis.visualViewport.scale === 1 && this.#touchState === state)
+                this.snap(state.vx, state.vy, state)
         })
     }
     // allows one to process rects as if they were LTR and horizontal
@@ -1540,6 +1550,7 @@ export class Paginator extends HTMLElement {
             this.start - size, this.end - size, this.#getRectMapper())
     }
     #afterScroll(reason) {
+        if (this.#loadingView && reason !== 'navigation' && reason !== 'selection' && reason !== 'display') return
         const range = this.#getVisibleRange()
         if (!range) return
         this.#lastVisibleRange = range
@@ -1547,7 +1558,7 @@ export class Paginator extends HTMLElement {
         if (reason === 'page' || reason === 'snap' || reason === 'scroll' || reason === 'navigation') {
             this.#syncSectionFracFromPage()
         }
-        if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor') {
+        if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor' && reason !== 'expand' && reason !== 'display') {
             const info = textAnchorFromRange(this.#view?.document, range)
             const fromRange = info && Number.isInteger(info.textOffset) ? info.textOffset : null
             const fromPage = this.#textOffsetFromCurrentPage()
@@ -1587,35 +1598,40 @@ export class Paginator extends HTMLElement {
             else this.#anchor = anchor
         }
         this.#index = index
-        const hasFocus = this.#view?.document?.hasFocus()
-        if (src) {
-            const view = this.#createView()
-            const afterLoad = doc => {
-                if (doc.head) {
-                    const $styleBefore = doc.createElement('style')
-                    doc.head.prepend($styleBefore)
-                    const $style = doc.createElement('style')
-                    doc.head.append($style)
-                    this.#styleMap.set(doc, [$styleBefore, $style])
+        this.#loadingView = true
+        try {
+            const hasFocus = this.#view?.document?.hasFocus()
+            if (src) {
+                const view = this.#createView()
+                const afterLoad = doc => {
+                    if (doc.head) {
+                        const $styleBefore = doc.createElement('style')
+                        doc.head.prepend($styleBefore)
+                        const $style = doc.createElement('style')
+                        doc.head.append($style)
+                        this.#styleMap.set(doc, [$styleBefore, $style])
+                    }
+                    onLoad?.({ doc, index })
                 }
-                onLoad?.({ doc, index })
+                const beforeRender = this.#beforeRender.bind(this)
+                await view.load(src, afterLoad, beforeRender)
+                this.dispatchEvent(new CustomEvent('create-overlayer', {
+                    detail: {
+                        doc: view.document, index,
+                        attach: overlayer => view.overlayer = overlayer,
+                    },
+                }))
+                this.#view = view
             }
-            const beforeRender = this.#beforeRender.bind(this)
-            await view.load(src, afterLoad, beforeRender)
-            this.dispatchEvent(new CustomEvent('create-overlayer', {
-                detail: {
-                    doc: view.document, index,
-                    attach: overlayer => view.overlayer = overlayer,
-                },
-            }))
-            this.#view = view
+            let dest = typeof anchor === 'function' ? anchor(this.#view.document) : anchor
+            await this.scrollToAnchor(dest ?? 0, select)
+            if (!this.scrolled && this.pages > 2 && this.page === 0) {
+                await this.#scrollToPage(1, 'display')
+            }
+            if (hasFocus) this.focusView()
+        } finally {
+            this.#loadingView = false
         }
-        let dest = typeof anchor === 'function' ? anchor(this.#view.document) : anchor
-        await this.scrollToAnchor(dest ?? 0, select)
-        if (!this.scrolled && this.pages > 2 && this.page === 0) {
-            await this.#scrollToPage(1, 'display')
-        }
-        if (hasFocus) this.focusView()
     }
     #canGoToIndex(index) {
         return index >= 0 && index <= this.sections.length - 1
@@ -1672,10 +1688,11 @@ export class Paginator extends HTMLElement {
         return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
     }
     get atStart() {
-        return this.#adjacentIndex(-1) == null && this.page <= 1
+        return Boolean(this.#view) && this.#adjacentIndex(-1) == null && (this.scrolled ? this.start <= 2 : this.page <= 1)
     }
     get atEnd() {
-        return this.#adjacentIndex(1) == null && this.page >= this.pages - 2
+        return Boolean(this.#view) && this.#adjacentIndex(1) == null &&
+            (this.scrolled ? this.viewSize - this.end <= 2 : this.page >= this.pages - 2)
     }
     #adjacentIndex(dir) {
         for (let index = this.#index + dir; this.#canGoToIndex(index); index += dir)

@@ -23,6 +23,7 @@ import {
   dropBooksFtsTriggers,
   ensureBooksFtsTriggers,
   rebuildBooksFtsFromContent,
+  invalidateBooksFtsHealthCache,
   beginFastSqliteImport,
   endFastSqliteImport,
   dropBulkImportIndexes,
@@ -330,6 +331,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
     if (useFastSqlite) beginFastSqliteImport();
     if (ftsBulkMode) {
       setMeta(BOOKS_FTS_DIRTY_META_KEY, '1');
+      invalidateBooksFtsHealthCache();
       dropBooksFtsTriggers();
       dropBulkImportIndexes();
     }
@@ -473,9 +475,11 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
           await rebuildBooksFtsFromContent();
           ensureBooksFtsTriggers();
           setMeta(BOOKS_FTS_DIRTY_META_KEY, '0');
+          invalidateBooksFtsHealthCache();
         } catch (err) {
           console.error('[calibre-index] FTS rebuild failed:', err.message);
           setMeta(BOOKS_FTS_DIRTY_META_KEY, '1');
+          invalidateBooksFtsHealthCache();
         }
         await ensureBulkImportIndexesAsync({
           onProgress: ({ done, total }) => {

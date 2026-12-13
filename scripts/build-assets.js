@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFileSync, writeFileSync, statSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, statSync, existsSync, readdirSync, watch as watchDirectory } from 'node:fs';
 import { createHash } from 'node:crypto';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -182,7 +182,25 @@ async function main() {
   if (watch) {
     const contexts = await Promise.all(jobs.map((cfg) => esbuild.context(cfg)));
     await Promise.all(contexts.map((ctx) => ctx.watch()));
-    console.log('[assets] watching public/app.js and public/styles.css ...');
+    // esbuild watches the assembled bundles only; re-assemble them when a partial changes.
+    let pending = null;
+    const reassemble = () => {
+      clearTimeout(pending);
+      pending = setTimeout(() => {
+        assembleStylesCss();
+        assembleAppJs();
+        assembleReaderJs();
+      }, 120);
+      pending.unref?.();
+    };
+    for (const dir of [stylesPartialsDir, clientPartialsDir, readerPartialsDir]) {
+      try {
+        watchDirectory(dir, reassemble).unref?.();
+      } catch {
+        /* directory absent on a trimmed checkout */
+      }
+    }
+    console.log('[assets] watching public/app.js, public/styles.css and src/{client,styles,reader} partials ...');
     return;
   }
 

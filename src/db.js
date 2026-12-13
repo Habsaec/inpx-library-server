@@ -1660,6 +1660,7 @@ WHERE rp.progress >= 99
       PRIMARY KEY (username, book_id, day)
     );
     CREATE INDEX IF NOT EXISTS idx_reading_time_user_day ON reading_time_daily(username, day);
+    CREATE INDEX IF NOT EXISTS idx_reading_time_book ON reading_time_daily(book_id);
 
     /* Снимок последнего ручного поиска дубликатов (ключи title_sort + author_sort). */
     CREATE TABLE IF NOT EXISTS duplicate_scan_keys (
@@ -1898,7 +1899,7 @@ WHERE rp.progress >= 99
   }
   scheduleActiveBooksProjection(2000); // chunked in the background; browse uses the dynamic view until then
 
-  ensureBooksFtsTriggers();
+  if (!isBootFtsRecoveryPending()) ensureBooksFtsTriggers();
   ensureSearchTitleTokensTable();
   ensureCatalogNameTokens();
 
@@ -2226,6 +2227,7 @@ export function scheduleBootFtsRecoveryIfNeeded() {
       const booksCount = Number(db.prepare('SELECT COUNT(*) AS c FROM books').get()?.c) || 0;
       if (booksCount > FTS_SYNC_REBUILD_MAX_BOOKS) await rebuildBooksFtsFromContent();
       else rebuildBooksFtsFromContentSync();
+      ensureBooksFtsTriggers();
       db.prepare(`INSERT INTO meta(key, value) VALUES('books_fts_dirty', '0') ON CONFLICT(key) DO UPDATE SET value = '0'`).run();
       try { db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY); } catch { /* ignore */ }
       invalidateBooksFtsHealthCache();

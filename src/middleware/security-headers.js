@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 const cspNonceStore = new AsyncLocalStorage();
+const CSP_NONCE_PLACEHOLDER = '__INPX_CSP_NONCE__';
 
 /**
  * Returns the per-request CSP nonce (base64) for the current async execution context,
@@ -17,6 +18,21 @@ export function getCspNonce() {
 export function cspNonceAttr() {
   const nonce = getCspNonce();
   return nonce ? ` nonce="${nonce}"` : '';
+}
+
+/**
+ * Renders HTML into a request-independent cache string using a nonce placeholder,
+ * which `injectCspNonce` later replaces with the active request's nonce.
+ */
+export function renderWithCspNoncePlaceholder(fn) {
+  return cspNonceStore.run(CSP_NONCE_PLACEHOLDER, fn);
+}
+
+/**
+ * Substitutes the cached nonce placeholder with the current request's CSP nonce attribute.
+ */
+export function injectCspNonce(html) {
+  return String(html || '').replaceAll(` nonce="${CSP_NONCE_PLACEHOLDER}"`, cspNonceAttr());
 }
 
 /**

@@ -22,6 +22,7 @@ import {
   dropBooksFtsTriggers,
   ensureBooksFtsTriggers,
   rebuildBooksFtsFromContent,
+  invalidateBooksFtsHealthCache,
   beginFastSqliteImport,
   endFastSqliteImport,
   dropBulkImportIndexes,
@@ -818,6 +819,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   }
   if (ftsBulkMode) {
     setMeta(BOOKS_FTS_DIRTY_META_KEY, '1');
+    invalidateBooksFtsHealthCache();
     dropBooksFtsTriggers();
     dropBulkImportIndexes();
     ftsBulkEntered = true;
@@ -1121,6 +1123,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         await rebuildBooksFtsFromContent();
         ensureBooksFtsTriggers();
         setMeta(BOOKS_FTS_DIRTY_META_KEY, '0');
+        invalidateBooksFtsHealthCache();
         logSystemEvent('info', 'index', 'folder FTS full rebuild completed', {
           sourceId: source.id,
           name: sourceLabel,
@@ -1129,6 +1132,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       } catch (err) {
         console.error('[folder-index] FTS rebuild failed:', err.message);
         setMeta(BOOKS_FTS_DIRTY_META_KEY, '1');
+        invalidateBooksFtsHealthCache();
         logSystemEvent('error', 'index', 'folder FTS full rebuild failed', {
           sourceId: source.id,
           name: sourceLabel,
@@ -1142,9 +1146,11 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         await rebuildBooksFtsFromContent();
         ensureBooksFtsTriggers();
         setMeta(BOOKS_FTS_DIRTY_META_KEY, '0');
+        invalidateBooksFtsHealthCache();
       } catch (ftsErr) {
         console.error('[folder-index] FTS rebuild after interruption failed:', ftsErr.message);
         setMeta(BOOKS_FTS_DIRTY_META_KEY, '1');
+        invalidateBooksFtsHealthCache();
       }
     }
     if (ftsBulkEntered) {

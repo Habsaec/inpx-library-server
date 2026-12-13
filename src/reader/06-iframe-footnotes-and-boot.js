@@ -772,6 +772,7 @@
     view = document.createElement('foliate-view');
     readerBody.replaceChildren(view);
     await view.open(file);
+    view.renderer.addEventListener('book-end', () => { if (!isFinishDialogOpen()) void openFinishDialog(); });
 
       fb2FlatToc = isFb2Active() ? flattenTocForSeek(view.book?.toc) : [];
       window.__READER_FB2_FLAT_TOC__ = flatTocForPrompt();

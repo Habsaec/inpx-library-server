@@ -420,7 +420,7 @@ ${renderInlineDomBootScript()}
 
 <script src="/book-ref.js?v=${STATIC_ASSET_VERSION}" defer></script>
 ${liteBoot}
-<script${cspNonceAttr()}>window.__READER_BOOK_ID=${JSON.stringify(book.id).replace(/</g, '\\u003c')};window.__READER_BOOK_EXT=${JSON.stringify(ext).replace(/</g, '\\u003c')};window.__READER_AUTH=${Boolean(user)};window.__READER_BOOK_SERIES=${JSON.stringify(book.series || '').replace(/</g, '\\u003c')};window.__READER_BOOK_SERIES_DISPLAY=${JSON.stringify(book.seriesDisplay || book.series || '').replace(/</g, '\\u003c')}</script>
+<script${cspNonceAttr()}>window.__READER_BOOK_ID=${JSON.stringify(book.id).replace(/</g, '\\u003c')};window.__READER_BOOK_EXT=${JSON.stringify(ext).replace(/</g, '\\u003c')};window.__READER_AUTH=${Boolean(user)};window.__READER_BOOK_SERIES=${JSON.stringify(book.series || '').replace(/</g, '\\u003c')};window.__READER_BOOK_SERIES_DISPLAY=${JSON.stringify(book.seriesDisplay || book.seriesList?.[0]?.displayName || book.series || '').replace(/</g, '\\u003c')}</script>
 <script type="module" src="/reader.js?v=${STATIC_ASSET_VERSION}"></script>
 </body>
 </html>`;

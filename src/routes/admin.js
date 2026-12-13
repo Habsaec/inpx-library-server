@@ -519,6 +519,15 @@ export function registerAdminRoutes(app, deps) {
       const last = (v) => Array.isArray(v) ? v[v.length - 1] : v;
       const enabled = last(req.body.enabled) === '1';
       const publicBaseUrl = String(req.body.publicBaseUrl || '').trim().replace(/\/+$/, '');
+      if (enabled && !publicBaseUrl && !config.publicBaseUrl) {
+        return res.redirect('/admin/smtp?flash=' + encodeURIComponent(t('admin.smtp.publicBaseUrlRequired')));
+      }
+      if (publicBaseUrl) {
+        const url = new URL(publicBaseUrl);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+          return res.redirect('/admin/smtp?flash=' + encodeURIComponent(t('admin.smtp.publicBaseUrlRequired')));
+        }
+      }
       setPasswordResetSettings({ enabled, publicBaseUrl });
       logSystemEvent('info', 'admin', enabled ? 'password reset enabled' : 'password reset disabled', { admin: req.user.username });
       res.redirect('/admin/smtp?flash=' + encodeURIComponent(t('admin.smtp.passwordResetSaved')));

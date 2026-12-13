@@ -880,6 +880,8 @@ function attachShelfActions() {
           showToast(uiT('app.shelfDeleted'), 'success');
           return;
         }
+        const wasShared = row.querySelector('form[action$="/shared"] [aria-pressed="true"]') !== null;
+        const wasOnHome = row.querySelector('form[action$="/home"] [aria-pressed="true"]') !== null;
         row.style.display = 'none';
         const removeTimer = window.setTimeout(() => {
           if (row.style.display === 'none') row.remove();
@@ -915,8 +917,28 @@ function attachShelfActions() {
                     body: JSON.stringify({ bookId })
                   });
                 }
+                if (wasShared) {
+                  await fetch(`/api/shelves/${newId}/shared`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ on: true })
+                  });
+                }
+                if (wasOnHome) {
+                  await fetch(`/api/shelves/${newId}/home`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ on: true })
+                  });
+                }
                 row.setAttribute('data-shelf-row', String(newId));
+                row.setAttribute('data-sort-key', `shelf:${newId}`);
                 row.dataset.href = `/shelves/${newId}`;
+                row.querySelector('.shelf-row-link')?.setAttribute('href', `/shelves/${newId}`);
+                row.querySelector('form[action$="/shared"]')?.setAttribute('action', `/shelves/${newId}/shared`);
+                row.querySelector('form[action$="/home"]')?.setAttribute('action', `/shelves/${newId}/home`);
                 btn.dataset.shelfDelete = String(newId);
               } catch {
                 row.style.display = 'none';

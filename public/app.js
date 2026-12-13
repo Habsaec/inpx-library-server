@@ -4808,6 +4808,8 @@ function attachShelfActions() {
           showToast(uiT('app.shelfDeleted'), 'success');
           return;
         }
+        const wasShared = row.querySelector('form[action$="/shared"] [aria-pressed="true"]') !== null;
+        const wasOnHome = row.querySelector('form[action$="/home"] [aria-pressed="true"]') !== null;
         row.style.display = 'none';
         const removeTimer = window.setTimeout(() => {
           if (row.style.display === 'none') row.remove();
@@ -4843,8 +4845,28 @@ function attachShelfActions() {
                     body: JSON.stringify({ bookId })
                   });
                 }
+                if (wasShared) {
+                  await fetch(`/api/shelves/${newId}/shared`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ on: true })
+                  });
+                }
+                if (wasOnHome) {
+                  await fetch(`/api/shelves/${newId}/home`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ on: true })
+                  });
+                }
                 row.setAttribute('data-shelf-row', String(newId));
+                row.setAttribute('data-sort-key', `shelf:${newId}`);
                 row.dataset.href = `/shelves/${newId}`;
+                row.querySelector('.shelf-row-link')?.setAttribute('href', `/shelves/${newId}`);
+                row.querySelector('form[action$="/shared"]')?.setAttribute('action', `/shelves/${newId}/shared`);
+                row.querySelector('form[action$="/home"]')?.setAttribute('action', `/shelves/${newId}/home`);
                 btn.dataset.shelfDelete = String(newId);
               } catch {
                 row.style.display = 'none';
@@ -5021,11 +5043,7 @@ let activeModalClose = null;
 
 function openModal(html, options = {}) {
   const { beforeClose, title = uiT('app.modalConfirmTitle') } = options;
-  if (activeModalClose) {
-    const prevClose = activeModalClose;
-    activeModalClose = null;
-    prevClose();
-  }
+  while (activeModalClose) activeModalClose();
   const existing = document.querySelector('.modal-overlay');
   if (existing) existing.remove();
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -5067,7 +5085,7 @@ function openModal(html, options = {}) {
   activeModalClose = forceClose;
 
   async function tryClose() {
-    if (closed) return;
+    if (closed || activeModalClose !== forceClose) return;
     if (beforeClose) {
       const ok = await Promise.resolve(beforeClose());
       if (ok === false) return;
@@ -5076,6 +5094,7 @@ function openModal(html, options = {}) {
   }
 
   function modalKeyHandler(e) {
+    if (activeModalClose !== forceClose) return;
     if (e.key === 'Escape') {
       void tryClose();
       return;
@@ -5114,15 +5133,15 @@ function openModal(html, options = {}) {
   return { overlay, close: tryClose, forceClose };
 }
 
-function confirmAction(message, { danger = false } = {}) {
+function confirmAction(message, { danger = false, stacked = false } = {}) {
   return new Promise((resolve) => {
-    if (activeModalClose) {
-      const prevClose = activeModalClose;
-      activeModalClose = null;
-      prevClose();
+    if (!stacked) {
+      while (activeModalClose) activeModalClose();
     }
-    const existing = document.querySelector('.modal-overlay');
-    if (existing) existing.remove();
+    const parentClose = stacked ? activeModalClose : null;
+    const parentOverlay = parentClose ? [...document.querySelectorAll('.modal-overlay')].at(-1) : null;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (parentOverlay) parentOverlay.inert = true;
 
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
@@ -5140,10 +5159,10 @@ function confirmAction(message, { danger = false } = {}) {
     panel?.setAttribute('aria-modal', 'true');
     panel?.setAttribute('aria-labelledby', 'confirm-modal-title');
     panel?.setAttribute('aria-describedby', 'confirm-modal-desc');
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     let resolved = false;
     function keyHandler(e) {
+      if (activeModalClose !== cancelClose) return;
       if (e.key === 'Escape') {
         close(false);
         return;
@@ -5168,7 +5187,8 @@ function confirmAction(message, { danger = false } = {}) {
     const close = (val) => {
       if (resolved) return;
       resolved = true;
-      if (activeModalClose === cancelClose) activeModalClose = null;
+      if (activeModalClose === cancelClose) activeModalClose = parentClose;
+      if (parentOverlay) parentOverlay.inert = false;
       overlay.remove();
       document.removeEventListener('keydown', keyHandler, true);
       if (previousFocus && previousFocus.isConnected) previousFocus.focus();
@@ -5258,7 +5278,7 @@ async function openAddToShelfPicker(bookIds, { series = '' } = {}) {
             return cb.checked !== (initialShelfState.get(id) ?? false);
           });
           if (!dirty) return true;
-          return confirmAction(uiT('app.closeWithoutSave'), { danger: false });
+          return confirmAction(uiT('app.closeWithoutSave'), { stacked: true });
         }
       }
     );

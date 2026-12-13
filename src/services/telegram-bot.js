@@ -7,6 +7,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import cluster from 'node:cluster';
+import { isClusterLeader } from '../utils/cluster-leader.js';
 import { config } from '../config.js';
 import { getSharp } from './sharp-loader.js';
 import { getMeta, setMeta, resolveTelegramRuntimeConfig, resolveTelegramApiBase, getTelegramSettings, getUserByTelegramId, completeTelegramLink, unlinkTelegramByTelegramId, getUserShelves, getShelfBooks, getShelfById, createShelf, addBookToShelf, isTelegramBotAllowedForUser, registerTelegramChat, removeTelegramChat, listTelegramAnnounceChats, getPublicBaseUrlSetting, syncTelegramChatsFromLinkedUsers } from '../db.js';
@@ -175,9 +176,9 @@ async function releaseTelegramPollingSlot() {
 const CLUSTER_HEARTBEAT_STALE_MS = (POLL_TIMEOUT_SEC + 15) * 1000;
 const CONFIG_WATCH_INTERVAL_MS = 5_000;
 
-/** В cluster-режиме long polling допустим только в одном воркере (id === 1). */
+/** В cluster-режиме long polling допустим только в одном воркере (cluster leader). */
 export function shouldRunTelegramBotInThisProcess() {
-  return !cluster.isWorker || cluster.worker.id === 1;
+  return isClusterLeader();
 }
 
 function setClusterTelegramState() {
@@ -2082,7 +2083,7 @@ async function syncTelegramConfigFromMeta() {
 // ─── Public API ──────────────────────────────────────────────────────────────
 
 /**
- * Запускает watcher конфигурации (cluster worker #1), polling или webhook.
+ * Запускает watcher конфигурации (cluster leader), polling или webhook.
  */
 export async function startTelegramBot() {
   setupTelegramClusterRelay();

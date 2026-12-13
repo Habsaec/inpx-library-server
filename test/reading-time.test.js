@@ -6,7 +6,7 @@ import {
   initDb, db, createUser, deleteUser,
   recordReadingTime, getReadingTimeSummary
 } from '../src/db.js';
-import { computeReadingStreaks } from '../src/db/reading-time.js';
+import { computeReadingStreaks, localDayString } from '../src/db/reading-time.js';
 import { registerReaderRoutes } from '../src/routes/reader.js';
 import { registerProfileApiRoutes } from '../src/routes/profile-api.js';
 import { renderProfile } from '../src/templates/library/profile.js';
@@ -35,6 +35,49 @@ test('computeReadingStreaks calculates current and longest streaks accurately', 
     computeReadingStreaks(['2026-12-01', '2026-12-02'], '2026-12-08'),
     { currentStreakDays: 0, longestStreakDays: 2 }
   );
+});
+
+test('invalid or oversized reading-time rows cannot break the profile (RangeError / >24 h per day)', async (t) => {
+  initDb();
+  if (!db.prepare('SELECT 1 FROM users WHERE username = ?').get('rt_corrupt')) {
+    createUser({ username: 'rt_corrupt', password: 'Password1!', role: 'user' });
+  }
+  const today = localDayString();
+  db.prepare('DELETE FROM reading_time_daily WHERE username = ?').run('rt_corrupt');
+  const insert = db.prepare(`
+    INSERT INTO reading_time_daily(username, book_id, day, seconds, updated_at)
+    VALUES(?, ?, ?, ?, CURRENT_TIMESTAMP)
+  `);
+
+  // A heartbeat with a nonsense day must not create another impossible row.
+  recordReadingTime('rt_corrupt', 'rt-corrupt-book', 60, '2026-99-99');
+  assert.equal(
+    db.prepare('SELECT COUNT(*) AS n FROM reading_time_daily WHERE username = ? AND day = ?').get('rt_corrupt', '2026-99-99').n,
+    0
+  );
+
+  db.prepare('DELETE FROM reading_time_daily WHERE username = ? AND day = ?').run('rt_corrupt', today);
+  insert.run('rt_corrupt', 'rt-corrupt-book', today, 200_000);
+  insert.run('rt_corrupt', 'rt-corrupt-book', '2026-99-99', 500);
+  insert.run('rt_corrupt', 'rt-corrupt-book', '2026-02-30', 500);
+
+  const summary = getReadingTimeSummary('rt_corrupt', { today });
+  assert.equal(summary.todaySeconds, 86_400, 'one calendar day is capped at 24 h');
+  assert.equal(summary.totalSeconds, 86_400, 'impossible dates are ignored, not parsed');
+  assert.equal(summary.activeDays, 1);
+
+  const app = express();
+  app.use(express.json());
+  app.use((req, res, next) => {
+    req.user = { username: 'rt_corrupt', role: 'user' };
+    next();
+  });
+  registerReaderRoutes(app);
+  registerProfileApiRoutes(app);
+  const srv = await startTestServer(app);
+  t.after(() => srv.close());
+  assert.equal((await fetch(`${srv.baseUrl}/api/reading-stats/time`)).status, 200);
+  assert.equal((await fetch(`${srv.baseUrl}/api/profile`)).status, 200);
 });
 
 test('reading time API, profile integration, template rendering, and deleteUser cleanup', async (t) => {
@@ -93,7 +136,7 @@ test('reading time API, profile integration, template rendering, and deleteUser 
   assert.deepEqual(await postRes.json(), { ok: true, addedSeconds: 120 });
 
   // Add yesterday directly (2 x 1800s = 3600s; single call clamps at 1800s) to test 2-day streak
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const yesterday = localDayString(new Date(Date.now() - 86_400_000));
   recordReadingTime('rt_user', 'rt-book-1', 1800, yesterday);
   recordReadingTime('rt_user', 'rt-book-1', 1800, yesterday);
 

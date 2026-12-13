@@ -9,7 +9,7 @@ import { t, tp } from '../i18n.js';
 import { ApiErrorCode } from '../api-errors.js';
 import { requireDownloadAuth } from '../middleware/auth.js';
 import { BATCH_ZIP_MAX } from '../constants.js';
-import { getShelfById, getShelfBooks, recordUserDownload } from '../db.js';
+import { getVisibleShelfById, getVisibleShelfBooks, recordUserDownload } from '../db.js';
 import { invalidateRecommendationsCache } from '../services/recommendations.js';
 import { getBookById, getBooksByIds, getAllBookIdsByFacet } from '../inpx.js';
 import { logSystemEvent } from '../services/system-events.js';
@@ -51,11 +51,11 @@ export function resolveBatchScopeBookIds(req, source) {
   let archiveName = 'books';
 
   if (shelfId && req.user) {
-    const shelf = getShelfById(shelfId, req.user.username);
+    const shelf = getVisibleShelfById(shelfId, req.user.username);
     if (!shelf) {
       return { error: 404, code: ApiErrorCode.SHELF_NOT_FOUND, message: t('shelf.notFound') };
     }
-    const shelfBooks = getShelfBooks(shelfId, req.user.username);
+    const shelfBooks = getVisibleShelfBooks(shelf.id, req.user.username);
     bookIds = shelfBooks.map((b) => b.id);
     archiveName = shelf.name;
   } else if (facet && value) {

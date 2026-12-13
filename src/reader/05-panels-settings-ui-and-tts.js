@@ -645,6 +645,10 @@
 
   /* ===== Keyboard ===== */
   function handleKeydown(e) {
+    if (isFinishDialogOpen()) {
+      if (e.key === 'Escape') { e.preventDefault(); closeFinishDialog(); }
+      return;
+    }
     if (lookupDialog.open) {
       if (e.key === 'Escape') selectionLookup.close();
       return;
@@ -705,7 +709,7 @@
       scheduleChromeHide();
       return;
     }
-    if (k === 'ArrowLeft' || k === 'h') { e.preventDefault(); goPrevPage(); }
-    if (k === 'ArrowRight' || k === 'l' || k === ' ') { e.preventDefault(); goNextPage(); }
+    if (k === 'ArrowLeft' || k === 'h') { e.preventDefault(); if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage(); }
+    if (k === 'ArrowRight' || k === 'l' || k === ' ') { e.preventDefault(); if (k !== ' ' && view?.book?.dir === 'rtl') goPrevPage(); else goNextPage(); }
   }
   document.addEventListener('keydown', handleKeydown);

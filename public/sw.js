@@ -3,15 +3,13 @@
  */
 // CACHE_NAME carries a content hash of the client bundles: `node scripts/build-assets.js`
 // rewrites this line on every build, so a deploy invalidates the old cache automatically.
-const CACHE_NAME = `inpx-v1-3f82935a`;
+const CACHE_NAME = `inpx-v1-cc935c8f`;
 const COVER_CACHE_NAME = 'inpx-covers-v1';
 const MAX_COVER_CACHE_ENTRIES = 500;
 
 const STATIC_ASSETS = [
   '/styles.css',
-  '/styles.min.css',
   '/app.js',
-  '/app.min.js',
   '/book-ref.js',
   '/decor.js',
   '/reader.css',
@@ -21,6 +19,8 @@ const STATIC_ASSETS = [
   '/reader-shared/reader-position.js',
   '/reader-shared/suppression-counter.js',
   '/reader-shared/reader-tts.js',
+  '/reader-shared/selection-lookup.js',
+  '/reader-shared/fb2-rebucket.js',
   '/i18n/ru.js',
   '/i18n/en.js',
   '/logo.png',
@@ -30,6 +30,7 @@ const STATIC_ASSETS = [
   '/book-fallback.png',
   '/book-fallback-light.png'
 ];
+const OPTIONAL_STATIC_ASSETS = ['/styles.min.css', '/app.min.js'];
 
 // `cache: 'reload'` — мимо HTTP-кэша браузера. Старые версии сервера отдавали
 // JS/CSS с `immutable, max-age=365d`; обычный addAll брал оттуда протухший
@@ -37,7 +38,10 @@ const STATIC_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(STATIC_ASSETS.map((asset) => new Request(asset, { cache: 'reload' }))))
+      .then(async (cache) => {
+        await cache.addAll(STATIC_ASSETS.map((asset) => new Request(asset, { cache: 'reload' })));
+        await Promise.allSettled(OPTIONAL_STATIC_ASSETS.map((asset) => cache.add(new Request(asset, { cache: 'reload' }))));
+      })
       .then(() => self.skipWaiting())
   );
 });
@@ -73,7 +77,7 @@ self.addEventListener('fetch', (event) => {
   // кэш SW — только офлайн-фолбэк. `cache: 'no-cache'` заставляет браузер
   // ревалидировать даже записи HTTP-кэша с устаревшим `immutable`, иначе
   // reader.js?v=new импортировал бы старый position-sync.js и не открывал книгу.
-  if (STATIC_ASSETS.some((a) => url.pathname === a)) {
+  if (STATIC_ASSETS.includes(url.pathname) || OPTIONAL_STATIC_ASSETS.includes(url.pathname)) {
     event.respondWith((async () => {
       try {
         // `?v=` = content hash (app/styles/reader/i18n): the URL changes with the file, so the

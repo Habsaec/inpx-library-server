@@ -1004,7 +1004,8 @@ body:not(.chrome-hidden) .reader-book-pages{
   background:var(--r-bar);backdrop-filter:blur(16px);
   border:1px solid var(--r-border);border-radius:999px;
   padding:7px 18px;font-size:13px;font-weight:500;
-  z-index:400;opacity:0;
+  /* Above the virtual end-of-book page (z-index 1200): its rating toast must stay visible. */
+  z-index:1300;opacity:0;
   transition:opacity .25s,transform .25s,bottom .3s;pointer-events:none;
   box-shadow:var(--r-shadow);
 }
@@ -1627,13 +1628,12 @@ html[data-eink="1"] .rne-text {
 .finish-btn{
   flex:1 1 auto;display:inline-flex;align-items:center;justify-content:center;
   min-height:40px;padding:8px 14px;border-radius:10px;text-decoration:none;cursor:pointer;
-  font:600 14px/1.2 inherit;color:var(--r-fg,#1f2328);
+  font:600 14px/1.2 inherit;color:inherit;
   background:rgba(128,128,128,.12);border:1px solid var(--r-border,rgba(128,128,128,.25));
 }
 .finish-btn-primary{
   width:100%;background:var(--r-accent,#b5741d);color:#fff;border-color:transparent;
 }
-html[data-eink="1"] .finish-backdrop{background:rgba(0,0,0,.25)}
 html[data-eink="1"] .finish-card{box-shadow:none;border:2px solid var(--r-fg,#000)}
 html[data-eink="1"] .finish-star.is-active{color:var(--r-fg,#000)}
 html[data-eink="1"] .finish-btn-primary{background:var(--r-fg,#000);color:var(--r-bg,#fff)}

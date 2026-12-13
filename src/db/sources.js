@@ -16,7 +16,7 @@ export function normalizeCalibreTagsMode(value) {
 const USER_BOOK_TABLES = [
   'bookmarks', 'read_books', 'book_ratings', 'reading_history', 'shelf_books',
   'reading_positions', 'reader_bookmarks', 'reader_book_revisions', 'reader_annotations',
-  'want_to_read', 'user_downloads', 'ereader_sends'
+  'want_to_read', 'user_downloads', 'ereader_sends', 'reading_time_daily'
 ];
 
 const isAllSources = (sourceId) => sourceId == null || sourceId === '';
@@ -305,6 +305,19 @@ export function createSourcesStore({
 
   function moveUserBookRows(oldId, newId) {
     for (const table of USER_BOOK_TABLES) {
+      if (table === 'reading_time_daily') {
+        db.prepare(`
+          INSERT INTO reading_time_daily(username, book_id, day, seconds, updated_at)
+          SELECT username, ?, day, seconds, updated_at
+          FROM reading_time_daily
+          WHERE book_id = ?
+          ON CONFLICT(username, book_id, day) DO UPDATE SET
+            seconds = MIN(86400, reading_time_daily.seconds + excluded.seconds),
+            updated_at = CURRENT_TIMESTAMP
+        `).run(newId, oldId);
+        db.prepare('DELETE FROM reading_time_daily WHERE book_id = ?').run(oldId);
+        continue;
+      }
       // OR IGNORE: у пользователя уже может быть запись по новой книге — она приоритетнее.
       db.prepare(`UPDATE OR IGNORE ${table} SET book_id = ? WHERE book_id = ?`).run(newId, oldId);
       db.prepare(`DELETE FROM ${table} WHERE book_id = ?`).run(oldId);

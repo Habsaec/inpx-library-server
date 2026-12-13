@@ -45,17 +45,23 @@ if (numWorkers > 1 && cluster.isPrimary) {
   if (process.platform === 'win32') {
     cluster.setupPrimary({ windowsHide: true });
   }
+  let leaderWorker = null;
+  const forkClusterWorker = (isLeader) => {
+    const worker = cluster.fork({ ...process.env, INPX_CLUSTER_LEADER: isLeader ? '1' : '0' });
+    if (isLeader) leaderWorker = worker;
+    return worker;
+  };
   console.log(`[cluster] Primary ${process.pid}: запуск ${numWorkers} воркеров`);
   for (let i = 0; i < numWorkers; i++) {
-    cluster.fork();
+    forkClusterWorker(i === 0);
   }
 
   cluster.on('message', (worker, msg) => {
     if (msg?.type === 'telegram-update-forward' && msg.update) {
-      const w1 = Object.values(cluster.workers || {}).find((w) => w.id === 1);
+      const w1 = leaderWorker && leaderWorker.isConnected() ? leaderWorker : null;
       w1?.send({ type: 'telegram-update', update: msg.update });
     } else if (msg?.type === 'telegram-send-card-forward') {
-      const w1 = Object.values(cluster.workers || {}).find((w) => w.id === 1 && w.isConnected());
+      const w1 = leaderWorker && leaderWorker.isConnected() ? leaderWorker : null;
       if (!w1) {
         if (worker.isConnected()) {
           worker.send({
@@ -94,6 +100,8 @@ if (numWorkers > 1 && cluster.isPrimary) {
   process.on('SIGINT', () => { _shuttingDown = true; });
 
   cluster.on('exit', (worker, code, signal) => {
+    const wasLeader = worker === leaderWorker;
+    if (wasLeader) leaderWorker = null;
     if (_shuttingDown) {
       console.log(`[cluster] Worker ${worker.process.pid} exited during shutdown, not restarting`);
       return;
@@ -106,10 +114,10 @@ if (numWorkers > 1 && cluster.isPrimary) {
     if (_recentRestarts.length > MAX_RESTARTS_IN_WINDOW) {
       console.error(`[cluster] Worker crash loop detected (${_recentRestarts.length} restarts in ${RESTART_WINDOW_MS / 1000}s), backing off`);
       const backoffMs = Math.min(30_000, 1000 * Math.pow(2, _recentRestarts.length - MAX_RESTARTS_IN_WINDOW));
-      setTimeout(() => { cluster.fork(); }, backoffMs);
+      setTimeout(() => { forkClusterWorker(wasLeader && !leaderWorker); }, backoffMs);
     } else {
       console.log(`[cluster] Воркер ${worker.process.pid} завершился (code=${code}, signal=${signal}). Перезапуск...`);
-      cluster.fork();
+      forkClusterWorker(wasLeader && !leaderWorker);
     }
   });
 } else {

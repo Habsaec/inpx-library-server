@@ -96,11 +96,13 @@ export const makeTXT = async file => {
         metadata: { title: name, language: /[а-яё]/i.test(text) ? 'ru' : 'en' },
     }
     book.sections = sections.map((section, index) => {
-        const url = URL.createObjectURL(new Blob([sectionHtml(section.body || ' ')], { type: 'text/html' }))
+        const html = () => sectionHtml(section.body || ' ')
+        const url = URL.createObjectURL(new Blob([html()], { type: 'text/html' }))
         urls.push(url)
         return {
             id: index,
             load: () => url,
+            createDocument: () => new DOMParser().parseFromString(html(), 'text/html'),
             size: Math.max(1, section.body.length),
             linear: 'yes',
         }

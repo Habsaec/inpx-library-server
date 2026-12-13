@@ -193,6 +193,22 @@ function authHeaders(extra = {}) {
   return { Authorization: `Basic ${Buffer.from(`${HTTP_USER}:${HTTP_PASSWORD}`).toString('base64')}`, ...extra };
 }
 
+test('notes API: page 2 is the second page and an absurd page number stays a 200', async () => {
+  const first = await (await fetch(`${baseUrl}/api/reader-notes?page=1&pageSize=1`, { headers: authHeaders() })).json();
+  const second = await (await fetch(`${baseUrl}/api/reader-notes?page=2&pageSize=1`, { headers: authHeaders() })).json();
+  assert.equal(first.page, 1);
+  assert.equal(second.page, 2);
+  assert.equal(first.total, 2);
+  assert.equal(second.items.length, 1);
+  assert.notEqual(first.items[0].id, second.items[0].id, 'page 2 must not repeat page 1');
+
+  const huge = await fetch(`${baseUrl}/api/reader-notes?page=1e21&pageSize=10`, { headers: authHeaders() });
+  assert.equal(huge.status, 200);
+  const hugeBody = await huge.json();
+  assert.equal(hugeBody.page, 1_000_000_000);
+  assert.deepEqual(hugeBody.items, []);
+});
+
 test('notes API: export honours format, selection and auth', async () => {
   assert.equal((await fetch(`${baseUrl}/api/reader-notes/export`)).status, 401);
 
@@ -262,4 +278,3 @@ test('export header carries the library name, logo and a plain "Notes" title', a
   assert.ok(served.includes(`<span>${branding.siteName.replace(/&/g, '&amp;')}</span>`));
   assert.ok(served.includes('data:image/png;base64,'));
 });
-

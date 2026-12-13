@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import cluster from 'node:cluster';
+import { isClusterLeader } from './utils/cluster-leader.js';
 import { fileURLToPath } from 'node:url';
 import { db } from './db.js';
 import { createSortKey, getBooksByIds } from './inpx.js';
@@ -487,7 +487,7 @@ export function matchCollectionsNow({ onlyUnmatched = false } = {}) {
 
 /** Debounced background re-match (after indexing); `immediate` = only collections not matched yet. */
 export function scheduleCollectionsMatch({ immediate = false } = {}) {
-  if (cluster.isWorker && cluster.worker.id !== 1) return;
+  if (!isClusterLeader()) return;
   if (immediate) {
     matchCollectionsNow({ onlyUnmatched: true });
     return;

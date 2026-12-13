@@ -407,8 +407,8 @@ export async function importPortableBackup(filePath, {
         if (!hasUser(r.username)) { summary.skipped += 1; break; }
         summary.shelves += 1;
         if (dryRun) { maps.shelf.set(Number(r.id), -1); break; }
-        const res = db.prepare('INSERT INTO shelves(username, name, description, created_at, on_home) VALUES(?, ?, ?, ?, ?)')
-          .run(r.username, r.name, r.description || '', r.created_at || null, Number(r.on_home) || 0);
+        const res = db.prepare('INSERT INTO shelves(username, name, description, created_at, on_home, is_shared) VALUES(?, ?, ?, ?, ?, ?)')
+          .run(r.username, r.name, r.description || '', r.created_at || null, Number(r.on_home) || 0, Number(r.is_shared) ? 1 : 0);
         maps.shelf.set(Number(r.id), Number(res.lastInsertRowid));
         break;
       }

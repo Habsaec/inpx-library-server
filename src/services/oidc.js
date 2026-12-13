@@ -67,8 +67,9 @@ export function getOidcFlowCookieName() {
 
 export function resolveOidcRedirectUri(req, settings = getOidcSettings()) {
   if (settings.redirectUri) return settings.redirectUri;
-  const proto = String(req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
-  const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+  const proto = req.protocol || 'http';
+  const trustsPeer = req.app?.get('trust proxy fn')?.(req.socket?.remoteAddress, 0);
+  const host = String((trustsPeer && req.get('x-forwarded-host')) || req.get('host') || '').split(',')[0].trim();
   if (!host) return '';
   return `${proto}://${host}/auth/oidc/callback`;
 }

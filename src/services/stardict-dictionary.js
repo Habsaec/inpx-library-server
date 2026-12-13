@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { promisify } from 'node:util';
 import { config } from '../config.js';
 import { decodeXmlEntities } from '../folder-sidecar-meta.js';
 
@@ -21,10 +22,19 @@ const MAX_TOTAL_ENTRIES = 12;
 const MAX_PLAIN_DICT_FALLBACK_BYTES = 16 * 1024 * 1024;
 const MAX_DEFINITION_CHARS = 1600;
 const SCAN_TTL_MS = 15_000;
+const MAX_INDEX_WORD_BYTES = 4096;
+const MAX_INDEX_BLOCK_BYTES = 2 * 1024 * 1024;
+const MAX_IFO_BYTES = 64 * 1024;
+const MAX_DICTZIP_CHUNKS = 32;
+const gunzip = promisify(zlib.gunzip);
+let plainGzipCache;
 
 let _cachedDir = null;
 let _cachedAt = 0;
 let _cachedDicts = [];
+let _scanPromise;
+let _scanGeneration = 0;
+let _dictionaryFiles = new Map();
 
 export function getDictionariesDir() {
   return path.join(config.dataDir, 'dictionaries');
@@ -34,6 +44,10 @@ export function invalidateDictionaryCache() {
   _cachedAt = 0;
   _cachedDir = null;
   _cachedDicts = [];
+  _scanGeneration++;
+  _scanPromise = undefined;
+  _dictionaryFiles = new Map();
+  plainGzipCache = undefined;
 }
 
 /**
@@ -54,16 +68,29 @@ export function normalizeDictionaryWord(raw) {
  * StarDict `.idx` sorting comparison: ASCII case-insensitive first, then raw byte
  * order (matches `stardict_strcmp` in the StarDict specification).
  */
+function asciiFold(word) {
+  return word.replace(/[A-Z]/g, letter => letter.toLowerCase());
+}
+
 export function stardictCompare(a, b) {
-  const la = Buffer.from(a.toLowerCase(), 'utf8');
-  const lb = Buffer.from(b.toLowerCase(), 'utf8');
+  const la = Buffer.from(asciiFold(a), 'utf8');
+  const lb = Buffer.from(asciiFold(b), 'utf8');
   const ci = Buffer.compare(la, lb);
   if (ci !== 0) return ci;
   return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
 
 function parseIfo(filePath) {
-  const text = fs.readFileSync(filePath, 'utf8');
+  const fd = fs.openSync(filePath, 'r');
+  let text;
+  try {
+    const buffer = Buffer.alloc(MAX_IFO_BYTES + 1);
+    const length = fs.readSync(fd, buffer, 0, buffer.length, 0);
+    if (length > MAX_IFO_BYTES) return null;
+    text = buffer.toString('utf8', 0, length);
+  } finally {
+    fs.closeSync(fd);
+  }
   if (!text.startsWith("StarDict's dict ifo file")) return null;
   const meta = {};
   for (const rawLine of text.split(/\r?\n/)) {
@@ -133,7 +160,8 @@ function parseDictzipHeader(filePath) {
 
     const skipCString = () => {
       const b = Buffer.alloc(256);
-      while (true) {
+      const limit = pos + 4096;
+      while (pos < limit) {
         const n = fs.readSync(fd, b, 0, b.length, pos);
         if (n <= 0) return false;
         const z = b.subarray(0, n).indexOf(0);
@@ -143,6 +171,7 @@ function parseDictzipHeader(filePath) {
         }
         pos += n;
       }
+      return false;
     };
     if (flg & 0x08) { if (!skipCString()) return null; } // FNAME
     if (flg & 0x10) { if (!skipCString()) return null; } // FCOMMENT
@@ -164,10 +193,9 @@ function parseDictzipHeader(filePath) {
 /**
  * Build a sparse stride index over a `.idx` file without loading the entire index into memory.
  */
-function buildSparseIdx(idxPath, offsetBits) {
-  const stat = fs.statSync(idxPath);
+async function buildSparseIdx(idxPath, offsetBits, size) {
   const entryMetaBytes = (offsetBits === 64 ? 8 : 4) + 4;
-  const fd = fs.openSync(idxPath, 'r');
+  const file = await fs.promises.open(idxPath, 'r');
   const chunkBuf = Buffer.alloc(64 * 1024);
   const anchors = [];
   let filePos = 0;
@@ -176,8 +204,8 @@ function buildSparseIdx(idxPath, offsetBits) {
   let entryCount = 0;
 
   try {
-    while (filePos < stat.size) {
-      const n = fs.readSync(fd, chunkBuf, 0, chunkBuf.length, filePos);
+    while (filePos < size) {
+      const { bytesRead: n } = await file.read(chunkBuf, 0, chunkBuf.length, filePos);
       if (n <= 0) break;
       const buf = leftover.length ? Buffer.concat([leftover, chunkBuf.subarray(0, n)]) : chunkBuf.subarray(0, n);
       const baseOffset = leftover.length ? leftoverOffset : filePos;
@@ -187,6 +215,7 @@ function buildSparseIdx(idxPath, offsetBits) {
       while (pos < buf.length) {
         const zero = buf.indexOf(0, pos);
         if (zero < 0 || zero + 1 + entryMetaBytes > buf.length) break;
+        if (zero - pos > MAX_INDEX_WORD_BYTES) return null;
         if (entryCount % STRIDE === 0) {
           const word = buf.subarray(pos, zero).toString('utf8');
           anchors.push({ word, byteOffset: baseOffset + pos });
@@ -196,6 +225,7 @@ function buildSparseIdx(idxPath, offsetBits) {
       }
 
       if (pos < buf.length) {
+        if (buf.length - pos > MAX_INDEX_WORD_BYTES + entryMetaBytes) return null;
         leftover = Buffer.from(buf.subarray(pos));
         leftoverOffset = baseOffset + pos;
       } else {
@@ -203,15 +233,15 @@ function buildSparseIdx(idxPath, offsetBits) {
       }
     }
   } finally {
-    fs.closeSync(fd);
+    await file.close();
   }
 
-  return { size: stat.size, anchors, entryMetaBytes };
+  return filePos === size && !leftover.length && anchors.length ? { size, anchors, entryMetaBytes } : null;
 }
 
 function readIdxBlockEntries(dict, startOffset, endOffset) {
   const length = Math.max(0, endOffset - startOffset);
-  if (!length) return [];
+  if (!length || length > MAX_INDEX_BLOCK_BYTES) return [];
   const buf = Buffer.alloc(length);
   const fd = fs.openSync(dict.idxPath, 'r');
   try {
@@ -240,7 +270,8 @@ function readIdxBlockEntries(dict, startOffset, endOffset) {
 function findIdxMatches(dict, targetWord) {
   const { anchors, size } = dict.idx;
   if (!anchors.length) return [];
-  const targetLower = targetWord.toLowerCase();
+  const targetLower = asciiFold(targetWord);
+  const targetBytes = Buffer.from(targetLower, 'utf8');
 
   // Binary search sparse anchors using case-insensitive comparison.
   let lo = 0;
@@ -248,8 +279,8 @@ function findIdxMatches(dict, targetWord) {
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     const cmp = Buffer.compare(
-      Buffer.from(anchors[mid].word.toLowerCase(), 'utf8'),
-      Buffer.from(targetLower, 'utf8'),
+      Buffer.from(asciiFold(anchors[mid].word), 'utf8'),
+      targetBytes,
     );
     if (cmp < 0) lo = mid + 1;
     else hi = mid - 1;
@@ -266,13 +297,13 @@ function findIdxMatches(dict, targetWord) {
   const ci = [];
   for (const e of entries) {
     if (e.word === targetWord) exact.push(e);
-    else if (e.word.toLowerCase() === targetLower) ci.push(e);
+    else if (asciiFold(e.word) === targetLower) ci.push(e);
   }
   return [...exact, ...ci].slice(0, MAX_RESULTS_PER_DICT);
 }
 
-function readDictBytes(dict, offset, size) {
-  if (size <= 0 || size > 512 * 1024) return Buffer.alloc(0);
+async function readDictBytes(dict, offset, size) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || size <= 0 || size > 512 * 1024) return Buffer.alloc(0);
   if (!dict.isDz) {
     const fd = fs.openSync(dict.dictPath, 'r');
     try {
@@ -288,7 +319,7 @@ function readDictBytes(dict, offset, size) {
     const { chlen, chunkSizes, chunkOffsets } = dict.dz;
     const firstChunk = Math.floor(offset / chlen);
     const lastChunk = Math.floor((offset + size - 1) / chlen);
-    if (firstChunk < 0 || lastChunk >= chunkSizes.length) return Buffer.alloc(0);
+    if (firstChunk < 0 || lastChunk >= chunkSizes.length || lastChunk - firstChunk >= MAX_DICTZIP_CHUNKS) return Buffer.alloc(0);
     const fd = fs.openSync(dict.dictPath, 'r');
     try {
       const parts = [];
@@ -307,16 +338,21 @@ function readDictBytes(dict, offset, size) {
   }
 
   // Fallback for plain gzipped `.dict.dz` without dictzip RA extra header (only small files).
-  const stat = fs.statSync(dict.dictPath);
-  if (stat.size > MAX_PLAIN_DICT_FALLBACK_BYTES) return Buffer.alloc(0);
-  const full = zlib.gunzipSync(fs.readFileSync(dict.dictPath), { maxOutputLength: MAX_PLAIN_DICT_FALLBACK_BYTES });
+  if (dict.dictSize > MAX_PLAIN_DICT_FALLBACK_BYTES) return Buffer.alloc(0);
+  if (plainGzipCache?.dict !== dict) {
+    const full = fs.promises.readFile(dict.dictPath)
+      .then(data => gunzip(data, { maxOutputLength: MAX_PLAIN_DICT_FALLBACK_BYTES }));
+    plainGzipCache = { dict, full };
+  }
+  const full = await plainGzipCache.full;
   return full.subarray(offset, offset + size);
 }
 
 function cleanDefinitionText(raw, typeCode) {
   let s = String(raw || '');
-  if (typeCode === 'h' || typeCode === 'x' || typeCode === 'g') {
+  if (typeCode === 'h' || typeCode === 'x' || typeCode === 'g' || typeCode === 'k') {
     s = s
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<\/(?:p|div|li|tr|dtrn|def|ex)>/gi, '\n')
       .replace(/<(?:[^<>"']|"[^"]*"|'[^']*')*>/g, '');
@@ -417,55 +453,67 @@ function walkIfoFiles(dir, out = [], depth = 0) {
   return out;
 }
 
-function loadDictionaries() {
-  const dir = getDictionariesDir();
-  const now = Date.now();
-  if (_cachedDir === dir && now - _cachedAt < SCAN_TTL_MS) {
-    return _cachedDicts;
-  }
-
-  const loaded = [];
+async function scanDictionaries(dir, previous) {
+  const files = new Map();
   for (const ifoPath of walkIfoFiles(dir)) {
     try {
-      const meta = parseIfo(ifoPath);
-      if (!meta) continue;
       const base = ifoPath.slice(0, -4);
       const idxPath = base + '.idx';
-      if (!fs.existsSync(idxPath)) continue;
       const dzPath = base + '.dict.dz';
-      const plainPath = base + '.dict';
       const isDz = fs.existsSync(dzPath);
-      const dictPath = isDz ? dzPath : (fs.existsSync(plainPath) ? plainPath : '');
-      if (!dictPath) continue;
-
-      const idx = buildSparseIdx(idxPath, meta.idxOffsetBits);
-      const dz = isDz ? parseDictzipHeader(dictPath) : null;
-      loaded.push({
+      const dictPath = isDz ? dzPath : base + '.dict';
+      const stats = [ifoPath, idxPath, dictPath].map(file => fs.statSync(file, { throwIfNoEntry: false }));
+      if (!stats.every(info => info?.isFile())) continue;
+      const signature = JSON.stringify([dictPath, ...stats.flatMap(info => [info.size, info.mtimeMs])]);
+      const cached = previous.get(ifoPath);
+      if (cached?.signature === signature) {
+        files.set(ifoPath, cached);
+        continue;
+      }
+      const meta = parseIfo(ifoPath);
+      const idx = meta && await buildSparseIdx(idxPath, meta.idxOffsetBits, stats[1].size);
+      const dictionary = idx ? {
         id: path.relative(dir, base).replace(/\\/g, '/'),
         name: meta.bookName,
         wordCount: meta.wordCount,
         idxOffsetBits: meta.idxOffsetBits,
         sameTypeSequence: meta.sameTypeSequence,
-        idxPath,
-        dictPath,
-        isDz,
-        dz,
-        idx,
-      });
+        idxPath, dictPath, isDz, idx,
+        dictSize: stats[2].size,
+        dz: isDz ? parseDictzipHeader(dictPath) : null,
+      } : null;
+      files.set(ifoPath, { signature, dictionary });
     } catch {
-      /* skip malformed dictionary */
+      // Files can disappear during a dictionary update.
     }
   }
-
-  loaded.sort((a, b) => a.name.localeCompare(b.name));
-  _cachedDir = dir;
-  _cachedAt = now;
-  _cachedDicts = loaded;
-  return loaded;
+  return files;
 }
 
-export function getDictionaryStatus() {
-  const dicts = loadDictionaries();
+function loadDictionaries() {
+  const dir = getDictionariesDir();
+  if (_cachedDir === dir && Date.now() - _cachedAt < SCAN_TTL_MS) return _cachedDicts;
+  if (_scanPromise) return _scanPromise;
+  const generation = _scanGeneration;
+  _scanPromise = scanDictionaries(dir, _dictionaryFiles).then(files => {
+    const loaded = [...files.values()].flatMap(({ dictionary }) => dictionary ? [dictionary] : []);
+    loaded.sort((a, b) => a.name.localeCompare(b.name));
+    if (generation === _scanGeneration) {
+      _dictionaryFiles = files;
+      _cachedDir = dir;
+      _cachedAt = Date.now();
+      _cachedDicts = loaded;
+      if (!loaded.includes(plainGzipCache?.dict)) plainGzipCache = undefined;
+    }
+    return loaded;
+  }).finally(() => {
+    if (generation === _scanGeneration) _scanPromise = undefined;
+  });
+  return _scanPromise;
+}
+
+export async function getDictionaryStatus() {
+  const dicts = await loadDictionaries();
   return {
     available: dicts.length > 0,
     count: dicts.length,
@@ -480,6 +528,7 @@ function candidateWords(word) {
   const list = [word];
   const lower = word.toLowerCase();
   if (lower !== word) list.push(lower);
+  if (/[^\x00-\x7f]/u.test(word)) list.push(lower.replace(/^./u, letter => letter.toUpperCase()), word.toUpperCase());
   if (/^[a-z]+$/.test(lower) && lower.length >= 4) {
     if (lower.endsWith('ies') && lower.length >= 5) list.push(lower.slice(0, -3) + 'y');
     if (lower.endsWith('es') && lower.length >= 4) list.push(lower.slice(0, -2));
@@ -496,10 +545,10 @@ function candidateWords(word) {
   return [...new Set(list)];
 }
 
-export function lookupLocalDictionary(rawWord) {
+export async function lookupLocalDictionary(rawWord) {
   const word = normalizeDictionaryWord(rawWord);
   if (!word) return null;
-  const dicts = loadDictionaries();
+  const dicts = await loadDictionaries();
   const entries = [];
   const candidates = candidateWords(word);
 
@@ -507,13 +556,17 @@ export function lookupLocalDictionary(rawWord) {
     if (entries.length >= MAX_TOTAL_ENTRIES) break;
     let matches = [];
     for (const candidate of candidates) {
-      matches = findIdxMatches(dict, candidate);
-      if (matches.length) break;
+      try {
+        matches = findIdxMatches(dict, candidate);
+        if (matches.length) break;
+      } catch {
+        break;
+      }
     }
     for (const match of matches) {
       if (entries.length >= MAX_TOTAL_ENTRIES) break;
       try {
-        const bytes = readDictBytes(dict, match.dataOffset, match.dataSize);
+        const bytes = await readDictBytes(dict, match.dataOffset, match.dataSize);
         const { transcription, definitions } = parseDictPayload(bytes, dict.sameTypeSequence);
         if (!definitions.length) continue;
         entries.push({

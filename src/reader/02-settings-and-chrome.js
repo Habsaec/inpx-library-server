@@ -464,6 +464,8 @@
     const bg = getEffectiveBgColor();
     document.body.style.background = bg;
     if (readerBody) readerBody.style.background = bg;
+    // Open overlays copy the effective colors inline (custom backgrounds), so they re-sync on every theme change.
+    document.dispatchEvent(new CustomEvent('reader-theme-change'));
     applyChromePinnedLayout();
     saveSettings();
     if (view?.renderer) {

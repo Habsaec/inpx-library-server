@@ -65,7 +65,9 @@ export function createShelvesStore({ db }) {
                 ORDER BY sb2.added_at DESC LIMIT 20
              ) sb2) AS previewBookIds
       FROM shelves s
-      WHERE s.is_shared = 1 AND (? = '' OR s.username != ?)
+      WHERE s.is_shared = 1
+        AND (? = '' OR s.username != ?)
+        AND EXISTS (SELECT 1 FROM users u WHERE u.username = s.username AND COALESCE(u.blocked, 0) = 0)
       ORDER BY s.name COLLATE NOCASE
     `);
     const rows = _stmtGetSharedShelves.all(excludeUsername, excludeUsername);
@@ -86,7 +88,9 @@ export function createShelvesStore({ db }) {
   function getVisibleShelfById(shelfId, username) {
     _stmtGetVisibleShelfById ??= db.prepare(`
       SELECT id, username, name, description, created_at AS createdAt, on_home AS onHome, is_shared AS isShared
-      FROM shelves WHERE id = ? AND (username = ? OR is_shared = 1)
+      FROM shelves WHERE id = ? AND (
+        username = ? OR (is_shared = 1 AND EXISTS (SELECT 1 FROM users u WHERE u.username = shelves.username AND COALESCE(u.blocked, 0) = 0))
+      )
     `);
     const row = _stmtGetVisibleShelfById.get(shelfId, username);
     if (!row) return undefined;
@@ -156,7 +160,9 @@ export function createShelvesStore({ db }) {
              b.archive_name AS archiveName, sb.added_at AS addedAt
       FROM shelf_books sb
       JOIN active_books b ON b.id = sb.book_id
-      JOIN shelves s ON s.id = sb.shelf_id AND (s.username = ? OR s.is_shared = 1)
+      JOIN shelves s ON s.id = sb.shelf_id AND (
+        s.username = ? OR (s.is_shared = 1 AND EXISTS (SELECT 1 FROM users u WHERE u.username = s.username AND COALESCE(u.blocked, 0) = 0))
+      )
       WHERE sb.shelf_id = ?
       ORDER BY sb.added_at DESC
     `);

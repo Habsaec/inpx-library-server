@@ -1,23 +1,36 @@
 /**
  * Per-user daily reading time tracker and streak calculator.
- * Stores one compact row per (username, book_id, YYYY-MM-DD UTC day).
+ * Stores one compact row per (username, book_id, YYYY-MM-DD local day).
  */
 
 export const MAX_READING_TIME_BATCH_SEC = 1800; // 30 min max per heartbeat
+const MAX_READING_TIME_DAY_SEC = 86400; // 24 h max per calendar day
 const MIN_STREAK_DAY_SECONDS = 60; // >= 1 min counts as an active reading day
 
-function utcDayString(date = new Date()) {
-  return date.toISOString().slice(0, 10);
+export function localDayString(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function isValidIsoDay(dayStr) {
+  if (typeof dayStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dayStr)) return false;
+  const d = new Date(`${dayStr}T00:00:00.000Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === dayStr;
 }
 
 function addDaysUtc(dayStr, deltaDays) {
+  if (!isValidIsoDay(dayStr)) return '';
   const d = new Date(`${dayStr}T00:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + deltaDays);
-  return utcDayString(d);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString().slice(0, 10);
 }
 
-export function computeReadingStreaks(activeDaysAsc = [], today = utcDayString()) {
-  const unique = [...new Set(activeDaysAsc)].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+export function computeReadingStreaks(activeDaysAsc = [], today = localDayString()) {
+  const safeToday = isValidIsoDay(today) ? today : localDayString();
+  const unique = [...new Set(activeDaysAsc)].filter(isValidIsoDay).sort();
   if (!unique.length) return { currentStreakDays: 0, longestStreakDays: 0 };
 
   let longest = 1;
@@ -32,8 +45,8 @@ export function computeReadingStreaks(activeDaysAsc = [], today = utcDayString()
   }
 
   const daySet = new Set(unique);
-  const yesterday = addDaysUtc(today, -1);
-  let anchor = daySet.has(today) ? today : (daySet.has(yesterday) ? yesterday : null);
+  const yesterday = addDaysUtc(safeToday, -1);
+  let anchor = daySet.has(safeToday) ? safeToday : (daySet.has(yesterday) ? yesterday : null);
   let current = 0;
   while (anchor && daySet.has(anchor)) {
     current += 1;
@@ -43,23 +56,23 @@ export function computeReadingStreaks(activeDaysAsc = [], today = utcDayString()
 }
 
 export function createReadingTimeStore({ db }) {
-  function recordReadingTime(username, bookId, seconds, day = utcDayString()) {
+  function recordReadingTime(username, bookId, seconds, day = localDayString()) {
     const cleanUser = String(username || '').trim();
     const cleanBook = String(bookId || '').trim();
     const sec = Math.min(MAX_READING_TIME_BATCH_SEC, Math.floor(Number(seconds) || 0));
     if (!cleanUser || !cleanBook || sec <= 0) return 0;
-    const cleanDay = /^\d{4}-\d{2}-\d{2}$/.test(String(day || '')) ? String(day) : utcDayString();
+    const cleanDay = isValidIsoDay(String(day || '')) ? String(day) : localDayString();
     db.prepare(`
       INSERT INTO reading_time_daily(username, book_id, day, seconds, updated_at)
       VALUES(?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(username, book_id, day) DO UPDATE SET
-        seconds = seconds + excluded.seconds,
+        seconds = MIN(86400, seconds + excluded.seconds),
         updated_at = CURRENT_TIMESTAMP
     `).run(cleanUser, cleanBook, cleanDay, sec);
     return sec;
   }
 
-  function getReadingTimeSummary(username, { today = utcDayString() } = {}) {
+  function getReadingTimeSummary(username, { today = localDayString() } = {}) {
     const cleanUser = String(username || '').trim();
     if (!cleanUser) {
       return {
@@ -71,7 +84,8 @@ export function createReadingTimeStore({ db }) {
         activeDays: 0
       };
     }
-    const weekStart = addDaysUtc(today, -6);
+    const safeToday = isValidIsoDay(today) ? today : localDayString();
+    const weekStart = addDaysUtc(safeToday, -6);
     const rows = db.prepare(`
       SELECT day, SUM(seconds) AS seconds
       FROM reading_time_daily
@@ -85,13 +99,14 @@ export function createReadingTimeStore({ db }) {
     let weekSeconds = 0;
     const streakDays = [];
     for (const row of rows) {
-      const sec = Number(row.seconds) || 0;
+      if (!isValidIsoDay(row.day)) continue;
+      const sec = Math.min(MAX_READING_TIME_DAY_SEC, Math.max(0, Number(row.seconds) || 0));
       totalSeconds += sec;
-      if (row.day === today) todaySeconds += sec;
-      if (row.day >= weekStart && row.day <= today) weekSeconds += sec;
+      if (row.day === safeToday) todaySeconds += sec;
+      if (row.day >= weekStart && row.day <= safeToday) weekSeconds += sec;
       if (sec >= MIN_STREAK_DAY_SECONDS) streakDays.push(row.day);
     }
-    const { currentStreakDays, longestStreakDays } = computeReadingStreaks(streakDays, today);
+    const { currentStreakDays, longestStreakDays } = computeReadingStreaks(streakDays, safeToday);
     return {
       totalSeconds,
       todaySeconds,

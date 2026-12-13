@@ -3,7 +3,7 @@ import { ISO_DATE_PRED } from '../inpx-following.js';
 import { db, getUserDownloadFormat } from '../db.js';
 import { getLocale } from '../i18n.js';
 import { editionKey } from '../editions.js';
-import { getBooksByIds } from '../inpx.js';
+import { attachCachedAnnotationsToBooks, getBooksByIds } from '../inpx.js';
 import { buildCatalogExtraFilters, buildGenreFilterSql } from '../inpx-filters.js';
 import { authorAliasMatchSql } from '../inpx-authors-match.js';
 import { effectiveContentLangs } from '../user-content-langs.js';
@@ -80,12 +80,26 @@ export function catalogBooks(req, items, options = {}) {
   }
   const changed = ids.map((_, i) => states.get(i)?.id).filter((id, i) => id && id !== ids[i]);
   const replacements = getBooksByIds([...new Set(changed)]);
+  const wantsAnnotations = items.some((it) => 'annotation' in it);
+  if (replacements.size && wantsAnnotations) {
+    attachCachedAnnotationsToBooks([...replacements.values()]);
+  }
   return items.map((item, i) => {
     const state = states.get(i);
     const replacement = replacements.get(state?.id);
     const book = replacement
       ? Object.fromEntries(Object.keys(item).filter(k => k in replacement).map(k => [k, replacement[k]]))
       : { ...item };
+    delete book.workKey;
+    delete book.leader;
+    if (replacement) {
+      if (replacement.coverColor) book.coverColor = replacement.coverColor;
+      if (replacement.coverLqip) book.coverLqip = replacement.coverLqip;
+      if (wantsAnnotations && replacement.annotation) {
+        book.annotation = replacement.annotation;
+        book.annotationIsHtml = replacement.annotationIsHtml;
+      }
+    }
     const series = facet === 'series' ? value : options.authorGroups?.[i];
     if (replacement && series) {
       book.series = series;

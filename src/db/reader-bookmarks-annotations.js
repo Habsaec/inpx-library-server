@@ -1,3 +1,5 @@
+import { safePage } from '../utils/safe-int.js';
+
 export const READER_ANNOTATION_COLORS = ['yellow', 'green', 'blue', 'pink', 'underline'];
 
 const ANNOTATION_COLOR_RANK_SQL = `CASE ra.color WHEN 'yellow' THEN 0 WHEN 'green' THEN 1 WHEN 'blue' THEN 2 WHEN 'pink' THEN 3 WHEN 'underline' THEN 4 ELSE 5 END`;
@@ -92,7 +94,7 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
   }
 
   function getAllReaderBookmarksPage(username, { page = 1, pageSize = 100 } = {}) {
-    const safePageNum = Math.max(1, Math.floor(Number(page) || 1));
+    const safePageNum = safePage(page);
     const size = Math.min(500, Math.max(1, Math.floor(Number(pageSize) || 100)));
     const offset = (safePageNum - 1) * size;
     _stmtAllReaderBmPage ??= db.prepare(`
@@ -175,7 +177,7 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
   }
 
   function getAllReaderAnnotationsPage(username, { page = 1, pageSize = 100 } = {}) {
-    const safePageNum = Math.max(1, Math.floor(Number(page) || 1));
+    const safePageNum = safePage(page);
     const size = Math.min(500, Math.max(1, Math.floor(Number(pageSize) || 100)));
     const offset = (safePageNum - 1) * size;
     _stmtAllReaderAnnPage ??= db.prepare(`
@@ -213,7 +215,7 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
     } else {
       orderBy = `${bookEdge(oldestFirst ? 'MIN' : 'MAX')} ${oldestFirst ? 'ASC' : 'DESC'}, ra.book_id, ${inBook}`;
     }
-    const safePageNum = Math.max(1, Math.floor(Number(page) || 1));
+    const safePageNum = safePage(page);
     const size = limit > 0
       ? Math.min(ANNOTATION_QUERY_MAX_IDS, Math.floor(limit))
       : Math.min(200, Math.max(1, Math.floor(Number(pageSize) || 50)));

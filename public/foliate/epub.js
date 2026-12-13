@@ -1074,7 +1074,9 @@ ${doc.querySelector('parsererror').innerText}`)
     }
     async loadDocument(item) {
         const str = await this.loadText(item.href)
-        return this.parser.parseFromString(str, item.mediaType)
+        const doc = this.parser.parseFromString(str, item.mediaType)
+        return item.mediaType === MIME.XHTML && doc.querySelector('parsererror')
+            ? this.parser.parseFromString(str, 'text/html') : doc
     }
     getMediaOverlay() {
         return new MediaOverlay(this, this.#loadXML.bind(this))

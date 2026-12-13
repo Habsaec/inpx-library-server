@@ -327,7 +327,11 @@ export function createInpxFacetsStore({
       ${groupEditions ? 'GROUP BY ' + groupKey : ''}
       ORDER BY ${listOrder}
       LIMIT ? OFFSET ?
-    `).all(...whereParams, pageSize, offset).map(mapBookListRow);
+    `).all(...whereParams, pageSize, offset).map((row) => {
+      const book = mapBookListRow(row);
+      delete book.leader;
+      return book;
+    });
 
     attachSeriesListsToBooks(items);
     if (facet === 'series') {

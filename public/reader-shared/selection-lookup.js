@@ -4,7 +4,15 @@
 const LIMIT = 40;
 const CONTEXT = 85;
 const BLOCK = 'p,div,section,article,li,blockquote,pre,td,th,h1,h2,h3,h4,h5,h6,figcaption,body';
-const OMIT = 'script,style,template,noscript,svg,math,rt,details:not([open]),[hidden],[aria-hidden="true"],[role="doc-footnote"],[role="doc-endnote"]';
+const OMIT = 'script,style,template,noscript,svg,math,rt,details:not([open]),[hidden],[aria-hidden="true"],[role="doc-footnote"],[role="doc-endnote"],[role="doc-endnotes"]';
+// Selection handles often drag in surrounding quotes, dashes and a trailing ellipsis.
+const EDGE_PUNCT = /^[\s"'«»“”„‚‘’()[\]{}<>.,;:!?…—–-]+|[\s"'«»“”„‚‘’()[\]{}<>.,;:!?…—–-]+$/gu;
+
+function plainSelection(text) {
+  const trimmed = String(text || '').replace(/\s+/gu, ' ').trim();
+  const stripped = trimmed.replace(EDGE_PUNCT, '').trim();
+  return stripped || trimmed;
+}
 
 function mentionPattern(query) {
   const escaped = query.trim().split(/\s+/u).map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
@@ -53,13 +61,15 @@ async function sectionMentions({ doc, boundary, pattern, limit, signal, toCfi })
     parts = [];
   }
 
-  const root = doc.body || doc.querySelector('body');
-  if (!root || (boundary && !root.contains(boundary.startContainer))) throw new Error('Unresolved reading position');
+  const root = doc?.body || doc?.querySelector('body');
+  if (boundary && !root?.contains(boundary.startContainer)) throw new Error('Unresolved reading position');
+  if (!root) return [];
   const walker = doc.createTreeWalker(root, 1 | 4, {
     acceptNode(node) {
       if (node.nodeType !== 1) return 1;
       if (node.matches(OMIT) || node.style?.display === 'none' || node.style?.visibility === 'hidden') return 2;
-      if (/(^|\s)(footnote|endnote)(\s|$)/.test(node.getAttribute('epub:type') || '')) return 2;
+      const epubType = node.getAttributeNS('http://www.idpf.org/2007/ops', 'type') || node.getAttribute('epub:type') || '';
+      if (/(^|\s)(footnote|endnote|rearnote|note)(\s|$)/.test(epubType)) return 2;
       return node.localName === 'br' ? 1 : 3;
     }
   });
@@ -98,7 +108,15 @@ export async function findEarlierMentions({ view, selection, signal, includeCfi 
     const section = sections[i];
     if (section.linear === 'no') continue;
     if (i !== index && !section.createDocument) continue;
-    const sectionDoc = i === index ? doc : await section.createDocument();
+    let sectionDoc = doc;
+    if (i !== index) {
+      try {
+        sectionDoc = await section.createDocument();
+      } catch {
+        signal.throwIfAborted();
+        continue;
+      }
+    }
     signal.throwIfAborted();
     items.push(...await sectionMentions({
       doc: sectionDoc, boundary: i === index ? boundary : null, pattern,
@@ -136,10 +154,21 @@ export function renderEarlierMentions(container, { items, limited }, t, onGo) {
   }
 }
 
+/** `lang` in XML/EPUB documents may be stored as `xml:lang` only, which `[lang]` misses. */
+function declaredLanguage(element) {
+  for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
+    const value = node.getAttribute('lang')
+      || node.getAttributeNS('http://www.w3.org/XML/1998/namespace', 'lang')
+      || node.getAttribute('xml:lang');
+    if (value) return value;
+  }
+  return '';
+}
+
 function lookupLanguage(selection, view, word) {
   const element = selection.range?.startContainer;
   const parent = element?.nodeType === 1 ? element : element?.parentElement;
-  const declared = parent?.closest('[lang]')?.lang || view?.language?.canonical;
+  const declared = declaredLanguage(parent) || view?.language?.canonical;
   let locale;
   try { if (declared) locale = new Intl.Locale(declared).maximize(); } catch { /* missing book metadata */ }
   if (/\p{Script=Cyrillic}/u.test(word) && locale?.script !== 'Cyrl') return 'ru';
@@ -186,18 +215,18 @@ export function createSelectionLookup({ dialog, t, getLocale, lookupDictionary }
     request?.abort();
     const { signal } = request = new AbortController();
     const dictionary = mode === 'dictionary';
-    const word = String(selection?.text || '').trim();
+    const word = plainSelection(selection?.text);
     title.textContent = t(dictionary ? 'readerJs.dictionary' : 'readerJs.earlierMentions');
     heading.textContent = word.length > 256 ? word.slice(0, 256) + '…' : word;
     results.textContent = t('readerJs.lookupLoading');
     if (!dialog.open) dialog.showModal();
     try {
       if (!dictionary) {
-        const result = await findEarlierMentions({ view, selection, signal });
+        const result = await findEarlierMentions({ view, selection: { ...selection, text: word }, signal });
         if (!signal.aborted) renderEarlierMentions(results, result, t);
         return;
       }
-      const clean = word.normalize('NFC').replace(/^[\p{Pi}\p{Ps}"“«]+|[\p{Pf}\p{Pe}".,;:!?»]+$/gu, '');
+      const clean = word.normalize('NFC');
       if (clean.length > 100 || !/^\p{L}[\p{L}\p{M}]*(?:['’‐‑-][\p{L}\p{M}]+)*$/u.test(clean)) {
         results.textContent = t('readerJs.lookupWordOnly');
         return;

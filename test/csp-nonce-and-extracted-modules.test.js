@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
-import { initDb } from '../src/db.js';
-import { securityHeaders, getCspNonce, cspNonceAttr } from '../src/middleware/security-headers.js';
+import { initDb, setSetting } from '../src/db.js';
+import {
+  securityHeaders, getCspNonce, cspNonceAttr, renderWithCspNoncePlaceholder, injectCspNonce
+} from '../src/middleware/security-headers.js';
 import { registerLiveLogsRoutes } from '../src/routes/live-logs.js';
 import {
   getSystemMemoryLimitMB,
@@ -21,6 +23,10 @@ import {
 import { renderLoginScreen, pageShell, renderMaintenance } from '../src/templates/shared.js';
 import { litePageShell } from '../src/templates/lite.js';
 import { renderReader } from '../src/templates/library.js';
+import * as templates from '../src/templates.js';
+import { registerLibraryRoutes } from '../src/routes/library.js';
+import { clearPageDataCache } from '../src/services/cache.js';
+import { stopQueryWorker } from '../src/services/query-pool.js';
 
 function startTestServer(app) {
   return new Promise((resolve) => {
@@ -60,6 +66,70 @@ function assertHtmlStrictCsp(html, nonce, label) {
 test('cspNonceAttr and getCspNonce return empty strings outside an HTTP request', () => {
   assert.equal(getCspNonce(), '');
   assert.equal(cspNonceAttr(), '');
+});
+
+test('cached page HTML keeps a nonce placeholder and gets the request nonce on every send', async (t) => {
+  initDb();
+  // Rendered once, outside any request: the cached copy must not contain a real nonce.
+  const cached = renderWithCspNoncePlaceholder(() => (
+    `<html><body><script${cspNonceAttr()}>window.cached=1</script></body></html>`
+  ));
+  assert.match(cached, /nonce="__INPX_CSP_NONCE__"/);
+
+  const app = express();
+  app.use(securityHeaders);
+  app.get('/', (req, res) => res.type('html').send(injectCspNonce(cached)));
+  const srv = await startTestServer(app);
+  t.after(() => srv.close());
+
+  const seen = new Set();
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const res = await fetch(`${srv.baseUrl}/`);
+    const csp = res.headers.get('content-security-policy') || '';
+    const nonce = (csp.match(/'nonce-([A-Za-z0-9+/=]+)'/) || [])[1];
+    assert.ok(nonce, 'CSP must contain a nonce');
+    assert.ok(!seen.has(nonce), 'each request gets a fresh nonce');
+    seen.add(nonce);
+    const html = await res.text();
+    assert.ok(!html.includes('__INPX_CSP_NONCE__'), 'placeholder must be replaced');
+    assertHtmlStrictCsp(html, nonce, 'cached-home');
+  }
+});
+
+test('anonymous home page served from the HTML cache carries the nonce of every request', async (t) => {
+  initDb();
+  setSetting('allow_anonymous_browse', '1');
+  clearPageDataCache();
+  const app = express();
+  app.use(securityHeaders);
+  registerLibraryRoutes(app, {
+    getCachedStats: () => ({ totalBooks: 0, totalAuthors: 0, totalSeries: 0, totalGenres: 0, totalLanguages: 0 }),
+    templates: Object.fromEntries([
+      'renderHome', 'renderCatalog', 'renderLibraryView', 'renderBrowsePage', 'renderFacetBooks',
+      'renderAuthorFacetPage', 'renderAuthorOutsideSeriesPage', 'renderBook', 'renderFavorites',
+      'renderShelves', 'renderShelfDetail', 'renderReader', 'renderMyLibrary',
+      'renderReaderBookmarksPage', 'renderReaderNotesPage'
+    ].map((name) => [name, templates[name]]))
+  });
+  const srv = await startTestServer(app);
+  t.after(async () => {
+    await srv.close();
+    stopQueryWorker();
+  });
+
+  // Second request is served from `page:home:anon:<locale>`: the cached copy must still get its own nonce.
+  const seen = new Set();
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const res = await fetch(`${srv.baseUrl}/`);
+    assert.equal(res.status, 200);
+    const csp = res.headers.get('content-security-policy') || '';
+    const nonce = (csp.match(/'nonce-([A-Za-z0-9+/=]+)'/) || [])[1];
+    assert.ok(nonce, 'anonymous home CSP must contain a nonce');
+    assert.ok(!seen.has(nonce), 'each anonymous request gets a fresh nonce');
+    seen.add(nonce);
+    const html = await res.text();
+    assertHtmlStrictCsp(html, nonce, `anonymous home #${attempt + 1}`);
+  }
 });
 
 test('securityHeaders issues per-request CSP nonces without unsafe-inline and propagates across async templates', async (t) => {

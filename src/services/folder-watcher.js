@@ -17,7 +17,7 @@
  * а такой опрос стоит один асинхронный stat. Работает и когда наблюдатель в повторе / отключён после ошибок.
  */
 import fs from 'node:fs';
-import cluster from 'node:cluster';
+import { isClusterLeader } from '../utils/cluster-leader.js';
 import { Worker } from 'node:worker_threads';
 import { config } from '../config.js';
 import { db, getEnabledSources, getSourceById, setMeta } from '../db.js';
@@ -269,7 +269,7 @@ export function reconcileFolderWatchers() {
 export function startFolderWatcher(opts = {}) {
   if (reconcileTimer) return;
   // В кластере наблюдает только первый воркер — как Telegram-бот.
-  if (cluster.isWorker && cluster.worker.id !== 1) return;
+  if (!isClusterLeader()) return;
   if (!indexCompleteHooked) {
     indexCompleteHooked = true;
     onIndexComplete(() => notifyIndexCompleted());

@@ -915,6 +915,8 @@ import {
     const bg = getEffectiveBgColor();
     document.body.style.background = bg;
     if (readerBody) readerBody.style.background = bg;
+    // Open overlays copy the effective colors inline (custom backgrounds), so they re-sync on every theme change.
+    document.dispatchEvent(new CustomEvent('reader-theme-change'));
     applyChromePinnedLayout();
     saveSettings();
     if (view?.renderer) {
@@ -1765,6 +1767,21 @@ import {
     return Boolean(overlay && !overlay.hidden);
   }
 
+  function syncFinishDialogColors() {
+    const overlay = $('finish-overlay');
+    if (!overlay) return;
+    if (typeof getEffectiveBgColor !== 'function' || typeof getEffectiveTextColor !== 'function') return;
+    const bg = getEffectiveBgColor();
+    const fg = getEffectiveTextColor();
+    overlay.style.background = bg;
+    overlay.style.color = fg;
+    const card = overlay.querySelector('.finish-card');
+    if (card) {
+      card.style.background = bg;
+      card.style.color = fg;
+    }
+  }
+
   function goNextPage() {
     if (!view) return;
     if (isFinishDialogOpen()) return;
@@ -1772,7 +1789,7 @@ import {
       void openFinishDialog();
       return;
     }
-    view.goRight?.();
+    view.next?.();
   }
 
   function goPrevPage() {
@@ -1780,12 +1797,13 @@ import {
       closeFinishDialog();
       return;
     }
-    view?.goLeft?.();
+    view?.prev?.();
   }
 
   function wireFinishDialogOnce() {
     if (finishDialogWired) return;
     finishDialogWired = true;
+    document.addEventListener('reader-theme-change', () => { if (isFinishDialogOpen()) syncFinishDialogColors(); });
     $('finish-backdrop')?.addEventListener('click', closeFinishDialog);
     $('finish-close-x')?.addEventListener('click', closeFinishDialog);
     $('finish-close-btn')?.addEventListener('click', closeFinishDialog);
@@ -1823,17 +1841,7 @@ import {
     const overlay = $('finish-overlay');
     if (!overlay) return;
     wireFinishDialogOnce();
-    if (typeof getEffectiveBgColor === 'function' && typeof getEffectiveTextColor === 'function') {
-      const bg = getEffectiveBgColor();
-      const fg = getEffectiveTextColor();
-      overlay.style.background = bg;
-      overlay.style.color = fg;
-      const card = overlay.querySelector('.finish-card');
-      if (card) {
-        card.style.background = bg;
-        card.style.color = fg;
-      }
-    }
+    syncFinishDialogColors();
     overlay.hidden = false;
     const nextWrap = $('finish-next-wrap');
     if (nextWrap) nextWrap.hidden = true;
@@ -1854,7 +1862,7 @@ import {
     }
     if (READER_AUTH && seriesName) {
       tasks.push(
-        fetch(`/api/series-progress?name=${encodeURIComponent(seriesName)}`).then((r) => (r.ok ? r.json() : null)).then((data) => {
+        fetch(`/api/series-progress?name=${encodeURIComponent(seriesName)}&afterBookId=${encodeURIComponent(bookId)}`).then((r) => (r.ok ? r.json() : null)).then((data) => {
           const next = data?.next;
           if (!next?.id || next.id === bookId || !nextWrap) return;
           const metaEl = $('finish-next-meta');
@@ -1863,7 +1871,7 @@ import {
           const parts = [];
           if (seriesDisplay) parts.push(seriesDisplay);
           if (next.seriesNo != null && next.seriesNo !== '') {
-            parts.push(rt('readerJs.finishSeriesVol', { n: next.seriesNo }));
+            parts.push(rtp('readerJs.finishSeriesVol', { n: next.seriesNo }));
           }
           if (metaEl) metaEl.textContent = parts.join(' · ');
           if (titleEl) titleEl.textContent = next.title || '';
@@ -3256,6 +3264,10 @@ import {
 
   /* ===== Keyboard ===== */
   function handleKeydown(e) {
+    if (isFinishDialogOpen()) {
+      if (e.key === 'Escape') { e.preventDefault(); closeFinishDialog(); }
+      return;
+    }
     if (lookupDialog.open) {
       if (e.key === 'Escape') selectionLookup.close();
       return;
@@ -3316,8 +3328,8 @@ import {
       scheduleChromeHide();
       return;
     }
-    if (k === 'ArrowLeft' || k === 'h') { e.preventDefault(); goPrevPage(); }
-    if (k === 'ArrowRight' || k === 'l' || k === ' ') { e.preventDefault(); goNextPage(); }
+    if (k === 'ArrowLeft' || k === 'h') { e.preventDefault(); if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage(); }
+    if (k === 'ArrowRight' || k === 'l' || k === ' ') { e.preventDefault(); if (k !== ' ' && view?.book?.dir === 'rtl') goPrevPage(); else goNextPage(); }
   }
   document.addEventListener('keydown', handleKeydown);
 
@@ -4095,6 +4107,7 @@ import {
     view = document.createElement('foliate-view');
     readerBody.replaceChildren(view);
     await view.open(file);
+    view.renderer.addEventListener('book-end', () => { if (!isFinishDialogOpen()) void openFinishDialog(); });
 
       fb2FlatToc = isFb2Active() ? flattenTocForSeek(view.book?.toc) : [];
       window.__READER_FB2_FLAT_TOC__ = flatTocForPrompt();

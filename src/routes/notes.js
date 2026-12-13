@@ -2,6 +2,7 @@ import { requireApiAuth } from '../middleware/auth.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { t, tp, translateKnownErrorMessage } from '../i18n.js';
 import { asyncHandler } from '../utils/async-handler.js';
+import { safePage } from '../utils/safe-int.js';
 import {
   READER_ANNOTATION_COLORS, queryReaderAnnotations, deleteReaderAnnotationsBulk, setReaderAnnotationsColorBulk,
   getEreaderEmail, getSmtpSettings, getUserByUsername, isEreaderEmailAllowedForUser
@@ -32,12 +33,12 @@ function collectNotes(username, src) {
 export function registerNotesRoutes(app, { batchEmailLocks }) {
   app.get('/api/reader-notes', requireApiAuth, (req, res) => {
     const filter = parseNotesFilter(req.query);
-    const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const page = safePage(req.query.page);
     const pageSize = Math.max(1, Math.min(100, Math.floor(Number(req.query.pageSize) || 30)));
     const { items, total } = queryReaderAnnotations(req.user.username, {
       ...filter,
-      limit: pageSize,
-      offset: (page - 1) * pageSize
+      page,
+      pageSize
     });
     res.json({ items, total, page, pageSize });
   });

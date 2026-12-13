@@ -922,7 +922,7 @@ export function createReaderTts(host) {
       host.toast?.(str('bookEnd'));
       return;
     }
-    if (sleepMode === 'chapter') { fireSleep(); return; }
+    if (sleepMode === 'chapter') { pendingMoves.length = 0; fireSleep(); return; }
     // Apply presses received during the load to the new chapter, in arrival order.
     while (pendingMoves.length && !advancing) pendingMoves.shift()();
     if (advancing || speechTimer !== null) return;
@@ -1869,9 +1869,9 @@ export function createReaderTts(host) {
     const s = synth();
     const U = window.SpeechSynthesisUtterance;
     if (!s || !U) { host.toast?.(str('unavailable')); return; }
+    const wasBusy = Boolean(previewTimer || s.speaking || s.pending);
     clearTimeout(previewTimer);
     previewTimer = null;
-    const wasBusy = Boolean(s.speaking || s.pending);
     cancelSpeech();
     const v = pickVoice();
     const vBase = String(v?.lang || bookLang()).toLowerCase().split(/[-_]/)[0];

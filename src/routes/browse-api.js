@@ -26,6 +26,7 @@ import {
   listGenresGrouped,
   listSeries,
   resolveAuthorName,
+  resolveSeriesCatalogName,
   searchCatalog,
   warmBrowseTotal,
   listSearchGenresAsync,
@@ -359,15 +360,20 @@ export function registerBrowseApiRoutes(app) {
         const canonical = resolveAuthorName(author);
         author = canonical ?? author.toLowerCase();
       }
+      const resolvedValue = facet === 'series'
+        ? resolveSeriesCatalogName(value)
+        : facet === 'authors'
+          ? (resolveAuthorName(value) || value)
+          : value;
       const langFilter = resolveContentLangFilter(req.user?.username, lang);
       const result = await getBooksByFacetCoalesced({
         groupEditions: req.query.editions !== 'all',
-        facet, value, page, pageSize, sort, order, author,
+        facet, value: resolvedValue, page, pageSize, sort, order, author,
         lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, genre,
         hideReadUser: resolveHideReadUser(req)
       });
       const items = req.query.editions === 'all' ? result.items : catalogBooks(req, result.items, {
-        ...langFilter, facet, value, author, format, year, minRate, hasSeries, genre, hideReadUser: resolveHideReadUser(req)
+        ...langFilter, facet, value: resolvedValue, author, format, year, minRate, hasSeries, genre, hideReadUser: resolveHideReadUser(req)
       });
       res.json({ items, total: result.total, page, pageSize });
     } catch (error) {

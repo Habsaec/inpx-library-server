@@ -89,7 +89,7 @@ import { startTelegramBot, stopTelegramBot, restartTelegramBot, isTelegramBotRun
 import {
   STATS_CACHE_TTL_MS, HOME_SECTIONS_CACHE_TTL_MS
 } from './constants.js';
-import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, setSetting, invalidateSettingsCache, getSources, decryptValue, getMeta, setMeta, rebuildBooksFtsFromContent, ensureBooksFtsTriggers, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getTelegramSettings, invalidateBooksFtsHealthCache, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
+import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, setSetting, invalidateSettingsCache, getSources, decryptValue, getMeta, setMeta, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
 import { runDbMaintenance, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess, shouldRefreshDbBreakdown } from './services/db-maintenance.js';
 import {
   backfillCatalogSearchFields,
@@ -1081,22 +1081,6 @@ async function bootstrap() {
   }, 5_000);
 
   setTimeout(async () => {
-    if (getMeta('books_fts_dirty') === '1') {
-      console.log('[startup] FTS index is dirty (previous indexing was interrupted). Rebuilding…');
-      logSystemEvent('warn', 'server', 'FTS dirty on startup — rebuilding');
-      try {
-        ensureBooksFtsTriggers();
-        await rebuildBooksFtsFromContent();
-        setMeta('books_fts_dirty', '0');
-        invalidateBooksFtsHealthCache();
-        console.log('[startup] FTS rebuild complete.');
-        logSystemEvent('info', 'server', 'FTS rebuilt after dirty startup');
-      } catch (err) {
-        console.error('[startup] FTS rebuild failed:', err.message);
-        logSystemEvent('error', 'server', 'FTS rebuild failed on startup', { error: err.message });
-      }
-    }
-
     try {
       refreshGenreSearchNames();
     } catch (error) {
@@ -1128,8 +1112,7 @@ async function bootstrap() {
     }
 
     {
-      const tgDb = getTelegramSettings();
-      if (tgDb.enabled && shouldRunTelegramBotInThisProcess()) {
+      if (shouldRunTelegramBotInThisProcess()) {
         startTelegramBot().catch((err) => {
           console.warn('[telegram-bot] Ошибка запуска:', err.message);
           logSystemEvent('warn', 'telegram-bot', 'ошибка запуска', { error: err.message });

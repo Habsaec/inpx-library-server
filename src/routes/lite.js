@@ -4,6 +4,7 @@
 import { config } from '../config.js';
 import { t, tp, getLocale, translateKnownErrorMessage } from '../i18n.js';
 import { requireLiteBrowseAuth } from '../middleware/auth.js';
+import { renderWithCspNoncePlaceholder, injectCspNonce } from '../middleware/security-headers.js';
 import { getCachedPageData, getStaleOrSchedule, invalidateUserPageCaches } from '../services/cache.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { safePage } from '../utils/safe-int.js';
@@ -127,7 +128,11 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     const homeSubtitle = getSetting('home_subtitle') || '';
     const canCache = !user;
     const html = canCache
-      ? getCachedPageData(`page:lite:home:anon:${getLocale()}:${homeSubtitle}`, () => renderLiteHome({ stats, user: null, homeSubtitle }), 1000 * 60 * 2)
+      ? injectCspNonce(getCachedPageData(
+        `page:lite:home:anon:${getLocale()}:${homeSubtitle}`,
+        () => renderWithCspNoncePlaceholder(() => renderLiteHome({ stats, user: null, homeSubtitle })),
+        1000 * 60 * 2
+      ))
       : renderLiteHome({ stats, user, csrfToken: csrf(req), homeSubtitle });
     res.send(html);
   });

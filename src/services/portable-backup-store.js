@@ -2,7 +2,7 @@
  * Portable backups kept on disk: `data/backups/portable/inpx-portable-<stamp>.jsonl.gz(.enc)`, a daily schedule
  * and their own rotation.
  */
-import cluster from 'node:cluster';
+import { isClusterLeader } from '../utils/cluster-leader.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
@@ -128,9 +128,9 @@ export function isPortableBackupRunning() {
 
 let timer = null;
 
-/** Daily backup: checked every hour, first check 10 minutes after boot; worker 1 only in a cluster. */
+/** Daily backup: checked every hour, first check 10 minutes after boot; cluster leader only. */
 export function startPortableBackupSchedule({ appVersion = '' } = {}) {
-  if (timer || (cluster.isWorker && cluster.worker.id !== 1)) return;
+  if (timer || (!isClusterLeader())) return;
   const tick = async () => {
     try {
       const { enabled } = getPortableBackupSchedule();

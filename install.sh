@@ -146,6 +146,16 @@ install_macos() {
   fi
   ok "Node-модули установлены."
 
+  step "Сборка клиентских ассетов"
+  if [ -n "$SERVICE_USER" ] && [ "$SERVICE_USER" != "root" ]; then
+    su - "$SERVICE_USER" -c "cd '$APP_DIR' && node scripts/build-assets.js --if-stale" \
+      || warn "Сборка .min-ассетов не удалась — сервер отдаст неминифицированные файлы."
+  else
+    node scripts/build-assets.js --if-stale \
+      || warn "Сборка .min-ассетов не удалась — сервер отдаст неминифицированные файлы."
+  fi
+  ok "Клиентские ассеты готовы."
+
   step "Директория данных"
   mkdir -p "$APP_DIR/data"
   ok "data/ готова."
@@ -210,6 +220,8 @@ install_macos() {
   echo ""
 }
 
+has_cmd() { command -v "$1" &>/dev/null; }
+
 if [ "$KERNEL" = "Darwin" ]; then
   install_macos
   exit 0
@@ -247,7 +259,6 @@ esac
 
 # ── Helper: check if command exists ──────────────────────────────────
 
-has_cmd() { command -v "$1" &>/dev/null; }
 
 # ── Step 1: System packages ─────────────────────────────────────────
 
@@ -330,6 +341,22 @@ else
 fi
 
 ok "Node-модули установлены."
+
+# ── Step 3b: Client assets ───────────────────────────────────────────
+# public/app.min.js and public/styles.min.css are no longer committed: build them
+# once here so the server and the Service Worker serve compressed assets.
+
+step "Сборка клиентских ассетов"
+
+if [ -n "$SERVICE_USER" ] && [ "$SERVICE_USER" != "root" ]; then
+  su - "$SERVICE_USER" -c "cd '$APP_DIR' && node scripts/build-assets.js --if-stale" \
+    || warn "Сборка .min-ассетов не удалась — сервер отдаст неминифицированные файлы."
+else
+  node scripts/build-assets.js --if-stale \
+    || warn "Сборка .min-ассетов не удалась — сервер отдаст неминифицированные файлы."
+fi
+
+ok "Клиентские ассеты готовы."
 
 # ── Step 4: Data directory ────────────────────────────────────────────
 

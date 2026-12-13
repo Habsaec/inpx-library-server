@@ -584,6 +584,21 @@
     return Boolean(overlay && !overlay.hidden);
   }
 
+  function syncFinishDialogColors() {
+    const overlay = $('finish-overlay');
+    if (!overlay) return;
+    if (typeof getEffectiveBgColor !== 'function' || typeof getEffectiveTextColor !== 'function') return;
+    const bg = getEffectiveBgColor();
+    const fg = getEffectiveTextColor();
+    overlay.style.background = bg;
+    overlay.style.color = fg;
+    const card = overlay.querySelector('.finish-card');
+    if (card) {
+      card.style.background = bg;
+      card.style.color = fg;
+    }
+  }
+
   function goNextPage() {
     if (!view) return;
     if (isFinishDialogOpen()) return;
@@ -591,7 +606,7 @@
       void openFinishDialog();
       return;
     }
-    view.goRight?.();
+    view.next?.();
   }
 
   function goPrevPage() {
@@ -599,12 +614,13 @@
       closeFinishDialog();
       return;
     }
-    view?.goLeft?.();
+    view?.prev?.();
   }
 
   function wireFinishDialogOnce() {
     if (finishDialogWired) return;
     finishDialogWired = true;
+    document.addEventListener('reader-theme-change', () => { if (isFinishDialogOpen()) syncFinishDialogColors(); });
     $('finish-backdrop')?.addEventListener('click', closeFinishDialog);
     $('finish-close-x')?.addEventListener('click', closeFinishDialog);
     $('finish-close-btn')?.addEventListener('click', closeFinishDialog);
@@ -642,17 +658,7 @@
     const overlay = $('finish-overlay');
     if (!overlay) return;
     wireFinishDialogOnce();
-    if (typeof getEffectiveBgColor === 'function' && typeof getEffectiveTextColor === 'function') {
-      const bg = getEffectiveBgColor();
-      const fg = getEffectiveTextColor();
-      overlay.style.background = bg;
-      overlay.style.color = fg;
-      const card = overlay.querySelector('.finish-card');
-      if (card) {
-        card.style.background = bg;
-        card.style.color = fg;
-      }
-    }
+    syncFinishDialogColors();
     overlay.hidden = false;
     const nextWrap = $('finish-next-wrap');
     if (nextWrap) nextWrap.hidden = true;
@@ -673,7 +679,7 @@
     }
     if (READER_AUTH && seriesName) {
       tasks.push(
-        fetch(`/api/series-progress?name=${encodeURIComponent(seriesName)}`).then((r) => (r.ok ? r.json() : null)).then((data) => {
+        fetch(`/api/series-progress?name=${encodeURIComponent(seriesName)}&afterBookId=${encodeURIComponent(bookId)}`).then((r) => (r.ok ? r.json() : null)).then((data) => {
           const next = data?.next;
           if (!next?.id || next.id === bookId || !nextWrap) return;
           const metaEl = $('finish-next-meta');
@@ -682,7 +688,7 @@
           const parts = [];
           if (seriesDisplay) parts.push(seriesDisplay);
           if (next.seriesNo != null && next.seriesNo !== '') {
-            parts.push(rt('readerJs.finishSeriesVol', { n: next.seriesNo }));
+            parts.push(rtp('readerJs.finishSeriesVol', { n: next.seriesNo }));
           }
           if (metaEl) metaEl.textContent = parts.join(' · ');
           if (titleEl) titleEl.textContent = next.title || '';

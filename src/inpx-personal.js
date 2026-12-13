@@ -464,12 +464,13 @@ export function createInpxPersonalStore({
    * order. Editions of one volume (same number + title, e.g. FB2 and EPUB, or two languages) count
    * once — reading any of them marks the volume read, so «next» never points at another edition.
    */
-  function getSeriesReadingProgress(username, seriesName, { langs = null } = {}) {
+  function getSeriesReadingProgress(username, seriesName, { langs = null, afterBookId = '' } = {}) {
     const u = String(username || '').trim();
     if (!u || !seriesName) return null;
-    const volumes = listSeriesVolumes(u, seriesName, { langs });
+    const volumes = listSeriesVolumes(u, seriesName, { langs, anchorBookId: afterBookId });
     const read = volumes.filter((v) => v.read).length;
-    const nextVol = volumes.find((v) => !v.read) || null;
+    const anchorIndex = afterBookId ? volumes.findIndex(v => v.containsAnchor) : -1;
+    const nextVol = afterBookId && anchorIndex < 0 ? null : volumes.slice(anchorIndex + 1).find(v => !v.read) || null;
     const numbers = [...new Set(volumes.map((v) => v.number).filter((n) => n != null))];
     // Started, unread volume read most recently («Продолжить» instead of the first unread one).
     const curVol = volumes
@@ -665,7 +666,7 @@ export function createInpxPersonalStore({
   }
 
   /** Volumes of a series for one user: editions with the same number + title count once; unnumbered last. */
-  function listSeriesVolumes(u, seriesName, { langs = null } = {}) {
+  function listSeriesVolumes(u, seriesName, { langs = null, anchorBookId = '' } = {}) {
     const canonical = resolveSeriesCatalogName(String(seriesName));
     const langClause = languageFilterClause('b.lang', '', langs);
     const rows = db.prepare(`
@@ -695,6 +696,7 @@ export function createInpxPersonalStore({
         byKey.set(key, vol);
         volumes.push(vol);
       }
+      if (anchorBookId && row.id === anchorBookId) vol.containsAnchor = true;
       if (row.isRead) vol.read = true;
       if (row.isWant) vol.want = true;
       // The edition actually being read carries the volume progress.

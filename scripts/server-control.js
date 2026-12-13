@@ -23,6 +23,24 @@ function resolveNodeExecutable() {
   return process.execPath;
 }
 
+/**
+ * public/*.min.js|css are not committed: build them before starting so the
+ * Service Worker's optional asset list resolves instead of 404-ing. Best effort —
+ * the server and templates fall back to the unminified bundles.
+ */
+function buildAssetsIfStale() {
+  const script = path.join(config.rootDir, 'scripts', 'build-assets.js');
+  if (!fs.existsSync(script)) return;
+  const result = spawnSync(resolveNodeExecutable(), [script, '--if-stale'], {
+    cwd: config.rootDir,
+    stdio: 'ignore',
+    windowsHide: true
+  });
+  if (result.status !== 0) {
+    console.warn('Client asset build skipped or failed; serving unminified bundles.');
+  }
+}
+
 function ensureStateDir() {
   fs.mkdirSync(config.dataDir, { recursive: true });
 }
@@ -183,6 +201,8 @@ async function startServer() {
     console.log(`Server is already running on port ${active.port} (PID ${active.pid}).`);
     return;
   }
+
+  buildAssetsIfStale();
 
   const blockedPid = findPidByPort(targetPort);
   if (blockedPid) {

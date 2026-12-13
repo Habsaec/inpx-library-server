@@ -3,6 +3,7 @@ import { catalogBooks, authorEditions } from './catalog-editions.js';
 import { t, tp, getLocale } from '../i18n.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { requireApiAuth, requireBrowseAuth, requireBrowseOrOpds, requireWebAuth, requireAdminWeb } from '../middleware/auth.js';
+import { renderWithCspNoncePlaceholder, injectCspNonce } from '../middleware/security-headers.js';
 import { getCachedPageData, getStaleOrSchedule, getStaleOrScheduleAsync, clearPageDataCache, invalidateUserPageCaches } from '../services/cache.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { logSystemEvent } from '../services/system-events.js';
@@ -272,7 +273,11 @@ export function registerLibraryRoutes(app, deps) {
       }
     }
     const html = canUseAnonymousHomeHtmlCache
-      ? getCachedPageData(`page:home:anon:${getLocale()}`, () => renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken: '', hasContinueData: false, listView: false }), 1000 * 60 * 2)
+      ? injectCspNonce(getCachedPageData(
+        `page:home:anon:${getLocale()}`,
+        () => renderWithCspNoncePlaceholder(() => renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken: '', hasContinueData: false, listView: false })),
+        1000 * 60 * 2
+      ))
       : renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken, hasContinueData, readBookIds, listView, homeShelves, homeCollections, followingShelf, homeLayout });
     res.send(html);
     // Фоновый прогрев per-user кэшей для последующих переходов

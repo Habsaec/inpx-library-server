@@ -250,7 +250,10 @@ export function registerUserApiRoutes(app, deps) {
     if (!name) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.error.nameRequired'));
     }
-    const progress = getSeriesReadingProgress(req.user.username, name, { langs: effectiveContentLangs(req.user.username) });
+    const progress = getSeriesReadingProgress(req.user.username, name, {
+      langs: effectiveContentLangs(req.user.username),
+      afterBookId: typeof req.query.afterBookId === 'string' ? req.query.afterBookId : '',
+    });
     res.json(progress || { total: 0, read: 0, next: null, numbers: [] });
   });
 

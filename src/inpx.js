@@ -2645,6 +2645,7 @@ const _libraryViewsStore = createInpxLibraryViewsStore({
 });
 
 const { resolveRecentCatalogCutoff, attachCachedAnnotationsToBooks } = _libraryViewsStore;
+export { attachCachedAnnotationsToBooks };
 export const {
   getRecentArrivals,
   listRecentSectionGenres,

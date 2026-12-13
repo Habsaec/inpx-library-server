@@ -43,14 +43,14 @@ function readerBookKnown(bookId) {
 export function registerReaderRoutes(app) {
   /* ── Reader dictionary ────────────────────────────────────────── */
 
-  app.get('/api/reader-dictionary/status', requireBrowseAuth, (req, res) => {
-    res.set('Cache-Control', 'private, max-age=30').json(getDictionaryStatus());
-  });
+  app.get('/api/reader-dictionary/status', requireBrowseAuth, asyncHandler(async (req, res) => {
+    res.set('Cache-Control', 'private, max-age=30').json(await getDictionaryStatus());
+  }));
 
   app.get('/api/reader-dictionary', requireBrowseAuth, asyncHandler(async (req, res) => {
     if (req.query.target === undefined && req.query.lang === undefined) {
       // Older clients explicitly use the local StarDict catalog.
-      const result = lookupLocalDictionary(req.query.word);
+      const result = await lookupLocalDictionary(req.query.word);
       if (!result) return apiFail(res, 400, ApiErrorCode.VALIDATION, t('readerJs.dictionaryInvalid'));
       return res.set('Cache-Control', 'private, max-age=300').json(result);
     }
