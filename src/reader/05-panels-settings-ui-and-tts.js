@@ -62,6 +62,7 @@
     if (!wasOpen && !panelHistoryPushed) { history.pushState({ readerPanel: true }, ''); panelHistoryPushed = true; }
   }
   function closePanelDirect() {
+    cancelShortcutCapture();
     panelOverlay.classList.remove('is-open', 'panel-mobile', 'panel-settings-mode');
     refreshTriggers();
     clearTimeout(chromeTimer);
@@ -126,6 +127,7 @@
 
   function showSettingsPage(name, { push = true } = {}) {
     const page = name ? document.querySelector(`.rs-page[data-rs-page="${name}"]`) : null;
+    if (name !== 'controls') cancelShortcutCapture();
     settingsPage = page ? name : '';
     if (settingsRoot) settingsRoot.hidden = Boolean(page);
     settingsPages.forEach((p) => { p.hidden = p !== page; });
@@ -202,7 +204,7 @@
     set('text', [fontLabel, S.fontSize].filter(Boolean).join(', '));
     set('look', READER_LITE ? '' : rt(`reader.theme.${S.theme}`));
     set('page', rt({ paginated: 'reader.layoutPaginated', dual: 'reader.layoutDual', scrolled: 'reader.layoutScrolled' }[S.layout] || 'reader.layoutPaginated'));
-    set('controls', rt(tapZonesCustomized() ? 'readerJs.zonesCustom' : 'readerJs.zonesDefault'));
+    set('controls', rt((tapZonesCustomized() || isShortcutsCustomized(S.shortcuts)) ? 'readerJs.zonesCustom' : 'readerJs.zonesDefault'));
     set('tts', `${Number(S.ttsRate || 1).toFixed(2).replace(/0$/, '')}×`);
     const mode = S.einkMode || 'auto';
     set('eink', rt(`reader.einkMode.${mode}`) + (mode === 'auto' && isEinkModeActive() ? ` · ${rt('readerJs.einkActive')}` : ''));
@@ -459,6 +461,7 @@
     }
 
     initTapZonesSettings();
+    initShortcutsSettings();
 
     document.querySelectorAll('.panel-body input[type="range"]').forEach(guardRangeSliderTouchScroll);
   }
@@ -540,6 +543,7 @@
       if (lcEl.value !== v) lcEl.value = v;
     }
     refreshTapZonesUi();
+    refreshShortcutsUi();
     updateSeekbar();
     updateDayNightButton();
     readerTts?.refreshSettingsUi();
@@ -644,7 +648,122 @@
   initReaderMediaSessionHandlers();
 
   /* ===== Keyboard ===== */
+  function dispatchShortcutAction(action, e, key) {
+    switch (action) {
+      case 'prevPage':
+        e.preventDefault();
+        if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage();
+        return;
+      case 'nextPage':
+        e.preventDefault();
+        if (key !== ' ' && view?.book?.dir === 'rtl') goPrevPage(); else goNextPage();
+        return;
+      case 'prevChapter':
+      case 'nextChapter':
+      case 'toggleChrome':
+      case 'toc':
+      case 'settings':
+      case 'bookmark':
+      case 'dayNight':
+        e.preventDefault();
+        runTapAction(action);
+        return;
+      case 'search':
+        e.preventDefault();
+        openPanel('search');
+        return;
+      case 'bookmarks':
+        e.preventDefault();
+        openPanel('bookmarks');
+        return;
+      case 'notes':
+        e.preventDefault();
+        openPanel('notes');
+        return;
+      case 'fullscreen':
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      case 'ttsToggle':
+        e.preventDefault();
+        if (e.shiftKey && ttsChainActive) stopReaderTts();
+        else toggleReaderTts();
+        scheduleChromeHide();
+        return;
+      case 'ttsPrev':
+        e.preventDefault();
+        ttsNav.skipBack();
+        scheduleChromeHide();
+        return;
+      case 'ttsNext':
+        e.preventDefault();
+        ttsNav.skipForward();
+        scheduleChromeHide();
+        return;
+      case 'ttsPrevPara':
+        e.preventDefault();
+        readerTts?.prevParagraph();
+        scheduleChromeHide();
+        return;
+      case 'ttsNextPara':
+        e.preventDefault();
+        readerTts?.nextParagraph();
+        scheduleChromeHide();
+        return;
+      default:
+        return;
+    }
+  }
+
   function handleKeydown(e) {
+    if (capturingShortcut) {
+      e.preventDefault();
+      e.stopPropagation();
+      const { action, index } = capturingShortcut;
+      if (e.key === 'Escape') {
+        cancelShortcutCapture();
+        return;
+      }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (index >= 0) {
+          const cur = Array.isArray(S.shortcuts?.[action]) ? S.shortcuts[action] : [];
+          S.shortcuts = { ...S.shortcuts, [action]: cur.filter((_, i) => i !== index) };
+          saveSettings();
+        }
+        capturingShortcut = null;
+        refreshShortcutsUi();
+        return;
+      }
+      const key = eventToShortcut(e);
+      if (!key) return;
+      const curList = Array.isArray(S.shortcuts?.[action]) ? S.shortcuts[action] : [];
+      if (curList.includes(key)) {
+        capturingShortcut = null;
+        refreshShortcutsUi();
+        return;
+      }
+      const conflict = findShortcutConflict(S.shortcuts, action, key);
+      const next = { ...S.shortcuts };
+      if (conflict) {
+        next[conflict] = (Array.isArray(next[conflict]) ? next[conflict] : []).filter((k) => k !== key);
+        toast(rtp('reader.shortcuts.reassigned', {
+          key: formatShortcutLabel(key),
+          action: rt(`reader.shortcutAction.${conflict}`),
+        }));
+      }
+      const updated = [...curList];
+      if (index >= 0 && index < updated.length) {
+        updated[index] = key;
+      } else if (updated.length < MAX_KEYS_PER_ACTION) {
+        updated.push(key);
+      }
+      next[action] = updated;
+      S.shortcuts = next;
+      capturingShortcut = null;
+      saveSettings();
+      refreshShortcutsUi();
+      return;
+    }
     if (isFinishDialogOpen()) {
       if (e.key === 'Escape') { e.preventDefault(); closeFinishDialog(); }
       return;
@@ -669,47 +788,24 @@
       closePanel();
       return;
     }
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (isEditableShortcutTarget(e.target)) return;
     if (panelOverlay.classList.contains('is-open')) return;
+    const key = eventToShortcut(e);
+    if (!key) return;
+    const matched = findActionForShortcut(S.shortcuts, key, { readerAuth: READER_AUTH });
+    if (matched) {
+      dispatchShortcutAction(matched, e, key);
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const k = e.key;
-    if (k === 'd' || k === 'D') { toggleDayNightTheme(); return; }
-    if (k === 'b' || k === 'B') { addBookmark(); return; }
-    if (k === 'f' || k === 'F') { toggleFullscreen(); return; }
-    if (k === 's' || k === 'S') { openPanel('settings'); return; }
-    if (k === 't' || k === 'T') { openPanel('toc'); return; }
-    if (k === '/') { e.preventDefault(); openPanel('search'); return; }
-    if (k === 'v' || k === 'V') {
+    if (key === 'h' && Array.isArray(S.shortcuts?.prevPage) && S.shortcuts.prevPage.includes('ArrowLeft')) {
       e.preventDefault();
-      if (e.shiftKey && ttsChainActive) {
-        stopReaderTts();
-        scheduleChromeHide();
-        return;
-      }
-      toggleReaderTts();
-      scheduleChromeHide();
+      if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage();
       return;
     }
-    if (k === '[') {
+    if (key === 'l' && Array.isArray(S.shortcuts?.nextPage) && S.shortcuts.nextPage.includes('ArrowRight')) {
       e.preventDefault();
-      ttsNav.skipBack();
-      scheduleChromeHide();
-      return;
+      if (view?.book?.dir === 'rtl') goPrevPage(); else goNextPage();
     }
-    if (k === ']') {
-      e.preventDefault();
-      ttsNav.skipForward();
-      scheduleChromeHide();
-      return;
-    }
-    if (k === '{' || k === '}') {
-      e.preventDefault();
-      if (k === '{') readerTts?.prevParagraph();
-      else readerTts?.nextParagraph();
-      scheduleChromeHide();
-      return;
-    }
-    if (k === 'ArrowLeft' || k === 'h') { e.preventDefault(); if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage(); }
-    if (k === 'ArrowRight' || k === 'l' || k === ' ') { e.preventDefault(); if (k !== ' ' && view?.book?.dir === 'rtl') goPrevPage(); else goNextPage(); }
   }
   document.addEventListener('keydown', handleKeydown);

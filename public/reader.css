@@ -644,6 +644,41 @@ body:not(.chrome-hidden) .reader-book-pages{
 }
 .rs-tap-reset:hover{background:var(--r-hover)}
 .rs-tap-mode-seg{margin-bottom:4px}
+.rs-shortcuts-list{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.rs-shortcut-row{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 8px;border:1px solid var(--r-border);border-radius:10px;background:var(--r-bg);
+}
+.rs-shortcut-name{font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+.rs-shortcut-keys{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px;flex:1 1 auto}
+.rs-shortcut-chip{
+  display:inline-flex;align-items:center;
+  border:1px solid var(--r-border);border-radius:8px;overflow:hidden;
+}
+.rs-shortcut-chip.is-capturing{border-color:var(--r-accent);box-shadow:0 0 0 1px var(--r-accent)}
+.rs-shortcut-key{
+  min-width:56px;height:28px;padding:0 8px;border-radius:8px;
+  border:1px solid var(--r-border);background:transparent;color:var(--r-fg);
+  font-size:11px;font-family:inherit;cursor:pointer;
+}
+.rs-shortcut-chip .rs-shortcut-key{
+  border:none;border-radius:0;min-width:34px;height:26px;padding:0 7px;
+}
+.rs-shortcut-key:hover{background:var(--r-hover)}
+.rs-shortcut-key.is-capturing{border-color:var(--r-accent);box-shadow:0 0 0 1px var(--r-accent)}
+.rs-shortcut-chip .rs-shortcut-key.is-capturing{box-shadow:none}
+.rs-shortcut-chip-remove{
+  width:22px;height:26px;border:none;border-left:1px solid var(--r-border);
+  background:transparent;color:var(--r-fg);opacity:.6;cursor:pointer;
+  font-size:13px;line-height:1;
+}
+.rs-shortcut-chip-remove:hover{opacity:1;background:var(--r-hover)}
+.rs-shortcut-add{
+  width:28px;height:28px;border-radius:8px;border:1px dashed var(--r-border);
+  background:transparent;color:var(--r-fg);opacity:.7;cursor:pointer;
+  font-size:15px;line-height:1;
+}
+.rs-shortcut-add:hover{opacity:1;background:var(--r-hover)}
 .rs-color-line{
   flex:1;min-width:0;
 }
@@ -1394,6 +1429,22 @@ html[data-eink="1"] .rs-tap-reset {
   border: 2px solid var(--lite-line);
   border-radius: var(--lite-radius);
   font-weight: 700;
+}
+html[data-eink="1"] .rs-shortcut-row,
+html[data-eink="1"] .rs-shortcut-chip,
+html[data-eink="1"] .rs-shortcut-add,
+html[data-eink="1"] .rs-shortcut-key {
+  border: 2px solid var(--lite-line);
+  border-radius: var(--lite-radius);
+}
+html[data-eink="1"] .rs-shortcut-chip .rs-shortcut-key {
+  border: none;
+  border-radius: 0;
+}
+html[data-eink="1"] .rs-shortcut-chip.is-capturing,
+html[data-eink="1"] .rs-shortcut-key.is-capturing {
+  outline: 2px solid var(--lite-accent);
+  box-shadow: none;
 }
 
 html[data-eink="1"] .rs-select,

@@ -11,9 +11,11 @@
     ...TTS_SETTING_DEFAULTS, chromePinned: false, einkMode: 'auto',
     tapZonesShort: defaultTapZonesShort(),
     tapZonesLong: defaultTapZonesLong(),
+    shortcuts: defaultShortcuts(),
   };
   let tapEditMode = 'short';
   let tapEditSelected = 'mm';
+  let capturingShortcut = null;
   const SYSTEM_FONTS = {
     serif: { label: 'Georgia', stack: 'Georgia, "Times New Roman", serif' },
     palatino: { label: 'Palatino', stack: '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif' },
@@ -213,6 +215,7 @@
     S.chromePinned = Boolean(S.chromePinned);
     S.tapZonesShort = normalizeTapZones(S.tapZonesShort, defaultTapZonesShort());
     S.tapZonesLong = normalizeTapZones(S.tapZonesLong, defaultTapZonesLong());
+    S.shortcuts = normalizeShortcuts(S.shortcuts);
   }
   function saveSettings() { localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(S)); }
   loadSettings();
@@ -488,7 +491,9 @@
       ...defaults,
       tapZonesShort: defaultTapZonesShort(),
       tapZonesLong: defaultTapZonesLong(),
+      shortcuts: defaultShortcuts(),
     };
+    capturingShortcut = null;
     applySettings(); refreshSettingsUI(); toast(rt('readerJs.settingsReset'));
   }
 
@@ -607,6 +612,91 @@
       toast(rt('reader.tapZones.resetDone'));
     });
     refreshTapZonesUi();
+  }
+
+  function cancelShortcutCapture() {
+    if (!capturingShortcut) return;
+    capturingShortcut = null;
+    refreshShortcutsUi();
+  }
+
+  function refreshShortcutsUi() {
+    const list = $('rs-shortcuts-list');
+    if (!list) return;
+    const actions = SHORTCUT_ACTIONS.filter((id) => READER_AUTH || !AUTH_ONLY_SHORTCUT_ACTIONS.includes(id));
+    if (!list.dataset.built) {
+      list.dataset.built = '1';
+      list.addEventListener('click', (e) => {
+        const bindBtn = e.target.closest?.('[data-shortcut-bind]');
+        if (bindBtn) {
+          const action = bindBtn.dataset.shortcutBind;
+          const index = Number(bindBtn.dataset.shortcutIndex);
+          if (capturingShortcut && capturingShortcut.action === action && capturingShortcut.index === index) {
+            capturingShortcut = null;
+          } else {
+            capturingShortcut = { action, index };
+          }
+          refreshShortcutsUi();
+          return;
+        }
+        const addBtn = e.target.closest?.('[data-shortcut-add]');
+        if (addBtn) {
+          const action = addBtn.dataset.shortcutAdd;
+          capturingShortcut = { action, index: -1 };
+          refreshShortcutsUi();
+          return;
+        }
+        const removeBtn = e.target.closest?.('[data-shortcut-remove]');
+        if (removeBtn) {
+          const action = removeBtn.dataset.shortcutRemove;
+          const index = Number(removeBtn.dataset.shortcutIndex);
+          if (capturingShortcut && capturingShortcut.action === action) capturingShortcut = null;
+          const cur = Array.isArray(S.shortcuts?.[action]) ? S.shortcuts[action] : [];
+          S.shortcuts = { ...S.shortcuts, [action]: cur.filter((_, i) => i !== index) };
+          saveSettings();
+          refreshShortcutsUi();
+        }
+      });
+    }
+    const clearLabel = esc(rt('reader.shortcuts.clear'));
+    const addLabel = esc(rt('reader.shortcuts.add'));
+    const pressLabel = esc(rt('reader.shortcuts.pressKey'));
+    list.innerHTML = actions.map((id) => {
+      const keys = Array.isArray(S.shortcuts?.[id]) ? S.shortcuts[id] : [];
+      const chips = keys.map((k, idx) => {
+        const isCap = Boolean(capturingShortcut && capturingShortcut.action === id && capturingShortcut.index === idx);
+        return (
+          `<span class="rs-shortcut-chip${isCap ? ' is-capturing' : ''}">` +
+          `<button type="button" class="rs-shortcut-key${isCap ? ' is-capturing' : ''}" data-shortcut-bind="${id}" data-shortcut-index="${idx}" aria-pressed="${isCap ? 'true' : 'false'}">${isCap ? pressLabel : esc(formatShortcutLabel(k))}</button>` +
+          `<button type="button" class="rs-shortcut-chip-remove" data-shortcut-remove="${id}" data-shortcut-index="${idx}" aria-label="${clearLabel}" title="${clearLabel}">×</button>` +
+          `</span>`
+        );
+      }).join('');
+      const isAdding = Boolean(capturingShortcut && capturingShortcut.action === id && capturingShortcut.index === -1);
+      let tail = '';
+      if (isAdding) {
+        tail = `<button type="button" class="rs-shortcut-key is-capturing" data-shortcut-bind="${id}" data-shortcut-index="-1" aria-pressed="true">${pressLabel}</button>`;
+      } else if (keys.length < MAX_KEYS_PER_ACTION) {
+        tail = `<button type="button" class="rs-shortcut-add" data-shortcut-add="${id}" aria-label="${addLabel}" title="${addLabel}">+</button>`;
+      }
+      return (
+        `<div class="rs-shortcut-row" role="listitem" data-shortcut-row="${id}">` +
+        `<span class="rs-shortcut-name">${esc(rt(`reader.shortcutAction.${id}`))}</span>` +
+        `<div class="rs-shortcut-keys">${chips}${tail}</div>` +
+        `</div>`
+      );
+    }).join('');
+  }
+
+  function initShortcutsSettings() {
+    $('rs-shortcuts-reset')?.addEventListener('click', () => {
+      capturingShortcut = null;
+      S.shortcuts = defaultShortcuts();
+      saveSettings();
+      refreshShortcutsUi();
+      toast(rt('reader.shortcuts.resetDone'));
+    });
+    refreshShortcutsUi();
   }
 
   function getActivePreset() {

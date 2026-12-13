@@ -318,11 +318,11 @@ export function renderLiteCatalog({
   /* Pager only when a list is actually rendered: the default (no q/letter, books) shows a hint
      while searchCatalog may still return the first page items under the hood. */
   const listRendered = (!(!query && !letter && field === 'books')) && items.length > 0;
+  /* base already carries q; a second q made Express parse an array ("а,а") and changed the query. */
   const content = `
     ${renderLiteSearchForm({ action: litePath('catalog'), query, field, sort, extraHidden: letter ? { letter } : {} })}
     ${totalLine}
     ${body}
-    /* base already carries q; a second q made Express parse an array ("а,а") and changed the query. */
     ${listRendered ? renderPagination(paginationBase, page, pageSize, total) : ''}`;
   return litePageShell({ title: t('catalog.title'), content, user, csrfToken, headerSearch: false });
 }

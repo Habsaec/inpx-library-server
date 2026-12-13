@@ -46,6 +46,19 @@ import {
   normalizeTapZones,
   resolveTapZone9,
 } from '/tap-zones.js';
+import {
+  MAX_KEYS_PER_ACTION,
+  SHORTCUT_ACTIONS,
+  AUTH_ONLY_SHORTCUT_ACTIONS,
+  defaultShortcuts,
+  eventToShortcut,
+  formatShortcutLabel,
+  normalizeShortcuts,
+  findShortcutConflict,
+  findActionForShortcut,
+  isShortcutsCustomized,
+  isEditableShortcutTarget,
+} from '/reader-shortcuts.js';
 
   /* Anonymous readers may open the book; position/bookmarks/annotations need an account. */
   const READER_AUTH = Boolean(window.__READER_AUTH);

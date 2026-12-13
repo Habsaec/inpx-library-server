@@ -362,6 +362,12 @@ ${renderInlineDomBootScript()}
           <div class="rs-hint" id="rs-tap-hint">${escapeHtml(t('reader.tapZones.hint'))}</div>
           <button type="button" class="rs-tap-reset" id="rs-tap-reset">${escapeHtml(t('reader.tapZones.reset'))}</button>
         </div>
+        <div class="rs-group">
+          <div class="rs-label">${escapeHtml(t('reader.shortcuts'))}</div>
+          <div class="rs-hint" id="rs-shortcuts-hint">${escapeHtml(t('reader.shortcuts.hint'))}</div>
+          <div class="rs-shortcuts-list" id="rs-shortcuts-list" role="list"></div>
+          <button type="button" class="rs-tap-reset" id="rs-shortcuts-reset">${escapeHtml(t('reader.shortcuts.reset'))}</button>
+        </div>
       </section>
 
       <section class="rs-page" data-rs-page="tts" data-rs-title="${escapeHtml(t('reader.rs.tts'))}" hidden>

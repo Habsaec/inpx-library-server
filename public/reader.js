@@ -46,6 +46,19 @@ import {
   normalizeTapZones,
   resolveTapZone9,
 } from '/tap-zones.js';
+import {
+  MAX_KEYS_PER_ACTION,
+  SHORTCUT_ACTIONS,
+  AUTH_ONLY_SHORTCUT_ACTIONS,
+  defaultShortcuts,
+  eventToShortcut,
+  formatShortcutLabel,
+  normalizeShortcuts,
+  findShortcutConflict,
+  findActionForShortcut,
+  isShortcutsCustomized,
+  isEditableShortcutTarget,
+} from '/reader-shortcuts.js';
 
   /* Anonymous readers may open the book; position/bookmarks/annotations need an account. */
   const READER_AUTH = Boolean(window.__READER_AUTH);
@@ -462,9 +475,11 @@ import {
     ...TTS_SETTING_DEFAULTS, chromePinned: false, einkMode: 'auto',
     tapZonesShort: defaultTapZonesShort(),
     tapZonesLong: defaultTapZonesLong(),
+    shortcuts: defaultShortcuts(),
   };
   let tapEditMode = 'short';
   let tapEditSelected = 'mm';
+  let capturingShortcut = null;
   const SYSTEM_FONTS = {
     serif: { label: 'Georgia', stack: 'Georgia, "Times New Roman", serif' },
     palatino: { label: 'Palatino', stack: '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif' },
@@ -664,6 +679,7 @@ import {
     S.chromePinned = Boolean(S.chromePinned);
     S.tapZonesShort = normalizeTapZones(S.tapZonesShort, defaultTapZonesShort());
     S.tapZonesLong = normalizeTapZones(S.tapZonesLong, defaultTapZonesLong());
+    S.shortcuts = normalizeShortcuts(S.shortcuts);
   }
   function saveSettings() { localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(S)); }
   loadSettings();
@@ -939,7 +955,9 @@ import {
       ...defaults,
       tapZonesShort: defaultTapZonesShort(),
       tapZonesLong: defaultTapZonesLong(),
+      shortcuts: defaultShortcuts(),
     };
+    capturingShortcut = null;
     applySettings(); refreshSettingsUI(); toast(rt('readerJs.settingsReset'));
   }
 
@@ -1058,6 +1076,91 @@ import {
       toast(rt('reader.tapZones.resetDone'));
     });
     refreshTapZonesUi();
+  }
+
+  function cancelShortcutCapture() {
+    if (!capturingShortcut) return;
+    capturingShortcut = null;
+    refreshShortcutsUi();
+  }
+
+  function refreshShortcutsUi() {
+    const list = $('rs-shortcuts-list');
+    if (!list) return;
+    const actions = SHORTCUT_ACTIONS.filter((id) => READER_AUTH || !AUTH_ONLY_SHORTCUT_ACTIONS.includes(id));
+    if (!list.dataset.built) {
+      list.dataset.built = '1';
+      list.addEventListener('click', (e) => {
+        const bindBtn = e.target.closest?.('[data-shortcut-bind]');
+        if (bindBtn) {
+          const action = bindBtn.dataset.shortcutBind;
+          const index = Number(bindBtn.dataset.shortcutIndex);
+          if (capturingShortcut && capturingShortcut.action === action && capturingShortcut.index === index) {
+            capturingShortcut = null;
+          } else {
+            capturingShortcut = { action, index };
+          }
+          refreshShortcutsUi();
+          return;
+        }
+        const addBtn = e.target.closest?.('[data-shortcut-add]');
+        if (addBtn) {
+          const action = addBtn.dataset.shortcutAdd;
+          capturingShortcut = { action, index: -1 };
+          refreshShortcutsUi();
+          return;
+        }
+        const removeBtn = e.target.closest?.('[data-shortcut-remove]');
+        if (removeBtn) {
+          const action = removeBtn.dataset.shortcutRemove;
+          const index = Number(removeBtn.dataset.shortcutIndex);
+          if (capturingShortcut && capturingShortcut.action === action) capturingShortcut = null;
+          const cur = Array.isArray(S.shortcuts?.[action]) ? S.shortcuts[action] : [];
+          S.shortcuts = { ...S.shortcuts, [action]: cur.filter((_, i) => i !== index) };
+          saveSettings();
+          refreshShortcutsUi();
+        }
+      });
+    }
+    const clearLabel = esc(rt('reader.shortcuts.clear'));
+    const addLabel = esc(rt('reader.shortcuts.add'));
+    const pressLabel = esc(rt('reader.shortcuts.pressKey'));
+    list.innerHTML = actions.map((id) => {
+      const keys = Array.isArray(S.shortcuts?.[id]) ? S.shortcuts[id] : [];
+      const chips = keys.map((k, idx) => {
+        const isCap = Boolean(capturingShortcut && capturingShortcut.action === id && capturingShortcut.index === idx);
+        return (
+          `<span class="rs-shortcut-chip${isCap ? ' is-capturing' : ''}">` +
+          `<button type="button" class="rs-shortcut-key${isCap ? ' is-capturing' : ''}" data-shortcut-bind="${id}" data-shortcut-index="${idx}" aria-pressed="${isCap ? 'true' : 'false'}">${isCap ? pressLabel : esc(formatShortcutLabel(k))}</button>` +
+          `<button type="button" class="rs-shortcut-chip-remove" data-shortcut-remove="${id}" data-shortcut-index="${idx}" aria-label="${clearLabel}" title="${clearLabel}">×</button>` +
+          `</span>`
+        );
+      }).join('');
+      const isAdding = Boolean(capturingShortcut && capturingShortcut.action === id && capturingShortcut.index === -1);
+      let tail = '';
+      if (isAdding) {
+        tail = `<button type="button" class="rs-shortcut-key is-capturing" data-shortcut-bind="${id}" data-shortcut-index="-1" aria-pressed="true">${pressLabel}</button>`;
+      } else if (keys.length < MAX_KEYS_PER_ACTION) {
+        tail = `<button type="button" class="rs-shortcut-add" data-shortcut-add="${id}" aria-label="${addLabel}" title="${addLabel}">+</button>`;
+      }
+      return (
+        `<div class="rs-shortcut-row" role="listitem" data-shortcut-row="${id}">` +
+        `<span class="rs-shortcut-name">${esc(rt(`reader.shortcutAction.${id}`))}</span>` +
+        `<div class="rs-shortcut-keys">${chips}${tail}</div>` +
+        `</div>`
+      );
+    }).join('');
+  }
+
+  function initShortcutsSettings() {
+    $('rs-shortcuts-reset')?.addEventListener('click', () => {
+      capturingShortcut = null;
+      S.shortcuts = defaultShortcuts();
+      saveSettings();
+      refreshShortcutsUi();
+      toast(rt('reader.shortcuts.resetDone'));
+    });
+    refreshShortcutsUi();
   }
 
   function getActivePreset() {
@@ -2697,6 +2800,7 @@ import {
     if (!wasOpen && !panelHistoryPushed) { history.pushState({ readerPanel: true }, ''); panelHistoryPushed = true; }
   }
   function closePanelDirect() {
+    cancelShortcutCapture();
     panelOverlay.classList.remove('is-open', 'panel-mobile', 'panel-settings-mode');
     refreshTriggers();
     clearTimeout(chromeTimer);
@@ -2761,6 +2865,7 @@ import {
 
   function showSettingsPage(name, { push = true } = {}) {
     const page = name ? document.querySelector(`.rs-page[data-rs-page="${name}"]`) : null;
+    if (name !== 'controls') cancelShortcutCapture();
     settingsPage = page ? name : '';
     if (settingsRoot) settingsRoot.hidden = Boolean(page);
     settingsPages.forEach((p) => { p.hidden = p !== page; });
@@ -2837,7 +2942,7 @@ import {
     set('text', [fontLabel, S.fontSize].filter(Boolean).join(', '));
     set('look', READER_LITE ? '' : rt(`reader.theme.${S.theme}`));
     set('page', rt({ paginated: 'reader.layoutPaginated', dual: 'reader.layoutDual', scrolled: 'reader.layoutScrolled' }[S.layout] || 'reader.layoutPaginated'));
-    set('controls', rt(tapZonesCustomized() ? 'readerJs.zonesCustom' : 'readerJs.zonesDefault'));
+    set('controls', rt((tapZonesCustomized() || isShortcutsCustomized(S.shortcuts)) ? 'readerJs.zonesCustom' : 'readerJs.zonesDefault'));
     set('tts', `${Number(S.ttsRate || 1).toFixed(2).replace(/0$/, '')}×`);
     const mode = S.einkMode || 'auto';
     set('eink', rt(`reader.einkMode.${mode}`) + (mode === 'auto' && isEinkModeActive() ? ` · ${rt('readerJs.einkActive')}` : ''));
@@ -3094,6 +3199,7 @@ import {
     }
 
     initTapZonesSettings();
+    initShortcutsSettings();
 
     document.querySelectorAll('.panel-body input[type="range"]').forEach(guardRangeSliderTouchScroll);
   }
@@ -3175,6 +3281,7 @@ import {
       if (lcEl.value !== v) lcEl.value = v;
     }
     refreshTapZonesUi();
+    refreshShortcutsUi();
     updateSeekbar();
     updateDayNightButton();
     readerTts?.refreshSettingsUi();
@@ -3279,7 +3386,122 @@ import {
   initReaderMediaSessionHandlers();
 
   /* ===== Keyboard ===== */
+  function dispatchShortcutAction(action, e, key) {
+    switch (action) {
+      case 'prevPage':
+        e.preventDefault();
+        if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage();
+        return;
+      case 'nextPage':
+        e.preventDefault();
+        if (key !== ' ' && view?.book?.dir === 'rtl') goPrevPage(); else goNextPage();
+        return;
+      case 'prevChapter':
+      case 'nextChapter':
+      case 'toggleChrome':
+      case 'toc':
+      case 'settings':
+      case 'bookmark':
+      case 'dayNight':
+        e.preventDefault();
+        runTapAction(action);
+        return;
+      case 'search':
+        e.preventDefault();
+        openPanel('search');
+        return;
+      case 'bookmarks':
+        e.preventDefault();
+        openPanel('bookmarks');
+        return;
+      case 'notes':
+        e.preventDefault();
+        openPanel('notes');
+        return;
+      case 'fullscreen':
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      case 'ttsToggle':
+        e.preventDefault();
+        if (e.shiftKey && ttsChainActive) stopReaderTts();
+        else toggleReaderTts();
+        scheduleChromeHide();
+        return;
+      case 'ttsPrev':
+        e.preventDefault();
+        ttsNav.skipBack();
+        scheduleChromeHide();
+        return;
+      case 'ttsNext':
+        e.preventDefault();
+        ttsNav.skipForward();
+        scheduleChromeHide();
+        return;
+      case 'ttsPrevPara':
+        e.preventDefault();
+        readerTts?.prevParagraph();
+        scheduleChromeHide();
+        return;
+      case 'ttsNextPara':
+        e.preventDefault();
+        readerTts?.nextParagraph();
+        scheduleChromeHide();
+        return;
+      default:
+        return;
+    }
+  }
+
   function handleKeydown(e) {
+    if (capturingShortcut) {
+      e.preventDefault();
+      e.stopPropagation();
+      const { action, index } = capturingShortcut;
+      if (e.key === 'Escape') {
+        cancelShortcutCapture();
+        return;
+      }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (index >= 0) {
+          const cur = Array.isArray(S.shortcuts?.[action]) ? S.shortcuts[action] : [];
+          S.shortcuts = { ...S.shortcuts, [action]: cur.filter((_, i) => i !== index) };
+          saveSettings();
+        }
+        capturingShortcut = null;
+        refreshShortcutsUi();
+        return;
+      }
+      const key = eventToShortcut(e);
+      if (!key) return;
+      const curList = Array.isArray(S.shortcuts?.[action]) ? S.shortcuts[action] : [];
+      if (curList.includes(key)) {
+        capturingShortcut = null;
+        refreshShortcutsUi();
+        return;
+      }
+      const conflict = findShortcutConflict(S.shortcuts, action, key);
+      const next = { ...S.shortcuts };
+      if (conflict) {
+        next[conflict] = (Array.isArray(next[conflict]) ? next[conflict] : []).filter((k) => k !== key);
+        toast(rtp('reader.shortcuts.reassigned', {
+          key: formatShortcutLabel(key),
+          action: rt(`reader.shortcutAction.${conflict}`),
+        }));
+      }
+      const updated = [...curList];
+      if (index >= 0 && index < updated.length) {
+        updated[index] = key;
+      } else if (updated.length < MAX_KEYS_PER_ACTION) {
+        updated.push(key);
+      }
+      next[action] = updated;
+      S.shortcuts = next;
+      capturingShortcut = null;
+      saveSettings();
+      refreshShortcutsUi();
+      return;
+    }
     if (isFinishDialogOpen()) {
       if (e.key === 'Escape') { e.preventDefault(); closeFinishDialog(); }
       return;
@@ -3304,48 +3526,25 @@ import {
       closePanel();
       return;
     }
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (isEditableShortcutTarget(e.target)) return;
     if (panelOverlay.classList.contains('is-open')) return;
+    const key = eventToShortcut(e);
+    if (!key) return;
+    const matched = findActionForShortcut(S.shortcuts, key, { readerAuth: READER_AUTH });
+    if (matched) {
+      dispatchShortcutAction(matched, e, key);
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const k = e.key;
-    if (k === 'd' || k === 'D') { toggleDayNightTheme(); return; }
-    if (k === 'b' || k === 'B') { addBookmark(); return; }
-    if (k === 'f' || k === 'F') { toggleFullscreen(); return; }
-    if (k === 's' || k === 'S') { openPanel('settings'); return; }
-    if (k === 't' || k === 'T') { openPanel('toc'); return; }
-    if (k === '/') { e.preventDefault(); openPanel('search'); return; }
-    if (k === 'v' || k === 'V') {
+    if (key === 'h' && Array.isArray(S.shortcuts?.prevPage) && S.shortcuts.prevPage.includes('ArrowLeft')) {
       e.preventDefault();
-      if (e.shiftKey && ttsChainActive) {
-        stopReaderTts();
-        scheduleChromeHide();
-        return;
-      }
-      toggleReaderTts();
-      scheduleChromeHide();
+      if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage();
       return;
     }
-    if (k === '[') {
+    if (key === 'l' && Array.isArray(S.shortcuts?.nextPage) && S.shortcuts.nextPage.includes('ArrowRight')) {
       e.preventDefault();
-      ttsNav.skipBack();
-      scheduleChromeHide();
-      return;
+      if (view?.book?.dir === 'rtl') goPrevPage(); else goNextPage();
     }
-    if (k === ']') {
-      e.preventDefault();
-      ttsNav.skipForward();
-      scheduleChromeHide();
-      return;
-    }
-    if (k === '{' || k === '}') {
-      e.preventDefault();
-      if (k === '{') readerTts?.prevParagraph();
-      else readerTts?.nextParagraph();
-      scheduleChromeHide();
-      return;
-    }
-    if (k === 'ArrowLeft' || k === 'h') { e.preventDefault(); if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage(); }
-    if (k === 'ArrowRight' || k === 'l' || k === ' ') { e.preventDefault(); if (k !== ' ' && view?.book?.dir === 'rtl') goPrevPage(); else goNextPage(); }
   }
   document.addEventListener('keydown', handleKeydown);
 
