@@ -196,10 +196,21 @@ test('user-api mutation, shelf, favorites, pairing and validation routes work en
   assert.deepEqual(batch.sentIds, ['s1:1']);
   assert.ok((await options()).sentAt);
   assert.equal((await send()).status, 200);
+  assert.equal(
+    db.prepare('SELECT COUNT(*) AS n FROM user_downloads WHERE username = ? AND book_id = ?').get('admin', 's1:1').n,
+    0,
+    'a send must not be recorded as a download'
+  );
+  db.prepare('DELETE FROM user_downloads WHERE username = ?').run('admin');
+  db.prepare('INSERT OR REPLACE INTO user_downloads (username, book_id, downloaded_at) VALUES (?, ?, ?)')
+    .run('admin', 's1:2', '2026-12-02 10:00:00');
   const review = await (await reqJson('GET', '/api/reading-stats/year?year=all')).json();
   assert.equal(review.sent.count, 1);
   assert.equal(review.sent.items[0].id, 's1:1');
+  assert.equal(review.downloaded.count, 1);
+  assert.equal(review.downloaded.items[0].id, 's1:2');
   assert.equal(getUserStats('admin').sentCount, 1);
+  assert.equal(getUserStats('admin').downloadedCount, 1);
   assert.match(review.sent.items[0].series, /1/);
   const old = db.prepare(`INSERT INTO ereader_sends VALUES ('admin', ?, '2020', ?, 'test', 'series', 'txt', '2020-12-01T10:00:00Z')`);
   old.run('s1:1', 'previous title');
@@ -208,6 +219,9 @@ test('user-api mutation, shelf, favorites, pairing and validation routes work en
   assert.equal(all.sent.count, 32);
   const page = await (await reqJson('GET', '/api/reading-stats/year?year=all&sentOnly=1&sentPage=2')).json();
   assert.deepEqual(Object.keys(page), ['sent']);
+  const downloadedPage = await (await reqJson('GET', '/api/reading-stats/year?year=all&downloadedOnly=1&downloadedPage=1')).json();
+  assert.deepEqual(Object.keys(downloadedPage), ['downloaded']);
+  assert.equal(downloadedPage.downloaded.items[0].id, 's1:2');
   assert.equal(page.sent.items.length, 2);
   assert.equal(all.sent.items.length, 30);
   assert.equal(all.sent.items[0].title, 'Том первый');
@@ -215,4 +229,5 @@ test('user-api mutation, shelf, favorites, pairing and validation routes work en
   assert.equal(getUserYearReview('admin', 2020, 2).sent.items.length, 2);
   assert.equal(getUserYearReview('another-user', 'all').sent.count, 0);
   assert.match(renderYearReviewBody({ ...review, total: 0 }), /id="sent-books"/);
+  assert.match(renderYearReviewBody({ ...review, total: 0 }), /id="downloaded-books"/);
 });

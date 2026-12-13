@@ -2947,6 +2947,7 @@ export const {
   setEreaderEmail,
   recordUserDownload,
   getUserDownloadedBooks,
+  getUserSentBooks,
   getReadBooks,
   getReadBooksCount,
   invalidateReadCache,

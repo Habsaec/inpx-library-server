@@ -31,6 +31,7 @@ export function createUserPrefsStatsStore({
   let _stmtSetAccountEmail = null;
   let _stmtRecordUserDownload = null;
   let _stmtGetUserDownloadedBooks = null;
+  let _stmtGetUserSentBooks = null;
   let _stmtReadBooksCount = null;
   let _stmtReadIds = null;
   let _stmtReadSeries = null;
@@ -210,6 +211,24 @@ export function createUserPrefsStatsStore({
     return _stmtGetUserDownloadedBooks.all(user, lim);
   }
 
+  /** Books sent to an e-reader, in the same shape as downloaded books, for recommendation signals. */
+  function getUserSentBooks(username, limit = 50) {
+    const user = String(username || '').trim();
+    if (!user) return [];
+    const lim = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 50)));
+    _stmtGetUserSentBooks ??= db.prepare(`
+      SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo,
+             b.ext, b.lib_rate AS libRate, b.archive_name AS archiveName
+      FROM ereader_sends es
+      JOIN active_books b ON b.id = es.book_id
+      WHERE es.username = ?
+      GROUP BY b.id
+      ORDER BY MAX(es.sent_at) DESC
+      LIMIT ?
+    `);
+    return _stmtGetUserSentBooks.all(user, lim);
+  }
+
   function getReadBooks(username, sort = 'title', order = '') {
     const orderMap = {
       title: 'b.title COLLATE NOCASE ASC',
@@ -350,6 +369,10 @@ export function createUserPrefsStatsStore({
     const row = _ensureUserStatsStmt().get(username, username, username, username, username, username, username, username, username, username, username, username);
     return {
       sentCount: db.prepare('SELECT COUNT(DISTINCT book_id) AS n FROM ereader_sends WHERE username = ?').get(username).n,
+      downloadedCount: db.prepare(`
+        SELECT COUNT(*) AS n FROM user_downloads ud
+        JOIN active_books b ON b.id = ud.book_id WHERE ud.username = ?
+      `).get(username).n,
       readingCount: row?.readingCount || 0,
       bookmarkCount: row?.bookmarkCount || 0,
       readBooksCount: row?.readBooksCount || 0,
@@ -443,7 +466,14 @@ export function createUserPrefsStatsStore({
     };
   }
 
-  function getUserYearReview(username, year = new Date().getFullYear(), sentPage = 1, sentOnly = false) {
+  function getUserYearReview(
+    username,
+    year = new Date().getFullYear(),
+    sentPage = 1,
+    sentOnly = false,
+    downloadedPage = 1,
+    downloadedOnly = false
+  ) {
     const allTime = year === 'all';
     const y = allTime ? '' : String(Math.trunc(Number(year)) || new Date().getFullYear());
     _yearReviewStmts ??= {
@@ -495,11 +525,26 @@ export function createUserPrefsStatsStore({
         FROM ereader_sends WHERE username = ? AND (? = '' OR year = ?)
         GROUP BY book_id ORDER BY sentAt DESC, title, book_id LIMIT 30 OFFSET ?
       `),
+      downloadedCount: db.prepare(`
+        SELECT COUNT(*) AS n FROM user_downloads ud
+        JOIN active_books b ON b.id = ud.book_id
+        WHERE ud.username = ? AND (? = '' OR substr(ud.downloaded_at, 1, 4) = ?)
+      `),
+      downloaded: db.prepare(`
+        SELECT b.id AS id, b.title AS title, b.authors AS authors, b.series AS series,
+               b.ext AS format, ud.downloaded_at AS downloadedAt
+        FROM user_downloads ud
+        JOIN active_books b ON b.id = ud.book_id
+        WHERE ud.username = ? AND (? = '' OR substr(ud.downloaded_at, 1, 4) = ?)
+        ORDER BY ud.downloaded_at DESC, b.title, b.id LIMIT 30 OFFSET ?
+      `),
       years: db.prepare(`
         SELECT DISTINCT substr(rb.created_at, 1, 4) AS year
         FROM read_books rb
         WHERE rb.username = ? AND substr(rb.created_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'
         UNION SELECT year FROM ereader_sends WHERE username = ?
+        UNION SELECT substr(ud.downloaded_at, 1, 4) FROM user_downloads ud
+          WHERE ud.username = ? AND substr(ud.downloaded_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'
         ORDER BY year DESC
         LIMIT 20
       `),
@@ -509,6 +554,16 @@ export function createUserPrefsStatsStore({
     const page = Math.max(1, Math.min(pages, Math.trunc(Number(sentPage)) || 1));
     const sent = { count: sentCount, page, pages, items: _yearReviewStmts.sent.all(username, y, y, (page - 1) * 30) };
     if (sentOnly) return { sent };
+    const downloadedCount = _yearReviewStmts.downloadedCount.get(username, y, y).n;
+    const downloadedPages = Math.ceil(downloadedCount / 30);
+    const downloadedPageNum = Math.max(1, Math.min(downloadedPages, Math.trunc(Number(downloadedPage)) || 1));
+    const downloaded = {
+      count: downloadedCount,
+      page: downloadedPageNum,
+      pages: downloadedPages,
+      items: _yearReviewStmts.downloaded.all(username, y, y, (downloadedPageNum - 1) * 30)
+    };
+    if (downloadedOnly) return { downloaded };
     const books = _yearReviewStmts.books.all(username, y, y);
     const byMonth = Array.from({ length: 12 }, () => 0);
     for (const book of books) {
@@ -544,7 +599,8 @@ export function createUserPrefsStatsStore({
       averageRating: ratings.length ? Math.round((ratings.reduce((sum, r) => sum + r.rating, 0) / ratings.length) * 10) / 10 : null,
       favorite: ratings.length && ratings[0].rating >= 4 ? brief(byId.get(ratings[0].id)) : null,
       sent,
-      years: _yearReviewStmts.years.all(username, username).map((r) => Number(r.year)),
+      downloaded,
+      years: _yearReviewStmts.years.all(username, username, username).map((r) => Number(r.year)),
     };
   }
 
@@ -561,6 +617,7 @@ export function createUserPrefsStatsStore({
     _stmtReadByMonth = null;
     _yearReviewStmts = null;
     _stmtGetUserDownloadedBooks = null;
+    _stmtGetUserSentBooks = null;
   }
 
   return {
@@ -583,6 +640,7 @@ export function createUserPrefsStatsStore({
     setEreaderEmail,
     recordUserDownload,
     getUserDownloadedBooks,
+    getUserSentBooks,
     getReadBooks,
     getReadBooksCount,
     invalidateReadCache,

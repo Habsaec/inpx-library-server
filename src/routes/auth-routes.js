@@ -119,9 +119,9 @@ async function verifyRecaptcha(token, secretKey) {
 export function registerAuthRoutes(app, deps) {
   const { getCachedStats } = deps;
 
-  function buildProfileData(user, flash = '', csrfToken = '', year = new Date().getFullYear(), sentPage = 1) {
+  function buildProfileData(user, flash = '', csrfToken = '', year = new Date().getFullYear(), sentPage = 1, downloadedPage = 1) {
     /* statistics tab = «Итоги года» for the chosen year or 'all' (GET /api/reading-stats/year data) */
-    const review = getUserYearReview(user.username, year, sentPage);
+    const review = getUserYearReview(user.username, year, sentPage, false, downloadedPage);
     attachCoverTones([...review.covers, review.first, review.last, review.favorite].filter(Boolean));
     return {
       user,
@@ -416,7 +416,9 @@ export function registerAuthRoutes(app, deps) {
 
   app.get('/profile', requireWebAuth, (req, res) => {
     const year = req.query.year === 'all' ? 'all' : (Number(req.query.year) || new Date().getFullYear());
-    res.send(renderProfile(buildProfileData(req.user, '', req.csrfToken || '', year, req.query.sentPage)));
+    res.send(renderProfile(buildProfileData(
+      req.user, '', req.csrfToken || '', year, req.query.sentPage, req.query.downloadedPage
+    )));
   });
 
   app.post('/profile/reading-goal', requireWebAuth, (req, res) => {

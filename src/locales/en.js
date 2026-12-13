@@ -1115,6 +1115,7 @@ export const en = {
   'nav.myLibrary': 'My library',
   'book.editions': 'Editions',
   'yearReview.sent': 'Sent to e-reader',
+  'yearReview.downloaded': 'Downloaded',
   'yearReview.title': '{{year}} in books',
   'yearReview.allTime': 'All time',
   'yearReview.titleAll': 'Everything you read',

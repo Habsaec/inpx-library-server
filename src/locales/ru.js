@@ -1117,6 +1117,7 @@ export const ru = {
   'nav.myLibrary': 'Моя библиотека',
   'book.editions': 'Издания',
   'yearReview.sent': 'Отправлено на ридер',
+  'yearReview.downloaded': 'Скачанные',
   'yearReview.title': 'Итоги {{year}} года',
   'yearReview.allTime': 'Всё время',
   'yearReview.titleAll': 'Всё прочитанное',

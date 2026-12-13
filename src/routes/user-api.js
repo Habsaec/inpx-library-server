@@ -11,7 +11,6 @@ import {
   createAppPairingToken, consumeAppPairingToken,
   resolveTelegramRuntimeConfig, isTelegramBotAllowedForUser,
   getUserReadingStats, getUserYearReview, setReadingGoal, setBookRating, removeBookRating, getBookRating,
-  recordUserDownload,
 } from '../db.js';
 import { resolvePublicBaseUrl } from '../services/password-reset.js';
 import { mintDeviceToken, revokeDeviceToken } from '../services/device-tokens.js';
@@ -325,7 +324,18 @@ export function registerUserApiRoutes(app, deps) {
   /* «Итоги года»: GET /api/reading-stats/year?year= (default this year). Books carry cover tones. */
   app.get('/api/reading-stats/year', requireApiAuth, (req, res) => {
     if (req.query.sentOnly === '1') return res.json(getUserYearReview(req.user.username, 'all', req.query.sentPage, true));
-    const review = getUserYearReview(req.user.username, req.query.year === 'all' ? 'all' : (Number(req.query.year) || new Date().getFullYear()), req.query.sentPage);
+    if (req.query.downloadedOnly === '1') {
+      return res.json(getUserYearReview(
+        req.user.username, 'all', 1, false, req.query.downloadedPage, true
+      ));
+    }
+    const review = getUserYearReview(
+      req.user.username,
+      req.query.year === 'all' ? 'all' : (Number(req.query.year) || new Date().getFullYear()),
+      req.query.sentPage,
+      false,
+      req.query.downloadedPage
+    );
     attachCoverTones([...review.covers, review.first, review.last, review.favorite].filter(Boolean));
     res.json(review);
   });
@@ -759,6 +769,7 @@ export function registerUserApiRoutes(app, deps) {
         }
 
         rememberSent(req.user.username, attachedBooks);
+        invalidateRecommendationsCache(req.user.username);
         const attached = attachments.length;
         const skipped = requested - attached;
         const partial = skipped > 0;
@@ -849,12 +860,9 @@ export function registerUserApiRoutes(app, deps) {
         }
 
         rememberSent(req.user.username, [{ book, format: download.format || format }]);
-        if (req.user?.username) {
-          try {
-            recordUserDownload(req.user.username, book.id);
-            invalidateRecommendationsCache(req.user.username);
-          } catch { /* рекомендательный сигнал не должен ломать отправку */ }
-        }
+        /* A send is its own signal (`ereader_sends`, getUserSentBooks); do not also count it
+           as a download, or the book would appear in both profile histories. */
+        invalidateRecommendationsCache(req.user.username);
         logSystemEvent('info', 'ereader', 'book sent to ereader', { user: req.user.username, book: book.title, to: ereaderEmail, format });
         res.json({ ok: true, message: tp('api.email.singleSent', { email: ereaderEmail }) });
       } finally {

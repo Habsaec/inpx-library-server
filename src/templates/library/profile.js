@@ -318,6 +318,17 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
       ${sent.pages > 1 ? `<nav class="year-switch">${sentLink(sent.page - 1, 'pagination.prev')} ${sent.page} / ${sent.pages} ${sentLink(sent.page + 1, 'pagination.next')}</nav>` : ''}
     </details>` : '';
 
+  const downloaded = review.downloaded;
+  const downloadedLink = (page, label) => page >= 1 && page <= downloaded.pages
+    ? `<a class="year-switch-item" href="${escapeHtml(yearHref(year))}&amp;downloadedPage=${page}#downloaded-books">${escapeHtml(t(label))}</a>` : '';
+  const downloadHistory = downloaded?.count ? `
+    <details class="year-panel" id="downloaded-books" ${downloaded.pages > 1 ? 'open' : ''}>
+      <summary><strong>${escapeHtml(t('yearReview.downloaded'))} · ${formatLocaleInt(downloaded.count)}</strong></summary>
+      ${downloaded.items.map(b => `<p><a href="${bookPagePath(b.id)}">${escapeHtml(b.title)}</a><br>
+        <span class="muted">${escapeHtml([formatAuthorLabel(b.authors), b.series, String(b.format || '').toUpperCase(), b.downloadedAt ? new Date(b.downloadedAt).toLocaleDateString(getLocale()) : ''].filter(Boolean).join(' · '))}</span></p>`).join('')}
+      ${downloaded.pages > 1 ? `<nav class="year-switch">${downloadedLink(downloaded.page - 1, 'pagination.prev')} ${downloaded.page} / ${downloaded.pages} ${downloadedLink(downloaded.page + 1, 'pagination.next')}</nav>` : ''}
+    </details>` : '';
+
   if (!total) {
     return `
       <section class="year-hero">
@@ -325,6 +336,7 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
         ${yearNav}
       </section>
       ${history}
+      ${downloadHistory}
       ${renderEmptyState({ kind: 'books', title: allTime ? t('profile.stats.empty') : tp('yearReview.emptyTitle', { year }), text: t('yearReview.emptyText'), actionHref: '/library/continue', actionLabel: t('yearReview.emptyAction') })}`;
   }
 
@@ -380,6 +392,7 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
       ${yearNav}
     </section>
     ${history}
+    ${downloadHistory}
     <section class="year-mosaic" aria-label="${escapeHtml(t('yearReview.mosaic'))}">${covers}</section>
     ${total > (review.covers || []).length ? `<p class="muted year-mosaic-more"><a href="/library/read">${escapeHtml(tp('yearReview.allRead', { n: formatLocaleInt(total) }))}</a></p>` : ''}
     ${barsHtml ? `<section class="year-panel">${barsHtml}</section>` : ''}
