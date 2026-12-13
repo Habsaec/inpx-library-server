@@ -46,7 +46,7 @@ import {
   getBooksFtsStatus,
   invalidateBooksFtsHealthCache,
   ensureSearchTitleTokensTable,
-  scheduleBootFtsRecoveryIfNeeded,
+  isFtsRebuildActive,
   catalogNameTokensReady,
   catalogLangCountsReady,
   CATALOG_LANG_KIND,
@@ -625,11 +625,8 @@ function isClusterIndexActive() {
   if (getMeta('index_active') !== '1') return false;
   const hb = getMeta('index_heartbeat');
   if (!hb) return false;
-  if (isIndexLockStale(hb, getMeta('index_pid'))) {
-    clearClusterIndexState();
-    return false;
-  }
-  return true;
+  // A stale row is replaced by the next atomic claim. A reader must never clear a newer owner.
+  return !isIndexLockStale(hb, getMeta('index_pid'));
 }
 
 function startClusterIndexHeartbeat() {
@@ -639,8 +636,11 @@ function startClusterIndexHeartbeat() {
   }
   _indexHeartbeatTimer = setInterval(() => {
     try {
-      setMeta('index_heartbeat', new Date().toISOString());
-      writeClusterIndexProgress();
+      db.transaction(() => {
+        if (getMeta('index_pid') !== String(process.pid)) return;
+        setMeta('index_heartbeat', new Date().toISOString());
+        writeClusterIndexProgress();
+      }).immediate();
     } catch {}
   }, INDEX_HEARTBEAT_INTERVAL_MS);
   if (typeof _indexHeartbeatTimer.unref === 'function') _indexHeartbeatTimer.unref();
@@ -651,6 +651,7 @@ function tryClaimClusterIndexLock() {
   const now = new Date().toISOString();
   const myPid = String(process.pid);
   const claimed = db.transaction(() => {
+    if (isFtsRebuildActive()) return false;
     if (getMeta('index_active') === '1') {
       const lockPid = getMeta('index_pid');
       if (lockPid && lockPid !== myPid && !isIndexLockStale(getMeta('index_heartbeat'), lockPid)) return false;
@@ -661,7 +662,7 @@ function tryClaimClusterIndexLock() {
     setMeta('index_pause_requested', '');
     setMeta('index_cancel_requested', '');
     return true;
-  })();
+  }).immediate();
   if (!claimed) return false;
   startClusterIndexHeartbeat();
   return true;
@@ -673,12 +674,15 @@ function clearClusterIndexState() {
     _indexHeartbeatTimer = null;
   }
   try {
-    writeClusterIndexProgress();
-    setMeta('index_active', '');
-    setMeta('index_pid', '');
-    setMeta('index_heartbeat', '');
-    setMeta('index_pause_requested', '');
-    setMeta('index_cancel_requested', '');
+    db.transaction(() => {
+      if (getMeta('index_pid') !== String(process.pid)) return;
+      writeClusterIndexProgress();
+      setMeta('index_active', '');
+      setMeta('index_pid', '');
+      setMeta('index_heartbeat', '');
+      setMeta('index_pause_requested', '');
+      setMeta('index_cancel_requested', '');
+    }).immediate();
   } catch {}
 }
 

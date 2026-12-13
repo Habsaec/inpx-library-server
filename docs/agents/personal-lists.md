@@ -52,6 +52,7 @@ A SQLite write lock when saving a reading goal or creating or editing a shelf pr
 
 ## Reading time & streaks
 
+- Reading time uses the device calendar. Web and Android send optional `utcOffsetMinutes` (minutes east of UTC, −720…840) with POST /api/books/:id/reading-time. GET /api/profile and GET /api/reading-stats/time use `X-UTC-Offset-Minutes` or the web `readingOffset` cookie. Missing or invalid offsets fall back to the server calendar. No client-supplied timestamp or historical rebucketing.
 - Table `reading_time_daily (username, book_id, day, seconds, updated_at)` (`src/db/reading-time.js`, cleaned by `deleteUser`).
 - `POST /api/books/:id/reading-time { seconds }` (1..1800 s per heartbeat) and `GET /api/reading-stats/time` (`{ totalSeconds, todaySeconds, weekSeconds, currentStreakDays, longestStreakDays, activeDays }`, streaks count days with ≥ 60 s).
 - Additive `userStats.readingTime` is returned in `GET /api/profile` and web `/profile` (`renderProfile`). Both web reader (`src/reader/03-progress-and-sync.js`) and Android `FoliateReader.tsx` send 60 s active heartbeats and flush ≥ 15 s on hide/close; Android `ProfileScreen.tsx` displays total time, 7-day time and day streak.

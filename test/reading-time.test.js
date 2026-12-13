@@ -6,7 +6,7 @@ import {
   initDb, db, createUser, deleteUser,
   recordReadingTime, getReadingTimeSummary
 } from '../src/db.js';
-import { computeReadingStreaks, localDayString } from '../src/db/reading-time.js';
+import { computeReadingStreaks, readingDay, localDayString } from '../src/db/reading-time.js';
 import { registerReaderRoutes } from '../src/routes/reader.js';
 import { registerProfileApiRoutes } from '../src/routes/profile-api.js';
 import { renderProfile } from '../src/templates/library/profile.js';
@@ -166,8 +166,28 @@ test('reading time API, profile integration, template rendering, and deleteUser 
   });
   assert.match(html, /1h 2m|1 ч 2 мин/);
 
+  const offset = new Date().getUTCHours() >= 12 ? 840 : -720;
+  const headers = { 'x-utc-offset-minutes': String(offset) };
+  const before = await (await fetch(srv.baseUrl + '/api/reading-stats/time', { headers })).json();
+  await fetch(srv.baseUrl + '/api/books/rt-book-1/reading-time', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ seconds: 75, utcOffsetMinutes: offset })
+  });
+  const shifted = await (await fetch(srv.baseUrl + '/api/profile', { headers })).json();
+  assert.equal(shifted.userStats.readingTime.todaySeconds, before.todaySeconds + 75);
+
   // deleteUser cleans reading_time_daily
   deleteUser('rt_user');
   const afterDelete = getReadingTimeSummary('rt_user');
   assert.equal(afterDelete.totalSeconds, 0);
+});
+
+test('device calendar handles midnight, fractional offsets and legacy requests', () => {
+  const now = new Date('2026-12-31T21:15:00Z');
+  assert.equal(readingDay({ body: { utcOffsetMinutes: 180 } }, now), '2027-01-01');
+  assert.equal(readingDay({ cookies: { readingOffset: '345' } }, now), '2027-01-01');
+  assert.equal(readingDay({ headers: { 'x-utc-offset-minutes': '-480' } }, new Date('2027-01-01T04:00Z')), '2026-12-31');
+  for (const utcOffsetMinutes of [undefined, 841, -721, 4.5, {}, '2026-99-99']) {
+    assert.equal(readingDay({ body: { utcOffsetMinutes } }, now), localDayString(now));
+  }
 });

@@ -1105,6 +1105,27 @@ export function booksIndexStatsMissing() {
 const FTS_REBUILD_PROGRESS_KEY = 'fts_rebuild_last_rowid';
 
 export async function rebuildBooksFtsFromContent(options = {}) {
+  const lock = await withFtsWriteRetry(() => claimFtsRebuild({ indexing: true }));
+  if (!lock) throw new Error('FTS rebuild already running');
+  try {
+    await lock.run(options);
+  } finally {
+    await lock.releaseAsync();
+  }
+}
+
+// The HTTP connection waits only 50 ms for another SQLite writer. Yield between
+// attempts without dropping ownership or restarting a partially built index.
+async function withFtsWriteRetry(write) {
+  for (let attempt = 0; ; attempt++) {
+    try { return write(); } catch (err) {
+      if (!err?.code?.startsWith('SQLITE_BUSY') || attempt >= 8) throw err;
+      await new Promise(resolve => setTimeout(resolve, Math.min(250, 25 * (attempt + 1))));
+    }
+  }
+}
+
+async function rebuildFtsBatches(options = {}) {
   const { onProgress } = options;
   try {
     // Check for saved progress from a previous interrupted rebuild
@@ -1119,7 +1140,7 @@ export async function rebuildBooksFtsFromContent(options = {}) {
       appendIndexDiaryLine('FTS: команда delete-all (может занять до нескольких минут на огромной БД)…');
       console.log('[index] FTS: delete-all…');
       const tDel0 = Date.now();
-      db.exec(`INSERT INTO books_fts(books_fts) VALUES('delete-all')`);
+      await withFtsWriteRetry(() => db.exec(`INSERT INTO books_fts(books_fts) VALUES('delete-all')`));
       console.log(`[index] FTS: delete-all готово за ${((Date.now() - tDel0) / 1000).toFixed(1)} с`);
       appendIndexDiaryLine(`FTS: delete-all завершён за ${Date.now() - tDel0} ms`);
     } else {
@@ -1142,16 +1163,17 @@ export async function rebuildBooksFtsFromContent(options = {}) {
     let done = resuming ? db.prepare('SELECT COUNT(*) AS c FROM books WHERE rowid <= ?').get(lastRowid)?.c ?? 0 : 0;
     let batchNum = 0;
     const saveProgress = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
+    // FTS5 reads its shadow tables before the first write. Reserve the writer
+    // before those reads so another boot worker cannot invalidate our snapshot.
+    const saveBatch = db.transaction((rows, through) => {
+      for (const r of rows) ins.run(r.rowid);
+      saveProgress.run(FTS_REBUILD_PROGRESS_KEY, String(through));
+    });
     for (;;) {
       const rows = sel.all(lastRowid, BATCH);
       if (!rows.length) break;
       lastRowid = rows[rows.length - 1].rowid;
-      db.transaction(() => {
-        for (const r of rows) {
-          ins.run(r.rowid);
-        }
-        saveProgress.run(FTS_REBUILD_PROGRESS_KEY, String(lastRowid));
-      })();
+      await withFtsWriteRetry(() => saveBatch.immediate(rows, lastRowid));
       done += rows.length;
       batchNum += 1;
       if (typeof onProgress === 'function') {
@@ -1167,9 +1189,11 @@ export async function rebuildBooksFtsFromContent(options = {}) {
       await new Promise((resolve) => setImmediate(resolve));
     }
     // Rebuild complete — remove progress marker
-    db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY);
+    await withFtsWriteRetry(() => db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY));
     console.log(`[index] FTS: поэтапная сборка завершена (${done} документов)`);
   } catch (err) {
+    // Lock contention is not index corruption. Keep the last committed checkpoint.
+    if (err?.code?.startsWith('SQLITE_BUSY')) throw err;
     console.warn('[index] FTS: поэтапная пересборка не удалась, одна команда rebuild:', err?.message || err);
     db.exec(`INSERT INTO books_fts(books_fts) VALUES('rebuild')`);
     // Clean up progress marker after fallback full rebuild
@@ -1188,6 +1212,12 @@ export function runIntegrityCheck() {
 
 /** Синхронный полный rebuild — только если нужен явный fallback (тесты, скрипты). */
 export function rebuildBooksFtsFromContentSync() {
+  const lock = claimFtsRebuild({ indexing: true });
+  if (!lock) throw new Error('FTS rebuild already running');
+  try { rebuildFtsSync(); } finally { lock.release(); }
+}
+
+function rebuildFtsSync() {
   db.exec(`INSERT INTO books_fts(books_fts) VALUES('rebuild')`);
 }
 
@@ -1899,7 +1929,9 @@ WHERE rp.progress >= 99
   }
   scheduleActiveBooksProjection(2000); // chunked in the background; browse uses the dynamic view until then
 
-  if (!isBootFtsRecoveryPending()) ensureBooksFtsTriggers();
+  db.transaction(() => {
+    if (!isBootFtsRecoveryPending()) ensureBooksFtsTriggers();
+  }).immediate();
   ensureSearchTitleTokensTable();
   ensureCatalogNameTokens();
 
@@ -2069,6 +2101,7 @@ export function isBootFtsRecoveryPending() {
 const FTS_HEALTH_TTL_MS = 60_000;
 let _ftsHealthCache = { at: 0, status: null };
 let _ftsRebuildScheduled = false;
+let ftsRecoveryRetry = null;
 
 function countBooksFtsDocs() {
   try {
@@ -2143,6 +2176,9 @@ function refreshFtsHealthAsync() {
 
 export function getBooksFtsStatus({ force = false, recover = false } = {}) {
   const now = Date.now();
+  if (_ftsHealthCache.status && _ftsHealthCache.status.dirty !== isBootFtsRecoveryPending()) {
+    invalidateBooksFtsHealthCache();
+  }
   if (!force && _ftsHealthCache.status && now - _ftsHealthCache.at < FTS_HEALTH_TTL_MS) {
     return { ..._ftsHealthCache.status };
   }
@@ -2208,35 +2244,91 @@ export function invalidateBooksFtsHealthCache() {
 
 /** True when search may use books_fts MATCH (not dirty/desynced/rebuilding). */
 export function isBooksFtsUsable() {
+  if (isBootFtsRecoveryPending()) {
+    if (!isFtsRebuildActive()) scheduleBootFtsRecoveryIfNeeded();
+    return false;
+  }
   const snap = getBooksFtsStatus({ recover: true });
   return snap.status === 'ok' || snap.status === 'empty';
 }
 
-/**
- * Восстановление FTS после сбоя индексации — в фоне, не блокирует открытие порта.
- *
- * Single-flight only inside one process (`_ftsRebuildScheduled`). A bulk index pass started on
- * another cluster worker during recovery still rebuilds concurrently and shares
- * `fts_rebuild_last_rowid`; cross-process coordination would need a DB-level claim and is
- * deliberately not implemented (the window is a dirty boot plus immediate indexing).
- */
+// Workers share one progress marker. Hold the SQLite write lock only for the claim.
+const ftsProcess = process.pid + ':' + crypto.randomUUID() + ':';
+
+function livePid(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
+}
+
+export function isFtsRebuildActive() {
+  const owner = getMeta('fts_rebuild_owner');
+  if (!owner) return false;
+  const pid = Number(owner.split(':')[0]);
+  return pid === process.pid ? owner.startsWith(ftsProcess) : livePid(pid);
+}
+
+export function claimFtsRebuild({ recovery = false, indexing = false } = {}) {
+  const ftsOwner = ftsProcess + crypto.randomUUID();
+  const claimed = db.transaction(() => {
+    if (recovery && !isBootFtsRecoveryPending()) return false;
+    if (isFtsRebuildActive()) return false;
+    if (getMeta('index_active') === '1') {
+      const pid = Number(getMeta('index_pid'));
+      const heartbeat = Date.parse(getMeta('index_heartbeat'));
+      const previousRun = pid === process.pid && heartbeat < Date.now() - process.uptime() * 1000 - 1000;
+      if (!(indexing && pid === process.pid) && !previousRun && livePid(pid)) return false;
+    }
+    if (!recovery && !indexing) setMeta('books_fts_dirty', '1');
+    setMeta('fts_rebuild_owner', ftsOwner);
+    return true;
+  }).immediate();
+  if (!claimed) return null;
+  return {
+    run: rebuildFtsBatches,
+    finish: () => withFtsWriteRetry(db.transaction(() => {
+      ensureBooksFtsTriggers();
+      setMeta('books_fts_dirty', '0');
+      db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY);
+    }).immediate),
+    release: () => db.prepare("DELETE FROM meta WHERE key = 'fts_rebuild_owner' AND value = ?").run(ftsOwner),
+    async releaseAsync() {
+      try { await withFtsWriteRetry(this.release); } catch (err) {
+        if (!err?.code?.startsWith('SQLITE_BUSY')) throw err;
+        // A delayed cleanup can only delete this exact claim, never a successor.
+        setTimeout(() => this.releaseAsync().catch(error => console.error('[fts] release:', error.message)), 1000).unref();
+      }
+    }
+  };
+}
+
+function retryFtsRecovery() {
+  if (ftsRecoveryRetry) return;
+  ftsRecoveryRetry = setTimeout(() => {
+    ftsRecoveryRetry = null;
+    scheduleBootFtsRecoveryIfNeeded();
+  }, 5000).unref();
+}
+
 export function scheduleBootFtsRecoveryIfNeeded() {
-  if (!isBootFtsRecoveryPending()) return;
-  if (_ftsRebuildScheduled) return;
+  if (_ftsRebuildScheduled || ftsRecoveryRetry || !isBootFtsRecoveryPending()) return;
   _ftsRebuildScheduled = true;
   setImmediate(async () => {
-    console.warn('[boot] FTS index marked dirty — rebuilding in background…');
-    import('./services/system-events.js').then((m) => {
-      m.logSystemEvent('info', 'database', 'FTS boot recovery started');
-    }).catch(() => {});
-    const t0 = Date.now();
+    let lock;
     try {
+      lock = await withFtsWriteRetry(() => claimFtsRebuild({ recovery: true }));
+      if (!lock) {
+        if (isBootFtsRecoveryPending()) retryFtsRecovery();
+        return;
+      }
+      console.warn('[boot] FTS index marked dirty — rebuilding in background…');
+      import('./services/system-events.js').then((m) => {
+        m.logSystemEvent('info', 'database', 'FTS boot recovery started');
+      }).catch(() => {});
+      const t0 = Date.now();
       const booksCount = Number(db.prepare('SELECT COUNT(*) AS c FROM books').get()?.c) || 0;
-      if (booksCount > FTS_SYNC_REBUILD_MAX_BOOKS) await rebuildBooksFtsFromContent();
-      else rebuildBooksFtsFromContentSync();
-      ensureBooksFtsTriggers();
-      db.prepare(`INSERT INTO meta(key, value) VALUES('books_fts_dirty', '0') ON CONFLICT(key) DO UPDATE SET value = '0'`).run();
-      try { db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY); } catch { /* ignore */ }
+      if (booksCount > FTS_SYNC_REBUILD_MAX_BOOKS) await lock.run();
+      else await withFtsWriteRetry(rebuildFtsSync);
+      await lock.finish();
       invalidateBooksFtsHealthCache();
       const seconds = Math.round((Date.now() - t0) / 1000);
       console.log(`[boot] FTS index rebuilt in background (${seconds} s)`);
@@ -2247,12 +2339,14 @@ export function scheduleBootFtsRecoveryIfNeeded() {
         try { m.warmupSearchFts(); } catch { /* ignore */ }
       }).catch(() => {});
     } catch (err) {
+      if (err?.code?.startsWith('SQLITE_BUSY')) retryFtsRecovery();
       console.error('[boot] FTS background rebuild failed:', err.message);
       import('./services/system-events.js').then((m) => {
         m.logSystemEvent('error', 'database', 'FTS boot recovery failed', { error: err.message });
       }).catch(() => {});
     } finally {
       _ftsRebuildScheduled = false;
+      if (lock) await lock.releaseAsync();
       invalidateBooksFtsHealthCache();
     }
   });

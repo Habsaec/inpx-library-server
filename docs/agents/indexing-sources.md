@@ -34,3 +34,7 @@ Calibre import/delete chunks that read book state before writing use `BEGIN IMME
 Admin → Book sources shows the most recent scan attempt, the last successful scan and the reasons found during the attempt. Manual, scheduled and watcher scans share this report. INPX counts skipped index files separately from books because unchanged or unreadable index files are not parsed.
 
 An unchanged Calibre snapshot is reported as a skipped source without a per-book count.
+
+## Cluster coordination
+
+`tryClaimClusterIndexLock` checks the FTS owner before claiming the index in an IMMEDIATE transaction. Heartbeats and release check the index PID in the same transaction. Read-only status checks never clear a stale lock. Only the indexing process may claim FTS during its own bulk pass. See performance.md for recovery.

@@ -15,7 +15,7 @@ import { gzipSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import { initDb, db, createUser, getSetting, setSetting, setMeta } from '../src/db.js';
+import { initDb, db, createUser, getSetting, setSetting, setMeta, getMeta, claimFtsRebuild } from '../src/db.js';
 import { registerAdminRoutes } from '../src/routes/admin.js';
 import { registerBrowseApiRoutes } from '../src/routes/browse-api.js';
 import { registerHealthRoutes } from '../src/routes/health.js';
@@ -88,6 +88,19 @@ test('admin pages render on a minimal install', async (t) => {
   });
   t.after(() => { server.close(); stopQueryWorker(); });
   const base = `http://127.0.0.1:${server.address().port}`;
+
+  const rebuild = () => fetch(base + '/api/operations/fts-rebuild', { method: 'POST' });
+  const held = claimFtsRebuild();
+  assert.ok(held);
+  try {
+    assert.equal((await rebuild()).status, 409);
+  } finally { held.release(); }
+  assert.equal((await rebuild()).status, 200);
+  for (let i = 0; i < 100 && getMeta('fts_rebuild_owner'); i++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(getMeta('fts_rebuild_owner'), null);
+  assert.equal(getMeta('books_fts_dirty'), '0');
 
   const pages = [
     '/admin',

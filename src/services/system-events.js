@@ -83,11 +83,17 @@ export function logSystemEvent(level, category, message, details = '') {
     else if (level === 'warn') console.warn(line);
     else console.log(line);
   }
+  persistSystemEvent(level, category, message, details);
+}
+
+function persistSystemEvent(level, category, message, details, attempt = 0) {
+  let inserted = false;
   try {
     const result = db.prepare(`
       INSERT INTO system_events(level, category, message, details)
       VALUES(?, ?, ?, ?)
     `).run(level, category, message, details ? JSON.stringify(details) : null);
+    inserted = true;
     publishSystemEvent({
       id: Number(result.lastInsertRowid || 0),
       level,
@@ -103,6 +109,12 @@ export function logSystemEvent(level, category, message, details = '') {
       )
     `).run(SYSTEM_EVENTS_MAX_COUNT);
   } catch (error) {
+    // A worker can be initializing the catalog. Retry only the failed insert,
+    // never the stdout/runtime log or an event already published before pruning.
+    if (!inserted && error?.code?.startsWith('SQLITE_BUSY') && attempt < 4) {
+      setTimeout(persistSystemEvent, 100 * (attempt + 1), level, category, message, details, attempt + 1).unref();
+      return;
+    }
     // Best-effort persistence: migration unit tests use in-memory DBs without system_events.
     if (process.env.INPX_TEST_RUN === '1') return;
     if (error?.code === 'SQLITE_ERROR') return;

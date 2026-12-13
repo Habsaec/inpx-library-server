@@ -1,3 +1,4 @@
+import { readingDay } from '../db/reading-time.js';
 import {
   fractionToProgress,
   normalizeReadingFraction,
@@ -478,11 +479,11 @@ export function registerReaderRoutes(app) {
     if (rawSec < 1 || rawSec > MAX_READING_TIME_BATCH_SEC) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.validation.invalid'));
     }
-    const addedSeconds = recordReadingTime(req.user.username, bookId, rawSec);
+    const addedSeconds = recordReadingTime(req.user.username, bookId, rawSec, readingDay(req));
     res.json({ ok: true, addedSeconds });
   }));
 
   app.get('/api/reading-stats/time', requireApiAuth, (req, res) => {
-    res.json(getReadingTimeSummary(req.user.username));
+    res.json(getReadingTimeSummary(req.user.username, { today: readingDay(req) }));
   });
 }

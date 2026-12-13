@@ -14,6 +14,15 @@ export function localDayString(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
+// Minutes east of UTC. Derive dates from server time, never from a client-supplied date.
+export function readingDay(req, now = new Date()) {
+  const raw = req.body?.utcOffsetMinutes ?? req.headers?.['x-utc-offset-minutes'] ?? req.cookies?.readingOffset;
+  if (!['number', 'string'].includes(typeof raw) || !/^-?\d{1,3}$/.test(String(raw))) return localDayString(now);
+  const minutes = Number(raw);
+  if (minutes < -720 || minutes > 840) return localDayString(now);
+  return new Date(now.getTime() + minutes * 60_000).toISOString().slice(0, 10);
+}
+
 export function isValidIsoDay(dayStr) {
   if (typeof dayStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dayStr)) return false;
   const d = new Date(`${dayStr}T00:00:00.000Z`);

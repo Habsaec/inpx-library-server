@@ -20,7 +20,7 @@ import { invalidateUiCustomizationCache } from '../../services/ui-customization.
 import { migrateAppearanceSettings } from '../../services/theme-sets.js';
 import {
   invalidateSettingsCache, getSources, getSourceById,
-  setMeta, rebuildBooksFtsFromContent, invalidateBooksFtsHealthCache
+  claimFtsRebuild, invalidateBooksFtsHealthCache
 } from '../../db.js';
 import {
   getIndexStatus, startBackgroundIndexing,
@@ -363,21 +363,17 @@ export function registerAdminOperationsRoutes(app, {
       });
     }
 
+    const lock = claimFtsRebuild();
+    if (!lock) {
+      return res.status(409).json({ ok: false, started: false, error: t('admin.ftsRebuildBusy'), operations: getOperationsSnapshot() });
+    }
     operationsState.ftsRebuildRunning = true;
     operationsState.lastFtsRebuildRequestedAt = new Date().toISOString();
-    setMeta('books_fts_dirty', '1');
-    invalidateBooksFtsHealthCache();
-    logSystemEvent('info', 'operations', 'FTS rebuild requested', {
-      user: req.user.username,
-      requestedAt: operationsState.lastFtsRebuildRequestedAt
-    });
-    res.json({ ok: true, started: true, operations: getOperationsSnapshot() });
-
     setImmediate(async () => {
       const t0 = Date.now();
       try {
-        await rebuildBooksFtsFromContent();
-        setMeta('books_fts_dirty', '0');
+        await lock.run();
+        await lock.finish();
         invalidateBooksFtsHealthCache();
         try {
           rebuildTitleTokenDictionary({ force: true });
@@ -392,9 +388,16 @@ export function registerAdminOperationsRoutes(app, {
         logSystemEvent('error', 'operations', 'FTS rebuild failed', { error: err.message });
       } finally {
         operationsState.ftsRebuildRunning = false;
+        await lock.releaseAsync();
         invalidateBooksFtsHealthCache();
       }
     });
+    invalidateBooksFtsHealthCache();
+    logSystemEvent('info', 'operations', 'FTS rebuild requested', {
+      user: req.user.username,
+      requestedAt: operationsState.lastFtsRebuildRequestedAt
+    });
+    res.json({ ok: true, started: true, operations: getOperationsSnapshot() });
   });
 
   app.post('/api/operations/cache-clear', requireAdminApi, (req, res) => {

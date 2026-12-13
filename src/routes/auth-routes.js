@@ -1,6 +1,7 @@
 /**
  * Маршруты аутентификации: login, logout, register, profile.
  */
+import { readingDay } from '../db/reading-time.js';
 import { config } from '../config.js';
 import { t, tp, translateKnownErrorMessage } from '../i18n.js';
 import { requireWebAuth, invalidateSessionUserCache } from '../middleware/auth.js';
@@ -119,7 +120,7 @@ async function verifyRecaptcha(token, secretKey) {
 export function registerAuthRoutes(app, deps) {
   const { getCachedStats } = deps;
 
-  function buildProfileData(user, flash = '', csrfToken = '', year = new Date().getFullYear(), sentPage = 1, downloadedPage = 1) {
+  function buildProfileData(user, flash = '', csrfToken = '', year = new Date().getFullYear(), sentPage = 1, downloadedPage = 1, today) {
     /* statistics tab = «Итоги года» for the chosen year or 'all' (GET /api/reading-stats/year data) */
     const review = getUserYearReview(user.username, year, sentPage, false, downloadedPage);
     attachCoverTones([...review.covers, review.first, review.last, review.favorite].filter(Boolean));
@@ -129,7 +130,7 @@ export function registerAuthRoutes(app, deps) {
       indexStatus: getIndexStatus(),
       userStats: {
         ...getUserStats(user.username),
-        readingTime: getReadingTimeSummary(user.username)
+        readingTime: getReadingTimeSummary(user.username, { today })
       },
       review,
       flash,
@@ -137,7 +138,7 @@ export function registerAuthRoutes(app, deps) {
     };
   }
 
-  function buildProfileSettingsData(user, flash = '', csrfToken = '', extra = {}) {
+  function buildProfileSettingsData(user, flash = '', csrfToken = '', extra = {}, today) {
     const fullUser = getUserByUsername(user.username);
     const tgRuntime = resolveTelegramRuntimeConfig();
     const browseView = getUserBrowseViewPrefs(user.username);
@@ -147,7 +148,7 @@ export function registerAuthRoutes(app, deps) {
       indexStatus: getIndexStatus(),
       userStats: {
         ...getUserStats(user.username),
-        readingTime: getReadingTimeSummary(user.username)
+        readingTime: getReadingTimeSummary(user.username, { today })
       },
       ereaderEmail: getEreaderEmail(user.username),
       accountEmail: fullUser?.email || '',
@@ -417,7 +418,7 @@ export function registerAuthRoutes(app, deps) {
   app.get('/profile', requireWebAuth, (req, res) => {
     const year = req.query.year === 'all' ? 'all' : (Number(req.query.year) || new Date().getFullYear());
     res.send(renderProfile(buildProfileData(
-      req.user, '', req.csrfToken || '', year, req.query.sentPage, req.query.downloadedPage
+      req.user, '', req.csrfToken || '', year, req.query.sentPage, req.query.downloadedPage, readingDay(req)
     )));
   });
 
@@ -439,7 +440,7 @@ export function registerAuthRoutes(app, deps) {
       section,
       kosyncUrl: `${resolvePublicBaseUrl(req)}/kosync`,
       kosyncHasPassword: hasKosyncPassword(user.username)
-    }));
+    }, readingDay(req)));
   }
 
   app.get('/profile/settings', requireWebAuth, (req, res) => {

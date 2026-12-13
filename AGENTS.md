@@ -56,6 +56,8 @@ The web catalog lists books with an empty query. Android opens search and shortc
 
 - Product priority: web UI and Android reader are **equal clients** — a user-facing feature is done only when it works in both (see «Feature parity» above). Admin and server-maintenance features stay web-only
 
+Reading time uses the device calendar. Web and Android send optional `utcOffsetMinutes` (minutes east of UTC, −720…840) with POST /api/books/:id/reading-time. GET /api/profile and GET /api/reading-stats/time use `X-UTC-Offset-Minutes` or the web `readingOffset` cookie. Missing or invalid offsets fall back to the server calendar. No client-supplied timestamp or historical rebucketing.
+
 FB2 position and bookmark compatibility across section layouts is specified in `docs/agents/reader-sync.md`.
 Selection dictionary and spoiler-safe previous mentions share public/reader-shared/selection-lookup.js with Android. The dictionary API and range-bound excerpt contract are in docs/agents/reader-sync.md.
 

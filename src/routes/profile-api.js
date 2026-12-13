@@ -1,6 +1,7 @@
 /**
  * JSON API профиля пользователя (мобильные клиенты).
  */
+import { readingDay } from '../db/reading-time.js';
 import { requireApiAuth } from '../middleware/auth.js';
 import {
   getUserStats, getReadingTimeSummary, getAllReaderBookmarks, getAllReaderAnnotations, getUserByUsername,
@@ -41,7 +42,7 @@ export function registerProfileApiRoutes(app) {
       },
       userStats: {
         ...getUserStats(username),
-        readingTime: getReadingTimeSummary(username)
+        readingTime: getReadingTimeSummary(username, { today: readingDay(req) })
       },
       recentBooks: getReadingHistory(username, 10).map((item) => ({
         ...item,

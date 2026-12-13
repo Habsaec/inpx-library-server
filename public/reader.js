@@ -1920,7 +1920,7 @@ import {
     fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ seconds: sec }),
+      body: JSON.stringify({ seconds: sec, utcOffsetMinutes: -new Date().getTimezoneOffset() }),
       keepalive
     }).catch(() => {});
   }

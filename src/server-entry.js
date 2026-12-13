@@ -52,9 +52,12 @@ if (numWorkers > 1 && cluster.isPrimary) {
     return worker;
   };
   console.log(`[cluster] Primary ${process.pid}: запуск ${numWorkers} воркеров`);
-  for (let i = 0; i < numWorkers; i++) {
-    forkClusterWorker(i === 0);
-  }
+  // Let one worker enable WAL and finish schema initialization on a fresh database.
+  cluster.once('listening', () => {
+    if (_shuttingDown) return;
+    for (let i = 1; i < numWorkers; i++) forkClusterWorker(false);
+  });
+  forkClusterWorker(true);
 
   cluster.on('message', (worker, msg) => {
     if (msg?.type === 'telegram-update-forward' && msg.update) {

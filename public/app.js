@@ -7,6 +7,14 @@ function escapeHtml(value = '') {
     .replace(/'/g, '&#39;');
 }
 
+function syncReadingOffset() {
+  const cookie = 'readingOffset=' + (-new Date().getTimezoneOffset());
+  if ((document.cookie || '').split('; ').includes(cookie)) return;
+  document.cookie = cookie + '; Path=/; SameSite=Lax';
+  if (location.pathname === '/profile' && document.cookie.split('; ').includes(cookie)) location.reload();
+}
+window.addEventListener('pageshow', syncReadingOffset);
+
 let _homeRecTimer = 0;
 window.addEventListener('pagehide', () => { if (_homeRecTimer) { clearTimeout(_homeRecTimer); _homeRecTimer = 0; } });
 
