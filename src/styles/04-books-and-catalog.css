@@ -170,6 +170,12 @@ html[data-theme="light"] .cover {
   pointer-events: none;
   border-radius: inherit;
   background:
+    /* Signature left-edge book spine crease */
+    linear-gradient(90deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(0, 0, 0, 0.22) 2.5%,
+      rgba(255, 255, 255, 0.08) 4.5%,
+      transparent 9%),
     /* Subtle top sheen */
     linear-gradient(to bottom,
       rgba(255, 255, 255, 0.05) 0%,
@@ -856,17 +862,17 @@ html[data-theme="light"] .cover-fallback-author {
 
 .meta h3 {
   font-size: 0.90625rem;
-  font-weight: 600;
+  font-weight: 650;
   margin: 0;
-  line-height: 1.34;
+  line-height: 1.3;
   letter-spacing: -0.01em;
   min-height: 0;
-  max-height: calc(1.34em * 3);
+  max-height: calc(1.3em * 3);
   overflow: hidden;
 }
 
 .meta h3 a {
-  color: var(--link);
+  color: var(--text);
   text-decoration: none;
 }
 
@@ -877,26 +883,24 @@ html[data-theme="light"] .cover-fallback-author {
 }
 
 .meta .author {
-  color: var(--text);
-  font-size: 0.75rem;
+  color: var(--muted);
+  font-size: 0.78125rem;
   margin: 0;
   min-height: 0;
   max-height: calc(1.35em * 2);
   overflow: hidden;
   line-height: 1.38;
-  opacity: 0.78;
 }
 
 .meta .author a {
-  color: var(--link);
+  color: var(--muted);
   text-decoration: none;
-  opacity: 1;
 }
 
 .meta .author a:hover {
-  color: var(--link-hover);
+  color: var(--link);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--link-hover) 40%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
 }
 
 .meta .annotation {
@@ -947,16 +951,29 @@ html[data-theme="light"] .cover-fallback-author {
   padding-top: 6px;
 }
 
+.card-meta-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+}
+
 .card-lang {
-  margin-top: -4px;
+  display: inline-flex;
+  align-items: center;
 }
 
 .book-lang-badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--panel-soft-bg);
   font-size: 0.6875rem;
   font-weight: 650;
   letter-spacing: 0.04em;
-  line-height: 1.2;
+  line-height: 1.35;
   color: var(--muted);
 }
 
@@ -1489,6 +1506,47 @@ html[data-theme="light"] .card-series {
 
 .cover-rating-badge .star-inactive {
   visibility: hidden;
+}
+
+/* Compact ribbon proportion on the smaller Continue Reading hero cover (~130-152px wide) */
+.hero-cover-link .cover-rating-wrapper {
+  left: 4px;
+}
+
+.hero-cover-link .cover-rating-badge {
+  width: 13px;
+  height: 56px;
+  padding: 2px 1px 11px;
+  font-size: 0.5rem;
+  gap: 1px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 84%, 0 100%);
+}
+
+.hero-cover-link .cover-rating-badge::before,
+.hero-cover-link .cover-rating-badge::after {
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 84%, 0 100%);
+}
+
+.hero-cover-link .cover-rating-badge>span {
+  height: 8px;
+  line-height: 8px;
+}
+
+/* Modest ribbon proportion on the larger book detail cover */
+.book-detail-cover .cover-rating-wrapper {
+  left: 6px;
+}
+
+.book-detail-cover .cover-rating-badge {
+  width: 18px;
+  height: 78px;
+  padding: 3px 2px 14px;
+  font-size: 0.6875rem;
+}
+
+.book-detail-cover .cover-rating-badge>span {
+  height: 11px;
+  line-height: 11px;
 }
 
 /* ????? ????? ???????? ???? ? ??? ????????? */

@@ -170,6 +170,14 @@ export function coverToneStyle(book) {
   return COVER_TONE_RE.test(String(book?.coverColor || '')) ? ` style="--cover-tone:${book.coverColor}"` : '';
 }
 
+export function renderCoverRatingBadge(libRate) {
+  /* Шкала рейтинга — 1..5; клампим на случай легаси-значений в БД (импорт из INPX или старый UI). */
+  const clamped = Math.max(0, Math.min(5, Math.floor(Number(libRate) || 0)));
+  return clamped
+    ? `<span class="cover-rating-wrapper"><span class="cover-rating-badge cover-rating-${clamped}">${Array.from({ length: clamped }, () => '<span>★</span>').join('')}</span></span>`
+    : '';
+}
+
 export function renderCover(book, { readBookIds = null } = {}) {
   /* Lists come from caches built before a tone existed: look it up at render time (grids batch it). */
   if (book && book.coverColor === undefined) attachCoverTones([book]);
@@ -177,11 +185,7 @@ export function renderCover(book, { readBookIds = null } = {}) {
   const deletedBadge = Number(book.deleted)
     ? `<span class="deleted-badge" title="${escapeHtml(t('book.deletedHint'))}">${escapeHtml(t('book.deletedBadge'))}</span>`
     : '';
-  /* Шкала рейтинга — 1..5; клампим на случай легаси-значений в БД (импорт из INPX или старый UI). */
-  const _libRateClamped = Math.max(0, Math.min(5, Math.floor(Number(book.libRate) || 0)));
-  const coverRating = _libRateClamped
-    ? `<span class="cover-rating-wrapper"><span class="cover-rating-badge cover-rating-${_libRateClamped}">${Array.from({ length: _libRateClamped }, () => '<span>★</span>').join('')}</span></span>`
-    : '';
+  const coverRating = renderCoverRatingBadge(book.libRate);
   return `
     <a class="cover" href="${bookPagePath(book.id)}" data-role="cover"${coverToneStyle(book)}>
       <span class="cover-fallback">

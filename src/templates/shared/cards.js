@@ -90,17 +90,21 @@ export function renderBookGrid(items = [], { isAuthenticated = false, lazyDetail
       : null;
     const titlePrefix = seriesInfo?.seriesNo ? `${escapeHtml(String(seriesInfo.seriesNo))}. ` : '';
     const showSeries = !seriesContext && book.seriesList?.length;
+    const langBadgeHtml = renderBookLangBadge(book);
+    const metaBadges = [
+      book.editionCount > 1 ? `<a class="edition-count" href="${bookPagePath(book.id)}">${escapeHtml(t('book.editions'))} · ${book.editionCount}</a>` : '',
+      book.sentToEreader ? `<span class="ereader-sent">✓ ${escapeHtml(t('yearReview.sent'))}</span>` : '',
+      langBadgeHtml ? `<span class="card-lang">${langBadgeHtml}</span>` : ''
+    ].filter(Boolean).join('');
     const html = `
         <article class="card" ${bookCardDataAttrs(book.id)}>
           ${batchCb(book)}
           ${renderCardCover(book, { readBookIds, downloadHtml: cardDl, user: coverUser })}
           <div class="meta">
             <h3><a href="${bookPagePath(book.id)}">${titlePrefix}${escapeHtml(book.title)}</a></h3>
-            ${book.editionCount > 1 ? `<a class="edition-count" href="${bookPagePath(book.id)}">${escapeHtml(t('book.editions'))} · ${book.editionCount}</a>` : ''}
-            ${book.sentToEreader ? `<span class="ereader-sent">✓ ${escapeHtml(t('yearReview.sent'))}</span>` : ''}
             <div class="author">${book.authors ? renderAuthorLinks(book.authorsList, { limit: 1, bookAuthors: book.authors, popoverId: `card-a-${book.id}` }) : escapeHtml(t('book.authorUnknown'))}</div>
-            ${renderBookLangBadge(book) ? `<div class="card-lang">${renderBookLangBadge(book)}</div>` : ''}
             ${showSeries ? `<div class="card-series">${renderSeriesLinks(book.seriesList, { limit: 1, popoverId: `card-s-${book.id}`, firstAuthor: book.authorsList?.[0] || firstAuthorValue(book.authors) })}</div>` : ''}
+            ${metaBadges ? `<div class="card-meta-badges">${metaBadges}</div>` : ''}
             ${book.readProgress > 0 ? `<div class="card-read-progress"><div class="read-progress-bar" role="progressbar" aria-valuenow="${Math.round(book.readProgress)}" aria-valuemin="0" aria-valuemax="100"><div class="read-progress-fill" style="width:${Math.round(book.readProgress)}%"></div></div><span class="read-progress-label">${Math.round(book.readProgress)}%</span></div>` : ''}
             ${removeReading ? `<div class="card-actions card-actions-favorites">${renderReadingRemoveButton(book, 'card-remove-reading-action')}</div>` : ''}
             ${removeWant ? `<div class="card-actions card-actions-favorites">${renderWantRemoveButton(book, 'card-remove-reading-action')}</div>` : ''}

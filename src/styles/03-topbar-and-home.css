@@ -1117,8 +1117,7 @@ textarea:focus-visible {
 /* ?? Home page title + subtitle (persists above quote / hero card) ?? */
 .home-page-intro {
   margin-bottom: 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
 }
 
 .home-page-subtitle {

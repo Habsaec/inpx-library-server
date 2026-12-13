@@ -1509,6 +1509,30 @@ html[data-eink="1"] .cover {
   box-shadow: none !important;
 }
 
+html[data-eink="1"] .cover::after {
+  background: none !important;
+  box-shadow: none !important;
+}
+
+html[data-eink="1"] .book-lang-badge,
+html[data-eink="1"] .edition-count,
+html[data-eink="1"] .ereader-sent {
+  background: #ffffff !important;
+  border: 1px solid #000000 !important;
+  color: #000000 !important;
+}
+
+html[data-eink="1"] .catalog-filter-bar {
+  background: #ffffff !important;
+  border: 1px solid #000000 !important;
+}
+
+html[data-eink="1"] .catalog-filter-chip {
+  background: #ffffff !important;
+  border: 1px solid #000000 !important;
+  color: #000000 !important;
+}
+
 html[data-eink="1"] .cover img,
 html[data-eink="1"] .brand-logo,
 html[data-eink="1"] .login-logo-img {
@@ -1789,6 +1813,9 @@ html[data-eink="1"] .topbar-lang-link.is-active {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--panel-soft-bg);
 }
 
 .catalog-filter-shell {
@@ -1872,16 +1899,18 @@ html[data-eink="1"] .topbar-lang-link.is-active {
   gap: 6px;
   padding: 4px 10px;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--button-bg);
-  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-text, var(--accent));
   text-decoration: none;
   font-size: 0.8125rem;
+  font-weight: 550;
 }
 
 .catalog-filter-chip:hover {
-  background: var(--button-bg-hover);
-  border-color: var(--button-border-hover);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  text-decoration: none;
 }
 
 .catalog-filter-details {

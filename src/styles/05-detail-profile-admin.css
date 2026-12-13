@@ -1448,8 +1448,10 @@
 }
 
 .library-shelf .section-title h2 {
-  font-size: 1.125rem;
+  font-family: var(--display-font);
+  font-size: 1.25rem;
   font-weight: 620;
+  letter-spacing: -0.015em;
 }
 
 .library-shelf .section-title .actions:has(.view-toggle) {
@@ -1481,16 +1483,21 @@
 }
 
 .shelf-link {
-  color: var(--link);
-  font-size: 0.6875rem;
-  opacity: 0.92;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--accent-text, var(--accent));
+  font-size: 0.8125rem;
+  font-weight: 550;
   text-decoration: none;
+  transition: background 0.18s var(--ease-premium), color 0.18s var(--ease-premium);
 }
 
 .shelf-link:hover {
   color: var(--link-hover);
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--link-hover) 40%, transparent);
+  background: var(--panel-soft-bg);
+  text-decoration: none;
 }
 
 .library-columns {
@@ -2457,8 +2464,25 @@
 .book-editions a { display: block; border-top: 1px solid var(--border); }
 .book-editions [aria-current] { color: inherit; font-weight: 700; }
 .book-editions [aria-current]::before { content: '✓ '; }
-.ereader-sent { display: block; color: var(--link); font-size: .78rem; font-weight: 600; }
-.edition-count { font-size: .8rem; color: var(--link); }
+.ereader-sent,
+.edition-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--panel-soft-bg);
+  color: var(--accent-text, var(--link));
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.edition-count:hover {
+  background: var(--button-bg-hover);
+  text-decoration: none;
+}
 
 .book-detail-summary {
   margin-top: 8px;

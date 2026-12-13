@@ -9,7 +9,7 @@ import {
   renderAlert, renderFavoritesNav, renderListRemoveBtn,
   bookIdDataAttr, firstAuthorValue, canSendToEmailInUi, renderAuthorLinks,
   READ_CHECK_SVG, canOpenInWebReader,
-  bookPagePath, readPagePath, apiBookPath, renderCoverFallbackImage,
+  bookPagePath, readPagePath, apiBookPath, renderCoverFallbackImage, renderCoverRatingBadge,
   t, tp, plural, countLabel, formatLocaleInt,
   formatAuthorLabel, authorInitials, formatLanguageLabel, formatGenreLabel, parseGenreCodes
 } from '../shared.js';
@@ -109,7 +109,7 @@ export function renderBook({
                 <span class="cover-fallback-author">${escapeHtml(formatAuthorLabel(book.authors) || t('book.authorUnknown'))}</span>
               </span>
             </span>
-            ${(() => { const r = Math.max(0, Math.min(5, Math.floor(Number(book.libRate) || 0))); return r ? `<span class="cover-rating-wrapper"><span class="cover-rating-badge cover-rating-${r}">${Array.from({ length: r }, () => '<span>★</span>').join('')}</span></span>` : ''; })()}
+            ${renderCoverRatingBadge(book.libRate)}
             ${isRead ? `<span class="read-badge">${READ_CHECK_SVG}</span>` : ''}
           </div>
         </div></div>
