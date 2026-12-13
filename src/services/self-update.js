@@ -195,12 +195,6 @@ export function endUpdate() {
  */
 export async function runUpdateFromZip(zipBuffer, opts) {
   const { log, sysLog, sysLogError, scheduleRestart } = opts;
-  if (isRunningInDocker()) {
-    appendUpdateLog('[update:done] error');
-    sysLogError?.('self-update refused in Docker', {});
-    endUpdate();
-    return { ok: false, reason: 'DOCKER_SELF_UPDATE_DISABLED' };
-  }
   const backupDir = path.join(config.dataDir, 'update-backup');
   const tmpDir = path.join(config.dataDir, 'update-tmp-' + Date.now());
 

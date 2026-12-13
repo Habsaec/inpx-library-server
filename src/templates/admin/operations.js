@@ -468,14 +468,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
         </div>
       </form>
     </details>
-    ${inDocker ? `
-    <div class="admin-card" data-docker-update-notice>
-      <div class="admin-card-title">${escapeHtml(t('admin.update.checkTitle'))}</div>
-      ${renderAlert('info', t('admin.update.dockerNotice'))}
-      <div class="admin-inline-row" style="flex-wrap:wrap;margin-top:10px;">
-        <span class="muted">${escapeHtml(t('admin.update.currentVersion'))}: v${escapeHtml(String(operations.appVersion || '?'))}</span>
-      </div>
-    </div>` : `
+    ${inDocker ? `<div class="admin-card" data-docker-update-notice>${renderAlert('info', t('admin.update.dockerNotice'))}</div>` : ''}
     <div class="admin-card">
       <div class="admin-card-title">${escapeHtml(t('admin.update.checkTitle'))}</div>
       <div class="admin-card-subtitle">${escapeHtml(t('admin.update.checkSubtitle'))}</div>
@@ -501,7 +494,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
         </div>
         <pre id="update-log" style="max-height:260px;overflow-y:auto;font-size:.82em;line-height:1.5;white-space:pre-wrap;word-break:break-word;padding:10px;background:var(--field-bg);border:1px solid var(--border);border-radius:6px;margin:0;color:var(--text);"></pre>
       </div>
-    </div>`}
+    </div>
   `;
   return pageShell({ title: t('admin.nav.backup'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.nav.backup') }], mode: 'admin', currentPath: '/admin/update', csrfToken });
 }

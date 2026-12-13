@@ -1,6 +1,6 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { isRunningInDocker, runUpdateFromZip } from '../src/services/self-update.js';
+import { isRunningInDocker } from '../src/services/self-update.js';
 import {
   isDebugLoggingEnabled,
   setDebugLoggingEnabled,
@@ -20,26 +20,15 @@ describe('Docker self-update guard & admin diagnostics', () => {
     setDebugLoggingEnabled(false);
   });
 
-  it('isRunningInDocker respects INPX_IN_DOCKER override and refuses runUpdateFromZip in Docker', async () => {
+  it('isRunningInDocker respects INPX_IN_DOCKER override', () => {
     process.env.INPX_IN_DOCKER = '0';
     assert.equal(isRunningInDocker(), false);
 
     process.env.INPX_IN_DOCKER = '1';
     assert.equal(isRunningInDocker(), true);
-
-    let loggedError = '';
-    const res = await runUpdateFromZip(Buffer.from('fake-zip'), {
-      log: () => {},
-      sysLog: () => {},
-      sysLogError: (msg) => { loggedError = msg; },
-      scheduleRestart: () => {},
-    });
-    assert.equal(res.ok, false);
-    assert.equal(res.reason, 'DOCKER_SELF_UPDATE_DISABLED');
-    assert.match(loggedError, /Docker/i);
   });
 
-  it('renderAdminUpdate hides self-update controls and shows Docker notice when inDocker=true', () => {
+  it('renderAdminUpdate keeps self-update controls and shows non-blocking Docker hint when inDocker=true', () => {
     const base = {
       user: { username: 'admin', role: 'admin' },
       stats: {},
@@ -50,8 +39,8 @@ describe('Docker self-update guard & admin diagnostics', () => {
     const dockerHtml = renderAdminUpdate({ ...base, inDocker: true });
     assert.match(dockerHtml, /data-docker-update-notice/);
     assert.match(dockerHtml, /docker compose pull/);
-    assert.doesNotMatch(dockerHtml, /id="update-zip-input"/);
-    assert.doesNotMatch(dockerHtml, /id="update-apply-btn"/);
+    assert.match(dockerHtml, /id="update-zip-input"/);
+    assert.match(dockerHtml, /id="update-apply-btn"/);
 
     const hostHtml = renderAdminUpdate({ ...base, inDocker: false });
     assert.doesNotMatch(hostHtml, /data-docker-update-notice/);
