@@ -210,6 +210,22 @@ On Android, open a book or its actions menu and choose **Send to e-reader**. Sav
 
 Behind HTTPS / a reverse proxy (nginx, Caddy, Traefik), set `TRUST_PROXY=1` and `SESSION_SECURE_COOKIE=true`.
 
+## Docker & Synology FAQ
+
+- **Separate mount points for `.inpx` and book folders:** Mount your `.inpx` archive directory to `/library` and any separate book folders to a different container path (for example `/books`). **Never** mount two host folders to the same container path — Docker will shadow one with the other.
+- **Read the initial admin password:**
+  ```bash
+  docker exec inpx-library cat /app/data/.initial-admin-password
+  ```
+- **Reset a forgotten admin password:**
+  ```bash
+  docker exec -it -w /app inpx-library node scripts/reset-admin.js admin
+  ```
+- **Updating in Docker:** In-app ZIP / self-update is disabled inside Docker containers. Pull the latest image and recreate the container instead:
+  ```bash
+  docker compose pull && docker compose up -d
+  ```
+
 ## Calibre libraries
 
 Keep your books in [Calibre](https://calibre-ebook.com)? Add the library folder (the one with `metadata.db`) as a source: the admin panel recognizes it and adds it as a **Calibre library**.

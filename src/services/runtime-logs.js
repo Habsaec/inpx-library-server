@@ -12,6 +12,7 @@ const runtimeLogSubscribers = new Set();
 const runtimeLogPath = path.join(config.dataDir, 'runtime.log');
 let nextRuntimeLogId = 1;
 let installed = false;
+let debugLoggingEnabled = false;
 const hostname = (() => {
   try {
     return os.hostname();
@@ -173,6 +174,52 @@ export function getRecentRuntimeLogs(limit = 400) {
 
 export function getRuntimeLogFilePath() {
   return runtimeLogPath;
+}
+
+export function isDebugLoggingEnabled() {
+  return debugLoggingEnabled;
+}
+
+export function setDebugLoggingEnabled(enabled) {
+  debugLoggingEnabled = Boolean(enabled);
+  return debugLoggingEnabled;
+}
+
+export function debugLog(tag, message, meta = null) {
+  if (!debugLoggingEnabled) return false;
+  emitRuntimeLog('debug', message, tag || 'debug', meta);
+  return true;
+}
+
+export function readRuntimeLogTail(maxBytes = 256 * 1024) {
+  const limit = Math.max(1024, Math.min(2 * 1024 * 1024, Math.floor(Number(maxBytes) || 256 * 1024)));
+  try {
+    if (fs.existsSync(runtimeLogPath)) {
+      const stat = fs.statSync(runtimeLogPath);
+      const size = stat.size;
+      if (size <= 0) return '';
+      const start = Math.max(0, size - limit);
+      const len = size - start;
+      const fd = fs.openSync(runtimeLogPath, 'r');
+      try {
+        const buf = Buffer.alloc(len);
+        fs.readSync(fd, buf, 0, len, start);
+        const text = buf.toString('utf8');
+        if (start > 0) {
+          const firstNl = text.indexOf('\n');
+          return firstNl >= 0 ? text.slice(firstNl + 1) : text;
+        }
+        return text;
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+  } catch {
+    // Fall back to in-memory buffer below.
+  }
+  return getRecentRuntimeLogs(1000)
+    .map((item) => `[${item.createdAt}] ${String(item.level || '').toUpperCase()} [${item.source}] ${item.message}`)
+    .join('\n');
 }
 
 export function installRuntimeLogCapture() {

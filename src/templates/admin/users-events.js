@@ -338,7 +338,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
 }
 
 
-export function renderAdminEvents({ user, stats, indexStatus, events = [], total = 0, categories = [], filters = {}, retainCount = 200, maxCount = 1000, flash = '', csrfToken = '' }) {
+export function renderAdminEvents({ user, stats, indexStatus, events = [], total = 0, categories = [], filters = {}, retainCount = 200, maxCount = 1000, debugLogging = false, flash = '', csrfToken = '' }) {
   const currentLevel = String(filters.level || '');
   const currentCategory = String(filters.category || '');
   const currentPreset = String(filters.preset || '');
@@ -368,6 +368,23 @@ export function renderAdminEvents({ user, stats, indexStatus, events = [], total
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
     <p class="admin-page-intro">${escapeHtml(t('admin.events.intro'))}</p>
+
+    <div class="admin-card" data-admin-diagnostics-card>
+      <div class="admin-card-title">${escapeHtml(t('admin.diagnostics.title'))}</div>
+      <div class="admin-card-subtitle">${escapeHtml(t('admin.diagnostics.subtitle'))}</div>
+      <div class="admin-inline-row" style="flex-wrap:wrap;gap:12px;">
+        <form action="/admin/diagnostics/debug-logging" method="post" class="admin-inline-row" style="gap:8px;margin:0;">
+          ${csrfHiddenField(csrfToken)}
+          <input type="hidden" name="debug_logging" value="0">
+          <label class="admin-checkbox-label" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" name="debug_logging" value="1" ${debugLogging ? 'checked' : ''} data-auto-submit="1">
+            <span>${escapeHtml(t('admin.diagnostics.debugLabel'))}</span>
+          </label>
+          <noscript><button type="submit">${escapeHtml(t('common.save'))}</button></noscript>
+        </form>
+        <a class="button" href="/admin/diagnostics/download">${escapeHtml(t('admin.diagnostics.downloadBtn'))}</a>
+      </div>
+    </div>
 
     <div class="admin-card" data-admin-events-page>
       <div class="admin-events-bar">

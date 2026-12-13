@@ -12,7 +12,7 @@ import {
   logSystemEvent, getRecentSystemEvents, retainRecentSystemEvents, clearSystemEventsTable
 } from '../../services/system-events.js';
 import {
-  getUpdateState, isUpdateTimedOut, readUpdateLog, appendUpdateLog,
+  isRunningInDocker, getUpdateState, isUpdateTimedOut, readUpdateLog, appendUpdateLog,
   beginUpdate, endUpdate, runUpdateFromZip
 } from '../../services/self-update.js';
 import { checkForUpdate, downloadUpdateAsset } from '../../services/update-check.js';
@@ -456,6 +456,9 @@ export function registerAdminOperationsRoutes(app, {
   };
 
   app.post('/api/operations/update', requireAdminApi, express.raw({ type: '*/*', limit: '200mb' }), (req, res) => {
+    if (isRunningInDocker()) {
+      return apiFail(res, 403, ApiErrorCode.FORBIDDEN, t('admin.update.dockerDisabled'));
+    }
     const logLine = makeUpdateLogLine(resolveLocale(req));
 
     const prev = getUpdateState();
@@ -491,6 +494,9 @@ export function registerAdminOperationsRoutes(app, {
   }));
 
   app.post('/api/operations/update-apply', requireAdminApi, asyncHandler(async (req, res) => {
+    if (isRunningInDocker()) {
+      return apiFail(res, 403, ApiErrorCode.FORBIDDEN, t('admin.update.dockerDisabled'));
+    }
     let check;
     try {
       check = await checkForUpdate({ force: true });

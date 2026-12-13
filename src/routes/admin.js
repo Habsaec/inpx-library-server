@@ -36,6 +36,11 @@ import { SYSTEM_EVENTS_MAX_COUNT, SYSTEM_EVENTS_RETAIN_COUNT, SAFE_ADMIN_REDIREC
 import {
   listPortableBackups, getPortableBackupSchedule, hasBackupPassword
 } from '../services/portable-backup-store.js';
+import { isRunningInDocker } from '../services/self-update.js';
+import {
+  isDebugLoggingEnabled, setDebugLoggingEnabled, readRuntimeLogTail
+} from '../services/runtime-logs.js';
+import { buildDiagnosticReport } from '../services/diagnostics.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { registerAdminDuplicatesRoutes } from './admin/duplicates.js';
 import { registerAdminConversionContentRoutes } from './admin/conversion-content.js';
@@ -499,6 +504,7 @@ export function registerAdminRoutes(app, deps) {
     res.send(renderAdminUpdate({
       user: req.user, stats: getCachedStats(), indexStatus: getIndexStatus(),
       operations: getOperationsSnapshot(), csrfToken: req.csrfToken || '',
+      inDocker: isRunningInDocker(),
       portable: { backups: await listPortableBackups(), schedule: getPortableBackupSchedule(), hasPassword: hasBackupPassword() }
     }));
   }));
@@ -558,6 +564,8 @@ export function registerAdminRoutes(app, deps) {
     testAnnounceNewBooksInTelegram
   });
 
+  setDebugLoggingEnabled(getSetting('debug_logging') === '1');
+
   app.get('/admin/events', requireAdminWeb, (req, res) => {
     const stats = getCachedStats();
     const filters = parseSystemEventsFilters(req.query);
@@ -570,8 +578,35 @@ export function registerAdminRoutes(app, deps) {
       events: result.items, total: result.total,
       categories: getSystemEventCategories(), filters,
       retainCount: SYSTEM_EVENTS_RETAIN_COUNT, maxCount: SYSTEM_EVENTS_MAX_COUNT,
+      debugLogging: isDebugLoggingEnabled(),
       flash: String(req.query.flash || ''), csrfToken: req.csrfToken || ''
     }));
+  });
+
+  app.post('/admin/diagnostics/debug-logging', requireAdminWeb, (req, res) => {
+    const enabled = lastFormFieldValue(req.body?.debug_logging) === '1';
+    setSetting('debug_logging', enabled ? '1' : '0');
+    setDebugLoggingEnabled(enabled);
+    logSystemEvent('info', 'admin', enabled ? 'debug logging enabled' : 'debug logging disabled', { admin: req.user.username });
+    res.redirect('/admin/events?flash=' + encodeURIComponent(t(enabled ? 'admin.diagnostics.debugEnabled' : 'admin.diagnostics.debugDisabled')));
+  });
+
+  app.get('/admin/diagnostics/download', requireAdminWeb, (req, res) => {
+    const stats = getCachedStats();
+    const ops = getOperationsSnapshot();
+    const eventsResult = getRecentSystemEvents({ page: 1, pageSize: 100 });
+    const report = buildDiagnosticReport({
+      appVersion: ops.appVersion || '?',
+      inDocker: isRunningInDocker(),
+      debugLogging: isDebugLoggingEnabled(),
+      stats,
+      recentEvents: eventsResult.items || [],
+      runtimeLogTail: readRuntimeLogTail(256 * 1024),
+    });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    res.setHeader('Content-Disposition', `attachment; filename="inpx-diagnostics-${stamp}.txt"`);
+    res.type('text/plain; charset=utf-8');
+    res.send(report);
   });
 
   app.post('/admin/settings/site-name', requireAdminWeb, (req, res) => {

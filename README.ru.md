@@ -210,6 +210,22 @@ sudo ./install.sh
 
 За HTTPS / reverse proxy (nginx, Caddy, Traefik) задайте `TRUST_PROXY=1` и `SESSION_SECURE_COOKIE=true`.
 
+## FAQ по Docker и Synology
+
+- **Разные точки монтирования для `.inpx` и папок с книгами:** Монтируйте папку с `.inpx` и архивами в `/library`, а отдельные папки с книгами — в другой путь внутри контейнера (например, `/books`). **Никогда** не монтируйте две папки хоста в один и тот же путь контейнера — иначе одна перекроет другую.
+- **Посмотреть начальный пароль администратора:**
+  ```bash
+  docker exec inpx-library cat /app/data/.initial-admin-password
+  ```
+- **Сбросить забытый пароль администратора:**
+  ```bash
+  docker exec -it -w /app inpx-library node scripts/reset-admin.js admin
+  ```
+- **Обновление в Docker:** Загрузка ZIP и самообновление из веб-интерфейса внутри контейнера отключены. Обновляйте образ командами:
+  ```bash
+  docker compose pull && docker compose up -d
+  ```
+
 ## Библиотеки Calibre
 
 Книги лежат в [Calibre](https://calibre-ebook.com)? Добавьте папку библиотеки (ту, где `metadata.db`) как источник — админка узнает её и добавит как **библиотеку Calibre**.
