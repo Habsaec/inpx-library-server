@@ -12,6 +12,8 @@ Scope: sign-in paths that are not a plain web login
 
 Optional OpenID Connect login (Authentik-compatible): Authorization Code + PKCE, JIT user provisioning, optional admin claim. Configure in **Admin → Users → OIDC / SSO** (`oidc_enabled` off by default). Routes: `GET /auth/oidc/start`, `GET /auth/oidc/callback`. Session cookie contract unchanged. OIDC users get `has_local_password=0` until they set a password in profile (needed for OPDS/Basic). Existing local accounts with the same email are **not** auto-linked.
 
+`resolveOidcRedirectUri` (`src/services/oidc.js`) builds the callback from `req.protocol` + `Host`; `X-Forwarded-Proto` / `X-Forwarded-Host` are honoured **only** for a peer trusted by `TRUST_PROXY` (Express `trust proxy`), so a forged header cannot change the redirect target. Behind a reverse proxy either set `TRUST_PROXY` (`true`, a hop count such as `1`, or `loopback`/CIDR — see `parseTrustProxy` in `src/config.js`) or set an explicit redirect URI in the OIDC settings; without either, the generated URI uses the internal `http` protocol/host and the provider rejects the login (the server logs one warning when forwarded headers are present but the peer is untrusted).
+
 ## Pairing
 
 - `POST /api/auth/pairing` — authenticated; creates a one-time 10-minute QR pairing code (`payload` JSON + `svg`) for Android app sign-in; does not include the password

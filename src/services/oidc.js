@@ -65,10 +65,21 @@ export function getOidcFlowCookieName() {
   return OIDC_STATE_COOKIE;
 }
 
+let warnedUntrustedForwardedHeaders = false;
+
 export function resolveOidcRedirectUri(req, settings = getOidcSettings()) {
   if (settings.redirectUri) return settings.redirectUri;
   const proto = req.protocol || 'http';
   const trustsPeer = req.app?.get('trust proxy fn')?.(req.socket?.remoteAddress, 0);
+  if (!trustsPeer && !warnedUntrustedForwardedHeaders
+      && (req.get('x-forwarded-proto') || req.get('x-forwarded-host'))) {
+    warnedUntrustedForwardedHeaders = true;
+    console.warn(
+      '[oidc] X-Forwarded-Proto/Host ignored because TRUST_PROXY is off — '
+      + 'the generated redirect URI may use the internal protocol/host. '
+      + 'Set TRUST_PROXY or an explicit OIDC redirect URI.'
+    );
+  }
   const host = String((trustsPeer && req.get('x-forwarded-host')) || req.get('host') || '').split(',')[0].trim();
   if (!host) return '';
   return `${proto}://${host}/auth/oidc/callback`;

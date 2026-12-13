@@ -39,13 +39,21 @@ function getStylePartials() {
     .map((name) => path.join(stylesPartialsDir, name));
 }
 
+/**
+ * Partials can arrive with different line endings (editors, git autocrlf), so the bundled file
+ * must be normalized to one EOL — tests in `test/styles-partials.test.js` compare it that way.
+ */
+function normalizeEol(text, eol) {
+  return text.replace(/\r?\n/g, eol);
+}
+
 function assembleStylesCss() {
   const partials = getStylePartials();
   if (!partials.length) return false;
   const stylesOut = path.join(publicDir, 'styles.css');
   const existing = existsSync(stylesOut) ? readFileSync(stylesOut, 'utf8') : '';
   const eol = existing.includes('\r\n') ? '\r\n' : '\n';
-  const assembled = partials.map((file) => readFileSync(file, 'utf8')).join(eol);
+  const assembled = partials.map((file) => normalizeEol(readFileSync(file, 'utf8'), eol)).join(eol);
   if (assembled !== existing) {
     writeFileSync(stylesOut, assembled, 'utf8');
     console.log(`[assets] assembled public/styles.css from ${partials.length} partials in src/styles/`);
@@ -68,7 +76,7 @@ function assembleAppJs() {
   const appOut = path.join(publicDir, 'app.js');
   const existing = existsSync(appOut) ? readFileSync(appOut, 'utf8') : '';
   const eol = existing.includes('\r\n') ? '\r\n' : '\n';
-  const assembled = partials.map((file) => readFileSync(file, 'utf8')).join(eol);
+  const assembled = partials.map((file) => normalizeEol(readFileSync(file, 'utf8'), eol)).join(eol);
   if (assembled !== existing) {
     writeFileSync(appOut, assembled, 'utf8');
     console.log(`[assets] assembled public/app.js from ${partials.length} partials in src/client/`);
@@ -91,7 +99,7 @@ function assembleReaderJs() {
   const readerOut = path.join(publicDir, 'reader.js');
   const existing = existsSync(readerOut) ? readFileSync(readerOut, 'utf8') : '';
   const eol = existing.includes('\r\n') ? '\r\n' : '\n';
-  const assembled = partials.map((file) => readFileSync(file, 'utf8')).join(eol);
+  const assembled = partials.map((file) => normalizeEol(readFileSync(file, 'utf8'), eol)).join(eol);
   if (assembled !== existing) {
     writeFileSync(readerOut, assembled, 'utf8');
     console.log(`[assets] assembled public/reader.js from ${partials.length} partials in src/reader/`);

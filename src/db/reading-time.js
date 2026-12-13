@@ -62,6 +62,9 @@ export function createReadingTimeStore({ db }) {
     const sec = Math.min(MAX_READING_TIME_BATCH_SEC, Math.floor(Number(seconds) || 0));
     if (!cleanUser || !cleanBook || sec <= 0) return 0;
     const cleanDay = isValidIsoDay(String(day || '')) ? String(day) : localDayString();
+    const beforeSeconds = Math.max(0, Math.floor(Number(db.prepare(
+      'SELECT seconds FROM reading_time_daily WHERE username = ? AND book_id = ? AND day = ?'
+    ).get(cleanUser, cleanBook, cleanDay)?.seconds) || 0));
     db.prepare(`
       INSERT INTO reading_time_daily(username, book_id, day, seconds, updated_at)
       VALUES(?, ?, ?, ?, CURRENT_TIMESTAMP)
@@ -69,7 +72,10 @@ export function createReadingTimeStore({ db }) {
         seconds = MIN(86400, seconds + excluded.seconds),
         updated_at = CURRENT_TIMESTAMP
     `).run(cleanUser, cleanBook, cleanDay, sec);
-    return sec;
+    // The daily cap may swallow part (or all) of this heartbeat — report what was stored.
+    const storedBefore = Math.min(MAX_READING_TIME_DAY_SEC, beforeSeconds);
+    const storedAfter = Math.min(MAX_READING_TIME_DAY_SEC, beforeSeconds + sec);
+    return Math.max(0, storedAfter - storedBefore);
   }
 
   function getReadingTimeSummary(username, { today = localDayString() } = {}) {

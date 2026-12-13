@@ -545,14 +545,14 @@
       /* Мышь: горизонтальный свайп с любого места (как у многих десктоп-ридеров). Перо: только с края — иначе мешает выделению. */
       if (adx > 30 && adx > ady * 2 && dt < 800) {
         if (e.pointerType === 'mouse') {
-          if (dx < 0) goNextPage(); else goPrevPage();
+          goSwipePage(dx);
           void acquireReaderWakeLock();
           return;
         }
         if (e.pointerType === 'pen') {
           const zStart = tapCoordsInHost(startX, startY, doc)?.zone || '';
           if (zStart.endsWith('l') || zStart.endsWith('r')) {
-            if (dx < 0) goNextPage(); else goPrevPage();
+            goSwipePage(dx);
             void acquireReaderWakeLock();
             return;
           }

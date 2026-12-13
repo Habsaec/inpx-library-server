@@ -33,3 +33,24 @@ test('src/client/*.js partials reassemble cleanly to public/app.js', () => {
     .join(eol);
   assert.equal(assembled, publicJs, 'Run `node scripts/build-assets.js` after editing src/client/*.js');
 });
+
+test('src/reader/*.js partials reassemble cleanly to public/reader.js', () => {
+  const partialsDir = path.join(root, 'src', 'reader');
+  const files = fs.readdirSync(partialsDir)
+    .filter((name) => name.endsWith('.js'))
+    .sort();
+  assert.ok(files.length >= 4, 'expected multiple thematic reader partials');
+  const publicJs = fs.readFileSync(path.join(root, 'public', 'reader.js'), 'utf8');
+  const eol = publicJs.includes('\r\n') ? '\r\n' : '\n';
+  const assembled = files
+    .map((name) => fs.readFileSync(path.join(partialsDir, name), 'utf8').replace(/\r?\n/g, eol))
+    .join(eol);
+  assert.equal(assembled, publicJs, 'Run `node scripts/build-assets.js` after editing src/reader/*.js');
+});
+
+test('mouse/stylus page swipe follows the RTL reading direction', () => {
+  const source = fs.readFileSync(path.join(root, 'public', 'reader.js'), 'utf8');
+  assert.match(source, /function goSwipePage\(dx\)/);
+  assert.match(source, /book\?\.dir === 'rtl'/);
+  assert.doesNotMatch(source, /if \(dx < 0\) goNextPage\(\)/, 'pointer swipe must use goSwipePage()');
+});

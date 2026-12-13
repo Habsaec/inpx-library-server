@@ -2212,7 +2212,14 @@ export function isBooksFtsUsable() {
   return snap.status === 'ok' || snap.status === 'empty';
 }
 
-/** Восстановление FTS после сбоя индексации — в фоне, не блокирует открытие порта. */
+/**
+ * Восстановление FTS после сбоя индексации — в фоне, не блокирует открытие порта.
+ *
+ * Single-flight only inside one process (`_ftsRebuildScheduled`). A bulk index pass started on
+ * another cluster worker during recovery still rebuilds concurrently and shares
+ * `fts_rebuild_last_rowid`; cross-process coordination would need a DB-level claim and is
+ * deliberately not implemented (the window is a dirty boot plus immediate indexing).
+ */
 export function scheduleBootFtsRecoveryIfNeeded() {
   if (!isBootFtsRecoveryPending()) return;
   if (_ftsRebuildScheduled) return;

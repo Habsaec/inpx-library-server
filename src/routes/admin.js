@@ -523,7 +523,12 @@ export function registerAdminRoutes(app, deps) {
         return res.redirect('/admin/smtp?flash=' + encodeURIComponent(t('admin.smtp.publicBaseUrlRequired')));
       }
       if (publicBaseUrl) {
-        const url = new URL(publicBaseUrl);
+        let url;
+        try {
+          url = new URL(publicBaseUrl);
+        } catch {
+          return res.redirect('/admin/smtp?flash=' + encodeURIComponent(t('admin.smtp.publicBaseUrlRequired')));
+        }
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
           return res.redirect('/admin/smtp?flash=' + encodeURIComponent(t('admin.smtp.publicBaseUrlRequired')));
         }

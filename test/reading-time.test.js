@@ -65,6 +65,8 @@ test('invalid or oversized reading-time rows cannot break the profile (RangeErro
   assert.equal(summary.todaySeconds, 86_400, 'one calendar day is capped at 24 h');
   assert.equal(summary.totalSeconds, 86_400, 'impossible dates are ignored, not parsed');
   assert.equal(summary.activeDays, 1);
+  // The cap is reflected in the reported delta: a heartbeat on a full day adds nothing.
+  assert.equal(recordReadingTime('rt_corrupt', 'rt-corrupt-book', 600), 0);
 
   const app = express();
   app.use(express.json());

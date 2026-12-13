@@ -309,6 +309,20 @@ test('admin pages render on a minimal install', async (t) => {
     const res = await postAdmin(route, fields);
     assert.equal(res.status, 302, `${route} -> ${res.status}`);
   }
+  /* Password reset: an unparseable public URL is a localized flash, never a 500 or a saved value. */
+  const badReset = await postAdmin('/admin/settings/password-reset', {
+    enabled: '1', publicBaseUrl: 'not a url'
+  });
+  assert.equal(badReset.status, 302);
+  assert.ok((badReset.headers.get('location') || '').startsWith('/admin/smtp?flash='), 'invalid URL -> flash');
+  assert.equal(getSetting('password_reset_enabled'), '0', 'invalid URL must not enable password reset');
+  const goodReset = await postAdmin('/admin/settings/password-reset', {
+    enabled: '1', publicBaseUrl: 'https://books.example.com'
+  });
+  assert.equal(goodReset.status, 302);
+  assert.equal(getSetting('password_reset_enabled'), '1');
+  assert.equal(getSetting('public_base_url'), 'https://books.example.com');
+  await postAdmin('/admin/settings/password-reset', { enabled: '0' });
   assert.equal((await fetch(`${base}/admin/languages`, { redirect: 'manual' })).status, 302);
 
   assert.equal((await postAdmin('/admin/users/create', {
