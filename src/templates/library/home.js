@@ -69,6 +69,7 @@ export function renderHome({ user, stats, indexStatus, history = [], favoriteAut
       <div class="welcome-hero-content">
         <blockquote class="welcome-hero-quote">${escapeHtml(welcomeQuote.quote)}</blockquote>
         <cite class="welcome-hero-author">${renderWelcomeQuoteAuthor(welcomeQuote.author)}</cite>
+        <a class="button button-primary" href="/catalog">${escapeHtml(t('nav.allBooks'))}</a>
       </div>
       <script type="application/json" data-home-quotes>${welcomeQuotesJson}</script>
     </section>`;

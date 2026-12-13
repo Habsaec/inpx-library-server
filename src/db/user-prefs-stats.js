@@ -349,6 +349,7 @@ export function createUserPrefsStatsStore({
   function getUserStats(username) {
     const row = _ensureUserStatsStmt().get(username, username, username, username, username, username, username, username, username, username, username, username);
     return {
+      sentCount: db.prepare('SELECT COUNT(DISTINCT book_id) AS n FROM ereader_sends WHERE username = ?').get(username).n,
       readingCount: row?.readingCount || 0,
       bookmarkCount: row?.bookmarkCount || 0,
       readBooksCount: row?.readBooksCount || 0,
@@ -442,7 +443,7 @@ export function createUserPrefsStatsStore({
     };
   }
 
-  function getUserYearReview(username, year = new Date().getFullYear()) {
+  function getUserYearReview(username, year = new Date().getFullYear(), sentPage = 1, sentOnly = false) {
     const allTime = year === 'all';
     const y = allTime ? '' : String(Math.trunc(Number(year)) || new Date().getFullYear());
     _yearReviewStmts ??= {
@@ -488,14 +489,26 @@ export function createUserPrefsStatsStore({
         WHERE rb.username = ? AND (? = '' OR substr(rb.created_at, 1, 4) = ?)
         ORDER BY br.rating DESC, rb.created_at DESC
       `),
+      sentCount: db.prepare("SELECT COUNT(DISTINCT book_id) AS n FROM ereader_sends WHERE username = ? AND (? = '' OR year = ?)"),
+      sent: db.prepare(`
+        SELECT book_id AS id, title, authors, series, format, MAX(sent_at) AS sentAt
+        FROM ereader_sends WHERE username = ? AND (? = '' OR year = ?)
+        GROUP BY book_id ORDER BY sentAt DESC, title, book_id LIMIT 30 OFFSET ?
+      `),
       years: db.prepare(`
         SELECT DISTINCT substr(rb.created_at, 1, 4) AS year
         FROM read_books rb
         WHERE rb.username = ? AND substr(rb.created_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'
+        UNION SELECT year FROM ereader_sends WHERE username = ?
         ORDER BY year DESC
         LIMIT 20
       `),
     };
+    const sentCount = _yearReviewStmts.sentCount.get(username, y, y).n;
+    const pages = Math.ceil(sentCount / 30);
+    const page = Math.max(1, Math.min(pages, Math.trunc(Number(sentPage)) || 1));
+    const sent = { count: sentCount, page, pages, items: _yearReviewStmts.sent.all(username, y, y, (page - 1) * 30) };
+    if (sentOnly) return { sent };
     const books = _yearReviewStmts.books.all(username, y, y);
     const byMonth = Array.from({ length: 12 }, () => 0);
     for (const book of books) {
@@ -530,7 +543,8 @@ export function createUserPrefsStatsStore({
       ratedCount: ratings.length,
       averageRating: ratings.length ? Math.round((ratings.reduce((sum, r) => sum + r.rating, 0) / ratings.length) * 10) / 10 : null,
       favorite: ratings.length && ratings[0].rating >= 4 ? brief(byId.get(ratings[0].id)) : null,
-      years: _yearReviewStmts.years.all(username).map((r) => Number(r.year)),
+      sent,
+      years: _yearReviewStmts.years.all(username, username).map((r) => Number(r.year)),
     };
   }
 

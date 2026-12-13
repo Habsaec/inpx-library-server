@@ -23,8 +23,23 @@ function renderMyRating(bookId, rating = 0) {
           </div>`;
 }
 
+function renderEditions(book, editions) {
+  if (editions.length < 2) return '';
+  const label = (item, index) => [
+    '#' + (index + 1), String(item.ext || '').toUpperCase(), item.lang?.toUpperCase(),
+    item.date, item.size ? formatLocaleInt(Math.ceil(item.size / 1024)) + ' KB' : '',
+    item.series, item.seriesNo
+  ].filter(Boolean).join(' · ');
+  const current = editions.findIndex(item => item.id === book.id);
+  if (current < 0) return '';
+  return `<details class="book-editions">
+    <summary><strong>${escapeHtml(t('book.editions'))} · ${editions.length}</strong> — ${escapeHtml(label(book, current))}</summary>
+    ${editions.map((item, index) => `<a href="${bookPagePath(item.id)}"${item.id === book.id ? ' aria-current="page"' : ''}>${escapeHtml(label(item, index))}</a>`).join('')}
+  </details>`;
+}
+
 export function renderBook({
-  book,
+  book, editions = [],
   details,
   bookmarked,
   isRead = false,
@@ -109,6 +124,7 @@ export function renderBook({
           ${Number(book.deleted) ? `<p class="muted book-deleted-note">${escapeHtml(t('book.deletedHint'))}</p>` : ''}
           <div class="author">${book.authors ? renderAuthorLinks(book.authorsList, { limit: 3, bookAuthors: book.authors, inlineExpand: true }) : escapeHtml(t('book.authorUnknown'))}</div>
           ${summaryBits.length || publishInfoLazy ? `<div class="book-detail-summary"${publishInfoLazy ? ` data-publish-info-for="${encodeURIComponent(String(book.id))}" data-publish-year-hint="${escapeHtml(t('book.publishYearHint'))}"` : ''}>${summaryBits.join('<span class="book-detail-sep">·</span>')}</div>` : ''}
+          ${renderEditions(book, editions)}
           ${isAuthenticated ? renderMyRating(book.id, myRating) : ''}
           ${readProgress > 0 && !isRead ? `<div class="book-detail-progress"><div class="read-progress-bar" role="progressbar" aria-valuenow="${Math.round(readProgress)}" aria-valuemin="0" aria-valuemax="100"><div class="read-progress-fill" style="width:${Math.round(readProgress)}%"></div></div><span class="read-progress-label">${escapeHtml(tp('book.progressLabel', { n: Math.round(readProgress) }))}</span></div>` : ''}
           ${

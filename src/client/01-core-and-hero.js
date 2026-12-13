@@ -1151,6 +1151,30 @@ function _closeAllDownloadMenus(except = null) {
   }
 }
 
+// Cover menus stay flat and fit the viewport even with every conversion format enabled.
+function fitCardDownloadMenu(menu) {
+  if (!menu.closest('.card-cover-actions, .book-detail-shell .actions-primary')) return;
+  const popover = menu.querySelector('.download-menu-popover');
+  if (!popover) return;
+  if (!menu.open) {
+    delete menu.dataset.menuPlacement;
+    popover.style.removeProperty('max-height');
+    return;
+  }
+  const rect = menu.getBoundingClientRect();
+  const bottomNav = document.querySelector('.bottom-nav')?.getBoundingClientRect();
+  const viewportBottom = bottomNav?.height ? Math.min(window.innerHeight, bottomNav.top) : window.innerHeight;
+  const topbar = document.querySelector('[data-topbar]')?.getBoundingClientRect();
+  const above = Math.max(0, rect.top - Math.max(0, topbar?.bottom || 0) - 14);
+  const below = Math.max(0, viewportBottom - rect.bottom - 14);
+  const fitsBelow = popover.scrollHeight + 2 <= below;
+  const opensAbove = menu.closest('.card-cover-actions')
+    ? popover.scrollHeight + 2 <= above || above >= below
+    : !fitsBelow && above > below;
+  menu.dataset.menuPlacement = opensAbove ? 'above' : 'below';
+  popover.style.maxHeight = `${Math.floor(opensAbove ? above : below)}px`;
+}
+
 function attachDownloadMenus(scope = document) {
   const menus = [...scope.querySelectorAll('.download-menu')];
   if (!menus.length) {
@@ -1179,6 +1203,7 @@ function attachDownloadMenus(scope = document) {
     };
 
     menu.addEventListener('toggle', () => {
+      fitCardDownloadMenu(menu);
       if (menu.open) {
         cancelScheduledClose();
         _closeAllDownloadMenus(menu);
@@ -1209,6 +1234,13 @@ function attachDownloadMenus(scope = document) {
 
   if (!attachDownloadMenus._globalBound) {
     attachDownloadMenus._globalBound = true;
+    const fitOpenMenus = () => {
+      for (const menu of document.querySelectorAll('.card-cover-actions .download-menu[open], .book-detail-shell .actions-primary .download-menu[open]')) {
+        fitCardDownloadMenu(menu);
+      }
+    };
+    window.addEventListener('resize', fitOpenMenus);
+    window.addEventListener('scroll', fitOpenMenus, { passive: true });
     document.addEventListener('click', (event) => {
       const target = event.target;
       if (!(target instanceof Element)) {

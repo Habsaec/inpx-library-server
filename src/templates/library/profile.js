@@ -307,12 +307,24 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
     ? `<nav class="year-switch" aria-label="${escapeHtml(t('yearReview.years'))}">${chip('all', t('yearReview.allTime'))}${years.map((y) => chip(y, String(y))).join('')}</nav>`
     : '';
 
+  const sent = review.sent;
+  const sentLink = (page, label) => page >= 1 && page <= sent.pages
+    ? `<a class="year-switch-item" href="${escapeHtml(yearHref(year))}&amp;sentPage=${page}#sent-books">${escapeHtml(t(label))}</a>` : '';
+  const history = sent?.count ? `
+    <details class="year-panel" id="sent-books" ${sent.pages > 1 ? 'open' : ''}>
+      <summary><strong>${escapeHtml(t('yearReview.sent'))} · ${formatLocaleInt(sent.count)}</strong></summary>
+      ${sent.items.map(b => `<p><a href="${bookPagePath(b.id)}">${escapeHtml(b.title)}</a><br>
+        <span class="muted">${escapeHtml([formatAuthorLabel(b.authors), b.series, b.format.toUpperCase(), new Date(b.sentAt).toLocaleDateString(getLocale())].filter(Boolean).join(' · '))}</span></p>`).join('')}
+      ${sent.pages > 1 ? `<nav class="year-switch">${sentLink(sent.page - 1, 'pagination.prev')} ${sent.page} / ${sent.pages} ${sentLink(sent.page + 1, 'pagination.next')}</nav>` : ''}
+    </details>` : '';
+
   if (!total) {
     return `
       <section class="year-hero">
         <p class="year-hero-kicker">${escapeHtml(title)}</p>
         ${yearNav}
       </section>
+      ${history}
       ${renderEmptyState({ kind: 'books', title: allTime ? t('profile.stats.empty') : tp('yearReview.emptyTitle', { year }), text: t('yearReview.emptyText'), actionHref: '/library/continue', actionLabel: t('yearReview.emptyAction') })}`;
   }
 
@@ -367,6 +379,7 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
       ${goalLine ? `<p class="year-hero-goal">${escapeHtml(goalLine)}</p>` : ''}
       ${yearNav}
     </section>
+    ${history}
     <section class="year-mosaic" aria-label="${escapeHtml(t('yearReview.mosaic'))}">${covers}</section>
     ${total > (review.covers || []).length ? `<p class="muted year-mosaic-more"><a href="/library/read">${escapeHtml(tp('yearReview.allRead', { n: formatLocaleInt(total) }))}</a></p>` : ''}
     ${barsHtml ? `<section class="year-panel">${barsHtml}</section>` : ''}
@@ -540,7 +553,7 @@ export function renderProfileSettings({
   contentLangOptions = [], contentLangs = [],
   kosyncUrl = '', kosyncHasPassword = false,
   hideRead = false, downloadFormat = '', downloadFormatOptions = [], telegramDigest = false,
-  homeLayout = null, devices = [], deviceLimit = 10,
+  homeLayout = null,
   section = 'account'
 } = {}) {
   const fmtDate = (d) => formatLocaleDateLong(d);
@@ -552,24 +565,6 @@ export function renderProfileSettings({
       <div class="table-row table-row-stack profile-form-row">
         <div>
           ${renderAppPairWidget()}
-        </div>
-      </div>
-      <div class="table-row table-row-stack profile-form-row">
-        <div>
-          <strong>${escapeHtml(t('profile.devices.title'))}</strong>
-          <p class="muted" style="margin:4px 0 8px;font-size:12px;">${escapeHtml(tp('profile.devices.hint', { limit: deviceLimit }))}</p>
-          ${devices.length
-            ? `<ul class="profile-device-list">
-                ${devices.map((device) => `
-                  <li class="profile-device">
-                    <span>${escapeHtml(device.deviceName)}${device.current ? ` · <span class="muted">${escapeHtml(t('profile.devices.current'))}</span>` : ''}${device.createdAt ? ` <span class="muted">· ${escapeHtml(fmtDate(device.createdAt))}</span>` : ''}</span>
-                    <form method="post" action="/profile/devices/${encodeURIComponent(device.tokenId)}/revoke" class="admin-inline-form" data-confirm="${escapeHtml(t('profile.devices.revokeConfirm'))}">
-                      ${csrfHiddenField(csrfToken)}
-                      <button type="submit" class="button-danger">${escapeHtml(t('profile.devices.revoke'))}</button>
-                    </form>
-                  </li>`).join('')}
-              </ul>`
-            : `<p class="muted" style="margin:0;">${escapeHtml(t('profile.devices.empty'))}</p>`}
         </div>
       </div>
       <div class="table-row table-row-stack profile-form-row">

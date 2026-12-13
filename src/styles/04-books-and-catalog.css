@@ -24,6 +24,10 @@
   background: transparent;
 }
 
+.card-cover-hit {
+  position: relative;
+}
+
 .card-cover {
   position: relative;
   transition: transform 0.35s var(--ease-premium);
@@ -51,7 +55,8 @@
 }
 
 .card:has(.download-menu[open]) {
-  z-index: 12;
+  /* Above the sticky search bar (90), below the sidebar (100) and dialogs. */
+  z-index: 95;
 }
 
 .book-detail-shell:has(.download-menu[open]) {

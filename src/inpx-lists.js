@@ -8,6 +8,7 @@ import {
   CATALOG_LANG_KIND
 } from './db.js';
 import { queryAsync } from './services/query-pool.js';
+import { editionKey } from './editions.js';
 import { languageFilterClause } from './user-content-langs.js';
 import { PAGE_CACHE_TTL_MS } from './constants.js';
 import { createSortKey, normalizeText } from './text-normalize.js';
@@ -47,7 +48,6 @@ export function createInpxListsStore({
     _stmtGenresGroupedCount = null;
     _stmtGenresGroupedName = null;
     _suggestPrefixStmts.clear();
-    _stmtSuggestTitlePrefix = null;
     _stmtSuggestFtsIds = null;
   }
 
@@ -1220,25 +1220,19 @@ export function createInpxListsStore({
     return { total: items.length, items };
   }
 
-  let _stmtSuggestTitlePrefix = null;
-
-  /** First titles in idx_books_title_search. Stops after `limit` rows, no FTS rank. */
-  function suggestBooksByTitlePrefix(prefix, limit) {
+  // Match the book page's visibility rules. Keep the title range indexed even for broad languages.
+  function suggestBooksByTitlePrefix(prefix, limit, language) {
     const word = String(prefix || '').trim();
     const upper = textPrefixUpperBound(word);
     if (!word || !upper) return [];
-    _stmtSuggestTitlePrefix ??= db.prepare(`
-      SELECT b.id, b.title, b.authors, b.series, b.series_no AS seriesNo
-      FROM books b
+    return db.prepare(`
+      SELECT b.id, b.title, b.authors, b.series, b.series_no AS seriesNo, b.ext, b.lang, ${editionKey('b')} AS workKey
+      FROM active_books b
       WHERE b.title_search >= ? AND b.title_search < ?
-        AND b.deleted = 0
-        AND (b.source_id IS NULL OR EXISTS (
-          SELECT 1 FROM sources s WHERE s.id = b.source_id AND s.enabled = 1
-        ))
+        ${language ? 'AND ' + language.where : ''}
       ORDER BY b.title_search
       LIMIT ?
-    `);
-    return _stmtSuggestTitlePrefix.all(word, upper, limit);
+    `).iterate(word, upper, ...(language?.params || []), limit);
   }
 
   let _stmtSuggestFtsIds = null;
@@ -1299,27 +1293,37 @@ export function createInpxListsStore({
     }
 
     if (scope === 'books') {
-      /* Title prefix uses idx_books_title_search and stops at `n` rows.
+      /* Bound the candidates even when many editions have the same title.
          FTS ORDER BY rank on a 2–3 letter prefix ("ле", "лет") ranks hundreds of
          thousands of hits and blocks the event loop for tens of seconds. */
+      const language = languageFilterClause('+b.lang', '', langs);
+      const candidates = n * 10;
       const seen = new Set();
       const pushBook = (row) => {
-        if (!row?.id || seen.has(row.id) || books.length >= n) return;
-        seen.add(row.id);
+        if (!row?.id || seen.has(row.workKey) || books.length >= n) return;
+        seen.add(row.workKey);
         books.push({
           id: row.id,
           title: row.title,
           authors: row.authors,
           series: row.series,
+          ext: row.ext,
+          lang: row.lang,
           seriesNo: row.seriesNo || ''
         });
       };
-      for (const row of suggestBooksByTitlePrefix(key, n)) pushBook(row);
+      for (const row of suggestBooksByTitlePrefix(key, candidates, language)) {
+        pushBook(row);
+        if (books.length === n) break;
+      }
       const contentTokens = filterSearchContentTokens(key.split(/\s+/));
       const canFtsFill = contentTokens.length > 0 && contentTokens.every((tok) => tok.length >= 4);
       if (books.length < n && canFtsFill) {
         const bookField = contentTokens.length >= 2 ? 'title' : 'all';
-        for (const row of suggestBooksByFts(raw, bookField, n)) pushBook(row);
+        for (const row of suggestBooksByFts(raw, bookField, candidates)) {
+          if (!language || language.params.includes(row.lang)) pushBook(row);
+          if (books.length === n) break;
+        }
       }
     }
 

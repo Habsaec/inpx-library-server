@@ -204,6 +204,8 @@ On a fresh installation, choose a password for **admin** and enter it twice. Use
 3. Wait for indexing. Progress is shown in the admin panel; a collection of hundreds of thousands of books takes about 45 minutes.
 4. Create users in **Admin → Users**, or turn on anonymous access there.
 5. To send books to e-readers, fill in **Admin → Mail**; for Telegram, **Admin → Telegram bot**.
+
+On Android, open a book or its actions menu and choose **Send to e-reader**. Save the e-reader email address if prompted, choose a format and confirm. **Profile → Statistics → Sent to e-reader** shows the last successful send per book across all years, including web batch sends. History starts with the server update. Mail server acceptance does not confirm delivery to the device.
 6. Backup: **Admin → Backups & updates → Download DB backup** (or copy `data/library.db`).
 
 Behind HTTPS / a reverse proxy (nginx, Caddy, Traefik), set `TRUST_PROXY=1` and `SESSION_SECURE_COOKIE=true`.
@@ -221,6 +223,10 @@ Keep your books in [Calibre](https://calibre-ebook.com)? Add the library folder 
 - The server only reads the library: it copies `metadata.db` to its `data/calibre` folder and reads that copy (one copy per library, roughly 1–3 KB per book), so Calibre can stay open and the folder can be mounted read-only. With folder watching on, a change in Calibre is picked up after the quiet period; otherwise run an incremental index or use the schedule.
 
 ## Features
+
+Search, the catalog, recent arrivals, author and series pages group editions by author and title. Search suggestions show covers and edition counts. Select a book to open its details without downloading it. Filters and profile languages take priority, followed by the interface language and preferred download format. “Sent to e-reader” means the mail server accepted at least one edition. See Statistics in your profile for the history. Open **Editions** to choose a file by format, language, catalog date and size. Each edition keeps its own bookmarks and reading position.
+
+To save a search, search for books or apply catalog filters. Open **Filters → Save as smart shelf** and enter a name. On narrow screens the funnel icon opens filters.
 
 | | |
 |---|---|

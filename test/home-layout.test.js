@@ -38,6 +38,21 @@ test('renderHome follows the layout: hidden blocks gone, banner after a moved sh
   assert.ok(shelf > 0 && banner > 0 && shelf < banner, 'a shelf comes before the banner');
   assert.ok(novinki > shelf && novinki < banner, 'that shelf is «Новинки»');
   assert.equal(html.includes('data-home-recommendations'), false, 'hidden recommendations are not rendered');
+  assert.match(html.slice(banner), /class="welcome-hero-content">[\s\S]*?href="\/catalog"/);
+});
+
+test('catalog keeps smart shelf creation inside filters, separate from the GET form', async () => {
+  const { renderCatalog } = await import('../src/templates/library.js');
+  const html = renderCatalog({
+    user: { username: 'layout_user', role: 'user' }, stats: {}, items: [],
+    total: 0, page: 1, pageSize: 24, query: 'Аэлита', field: 'books', sort: 'title'
+  });
+  const filters = html.indexOf('class="catalog-filter-panel"');
+  const body = html.indexOf('class="catalog-filter-body"', filters);
+  const save = html.indexOf('class="catalog-smart-save"', body);
+  assert.ok(filters > 0 && html.indexOf('</form>', filters) < body);
+  assert.ok(save > body && save < html.indexOf('</section>', body));
+  assert.match(html.slice(save), /method="post" action="\/shelves\/smart"/);
 });
 
 test('profile settings render the home layout form', async () => {

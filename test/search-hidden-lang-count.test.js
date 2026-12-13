@@ -10,7 +10,7 @@ import {
   ensureActiveBooksProjection,
   refreshCatalogBookCounts
 } from '../src/db.js';
-import { searchCatalog } from '../src/inpx.js';
+import { getSuggestions, searchCatalog } from '../src/inpx.js';
 
 const TITLE = 'скрытаякнигаязык';
 const RU_ID = 'hidden-lang-ru';
@@ -61,6 +61,13 @@ test('search total skips books in excluded languages', () => {
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].id, RU_ID);
   assert.equal(result.total, result.items.length);
+});
+
+test('prefix and FTS suggestions never link to an excluded language', () => {
+  for (const q of [TITLE.slice(0, 3), TITLE]) {
+    assert.deepEqual(getSuggestions(q).books.map(b => b.id), [RU_ID]);
+    assert.deepEqual(getSuggestions(q, 5, 'books', ['en']).books, []);
+  }
 });
 
 test('plain catalog uses the fresh visibility projection', () => {

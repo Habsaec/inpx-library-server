@@ -15,7 +15,7 @@ function renderCardCoverActions(book, downloadHtml = '', sendHtml = '') {
 
 export function renderCardCover(book, { readBookIds = null, downloadHtml = '', user = null } = {}) {
   const sendHtml = user ? renderCardSendMenu(book, user) : '';
-  return `<div class="card-cover-hit"><div class="card-cover">${renderCover(book, { readBookIds })}${renderCardCoverActions(book, downloadHtml, sendHtml)}</div></div>`;
+  return `<div class="card-cover-hit"><div class="card-cover">${renderCover(book, { readBookIds })}</div>${renderCardCoverActions(book, downloadHtml, sendHtml)}</div>`;
 }
 
 /* ── Card HTML fragment cache (M7) ── */
@@ -80,7 +80,7 @@ export function renderBookGrid(items = [], { isAuthenticated = false, lazyDetail
        без прогресса (на каталоге), переиспользуется на /library/continue,
        где прогресс реально присутствует — и полоска не появляется. */
     const progressKey = Math.round(Number(book.readProgress) || 0);
-    const cacheKey = _cardCacheKey(book, `${flags}${isRead ? '1' : '0'}${book.libRate || 0}|p${progressKey}|d${Number(book.deleted) ? 1 : 0}|t${book.coverColor ? 1 : 0}`);
+    const cacheKey = _cardCacheKey(book, `s${book.sentToEreader ? 1 : 0}|e${book.editionCount || 0}|${flags}${isRead ? '1' : '0'}${book.libRate || 0}|p${progressKey}|d${Number(book.deleted) ? 1 : 0}|t${book.coverColor ? 1 : 0}`);
     // The reading page card embeds per-user open history, so it is never shared through the cache.
     const cached = removeReading || removeWant ? null : getCachedCardHtml(cacheKey);
     if (cached) return cached;
@@ -96,6 +96,8 @@ export function renderBookGrid(items = [], { isAuthenticated = false, lazyDetail
           ${renderCardCover(book, { readBookIds, downloadHtml: cardDl, user: coverUser })}
           <div class="meta">
             <h3><a href="${bookPagePath(book.id)}">${titlePrefix}${escapeHtml(book.title)}</a></h3>
+            ${book.editionCount > 1 ? `<a class="edition-count" href="${bookPagePath(book.id)}">${escapeHtml(t('book.editions'))} · ${book.editionCount}</a>` : ''}
+            ${book.sentToEreader ? `<span class="ereader-sent">✓ ${escapeHtml(t('yearReview.sent'))}</span>` : ''}
             <div class="author">${book.authors ? renderAuthorLinks(book.authorsList, { limit: 1, bookAuthors: book.authors, popoverId: `card-a-${book.id}` }) : escapeHtml(t('book.authorUnknown'))}</div>
             ${renderBookLangBadge(book) ? `<div class="card-lang">${renderBookLangBadge(book)}</div>` : ''}
             ${showSeries ? `<div class="card-series">${renderSeriesLinks(book.seriesList, { limit: 1, popoverId: `card-s-${book.id}`, firstAuthor: book.authorsList?.[0] || firstAuthorValue(book.authors) })}</div>` : ''}
@@ -269,6 +271,7 @@ export function renderAuthorFacetStandaloneBookRows(books = [], batchSelect = fa
             <div>
               <strong>${title}</strong><br>
               <span class="muted">${meta}</span>
+              ${book.sentToEreader ? `<span class="ereader-sent">✓ ${escapeHtml(t('yearReview.sent'))}</span>` : ''}
             </div>
           </a>
         </div>`;
@@ -376,6 +379,7 @@ function renderAuthorFlibustaBookRow(book, {
     : '';
   return `<li class="author-flibusta-book" ${bookCardDataAttrs(book.id)}>
     ${batchCb}${noHtml}<a class="author-flibusta-title" href="${bookPagePath(book.id)}">${escapeHtml(book.title || '')}</a>
+    ${book.sentToEreader ? `<span class="ereader-sent">✓ ${escapeHtml(t('yearReview.sent'))}</span>` : ''}
     ${deletedHtml}${authorHtml}${rating}${meta}${actions}
   </li>`;
 }

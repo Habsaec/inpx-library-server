@@ -113,12 +113,12 @@ describe('app pairing API', () => {
     assert.equal(body.code, 'PAIRING_INVALID');
   });
 
-  it('limits device tokens per user and hard-deletes both meta keys on revoke', async () => {
+  it('permits more than ten password and QR logins and ends only the selected session', async () => {
     db.prepare("DELETE FROM meta WHERE substr(key, 1, 13) = 'device_token:'").run();
     db.prepare("DELETE FROM meta WHERE substr(key, 1, 18) = 'device_token_hash:'").run();
 
     const minted = [];
-    for (let i = 0; i < 10; i += 1) {
+    for (let i = 0; i < 12; i += 1) {
       const res = await fetch(`${baseUrl}/api/auth/device`, {
         method: 'POST',
         headers: { authorization: authHeader(), 'content-type': 'application/json' },
@@ -127,15 +127,6 @@ describe('app pairing API', () => {
       assert.equal(res.status, 200, `device ${i} -> ${res.status}`);
       minted.push(await res.json());
     }
-    const overLimit = await fetch(`${baseUrl}/api/auth/device`, {
-      method: 'POST',
-      headers: { authorization: authHeader(), 'content-type': 'application/json' },
-      body: JSON.stringify({ deviceName: 'phone-overflow' }),
-    });
-    assert.equal(overLimit.status, 409, 'the 11th active device is refused');
-    const overBody = await overLimit.json();
-    assert.equal(overBody.code, 'CONFLICT');
-    assert.match(overBody.error, /limit|лимит/i);
     const pairing = await fetch(`${baseUrl}/api/auth/pairing`, {
       method: 'POST', headers: { authorization: authHeader(), 'content-type': 'application/json' }, body: '{}',
     });
@@ -145,12 +136,8 @@ describe('app pairing API', () => {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code, deviceName: 'another' }),
     });
-    assert.equal((await redeem()).status, 409, 'the pairing code remains valid at the device limit');
-    assert.equal(
-      db.prepare("SELECT COUNT(*) AS n FROM meta WHERE value != '' AND substr(key, 1, 13) = 'device_token:'").get().n,
-      10,
-      'exactly 10 active device keys'
-    );
+    assert.equal((await redeem()).status, 200, 'QR login succeeds beyond ten active sessions');
+    assert.equal((await redeem()).status, 400, 'QR login still consumes the code');
 
     const revoked = minted[0];
     const revokeRes = await fetch(`${baseUrl}/api/auth/device/${revoked.tokenId}`, {
@@ -169,42 +156,10 @@ describe('app pairing API', () => {
     });
     assert.equal(staleProbe.status, 401, 'a revoked token no longer authenticates');
 
-    assert.equal((await redeem()).status, 200, 'the same QR works after freeing a slot');
-    assert.equal((await redeem()).status, 400, 'a successful pairing still consumes the code');
-    const liveProbe = await fetch(`${baseUrl}/api/auth/devices`, {
+    const liveProbe = await fetch(`${baseUrl}/api/auth/pairing`, {
+      method: 'POST',
       headers: { authorization: `Bearer ${minted[1].token}` },
     });
     assert.equal(liveProbe.status, 200, 'other active tokens still work');
-  });
-
-  it('lists active devices and marks the token that called the API', async () => {
-    db.prepare("DELETE FROM meta WHERE substr(key, 1, 13) = 'device_token:'").run();
-    db.prepare("DELETE FROM meta WHERE substr(key, 1, 18) = 'device_token_hash:'").run();
-
-    const minted = [];
-    for (const deviceName of ['reader-a', 'reader-b']) {
-      const res = await fetch(`${baseUrl}/api/auth/device`, {
-        method: 'POST',
-        headers: { authorization: authHeader(), 'content-type': 'application/json' },
-        body: JSON.stringify({ deviceName }),
-      });
-      assert.equal(res.status, 200);
-      minted.push(await res.json());
-    }
-
-    const listRes = await fetch(`${baseUrl}/api/auth/devices`, {
-      headers: { authorization: `Bearer ${minted[1].token}` },
-    });
-    assert.equal(listRes.status, 200);
-    const body = await listRes.json();
-    assert.equal(body.ok, true);
-    assert.equal(body.limit, 10);
-    assert.equal(body.devices.length, 2);
-    assert.deepEqual(
-      body.devices.map((device) => device.deviceName).sort(),
-      ['reader-a', 'reader-b']
-    );
-    assert.equal(body.devices.find((device) => device.current)?.tokenId, minted[1].tokenId);
-    assert.equal(body.devices.filter((device) => device.current).length, 1);
   });
 });

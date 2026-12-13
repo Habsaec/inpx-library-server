@@ -16,7 +16,7 @@ export function normalizeCalibreTagsMode(value) {
 const USER_BOOK_TABLES = [
   'bookmarks', 'read_books', 'book_ratings', 'reading_history', 'shelf_books',
   'reading_positions', 'reader_bookmarks', 'reader_book_revisions', 'reader_annotations',
-  'want_to_read', 'user_downloads'
+  'want_to_read', 'user_downloads', 'ereader_sends'
 ];
 
 const isAllSources = (sourceId) => sourceId == null || sourceId === '';

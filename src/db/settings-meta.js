@@ -46,8 +46,6 @@ export function createSettingsMetaStore({
   let _stmtGetMeta = null;
   let _stmtSetMeta = null;
   let _stmtDeleteMeta = null;
-  let _stmtCountMetaByPrefix = null;
-  let _stmtListMetaByPrefix = null;
   let _stmtLibraryStats = null;
   let _stmtGetSetting = null;
   let _stmtSetSetting = null;
@@ -60,8 +58,6 @@ export function createSettingsMetaStore({
     _stmtGetMeta = null;
     _stmtSetMeta = null;
     _stmtDeleteMeta = null;
-    _stmtCountMetaByPrefix = null;
-    _stmtListMetaByPrefix = null;
     _stmtLibraryStats = null;
     _stmtDistinctLanguagesDb = null;
     _stmtDistinctGenresDb = null;
@@ -85,25 +81,6 @@ export function createSettingsMetaStore({
   function deleteMeta(key) {
     _stmtDeleteMeta ??= db.prepare('DELETE FROM meta WHERE key = ?');
     return _stmtDeleteMeta.run(key).changes;
-  }
-
-  /** Count non-empty meta rows whose key starts with `prefix` (device tokens per user). */
-  function countMetaByPrefix(prefix) {
-    const p = String(prefix || '');
-    if (!p) return 0;
-    // substr, not LIKE: a username may contain `%` / `_` and must not turn into a pattern.
-    _stmtCountMetaByPrefix ??= db.prepare(`SELECT COUNT(*) AS n FROM meta WHERE value != '' AND substr(key, 1, ?) = ?`);
-    return Number(_stmtCountMetaByPrefix.get(p.length, p)?.n) || 0;
-  }
-
-  /** Non-empty meta rows whose key starts with `prefix`, for small per-user lists (device tokens). */
-  function listMetaByPrefix(prefix) {
-    const p = String(prefix || '');
-    if (!p) return [];
-    _stmtListMetaByPrefix ??= db.prepare(
-      `SELECT key, value FROM meta WHERE value != '' AND substr(key, 1, ?) = ? ORDER BY key`
-    );
-    return _stmtListMetaByPrefix.all(p.length, p);
   }
 
   /** Дешёвые счётчики дашборда: без COUNT(DISTINCT) по VIEW на миллионах строк.
@@ -315,8 +292,6 @@ export function createSettingsMetaStore({
     getMeta,
     setMeta,
     deleteMeta,
-    countMetaByPrefix,
-    listMetaByPrefix,
     writeLibraryStatsSnapshot,
     adjustCatalogCountsForBook,
     isBookInActiveView,

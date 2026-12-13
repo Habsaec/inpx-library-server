@@ -786,8 +786,12 @@ function attachSearchHistory() {
         const itemId = `search-suggest-book-${seq++}`;
         const href = bookPagePath(book.id);
         return `<button type="button" class="suggest-item" id="${itemId}" data-suggest-item data-suggest-href="${escapeHtml(href)}" data-suggest-query="${escapeHtml(book.title || q)}" role="option">
-          <span class="suggest-item-title">${escapeHtml(book.title || '')}</span>
-          <span class="suggest-item-sub">${escapeHtml(book.authors || '')}</span>
+          <img class="suggest-cover" data-img-error="fallback" data-fallback-src="${escapeHtml(coverFallbackPair()[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'])}" src="${apiBookPath(book.id, 'cover-thumb')}" width="32" height="46" alt="" decoding="async">
+          <span class="suggest-copy">
+            <span class="suggest-item-title">${escapeHtml(book.title || '')}</span>
+            <span class="suggest-item-sub">${escapeHtml(uiFormatAuthorsLabel(book.authorsList, book.authors))}</span>
+          </span>
+          ${book.editionCount > 1 ? `<span class="suggest-count">${escapeHtml(uiT('book.editions'))} · ${Number(book.editionCount)}</span>` : ''}
         </button>`;
       });
       const authorRows = (lastApi.authors || []).slice(0, 4).map((row) => {
@@ -874,6 +878,8 @@ function attachSearchHistory() {
 
   input.addEventListener('input', () => {
     if (document.activeElement !== input) return;
+    suggestSeq++;
+    lastApi = { books: [], authors: [], series: [] };
     render();
     window.clearTimeout(suggestTimer);
     suggestTimer = window.setTimeout(fetchSuggest, 320);

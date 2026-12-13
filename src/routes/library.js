@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import { catalogBooks, authorEditions } from './catalog-editions.js';
 import { t, tp, getLocale } from '../i18n.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { requireApiAuth, requireBrowseAuth, requireBrowseOrOpds, requireWebAuth, requireAdminWeb } from '../middleware/auth.js';
@@ -230,6 +231,8 @@ export function registerLibraryRoutes(app, deps) {
       const allowed = new Set(contentLangs);
       displayNewest = displayNewest.filter((book) => allowed.has(String(book?.lang || '').trim().toLowerCase()));
     }
+    const seen = new Set();
+    displayNewest = displayNewest.filter(book => !seen.has(book.workKey) && seen.add(book.workKey));
     if (displayNewest.length > DISPLAY_COUNT) {
       const shuffled = displayNewest.slice();
       for (let i = shuffled.length - 1; i > 0; i--) {
@@ -238,7 +241,7 @@ export function registerLibraryRoutes(app, deps) {
       }
       displayNewest = shuffled.slice(0, DISPLAY_COUNT);
     }
-    const displaySections = { ...sections, newest: displayNewest };
+    const displaySections = { ...sections, newest: catalogBooks(req, displayNewest, { cutoff: sections.cutoff }) };
     const hasContinueData = username ? hasContinueBooks(username) : false;
     const readBookIds = username ? getReadBookIdSet(username) : null;
     const listView = isListBrowseView({ username, queryView: req.query.view, scope: 'home' });
@@ -320,12 +323,14 @@ export function registerLibraryRoutes(app, deps) {
     const cacheKey = `catalog:v5:${field}:${sort}:${order}:${genre}:${genreMode}:${letter}:${lang}:${contentLangCacheKey(contentLangs)}:${format}:${year}:${minRate}:${hasSeries}:${query}:p${page}:r:${hideReadUser}`;
     // the filtered total is counted on the query worker, not on the event loop
     if (isBookField) {
-      await warmBrowseTotal({ query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser });
+      await warmBrowseTotal({ groupEditions: true, query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser });
     }
-    const result = getCachedPageData(cacheKey, () => searchCatalog({
+    const cachedCatalog = getCachedPageData(cacheKey, () => searchCatalog({
+      groupEditions: true,
       query, field, page, pageSize, sort, order, genre, genreMode, letter,
       lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
     }));
+    const result = isBookField ? { ...cachedCatalog, items: catalogBooks(req, cachedCatalog.items, { ...langFilter, genre, genreMode, format, year, minRate, hasSeries, hideReadUser }) } : cachedCatalog;
     const allLangs = listEnabledContentLangs();
     const langs = contentLangs.length
       ? allLangs.filter((code) => contentLangs.includes(String(code).toLowerCase()))
@@ -488,12 +493,13 @@ export function registerLibraryRoutes(app, deps) {
     const filterKey = `${genre}:${genreMode}:${lang}:${contentLangCacheKey(contentLangs)}:${format}:${year}:${minRate}:${hasSeries ?? ''}:r:${hideReadUser}`;
     const canUseSharedCache = view === 'recent';
     const libraryOpts = {
+      groupEditions: canUseSharedCache,
       page, pageSize, sort, order, genre, genreMode,
       lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
     };
     const rawResult = canUseSharedCache
       ? getStaleOrSchedule(
-        `library:${view}:v7:sort:${sort}:${order}:f:${filterKey}:page:${page}:size:${pageSize}`,
+        `library:${view}:grouped:sort:${sort}:${order}:f:${filterKey}:page:${page}:size:${pageSize}`,
         () => getLibraryView(view, libraryOpts),
         PAGE_CACHE_TTL_MS,
         { total: 0, items: [] }
@@ -512,7 +518,7 @@ export function registerLibraryRoutes(app, deps) {
     // «Мои оценки»: the cover stars show the user's own rating, not the catalog one (clone to avoid mutating shared cache).
     const result = view === 'rated' && Array.isArray(rawResult.items)
       ? { ...rawResult, items: rawResult.items.map((item) => ({ ...item, libRate: item.myRating || item.libRate })) }
-      : rawResult;
+      : canUseSharedCache ? { ...rawResult, items: catalogBooks(req, rawResult.items, { ...libraryOpts, cutoff: rawResult.cutoff }) } : rawResult;
     // Opening «Новое у любимых» clears its sidebar badge (before the sidebar is rendered below).
     if (view === 'following' && user && page === 1) markFollowingSeen(user.username);
     const isReadSeriesList = view === 'read' && result.itemType === 'series';
@@ -693,9 +699,10 @@ export function registerLibraryRoutes(app, deps) {
       const pageSize = 48;
       const bookLayout = resolveFacetBookLayout({ queryLayout: req.query.layout, username });
       const langState = facetLangState(username, req.query.lang);
-      const grouped = await getAuthorBooksGroupedCoalesced(value, sort, order, {
+      const cachedAuthor = await getAuthorBooksGroupedCoalesced(value, sort, order, {
         page: p, pageSize, langs: langState.list, hideReadUser: resolveHideReadUser(req)
       });
+      const grouped = authorEditions(req, cachedAuthor, { langs: langState.list, hideReadUser: resolveHideReadUser(req) }, true);
       const facetPath = `/facet/authors/${encodeURIComponent(value)}/outside-series`;
       res.send(
         renderAuthorOutsideSeriesPage({
@@ -788,7 +795,7 @@ export function registerLibraryRoutes(app, deps) {
         const pageSize = 48;
         const authorView = resolveAuthorFacetView({ queryView: req.query.view, username });
 
-        const [grouped, fullSummary, authorPortraitUrl, authorBioHtml] = await Promise.all([
+        const [cachedAuthor, fullSummary, authorPortraitUrl, authorBioHtml] = await Promise.all([
           getAuthorBooksGroupedCoalesced(value, authorSort, order, {
             page: p, pageSize, langs: langState.list, hideReadUser: resolveHideReadUser(req)
           }),
@@ -811,6 +818,7 @@ export function registerLibraryRoutes(app, deps) {
             : Promise.resolve('')
         ]);
 
+        const grouped = authorEditions(req, cachedAuthor, { langs: langState.list, hideReadUser: resolveHideReadUser(req) });
         const summary = { ...fullSummary, relatedTitle: '', relatedPath: '', relatedItems: [] };
         res.send(
           renderAuthorFacetPage({
@@ -882,10 +890,14 @@ export function registerLibraryRoutes(app, deps) {
         const canonical = resolveAuthorName(authorFilter);
         authorFilter = canonical ?? authorFilter.toLowerCase();
       }
-      const result = await getBooksByFacetCoalesced({
+      const cachedFacet = await getBooksByFacetCoalesced({
+        groupEditions: true,
         facet, value, page, pageSize, sort, order, author: authorFilter,
         lang: langState.filter.lang, langs: langState.filter.langs, hideReadUser: resolveHideReadUser(req)
       });
+      const result = { ...cachedFacet, items: catalogBooks(req, cachedFacet.items, {
+        ...langState.filter, facet, value, author: authorFilter, hideReadUser: resolveHideReadUser(req)
+      }) };
       // Series: authors / genres / languages / years live in the hero (getSeriesInfo, profile languages
       // like the progress), so the unfiltered «related» summary under the list is not built.
       const summary = facet === 'series' ? {} : getFacetSummary(facet, value);

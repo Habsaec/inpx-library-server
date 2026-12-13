@@ -14,9 +14,7 @@ import {
   recordUserDownload,
 } from '../db.js';
 import { resolvePublicBaseUrl } from '../services/password-reset.js';
-import {
-  DEVICE_TOKEN_LIMIT, mintDeviceToken, revokeDeviceToken, listDeviceTokens, currentDeviceTokenId,
-} from '../services/device-tokens.js';
+import { mintDeviceToken, revokeDeviceToken } from '../services/device-tokens.js';
 import { isPairingRedeemRateLimited, registerPairingRedeemAttempt } from '../services/rate-limiter.js';
 import QRCode from 'qrcode';
 import {
@@ -54,6 +52,23 @@ const SERIES_SHELF_MAX = 2000;
 
 export function registerUserApiRoutes(app, deps) {
   const { batchEmailLocks } = deps;
+
+  // SMTP already accepted the message. A history error must not trigger a duplicate send.
+  function rememberSent(username, entries) {
+    try {
+      const now = new Date().toISOString();
+      const save = db.prepare(`INSERT OR REPLACE INTO ereader_sends
+        (username, book_id, year, title, authors, series, format, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+      db.transaction(() => {
+        for (const { book, format } of entries) {
+          const series = book.series ? [book.series, book.seriesNo || book.seriesIndex].filter(Boolean).join(' · ') : '';
+          save.run(username, book.id, now.slice(0, 4), book.title, book.authors || '', series, format, now);
+        }
+      })();
+    } catch (err) {
+      console.error('Could not save e-reader history', err.code);
+    }
+  }
 
   function denyEreaderEmailAccess(res, user) {
     const full = getUserByUsername(user.username);
@@ -306,7 +321,8 @@ export function registerUserApiRoutes(app, deps) {
 
   /* «Итоги года»: GET /api/reading-stats/year?year= (default this year). Books carry cover tones. */
   app.get('/api/reading-stats/year', requireApiAuth, (req, res) => {
-    const review = getUserYearReview(req.user.username, req.query.year === 'all' ? 'all' : (Number(req.query.year) || new Date().getFullYear()));
+    if (req.query.sentOnly === '1') return res.json(getUserYearReview(req.user.username, 'all', req.query.sentPage, true));
+    const review = getUserYearReview(req.user.username, req.query.year === 'all' ? 'all' : (Number(req.query.year) || new Date().getFullYear()), req.query.sentPage);
     attachCoverTones([...review.covers, review.first, review.last, review.favorite].filter(Boolean));
     res.json(review);
   });
@@ -562,7 +578,16 @@ export function registerUserApiRoutes(app, deps) {
   /* ── E-reader ──────────────────────────────────────────────────── */
 
   app.get('/api/ereader-email', requireApiAuth, (req, res) => {
-    res.json({ email: getEreaderEmail(req.user.username) });
+    const email = getEreaderEmail(req.user.username);
+    if (!req.query.bookId) return res.json({ email });
+    if (denyEreaderEmailAccess(res, req.user)) return;
+    const book = getBookById(String(req.query.bookId));
+    if (!book) return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
+    const last = db.prepare('SELECT MAX(sent_at) AS sentAt FROM ereader_sends WHERE username = ? AND book_id = ?')
+      .get(req.user.username, book.id);
+    const formats = book.downloadFormats.map(item => item.format)
+      .filter(format => !isKindleEmailAddress(email) || isKindleEmailFormat(format));
+    res.json({ email, sentAt: last.sentAt, formats, configured: Boolean(getSmtpSettings().host) });
   });
 
   app.post('/api/ereader-email', requireApiAuth, (req, res) => {
@@ -665,6 +690,7 @@ export function registerUserApiRoutes(app, deps) {
 
       try {
         const attachments = [];
+        const attachedBooks = [];
         const usedNames = new Map();
         let busySkipped = false;
         const kindle = isKindleEmailAddress(ereaderEmail);
@@ -691,6 +717,7 @@ export function registerUserApiRoutes(app, deps) {
             }
             usedNames.set(download.fileName, count + 1);
 
+            attachedBooks.push({ book, format: download.format || format });
             if (download.filePath) {
               attachments.push({ filename: fileName, path: download.filePath, contentType: download.mimeType });
             } else {
@@ -728,6 +755,7 @@ export function registerUserApiRoutes(app, deps) {
           try { transporter.close(); } catch { /* ignore */ }
         }
 
+        rememberSent(req.user.username, attachedBooks);
         const attached = attachments.length;
         const skipped = requested - attached;
         const partial = skipped > 0;
@@ -745,6 +773,7 @@ export function registerUserApiRoutes(app, deps) {
           message: tp('api.email.batchSent', { count: attached, email: ereaderEmail }),
           requested,
           attached,
+          sentIds: attachedBooks.map(({ book }) => book.id),
           skipped,
           partial
         });
@@ -816,6 +845,7 @@ export function registerUserApiRoutes(app, deps) {
           try { transporter.close(); } catch { /* ignore */ }
         }
 
+        rememberSent(req.user.username, [{ book, format: download.format || format }]);
         if (req.user?.username) {
           try {
             recordUserDownload(req.user.username, book.id);
@@ -961,25 +991,13 @@ export function registerUserApiRoutes(app, deps) {
 
   /* ── Device tokens (Android reader) ───────────────────────────── */
 
-  /* The issued tokens live in `meta` (device-tokens.js): the limit stops a QR retry loop from
-     growing the table, and the profile lists the devices so a lost one can be revoked. */
-  app.get('/api/auth/devices', requireApiAuth, (req, res) => {
-    const current = currentDeviceTokenId(req);
-    res.json({
-      ok: true,
-      limit: DEVICE_TOKEN_LIMIT,
-      devices: listDeviceTokens(req.user.username).map((device) => ({
-        ...device,
-        current: Boolean(current) && device.tokenId === current,
-      })),
-    });
+  // Older Android builds omit the device panel when this list is empty.
+  app.get('/api/auth/devices', requireApiAuth, (_req, res) => {
+    res.json({ ok: true, limit: 0, devices: [] });
   });
 
   app.post('/api/auth/device', requireApiAuth, (req, res) => {
     const issued = mintDeviceToken(req.user.username, req.body?.deviceName);
-    if (!issued) {
-      return apiFail(res, 409, ApiErrorCode.CONFLICT, tp('api.auth.deviceLimit', { limit: DEVICE_TOKEN_LIMIT }));
-    }
     res.json({ ok: true, token: issued.token, tokenId: issued.tokenId, deviceName: issued.deviceName });
   });
 
@@ -1038,9 +1056,6 @@ export function registerUserApiRoutes(app, deps) {
       return apiFail(res, 400, ApiErrorCode.PAIRING_INVALID, t('profile.appPair.errorInvalid'));
     }
     const issued = consumed.device;
-    if (!issued) {
-      return apiFail(res, 409, ApiErrorCode.CONFLICT, tp('api.auth.deviceLimit', { limit: DEVICE_TOKEN_LIMIT }));
-    }
     const serverUrl = resolvePublicBaseUrl(req);
     res.json({
       ok: true,

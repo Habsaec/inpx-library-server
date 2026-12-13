@@ -137,23 +137,6 @@
   min-width: 0;
 }
 
-/* Profile → Android devices: one row per issued reader token. */
-.profile-device-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.profile-device {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
 /* ?? Profile: identity hero ?? */
 .profile-identity {
   display: flex;
@@ -2459,6 +2442,24 @@
   font-weight: 600;
 }
 
+.book-editions {
+  text-align: start;
+  margin-block: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+.book-editions summary, .book-editions a {
+  cursor: pointer;
+  padding: 12px 14px;
+}
+.book-editions a { display: block; border-top: 1px solid var(--border); }
+.book-editions [aria-current] { color: inherit; font-weight: 700; }
+.book-editions [aria-current]::before { content: '✓ '; }
+.ereader-sent { display: block; color: var(--link); font-size: .78rem; font-weight: 600; }
+.edition-count { font-size: .8rem; color: var(--link); }
+
 .book-detail-summary {
   margin-top: 8px;
   color: var(--muted);
@@ -2600,6 +2601,13 @@
 
 .book-detail-shell .actions-primary .download-menu-popover {
   left: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.book-detail-shell .actions-primary .download-menu[data-menu-placement="above"] .download-menu-popover {
+  top: auto;
+  bottom: 100%;
 }
 
 .book-detail-shell .actions-primary .book-detail-send-menu .download-menu-popover {

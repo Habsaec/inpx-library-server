@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
+import { searchCatalog } from '../src/inpx.js';
 import { initDb, db } from '../src/db.js';
 import { registerBrowseApiRoutes } from '../src/routes/browse-api.js';
 import { registerUserApiRoutes } from '../src/routes/user-api.js';
@@ -43,15 +44,19 @@ test('read-only API endpoints answer on a minimal catalog', async (t) => {
   `).run(AUTHOR_NAME, AUTHOR_DISPLAY);
   db.prepare(`
     INSERT INTO series_catalog (name, display_name, sort_name, search_name, book_count)
-    VALUES (?, ?, 'серия', 'серия', 1)
+    VALUES (?, ?, 'серия', 'серия', 2)
   `).run(SERIES_NAME, SERIES_DISPLAY);
   insertBook('s1:1', 'Книга в серии', AUTHOR_DISPLAY, SERIES_DISPLAY);
   insertBook('s1:2', 'Книга вне серий', AUTHOR_DISPLAY);
+  insertBook('s1:3', 'Книга в серии', AUTHOR_DISPLAY, SERIES_DISPLAY);
+  insertBook('s1:4', 'Книга в серии', 'Другой автор');
+  db.exec("UPDATE books SET author_sort = authors, ext = CASE WHEN id='s1:3' THEN 'epub' ELSE ext END");
   const authorId = db.prepare('SELECT id FROM authors').get().id;
   const seriesId = db.prepare('SELECT id FROM series_catalog').get().id;
   db.prepare('INSERT INTO book_authors (book_id, author_id) VALUES (?, ?), (?, ?)').run('s1:1', authorId, 's1:2', authorId);
   db.prepare('INSERT INTO book_series (book_id, series_id, series_no) VALUES (?, ?, ?)').run('s1:1', seriesId, '1');
 
+  db.prepare('INSERT INTO book_series (book_id, series_id, series_no) VALUES (?, ?, ?)').run('s1:3', seriesId, '1');
   const app = express();
   app.use(express.json());
   const batchEmailLocks = new Set();
@@ -69,6 +74,42 @@ test('read-only API endpoints answer on a minimal catalog', async (t) => {
   const author = q(AUTHOR_NAME);
   const series = q(SERIES_NAME);
 
+  const get = async path => (await fetch(base + path, { headers: auth })).json();
+  const suggestions = await get('/api/search/suggest?q=' + q('Кни'));
+  assert.equal(suggestions.books.filter(b => b.title === 'Книга в серии').length, 2);
+  for (const book of suggestions.books) {
+    assert.equal((await get('/api/books/' + encodeURIComponent(book.id) + '/meta')).id, book.id);
+  }
+  const grouped = await get('/api/catalog');
+  assert.equal(grouped.total, 3);
+  const pages = [1, 2, 3, 4].map(page => searchCatalog({ page, pageSize: 1, groupEditions: true }));
+  assert.deepEqual(pages.map(r => r.items.length), [1, 1, 1, 0]);
+  assert.equal(new Set(pages.flatMap(r => r.items.map(b => b.id))).size, 3);
+  assert.equal(searchCatalog({}).total, 4, 'ungrouped consumers still see all files');
+  const matches = await get('/api/catalog?q=' + q('Книга в серии'));
+  assert.equal(matches.items.filter(b => b.title === 'Книга в серии').length, 2);
+  assert.equal(grouped.items.find(b => b.id === 's1:1').editionCount, 2);
+  const filtered = await get('/api/catalog?format=epub');
+  assert.deepEqual(filtered.items.map(b => b.id), ['s1:3']);
+  const editions = (await get('/api/books/s1:3/meta')).editions;
+  assert.deepEqual(editions.map(e => e.id).sort(), ['s1:1', 's1:3']);
+  const facet = '/api/facet-books?facet=series&value=' + series;
+  assert.equal((await get(facet)).total, 1);
+  const seriesHits = await get('/api/search/suggest?field=series&q=' + q('Сер'));
+  assert.equal(seriesHits.series.find(s => s.name === SERIES_NAME).bookCount, 1);
+  assert.equal((await get(facet + '&editions=all')).items.length, 2);
+  assert.equal(suggestions.books.find(b => b.id === 's1:1').editionCount, 2);
+  assert.equal((await get('/api/library/recent')).total, 3);
+  assert.equal((await get('/api/facet-books?facet=languages&value=ru')).total, 3);
+  db.exec("UPDATE users SET download_format='epub3' WHERE username='admin'");
+  assert.equal((await get(facet)).items[0].id, 's1:3');
+  assert.equal((await get(facet + '&format=fb2')).items[0].id, 's1:1');
+  assert.equal((await get('/api/search/suggest?q=' + q('Кни'))).books.find(b => b.editionCount === 2).id, 's1:3');
+  db.exec("INSERT INTO ereader_sends VALUES ('admin','s1:1','2026','Book','Author','Series','fb2','2026-11-02')");
+  assert.equal((await get(facet)).items[0].sentToEreader, true);
+  db.exec("DELETE FROM ereader_sends WHERE username='admin'");
+  assert.equal((await get(facet)).items[0].sentToEreader, undefined, 'personal state stays out of the shared cache');
+  db.exec("UPDATE users SET download_format='' WHERE username='admin'");
   const endpoints = [
     `/api/search?q=${q('книга')}`,
     `/api/search/suggest?q=${q('кни')}`,

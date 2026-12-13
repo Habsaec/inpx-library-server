@@ -10,6 +10,7 @@ import {
   CATALOG_LANG_KIND
 } from './db.js';
 import { languageFilterClause, resolveContentLangFilter } from './user-content-langs.js';
+import { attachEditionCounts, editionKey, editionLeader } from './editions.js';
 import { queryAsync } from './services/query-pool.js';
 import { expandSearchTokenVariants } from './search-stem.js';
 import { filterSearchContentTokens, normalizeLookalikeSortKey } from './search-normalize.js';
@@ -42,6 +43,7 @@ import {
   buildCatalogExtraFilters
 } from './inpx-filters.js';
 import {
+  textPrefixUpperBound,
   authorColumnPrefixClause,
   buildAuthorWhereFromMatchedNames
 } from './inpx-authors-match.js';
@@ -76,7 +78,7 @@ export function createInpxSearchStore({
   applyOrder,
   resolveSort,
   resolveBookAliasSort,
-  mapBookListRow,
+  mapBookListRow, getBooksByIds,
   attachSeriesListsToBooks,
   findAuthorNamesForBookSearch,
   findAuthorsBySurnameToken,
@@ -620,7 +622,7 @@ export function createInpxSearchStore({
   const FTS_BOOK_PAGE_COLUMNS = `
     b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
     b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
-    b.title_search AS titleSearch, b.title_sort AS titleSort, b.author_sort AS authorSort,
+    b.title_search AS titleSearch, b.title_sort AS titleSort, b.author_sort AS authorSort, ${editionKey('b')} AS workKey,
     b.date AS bookDate, b.imported_at AS importedAt
   `;
 
@@ -709,6 +711,7 @@ export function createInpxSearchStore({
 
   function stripSearchRankFields(row) {
     const copy = { ...row };
+    delete copy.workKey;
     delete copy.titleSearch;
     delete copy.titleSort;
     delete copy.authorSort;
@@ -718,7 +721,7 @@ export function createInpxSearchStore({
     return copy;
   }
 
-  function sliceRankedFtsHits(rows, { needleKey, contentTokens, sort, order, pageSize, offset }) {
+  function sliceRankedFtsHits(rows, { groupEditions, needleKey, contentTokens, sort, order, pageSize, offset }) {
     const decorated = rows.map((row) => ({
       ...row,
       titleBoost: titleBoostRank(row.titleSearch, needleKey, contentTokens),
@@ -729,6 +732,11 @@ export function createInpxSearchStore({
       if (a.ftsRank !== b.ftsRank) return a.ftsRank - b.ftsRank;
       return compareSearchTie(a, b, sort, order);
     });
+    if (groupEditions) {
+      const works = new Map();
+      for (const row of decorated) if (!works.has(row.workKey)) works.set(row.workKey, row);
+      return [...works.values()].slice(offset, offset + pageSize).map(row => mapBookListRow(stripSearchRankFields(row)));
+    }
     const deduped = dedupeSearchBookItems(
       decorated.map((row) => {
         const item = mapBookListRow(stripSearchRankFields(row));
@@ -743,8 +751,11 @@ export function createInpxSearchStore({
   function loadExactTitlePins(needleKey, filterParts, filterParams) {
     const needle = String(needleKey || '');
     if (!needle.includes(' ')) return [];
-    const parts = ['(b.title_search = ? OR b.title_search LIKE ?)'];
-    const params = [needle, `${needle} %`];
+    // LIKE cannot use the binary title_search index. Match the exact key
+    // and its space-delimited continuations with two indexed probes.
+    const prefix = needle + ' ';
+    const parts = ['(b.title_search = ? OR (b.title_search >= ? AND b.title_search < ?))'];
+    const params = [needle, prefix, textPrefixUpperBound(prefix)];
     if (filterParts?.length) {
       parts.push(...filterParts);
       params.push(...filterParams);
@@ -774,7 +785,23 @@ export function createInpxSearchStore({
    * Ranked book page for an FTS MATCH.
    * Fast path avoids sorting every hit. Returns null to keep the SQL ORDER BY.
    */
+  // Iterate narrow ranked hits, keeping the first matching edition in the chosen order.
+  // Stop as soon as the requested page is full; only those books need metadata.
+  function rankedEditions(sql, params, offset, pageSize) {
+    const seen = new Set();
+    const ids = [];
+    for (const row of db.prepare(sql).iterate(...params)) {
+      if (seen.has(row.workKey)) continue;
+      seen.add(row.workKey);
+      if (seen.size > offset) ids.push(row.id);
+      if (ids.length >= pageSize) break;
+    }
+    const books = getBooksByIds(ids);
+    return ids.map(id => books.get(id)).filter(Boolean);
+  }
+
   function queryFtsBookPage({
+    groupEditions = false,
     match,
     whereSql,
     whereParams,
@@ -790,7 +817,7 @@ export function createInpxSearchStore({
   }) {
     if (!(pageSize > 0)) return [];
     const fast = tryFastFtsBookPage({
-      match,
+      match, groupEditions,
       needleKey,
       contentTokens,
       sort,
@@ -802,6 +829,15 @@ export function createInpxSearchStore({
       filterParams
     });
     if (fast) return fast;
+    if (groupEditions) {
+      const boost = buildTitleBoostExpr('b.title_search', needleKey, contentTokens);
+      const listOrder = resolveBookAliasSort(sort, 'b', order);
+      const ranks = `${boost.sql} ASC, bm25(books_fts) ASC`;
+      const ordering = sort === 'series' ? listOrder + ', ' + ranks : ranks + ', ' + listOrder;
+      return rankedEditions(`SELECT b.id, ${editionKey('b')} AS workKey
+        FROM books_fts JOIN active_books b ON b.id = books_fts.id
+        WHERE ${whereSql} ORDER BY ${ordering}`, [...whereParams, ...boost.params], offset, pageSize);
+    }
     return queryLegacyFtsPage({
       whereSql,
       whereParams,
@@ -815,7 +851,7 @@ export function createInpxSearchStore({
   }
 
   function tryFastFtsBookPage({
-    match,
+    match, groupEditions,
     needleKey,
     contentTokens,
     sort,
@@ -840,8 +876,10 @@ export function createInpxSearchStore({
     const batch = 400;
     const maxScan = 1600;
     let fetched = 0;
+    let exhausted = false;
     while (fetched < maxScan && books.length < offset + pageSize) {
       const ranked = ftsRankWindow(match, batch, fetched);
+      exhausted = ranked.length < batch;
       if (!ranked.length) break;
       const ids = [];
       for (const row of ranked) {
@@ -859,7 +897,8 @@ export function createInpxSearchStore({
     let hits = books.map((row) => ({ ...row, ftsRank: rankById.get(row.id) }));
     hits = mergeExactTitlePins(hits, needleKey, filterParts, filterParams);
     if (!hits.length) return null;
-    return sliceRankedFtsHits(hits, { needleKey, contentTokens, sort, order, pageSize, offset });
+    const page = sliceRankedFtsHits(hits, { groupEditions, needleKey, contentTokens, sort, order, pageSize, offset });
+    return groupEditions && !exhausted && page.length < pageSize ? null : page;
   }
 
   function queryLegacyFtsPage({
@@ -911,6 +950,27 @@ export function createInpxSearchStore({
     return null;
   }
 
+  // Count only the excess editions. Candidate pairs stream from idx_books_author_title_id;
+  // the temporary DISTINCT set then contains duplicates, not the whole library.
+  function browseCountQuery(group, projected, from, where, params, driven) {
+    if (driven) {
+      const what = group ? 'DISTINCT ' + editionKey('b') : '*';
+      return { sql: `SELECT COUNT(${what}) AS count FROM ${driven.from} LEFT JOIN sources s ON s.id = b.source_id ${driven.whereSql}`, params: driven.params };
+    }
+    const base = !where && projected ? 'SELECT COUNT(*) AS count FROM active_book_ids'
+      : `SELECT COUNT(*) AS count FROM ${from} ${where}`;
+    if (!group) return { sql: base, params };
+    const visible = projected ? 'CROSS JOIN active_book_ids v ON v.book_id = b.id' : '';
+    const sql = `WITH pairs AS MATERIALIZED (
+        SELECT author_sort, title_sort FROM books GROUP BY author_sort, title_sort HAVING COUNT(*) > 1
+      )
+      SELECT (${base}) - COUNT(*) + COUNT(DISTINCT ${editionKey('b')}) AS count
+      FROM pairs p CROSS JOIN ${projected ? 'books' : 'active_books'} b
+        ON b.author_sort = p.author_sort AND b.title_sort = p.title_sort
+      ${visible} ${where}`;
+    return { sql, params: [...params, ...params] };
+  }
+
   /** Plain browse totals by view + filters (profile languages, letter, …): a COUNT over 600k rows is ~0.8 s per page. */
   const _browseTotalMemo = new Map();
   /** listAuthors без поиска: total по букве → { total, at } */
@@ -930,7 +990,7 @@ export function createInpxSearchStore({
     /** 'and' = book must have all selected genres, 'or' (default) = at least one */
     genreMode = 'or',
     /** exact = full COUNT(*); capped = COUNT up to 10001 (hub); omit = skip COUNT (suggest) */
-    totalMode = 'exact',
+    totalMode = 'exact', groupEditions = false,
     /** Internal: prevent recursive typo-correction loops */
     allowTypoRetry = true
   } = {}) {
@@ -946,6 +1006,13 @@ export function createInpxSearchStore({
 
     const resolveSqlTotal = (exactSql, exactParams, sampleSql, sampleParams) => {
       if (mode === 'omit') return { total: 0, capped: false, omitted: true };
+      if (groupEditions && query.trim()) {
+        const key = editionKey(sampleSql.includes('FROM books_fts') ? 'b' : 'active_books');
+        const groups = sampleSql.replace('SELECT 1', 'SELECT DISTINCT ' + key);
+        const limit = mode === 'capped' ? ' LIMIT ' + countCap : '';
+        const n = db.prepare(`SELECT COUNT(*) AS count FROM (${groups}${limit})`).get(...sampleParams).count;
+        return { total: n, capped: mode === 'capped' && n >= countCap, omitted: false };
+      }
       if (mode === 'capped') {
         const n = Number(db.prepare(`
           SELECT COUNT(*) AS count FROM (${sampleSql} LIMIT ?)
@@ -972,7 +1039,7 @@ export function createInpxSearchStore({
 
       /* Total is the same for every page of the same filters — count 600k rows once per TTL, not per page. */
       const tBrowse = Date.now();
-      const memoKey = mode === 'exact' ? `${browseBooksView}|${whereSql}|${JSON.stringify(gfParams)}` : '';
+      const memoKey = mode === 'exact' ? `${groupEditions ? 'ed:' : ''}${browseBooksView}|${whereSql}|${JSON.stringify(gfParams)}` : '';
       const memoHit = memoKey ? _browseTotalMemo.get(memoKey) : null;
       /* Small genres: read from the genre's book list (same rows; the memo key above stays on the default WHERE). */
       const driven = genreFilter ? genreDrivenBrowse(genre, genreMode, projectionFresh, letterNorm, extraFilters, offset) : null;
@@ -983,10 +1050,8 @@ export function createInpxSearchStore({
       const drivenCount = genreFilter ? genreDrivenBrowse(genre, genreMode, projectionFresh, letterNorm, extraFilters, GENRE_DRIVEN_DEEP_OFFSET) : null;
       const countFrom = drivenCount ? drivenCount.from : browseFrom;
       const countWhere = drivenCount ? drivenCount.whereSql : whereSql;
-      const countParams = drivenCount ? drivenCount.params : gfParams;
-      const countSql = !whereSql && projectionFresh
-        ? 'SELECT COUNT(*) AS count FROM active_book_ids'
-        : `SELECT COUNT(*) AS count FROM ${countFrom} LEFT JOIN sources s ON s.id = b.source_id ${countWhere}`;
+      const { sql: countSql, params: countParams } = browseCountQuery(
+        groupEditions, projectionFresh, browseFrom, whereSql, gfParams, drivenCount);
       /* An expired total is served as is and recounted on the query worker: catalog changes wipe the memo anyway, so an
          old entry is only a little stale (read marks of «скрыть прочитанное»), while a sync recount cost 0.2–0.4 s. */
       const memoStale = Boolean(memoHit) && (Date.now() - memoHit.at) >= PAGE_CACHE_TTL_MS;
@@ -1003,7 +1068,7 @@ export function createInpxSearchStore({
           countSql,
           countParams,
           `SELECT 1 FROM ${countFrom} LEFT JOIN sources s ON s.id = b.source_id ${countWhere}`,
-          countParams
+          drivenCount ? drivenCount.params : gfParams
         );
       if (memoKey && !memoHit) {
         if (_browseTotalMemo.size >= 64) _browseTotalMemo.delete(_browseTotalMemo.keys().next().value);
@@ -1011,7 +1076,11 @@ export function createInpxSearchStore({
       }
 
       const tBrowseItems = Date.now();
-      const pageQuery = browsePageQuery({ pageFrom, pageWhere, pageParams, listOrderBy, lang, langs, pageSize, offset });
+      const pageQuery = browsePageQuery({
+        pageFrom, listOrderBy, lang, langs, pageSize, offset,
+        pageWhere: groupEditions ? `${pageWhere} ${pageWhere ? 'AND' : 'WHERE'} ${editionLeader(projectionFresh, whereSql)}` : pageWhere,
+        pageParams: groupEditions ? [...pageParams, ...gfParams] : pageParams
+      });
       // a page prepared on the query worker (`warmBrowsePage`) is taken once, otherwise it is read here
       const items = (takeBrowsePageMemo(pageQuery.key) || db.prepare(pageQuery.sql).all(...pageQuery.params))
         .map(mapBookListRow);
@@ -1039,6 +1108,7 @@ export function createInpxSearchStore({
       appendBookFilterSql(filterParts, filterParams, genreFilter, extraFilters);
       const items = db.prepare(`
         SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang,
+               ${groupEditions ? editionKey('active_books') + ' AS workKey,' : ''}
                lib_rate AS libRate, archive_name AS archiveName, keywords,
                title_search AS titleSearch,
                authors_search AS authorsSearch,
@@ -1053,11 +1123,16 @@ export function createInpxSearchStore({
         .map(mapBookListRow)
         .filter((book) => matchesBookSearchField(book, field, query));
 
+      if (groupEditions) {
+        const works = new Map();
+        for (const { workKey, ...book } of items) if (!works.has(workKey)) works.set(workKey, book);
+        const pageItems = [...works.values()].slice(offset, offset + pageSize);
+        attachSeriesListsToBooks(pageItems);
+        return { total: works.size, items: pageItems };
+      }
       attachSeriesListsToBooks(items);
       return { total: items.length, items: items.slice(offset, offset + pageSize) };
     }
-
-    const authorMatch = (field === 'all' || field === 'authors') ? buildAuthorWhereForBooks(query) : null;
 
     /* ── Author + title split: "Садовников Пешком над облаками" ── */
     if (field === 'all' && isBooksFtsUsable()) {
@@ -1097,7 +1172,7 @@ export function createInpxSearchStore({
           if (ftsHit) {
             const contentTokens = filterSearchContentTokens(String(titleNeedle || '').split(/\s+/));
             const items = queryFtsBookPage({
-              match: titlePlan.match,
+              groupEditions, match: titlePlan.match,
               whereSql,
               whereParams,
               needleKey: titleNeedle,
@@ -1167,7 +1242,7 @@ export function createInpxSearchStore({
         const contentTokens = filterSearchContentTokens(String(needleKey || '').split(/\s+/));
         /* Exact/phrase/ordered title beat bm25 so multi-word titles land on page 1. */
         const items = queryFtsBookPage({
-          match: ftsPlan.match,
+          groupEditions, match: ftsPlan.match,
           whereSql,
           whereParams,
           needleKey,
@@ -1198,6 +1273,7 @@ export function createInpxSearchStore({
     }
 
     /* ── Fallback: LIKE (FTS dirty/unavailable, explicit `*`, or legacy flag) ── */
+    const authorMatch = (field === 'all' || field === 'authors') ? buildAuthorWhereForBooks(query) : null;
     const sqlSearch = buildBookSearchSql(field, query);
     if (sqlSearch || authorMatch) {
       const needleKey = createSortKey(parsedQuery.value || query);
@@ -1282,6 +1358,12 @@ export function createInpxSearchStore({
       const rankedOrderBy = sort === 'series'
         ? `${orderBy}, ${rankSQL} ASC`
         : `${rankSQL} ASC, ${orderBy}`;
+      if (groupEditions && pageSize > 0) {
+        const items = rankedEditions(`SELECT id, ${editionKey('active_books')} AS workKey
+          FROM active_books WHERE ${combinedWhere} ORDER BY ${rankedOrderBy}`,
+          [...fullWhereParams, ...allRankParams], offset, pageSize);
+        return { total, items, capped, ...partialFlag };
+      }
       const items = pageSize > 0
         ? finalizeSearchBookPage(db.prepare(`
         SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang,
@@ -1646,7 +1728,6 @@ export function createInpxSearchStore({
         `, ids));
     }
 
-    const authorMatch = buildAuthorWhereForBooks(q);
     const ftsPlan = buildBooksFtsMatchQuery(field, q);
     const useFts = Boolean(ftsPlan?.mode === 'fts' && ftsPlan.match && isBooksFtsUsable());
 
@@ -1681,6 +1762,7 @@ export function createInpxSearchStore({
       }
     }
 
+    const authorMatch = buildAuthorWhereForBooks(q);
     const sqlSearch = buildBookSearchSql(field, q);
     if (!sqlSearch && !authorMatch) return finalize([]);
 
@@ -1756,7 +1838,7 @@ export function createInpxSearchStore({
     } else {
       /* Counts only — do not materialize/rank a books page here. */
       const books = searchBooks({
-        query: q,
+        query: q, groupEditions: true,
         page: 1,
         pageSize: 0,
         field: 'all',
@@ -2058,7 +2140,7 @@ export function createInpxSearchStore({
 
   async function warmBrowseTotal({
     query = '', genre = '', genreMode = 'or', letter = '', lang = '', langs = null,
-    format = '', year = 0, minRate = 0, hasSeries = null, hideReadUser = ''
+    format = '', year = 0, minRate = 0, hasSeries = null, hideReadUser = '', groupEditions = false
   } = {}) {
     try {
       if (String(prepareSearchQueryInput(query) || '').trim()) return;
@@ -2070,17 +2152,17 @@ export function createInpxSearchStore({
         String(letter || '').trim().toLowerCase(),
         buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser })
       );
-      if (!whereSql && projectionFresh) return; // COUNT(*) FROM active_book_ids: cheap
-      const key = `${view}|${whereSql}|${JSON.stringify(params)}`;
+      if (!groupEditions && !whereSql && projectionFresh) return; // COUNT(*) FROM active_book_ids: cheap
+      const key = `${groupEditions ? 'ed:' : ''}${view}|${whereSql}|${JSON.stringify(params)}`;
       const hit = _browseTotalMemo.get(key);
-      if (hit && Date.now() - hit.at < PAGE_CACHE_TTL_MS) return;
+      if (hit && (groupEditions || Date.now() - hit.at < PAGE_CACHE_TTL_MS)) return;
       let job = _browseTotalInflight.get(key);
       if (!job) {
         // a COUNT is a full pass either way: the genre's own list wins up to the bigger limit
         const driven = genreDrivenBrowse(genre, genreMode, projectionFresh, String(letter || '').trim().toLowerCase(),
           buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser }), GENRE_DRIVEN_DEEP_OFFSET);
-        const sql = `SELECT COUNT(*) AS count FROM ${driven ? driven.from : from} LEFT JOIN sources s ON s.id = b.source_id ${driven ? driven.whereSql : whereSql}`;
-        job = queryAsync(sql, driven ? driven.params : params, { mode: 'get' })
+        const count = browseCountQuery(groupEditions, projectionFresh, from, whereSql, params, driven);
+        job = queryAsync(count.sql, count.params, { mode: 'get' })
           .then((row) => {
             if (_browseTotalMemo.size >= 64) _browseTotalMemo.delete(_browseTotalMemo.keys().next().value);
             _browseTotalMemo.set(key, { total: Number(row?.count) || 0, at: Date.now() });
@@ -2097,7 +2179,7 @@ export function createInpxSearchStore({
     query = '', page = 1, pageSize = 24, field = 'books', sort = 'title', order = '',
     genre = '', letter = '', lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null,
     genreMode = 'or',
-    nameOnly = false,
+    nameOnly = false, groupEditions = false,
     /** books: default capped COUNT for free-text (same as search hub) — exact COUNT on Flibusta is too slow */
     totalMode = '',
     hideReadUser = ''
@@ -2129,7 +2211,7 @@ export function createInpxSearchStore({
         : (String(query || '').trim() ? 'capped' : 'exact');
       const bookField = bookFields.has(normalizedField) ? bookFieldMap[normalizedField] : 'all';
       const langList = Array.isArray(langs) ? langs : [];
-      const warmed = (!langList.length && !hideReadUser && normalizedField === 'books' && bookField === 'all'
+      const warmed = (!groupEditions && !langList.length && !hideReadUser && normalizedField === 'books' && bookField === 'all'
         && (!order || order === 'asc') && bookTotalMode !== 'exact')
         ? takeWarmSearchBooksPage(query, {
           sort, page, pageSize, genre, letter, lang, format, year, minRate, hasSeries: seriesFlag
@@ -2152,7 +2234,7 @@ export function createInpxSearchStore({
         minRate,
         hasSeries: seriesFlag,
         hideReadUser,
-        totalMode: bookTotalMode,
+        totalMode: bookTotalMode, groupEditions,
         allowTypoRetry: false
       };
       result = {
@@ -2197,6 +2279,7 @@ export function createInpxSearchStore({
       };
     }
 
+    if (groupEditions && bookFields.has(normalizedField)) attachEditionCounts(result.items);
     logSlowSearchSteps('catalog', q, [['main', tMain - tCatalog], ['hints', Date.now() - tMain]]);
     return result;
   }

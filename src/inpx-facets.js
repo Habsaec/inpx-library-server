@@ -1,3 +1,4 @@
+import { attachEditionCounts, editionKey } from './editions.js';
 import { db, isActiveBooksProjectionFresh } from './db.js';
 import { languageFilterClause } from './user-content-langs.js';
 import { t } from './i18n.js';
@@ -271,7 +272,7 @@ export function createInpxFacetsStore({
   }
 
   function getBooksByFacetFiltered({
-    facet, value, page = 1, pageSize = 24, sort = 'title', order = '', author = '',
+    facet, value, page = 1, pageSize = 24, sort = 'title', order = '', author = '', groupEditions = false,
     lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null, genre = '', hideReadUser = ''
   }) {
     const offset = (page - 1) * pageSize;
@@ -310,7 +311,8 @@ export function createInpxFacetsStore({
     }
 
     const whereParams = [...baseParams, ...extra.params];
-    const total = Number(db.prepare(`SELECT COUNT(DISTINCT b.id) AS count ${fromSql}${extra.sql}`).get(...whereParams).count) || 0;
+    const groupKey = groupEditions ? editionKey('b') : 'b.id';
+    const total = Number(db.prepare(`SELECT COUNT(DISTINCT ${groupKey}) AS count ${fromSql}${extra.sql}`).get(...whereParams).count) || 0;
     if (total === 0 || offset >= total) {
       return { total, items: [] };
     }
@@ -320,8 +322,9 @@ export function createInpxFacetsStore({
       : `b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted`;
 
     const items = db.prepare(`
-      SELECT ${selectCols}
+      SELECT ${selectCols}${groupEditions ? ', MIN(b.id) AS leader' : ''}
       ${fromSql}${extra.sql}
+      ${groupEditions ? 'GROUP BY ' + groupKey : ''}
       ORDER BY ${listOrder}
       LIMIT ? OFFSET ?
     `).all(...whereParams, pageSize, offset).map(mapBookListRow);
@@ -340,6 +343,7 @@ export function createInpxFacetsStore({
         }
       }
     }
+    if (groupEditions) attachEditionCounts(items);
     return { total, items };
   }
 
@@ -376,7 +380,7 @@ export function createInpxFacetsStore({
   }
 
   function getBooksByFacet({
-    facet, value, page = 1, pageSize = 24, sort = 'title', order = '', author = '',
+    facet, value, page = 1, pageSize = 24, sort = 'title', order = '', author = '', groupEditions = false,
     lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null, genre = '', hideReadUser = ''
   } = {}) {
     if (facet === 'series') {
@@ -388,7 +392,7 @@ export function createInpxFacetsStore({
     const genreKey = parseGenreList(genre).join(',');
     const langList = Array.isArray(langs) ? langs : [];
     const extra = buildFacetExtraWhere({ lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, genre: genreKey, hideReadUser });
-    const filterKey = `${lang}|${langList.join(',')}|${format}|${year}|${minRate}|${seriesFlag ?? ''}|${genreKey}|r:${hideReadUser}`;
+    const filterKey = `${groupEditions ? "ed:" : ""}${lang}|${langList.join(',')}|${format}|${year}|${minRate}|${seriesFlag ?? ''}|${genreKey}|r:${hideReadUser}`;
     const cacheKey = `${facet}|${value}|${sort}|${order}|${page}|${pageSize}|${author}|f:${filterKey}`;
     const cached = readTimedCache(facetBooksCache, cacheKey);
     if (cached) return cached;
@@ -398,7 +402,7 @@ export function createInpxFacetsStore({
       /* A language facet IS plain browse with `lang = value` (+ the page filters): the id-projection plan and the
          memoized total instead of COUNT(DISTINCT) + a full sort (6.5 s for `ru` with a profile language). */
       const result = searchCatalog({
-        query: '', page, pageSize, sort, order, genre: genreKey, genreMode: 'or',
+        query: '', groupEditions, page, pageSize, sort, order, genre: genreKey, genreMode: 'or',
         lang: String(value), langs: langList, format, year, minRate, hasSeries: seriesFlag, hideReadUser
       });
       const out = { total: result.total, items: result.items };
@@ -406,10 +410,10 @@ export function createInpxFacetsStore({
       return out;
     }
 
-    if (extra.active) {
+    if (extra.active || groupEditions) {
       const result = getBooksByFacetFiltered({
         facet, value, page, pageSize, sort, order, author,
-        lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, genre: genreKey, hideReadUser
+        lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, genre: genreKey, hideReadUser, groupEditions
       });
       writeTimedCache(facetBooksCache, cacheKey, result, FACET_CACHE_TTL_MS, 120);
       return result;
@@ -466,7 +470,7 @@ export function createInpxFacetsStore({
    * Параллельные HTTP-запросы к одной странице фасета (двойной клик, префетч) — один тяжёлый запрос к SQLite.
    */
   async function getBooksByFacetCoalesced({
-    facet, value, page = 1, pageSize = 24, sort = 'title', order = '', author = '',
+    facet, value, page = 1, pageSize = 24, sort = 'title', order = '', author = '', groupEditions = false,
     lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null, genre = '', hideReadUser = ''
   } = {}) {
     let v = String(value || '');
@@ -478,12 +482,12 @@ export function createInpxFacetsStore({
     const seriesFlag = hasSeries === 0 || hasSeries === 1 ? hasSeries : parseHasSeries(hasSeries);
     const genreKey = parseGenreList(genre).join(',');
     const langList = Array.isArray(langs) ? langs : [];
-    const filterKey = `${lang}|${langList.join(',')}|${format}|${year}|${minRate}|${seriesFlag ?? ''}|${genreKey}|r:${hideReadUser}`;
+    const filterKey = `${groupEditions ? "ed:" : ""}${lang}|${langList.join(',')}|${format}|${year}|${minRate}|${seriesFlag ?? ''}|${genreKey}|r:${hideReadUser}`;
     const cacheKey = `${facet}|${v}|${sort}|${order}|${page}|${pageSize}|${author}|f:${filterKey}`;
     const cached = readTimedCache(facetBooksCache, cacheKey);
     if (cached) return cached;
     if (facet === 'languages' && v !== 'unknown' && /^[a-z]{2,8}$/.test(v)) {
-      await warmBrowseTotal({ genre: genreKey, lang: v, langs: langList, format, year, minRate, hasSeries: seriesFlag, hideReadUser });
+      await warmBrowseTotal({ groupEditions, genre: genreKey, lang: v, langs: langList, format, year, minRate, hasSeries: seriesFlag, hideReadUser });
     }
     let shared = facetBooksInflight.get(cacheKey);
     if (!shared) {
@@ -492,7 +496,7 @@ export function createInpxFacetsStore({
           try {
             resolve(getBooksByFacet({
               facet, value: v, page, pageSize, sort, order, author,
-              lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, genre: genreKey, hideReadUser
+              lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, genre: genreKey, hideReadUser, groupEditions
             }));
           } catch (err) {
             reject(err);
@@ -605,7 +609,7 @@ export function createInpxFacetsStore({
         COALESCE(NULLIF(b.date, ''), b.imported_at) AS sortDate,
         b.series_sort AS seriesSort,
         COALESCE(s.sort_name, s.name, '') AS seriesNameSort,
-        b.title_sort AS titleSort
+        b.title_sort AS titleSort, ${editionKey('b')} AS workKey
       ${authorBooksFrom}${langSql}
       ORDER BY
         CASE WHEN s.name IS NULL THEN 1 ELSE 0 END ASC,
@@ -632,24 +636,24 @@ export function createInpxFacetsStore({
 
     const bySeries = new Map();
     const standalone = [];
-    const seenStandalone = new Set();
+    // Rows with a series come first. A standalone copy of a series book belongs in its switcher.
+    const works = new Set();
 
     for (const row of rows) {
       const key = row.seriesCatalogName;
+      if (!key && works.has(row.workKey)) continue;
+      works.add(row.workKey);
       if (!key) {
-        const book = mapAuthorPageBookRow(row);
-        if (!seenStandalone.has(book.id)) {
-          seenStandalone.add(book.id);
-          standalone.push(book);
-        }
+        standalone.push(mapAuthorPageBookRow(row));
       } else {
         if (!bySeries.has(key)) {
-          bySeries.set(key, { displayName: row.seriesDisplayName || key, books: [], seen: new Set() });
+          bySeries.set(key, { displayName: row.seriesDisplayName || key, books: [], seen: new Set(), ids: new Set() });
         }
         const g = bySeries.get(key);
         const book = mapAuthorPageBookRow(row);
-        if (!g.seen.has(book.id)) {
-          g.seen.add(book.id);
+        g.ids.add(book.id);
+        if (!g.seen.has(row.workKey)) {
+          g.seen.add(row.workKey);
           g.books.push(book);
         }
       }
@@ -659,7 +663,7 @@ export function createInpxFacetsStore({
       .map(({ name, displayName, seriesTotal }) => {
         const entry = buildAuthorSeriesGroupEntry(name, displayName, bySeries.get(name), sort, order);
         // Авторская серия: автор есть у всех книг серии. Иначе — межавторская/издательская.
-        if (entry) entry.authorSeries = !(Number(seriesTotal) > entry.books.length);
+        if (entry) entry.authorSeries = !(Number(seriesTotal) > bySeries.get(name).ids.size);
         return entry;
       })
       .filter(Boolean);
@@ -686,7 +690,7 @@ export function createInpxFacetsStore({
 
     attachSeriesListsToBooks(standalone);
     const standaloneBooks = applyAuthorPageBookSort(standalone, sort, order).map(stripAuthorPageBookMeta);
-    const result = { series: seriesOut, standaloneBooks, total: totalBooks };
+    const result = { series: seriesOut, standaloneBooks, total: rows.length < AUTHOR_GROUPED_FETCH_CAP ? works.size : totalBooks };
     writeTimedCache(authorGroupedCache, cacheKey, result, AUTHOR_GROUPED_CACHE_TTL_MS, 20);
     return result;
   }

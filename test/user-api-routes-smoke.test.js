@@ -7,7 +7,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
-import { initDb, db } from '../src/db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import nodemailer from 'nodemailer';
+import { renderYearReviewBody } from '../src/templates/library/profile.js';
+import { initDb, db, setSmtpSettings, getUserYearReview, getUserStats } from '../src/db.js';
 import { registerUserApiRoutes } from '../src/routes/user-api.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 
@@ -151,7 +155,7 @@ test('user-api mutation, shelf, favorites, pairing and validation routes work en
   const listDevRes = await reqJson('GET', '/api/auth/devices');
   assert.equal(listDevRes.status, 200);
   const listDevJson = await listDevRes.json();
-  assert.ok(listDevJson.devices.some((d) => (d.tokenId || d.id) === devJson.tokenId));
+  assert.deepEqual(listDevJson, { ok: true, limit: 0, devices: [] });
 
   assert.equal((await reqJson('DELETE', `/api/auth/device/${encodeURIComponent(devJson.tokenId)}`)).status, 200);
 
@@ -164,4 +168,51 @@ test('user-api mutation, shelf, favorites, pairing and validation routes work en
   const redeemRes = await reqJson('POST', '/api/auth/pairing/redeem', { code: pairJson.code, deviceName: 'Paired Phone' }, {});
   assert.equal(redeemRes.status, 200);
   assert.ok((await redeemRes.json()).deviceToken, 'redeem issues a device token');
+
+  // Use real book resolution and a local transport stub. Never contact an SMTP server.
+  const root = fs.mkdtempSync(path.join(process.env.DATA_DIR, 'mail-'));
+  db.prepare('UPDATE sources SET path = ? WHERE id = 1').run(root);
+  db.exec("UPDATE books SET archive_name = '', file_name = 'first', ext = 'txt' WHERE id = 's1:1'");
+  fs.writeFileSync(path.join(root, 'first.txt'), 'first volume');
+  setSmtpSettings({ host: 'smtp.invalid', port: 587, from: 'test@example.org' });
+  let fail = true;
+  t.mock.method(nodemailer, 'createTransport', () => ({
+    close() {},
+    async sendMail(mail) {
+      assert.equal(mail.attachments.length, 1);
+      if (fail) throw new Error('test rejection');
+    }
+  }));
+  const options = async () => (await reqJson('GET', '/api/ereader-email?bookId=s1%3A1')).json();
+  assert.equal((await options()).configured, true);
+  assert.ok((await options()).formats.includes('txt'));
+  const send = () => reqJson('POST', '/api/send-to-ereader/s1:1', { format: 'txt' });
+  assert.ok((await send()).status >= 400);
+  assert.equal((await options()).sentAt, null);
+  fail = false;
+  const batch = await (await reqJson('POST', '/api/send-to-ereader/batch', { ids: ['s1:1', 's1:2'], format: 'txt' })).json();
+  assert.equal(batch.attached, 1, JSON.stringify(batch));
+  assert.equal(batch.skipped, 1);
+  assert.deepEqual(batch.sentIds, ['s1:1']);
+  assert.ok((await options()).sentAt);
+  assert.equal((await send()).status, 200);
+  const review = await (await reqJson('GET', '/api/reading-stats/year?year=all')).json();
+  assert.equal(review.sent.count, 1);
+  assert.equal(review.sent.items[0].id, 's1:1');
+  assert.equal(getUserStats('admin').sentCount, 1);
+  assert.match(review.sent.items[0].series, /1/);
+  const old = db.prepare(`INSERT INTO ereader_sends VALUES ('admin', ?, '2020', ?, 'test', 'series', 'txt', '2020-12-01T10:00:00Z')`);
+  old.run('s1:1', 'previous title');
+  for (let i = 0; i < 31; i++) old.run('old' + i, 'Volume ' + i);
+  const all = getUserYearReview('admin', 'all');
+  assert.equal(all.sent.count, 32);
+  const page = await (await reqJson('GET', '/api/reading-stats/year?year=all&sentOnly=1&sentPage=2')).json();
+  assert.deepEqual(Object.keys(page), ['sent']);
+  assert.equal(page.sent.items.length, 2);
+  assert.equal(all.sent.items.length, 30);
+  assert.equal(all.sent.items[0].title, 'Том первый');
+  assert.ok(all.years.includes(2020));
+  assert.equal(getUserYearReview('admin', 2020, 2).sent.items.length, 2);
+  assert.equal(getUserYearReview('another-user', 'all').sent.count, 0);
+  assert.match(renderYearReviewBody({ ...review, total: 0 }), /id="sent-books"/);
 });

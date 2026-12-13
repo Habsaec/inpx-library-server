@@ -417,6 +417,17 @@ function rememberEreaderFormat(format) {
   try { localStorage.setItem(EREADER_FORMAT_KEY, String(format || '')); } catch { /* private mode */ }
 }
 
+function markEreaderSent(ids) {
+  const sent = new Set(ids);
+  for (const card of document.querySelectorAll('.card, .author-flibusta-book')) {
+    if (!sent.has(resolveBookIdFromElement(card)) || card.querySelector('.ereader-sent')) continue;
+    const label = document.createElement('span');
+    label.className = 'ereader-sent';
+    label.textContent = '✓ ' + uiT('yearReview.sent');
+    card.querySelector('.meta h3, .author-flibusta-title')?.after(label);
+  }
+}
+
 function attachSendToEreader() {
   if (attachSendToEreader._bound) return;
   attachSendToEreader._bound = true;
@@ -497,6 +508,7 @@ function attachSendToEreader() {
           const res = await fetch(apiSendToEreaderPath(bookId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ format }) });
           const data = await res.json();
           if (res.ok) {
+            markEreaderSent([bookId]);
             showToast(data.message || uiT('app.emailSent'), 'success');
             forceClose();
           } else {
@@ -664,6 +676,7 @@ function attachSendBatchToEreader() {
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
+          markEreaderSent(data.sentIds || []);
           let msg = data.message || uiT('app.emailSent');
           if (data.partial && data.skipped > 0) {
             msg += ' ' + uiTp('app.emailPartialSkipped', { skipped: data.skipped, requested: data.requested });

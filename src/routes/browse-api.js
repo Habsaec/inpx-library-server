@@ -1,6 +1,8 @@
 /**
  * JSON API каталога и подсказок поиска (браузерный каталог).
  */
+import { catalogBooks, authorEditions, countSuggestedWorks } from './catalog-editions.js';
+import { bookEditions } from '../editions.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { queryReaderAnnotations } from '../db.js';
 import { PAGE_CACHE_TTL_MS } from '../constants.js';
@@ -14,7 +16,7 @@ import {
   getAuthorFlibustaSourceId,
   getSourceRoot,
   getBooksByFacetCoalesced,
-  getBookById,
+  getBookById, getBooksByIds,
   getLibraryView,
   getSuggestions,
   listAuthors,
@@ -53,7 +55,7 @@ const AUTHOR_SIDECAR_MS = parseEnvTimeoutMs('AUTHOR_SIDECAR_TIMEOUT_MS', 2_500);
 const LIBRARY_BIG_PAGE_VIEWS = new Set(['continue', 'read', 'want', 'rated']);
 
 export function registerBrowseApiRoutes(app) {
-  app.get('/api/search/suggest', requireBrowseAuth, (req, res) => {
+  app.get('/api/search/suggest', requireBrowseAuth, asyncHandler(async (req, res) => {
     const q = String(req.query.q || '').trim();
     if (q.length < 2) return res.json({ books: [], authors: [], series: [] });
     const field = ['books', 'authors', 'series'].includes(String(req.query.field || ''))
@@ -62,12 +64,13 @@ export function registerBrowseApiRoutes(app) {
     /* Подсказки на каждый ввод: повтор префикса (backspace, повторный фокус, другой пользователь)
        не должен снова проходить FTS и каталоги авторов/серий. */
     const langs = effectiveContentLangs(req.user?.username);
-    res.json(getCachedPageData(
+    const suggestions = await getCachedPageDataAsync(
       `api:search:suggest:${contentLangCacheKey(langs)}:${field}:${q.toLowerCase()}`,
-      () => getSuggestions(q, 5, field, langs),
+      () => countSuggestedWorks(getSuggestions(q, 5, field, langs), langs),
       PAGE_CACHE_TTL_MS
-    ));
-  });
+    );
+    res.json({ ...suggestions, books: catalogBooks(req, suggestions.books, { langs }) });
+  }));
 
   /** Search section totals (books / authors / series). `routeField` is always null. */
   app.get('/api/search', requireBrowseAuth, (req, res) => {
@@ -140,12 +143,13 @@ export function registerBrowseApiRoutes(app) {
     const username = user?.username || '';
     const langFilter = resolveContentLangFilter(username, lang);
     const libraryOpts = {
+      groupEditions: canUseSharedCache,
       page, pageSize, sort, order, genre, genreMode,
       lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
     };
     const result = canUseSharedCache
       ? getStaleOrSchedule(
-        `library:${view}:v7:sort:${sort}:${order}:f:${filterKey}:page:${page}:size:${pageSize}`,
+        `library:${view}:grouped:sort:${sort}:${order}:f:${filterKey}:page:${page}:size:${pageSize}`,
         () => getLibraryView(view, libraryOpts),
         PAGE_CACHE_TTL_MS,
         { total: 0, items: [] }
@@ -163,7 +167,8 @@ export function registerBrowseApiRoutes(app) {
             { total: 0, items: [] }
           )
           : getLibraryView(view, { ...libraryOpts, username, type });
-    const json = { items: result.items, total: result.total, page, pageSize };
+    const items = canUseSharedCache ? catalogBooks(req, result.items, { ...libraryOpts, cutoff: result.cutoff }) : result.items;
+    const json = { items, total: result.total, page, pageSize };
     if (result.computing) json.computing = true;
     res.json(json);
   });
@@ -193,17 +198,19 @@ export function registerBrowseApiRoutes(app) {
     const hideReadUser = resolveHideReadUser(req);
     const cacheKey = `api:catalog:v4:${field}:${sort}:${order}:${genre}:${genreMode}:${letter}:${lang}:${contentLangCacheKey(effectiveContentLangs(username))}:${format}:${year}:${minRate}:${hasSeries}:${query}:p${page}:s${pageSize}:r:${hideReadUser}`;
     if (isBookField) {
-      await warmBrowseTotal({ query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser });
+      await warmBrowseTotal({ groupEditions: true, query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser });
     }
     const result = getCachedPageData(
       cacheKey,
       () => searchCatalog({
+        groupEditions: true,
         query, page, pageSize, field, sort, order, genre, genreMode, letter,
         lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
       }),
       PAGE_CACHE_TTL_MS
     );
-    const payload = { items: result.items, total: result.total, page, pageSize, field: result.field };
+    const items = isBookField ? catalogBooks(req, result.items, { ...langFilter, genre, genreMode, format, year, minRate, hasSeries, hideReadUser }) : result.items;
+    const payload = { items, total: result.total, page, pageSize, field: result.field };
     if (result.searchHints) payload.searchHints = result.searchHints;
     res.json(payload);
   }));
@@ -287,7 +294,7 @@ export function registerBrowseApiRoutes(app) {
       const order = String(req.query.order || '');
       const flibSourceId = getAuthorFlibustaSourceId(value);
       const facetRoot = flibSourceId != null ? getSourceRoot(flibSourceId) : '';
-      const [grouped, bioHtml, portrait] = await Promise.all([
+      const [cachedAuthor, bioHtml, portrait] = await Promise.all([
         getAuthorBooksGroupedCoalesced(value, sort, order, {
           page: 1, pageSize: 48, langs: effectiveContentLangs(req.user?.username), hideReadUser: resolveHideReadUser(req)
         }),
@@ -309,6 +316,7 @@ export function registerBrowseApiRoutes(app) {
       /* Always include books[] per series — Android/list UI groups titles under series (Flibusta-style).
          lean=1 keeps summaries only (name/displayName/bookCount) for lightweight callers. */
       const lean = String(req.query.lean || '') === '1';
+      const grouped = authorEditions(req, cachedAuthor, { hideReadUser: resolveHideReadUser(req) }, lean);
       res.json({
         series: (grouped.series || []).map((s) => ({
           name: s.name,
@@ -353,11 +361,15 @@ export function registerBrowseApiRoutes(app) {
       }
       const langFilter = resolveContentLangFilter(req.user?.username, lang);
       const result = await getBooksByFacetCoalesced({
+        groupEditions: req.query.editions !== 'all',
         facet, value, page, pageSize, sort, order, author,
         lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, genre,
         hideReadUser: resolveHideReadUser(req)
       });
-      res.json({ items: result.items, total: result.total, page, pageSize });
+      const items = req.query.editions === 'all' ? result.items : catalogBooks(req, result.items, {
+        ...langFilter, facet, value, author, format, year, minRate, hasSeries, genre, hideReadUser: resolveHideReadUser(req)
+      });
+      res.json({ items, total: result.total, page, pageSize });
     } catch (error) {
       next(error);
     }
@@ -369,7 +381,7 @@ export function registerBrowseApiRoutes(app) {
     if (!book) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    res.json({
+    const metadata = (book) => ({
       id: book.id,
       title: book.title,
       authors: book.authors,
@@ -381,6 +393,7 @@ export function registerBrowseApiRoutes(app) {
       seriesNo: book.seriesNo || '',
       seriesList: book.seriesList || [],
       ext: book.ext,
+      lang: book.lang,
       date: book.date,
       libRate: book.libRate,
       size: book.size,
@@ -388,6 +401,12 @@ export function registerBrowseApiRoutes(app) {
       // additive, only once the cover has been seen: dominant color + 8×12 blurred placeholder
       ...(book.coverColor ? { coverColor: book.coverColor } : {}),
       ...(book.coverLqip ? { coverLqip: book.coverLqip } : {}),
+    });
+    const choices = bookEditions(book.id);
+    const books = choices.length ? getBooksByIds(choices.map(item => item.id)) : null;
+    res.json({
+      ...metadata(book),
+      ...(books ? { editions: choices.map(item => books.get(item.id)).filter(Boolean).map(metadata) } : {}),
     });
   });
 }

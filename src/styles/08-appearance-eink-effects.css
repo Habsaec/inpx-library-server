@@ -2181,6 +2181,13 @@ html[data-theme="light"] .card-cover-actions .download-menu-trigger:hover {
   left: 0;
   right: 0;
   min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.card-cover-actions .download-menu[data-menu-placement="below"] .download-menu-popover {
+  top: calc(100% + 6px);
+  bottom: auto;
 }
 
 /* Preferred-format split button: the menu hangs off the narrow ▾ caret, and left/right 0 made it exactly as wide
@@ -2562,10 +2569,10 @@ html[data-ui-manuscript="0"] .magic-manuscript {
 /* Home quote mirrors the continue-reading card (cover column + text column) so the swap does not jump */
 .welcome-hero-banner {
   display: grid;
-  grid-template-columns: 200px 1fr;
-  gap: 40px;
+  grid-template-columns: 144px minmax(0, 1fr);
+  gap: 32px;
   align-items: center;
-  padding: 32px 36px;
+  padding: 22px 32px;
 }
 
 .welcome-hero-cover {
@@ -2578,6 +2585,7 @@ html[data-ui-manuscript="0"] .magic-manuscript {
 
 .welcome-hero-content {
   display: grid;
+  justify-items: start;
   gap: 10px;
   max-width: none;
   min-width: 0;
@@ -2960,23 +2968,13 @@ html[data-theme="light"] .book-detail-shell > .book-detail-main {
 
 @media (max-width: 900px) {
   .welcome-hero-banner {
-    grid-template-columns: 1fr;
-    gap: 20px;
-    padding: 24px 20px;
-    text-align: center;
+    grid-template-columns: clamp(80px, 26vw, 128px) minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px 10px;
   }
 
-  .welcome-hero-cover {
-    max-width: 120px;
-  }
-
-  .welcome-hero-content {
-    justify-items: center;
-  }
-
-  .welcome-hero-quote {
-    font-size: 1.375rem;
-  }
+  .welcome-hero-author { margin-top: 0; }
+  .welcome-hero-quote { font-size: clamp(1.05rem, 4vw, 1.375rem); }
 }
 
 @media (max-width: 900px) {
@@ -3694,7 +3692,7 @@ html[data-ui-typography="1"] .admin-appearance-layout .admin-tab-panel {
 
 /* 3D book covers (mouse + motion allowed only): flat at rest, the book turns on hover.
    Wrapper gets a page edge (::before) and a back plate (::after); cards: .card-cover wraps
-   cover + hover actions, all lifted in front of the page edge.
+   the cover; hover actions are siblings in the still wrapper so menus never turn.
    At rest a cover is plain 2D — no preserve-3d, no translateZ, no edge / plate boxes — so a page
    with hundreds of covers is not hundreds of GPU layers (that made every page sluggish on weaker
    GPUs or without hardware acceleration). 3D switches on only for the book under the pointer and
@@ -3809,27 +3807,17 @@ html[data-ui-typography="1"] .admin-appearance-layout .admin-tab-panel {
     }
   }
 
-  /* The cover and the hover actions sit in front of the edge only while turning; afterwards they
-     drop back flat (the cover keeps its spotlight / shadow transitions). */
+  /* The cover sits in front of the edge only while turning; afterwards it drops back flat
+     (keeping its spotlight / shadow transitions). Actions stay outside the 3D context. */
   html:not([data-ui-book3d="0"]) .book-3d-body > .cover,
   html:not([data-ui-book3d="0"]) .card-cover > .cover {
     transition: transform 0s linear 0.6s, box-shadow 0.35s var(--ease-premium), --spot 0.35s var(--ease-premium);
-  }
-
-  html:not([data-ui-book3d="0"]) .card-cover-actions {
-    transition: opacity 0.16s ease-out, transform 0s linear 0.6s;
   }
 
   html:not([data-ui-book3d="0"]) .book-3d:hover .book-3d-body > .cover,
   html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover > .cover,
   html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover > .cover {
     transform: translateZ(calc(var(--bk-depth) / 2));
-    transition-delay: 0s;
-  }
-
-  html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover-actions,
-  html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover-actions {
-    transform: translateZ(calc(var(--bk-depth) / 2 + 1px));
     transition-delay: 0s;
   }
 
@@ -4115,3 +4103,114 @@ html[data-ui-typography="1"] .admin-appearance-layout .admin-tab-panel {
 html {-webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;}
 button, a, [role="button"] {touch-action: manipulation;}
 button, [role="button"] {-webkit-touch-callout: none; user-select: none; -webkit-user-select: none;}
+
+/* Keep the illustrated masthead on the home screen and give interior pages room for books. */
+@media (max-width: 900px) {
+  html[data-ui-header="1"] body:has(.catalog-page-intro, .book-detail-shell) .site-header-banner {
+    display: none;
+  }
+
+  .book-detail-shell:has(.book-detail-cover.book-3d) > .book-detail-main {
+    display: grid;
+    grid-template-columns: clamp(94px, 30vw, 168px) minmax(0, 1fr);
+    gap: 0 16px;
+    align-items: start;
+  }
+
+  .book-detail-shell .book-detail-main > .book-detail-cover.book-3d {
+    grid-area: 1 / 1 / 5 / 2;
+    width: 100%;
+    margin: 0;
+  }
+
+  .book-detail-shell .book-detail-cover.book-3d + .book-detail-content { display: contents; }
+  .book-detail-cover.book-3d + .book-detail-content > * { grid-column: 1 / -1; min-width: 0; }
+  .book-detail-cover.book-3d + .book-detail-content > :is(.book-detail-title, .book-deleted-note, .author, .book-detail-summary) {
+    grid-column: 2;
+    text-align: start;
+    justify-content: flex-start;
+    overflow-wrap: anywhere;
+  }
+  .book-detail-cover.book-3d + .book-detail-content > .book-my-rating { order: 4; justify-content: space-between; }
+  .book-detail-cover.book-3d + .book-detail-content > .book-detail-progress { order: 4; }
+  .book-detail-cover.book-3d ~ .book-edit-disclosure { order: 10; grid-column: 1 / -1; }
+  .book-detail-cover.book-3d + .book-detail-content .my-rating-star { width: 36px; }
+  .book-detail-cover.book-3d + .book-detail-content .book-my-rating-label { margin-right: auto; }
+  :is(.book-detail-cover.book-3d, .hero-card-cover-side) .cover-fallback-title {
+    font-size: calc(clamp(.6rem, 7cqi, 1rem) * var(--cover-title-scale, 1));
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    flex-shrink: 0;
+  }
+  :is(.book-detail-cover.book-3d, .hero-card-cover-side) .cover-fallback-author {
+    font-size: clamp(.45rem, 4.2cqi, .875rem);
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+
+@media (max-width: 600px) {
+  .catalog-page-intro:has(> .catalog-filter-panel) {
+    row-gap: 8px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+  .catalog-page-intro .catalog-filter-shell > .catalog-filter-summary,
+  .catalog-page-intro .catalog-filter-shell[open] > .catalog-filter-summary {
+    padding-inline: 8px;
+    gap: 4px;
+    font-size: .8125rem;
+  }
+  .catalog-page-intro:has(> .catalog-filter-panel) > .actions {
+    flex: 1 1 205px;
+    gap: 5px;
+  }
+  .catalog-page-intro .actions .sort-control {
+    display: flex;
+    flex: 1 1 105px;
+    min-width: 0;
+    gap: 5px;
+  }
+  .catalog-page-intro .actions .sort-control select {
+    width: 0;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding-inline: 7px;
+    font-size: .8125rem;
+  }
+  .catalog-page-intro > .catalog-filter-panel:has(.catalog-filter-active) {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+  .catalog-page-intro .catalog-filter-bar,
+  .catalog-page-intro .catalog-filter-active,
+  .catalog-page-intro .catalog-filter-chip {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .catalog-page-intro .catalog-filter-active { flex: 1 1 100%; }
+  .catalog-page-intro + .search-nav { margin-block: 6px; }
+  .search-nav ~ .list-context-hint { margin-block: 6px 10px; }
+  .catalog-smart-save .shelf-create-form { flex-wrap: wrap; }
+  .catalog-smart-save input { min-width: 0; width: 100%; }
+}
+
+.catalog-filter-icon { display: none; }
+@media (max-width: 374px) {
+  .catalog-filter-icon { display: block; }
+  .catalog-filter-shell > .catalog-filter-summary::after { display: none; }
+  .catalog-filter-shell > .catalog-filter-summary { min-width: 44px; justify-content: center; }
+  .catalog-filter-summary-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (min-width: 901px) {
+  body:has(.catalog-page-intro, .book-detail-shell) .site-header-banner:has(picture) {
+    max-height: 108px;
+  }
+}

@@ -42,7 +42,6 @@ import { resolveConfiguredPublicBaseUrl, resolvePublicBaseUrl, sendPasswordReset
 import { formatSmtpErrorMeta } from '../services/email.js';
 import { createKosyncPassword, hasKosyncPassword, revokeKosyncPassword } from '../kosync.js';
 import { getUserHomeLayout, setUserHomeLayout, moveHomeSection, reorderHomeSections, WEB_HOME_SECTION_IDS } from '../home-layout.js';
-import { DEVICE_TOKEN_LIMIT, listDeviceTokens, revokeDeviceToken } from '../services/device-tokens.js';
 
 /** Only the current catalog URL, without a view override, so the saved preference applies. */
 function safeCatalogViewReturn(value) {
@@ -120,9 +119,9 @@ async function verifyRecaptcha(token, secretKey) {
 export function registerAuthRoutes(app, deps) {
   const { getCachedStats } = deps;
 
-  function buildProfileData(user, flash = '', csrfToken = '', year = new Date().getFullYear()) {
+  function buildProfileData(user, flash = '', csrfToken = '', year = new Date().getFullYear(), sentPage = 1) {
     /* statistics tab = «Итоги года» for the chosen year or 'all' (GET /api/reading-stats/year data) */
-    const review = getUserYearReview(user.username, year);
+    const review = getUserYearReview(user.username, year, sentPage);
     attachCoverTones([...review.covers, review.first, review.last, review.favorite].filter(Boolean));
     return {
       user,
@@ -170,8 +169,6 @@ export function registerAuthRoutes(app, deps) {
         .map((format) => [format, FORMAT_LABELS[format] || format.toUpperCase()]),
       telegramDigest: getUserTelegramDigest(user.username),
       homeLayout: getUserHomeLayout(user.username),
-      devices: listDeviceTokens(user.username),
-      deviceLimit: DEVICE_TOKEN_LIMIT,
       flash,
       csrfToken,
       ...extra
@@ -419,7 +416,7 @@ export function registerAuthRoutes(app, deps) {
 
   app.get('/profile', requireWebAuth, (req, res) => {
     const year = req.query.year === 'all' ? 'all' : (Number(req.query.year) || new Date().getFullYear());
-    res.send(renderProfile(buildProfileData(req.user, '', req.csrfToken || '', year)));
+    res.send(renderProfile(buildProfileData(req.user, '', req.csrfToken || '', year, req.query.sentPage)));
   });
 
   app.post('/profile/reading-goal', requireWebAuth, (req, res) => {
@@ -490,12 +487,6 @@ export function registerAuthRoutes(app, deps) {
   app.post('/profile/kosync-password/revoke', requireWebAuth, (req, res) => {
     revokeKosyncPassword(req.user.username);
     res.send(renderSettingsPage(req, t('profile.kosync.revoked'), req.csrfToken || '', 'account'));
-  });
-
-  /* A lost Android reader kept one of the ten device slots: revoke it from the profile. */
-  app.post('/profile/devices/:tokenId/revoke', requireWebAuth, (req, res) => {
-    revokeDeviceToken(req.user.username, req.params.tokenId);
-    res.send(renderSettingsPage(req, t('profile.devices.revoked'), req.csrfToken || '', 'account'));
   });
 
   app.post('/profile/content-langs', requireWebAuth, (req, res) => {

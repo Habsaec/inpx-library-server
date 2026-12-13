@@ -1108,62 +1108,37 @@ html[data-theme="light"] .sidebar-overlay {
     font-size: 1.25rem;
   }
 
-  .premium-hero-card {
-    grid-template-columns: 1fr;
-    gap: 24px;
-    padding: 24px 20px;
-    text-align: center;
+  .premium-hero-card.hero-carousel {
+    gap: 4px;
+    padding: 14px 10px 10px;
   }
+
+  .hero-carousel-head { padding-left: 4px; }
 
   .hero-carousel-slide {
-    grid-template-columns: 1fr;
-    gap: 16px;
-    text-align: center;
-    padding-left: 8px;
-    padding-right: 8px;
+    grid-template-columns: clamp(88px, 29vw, 146px) minmax(0, 1fr);
+    gap: 14px;
+    padding: 4px;
+    align-items: start;
   }
 
-  .hero-carousel-head {
-    justify-content: center;
-    text-align: center;
-    padding-left: 0;
+  .hero-carousel .hero-card-info-side {
+    justify-items: start;
+    min-width: 0;
+    text-align: start;
   }
 
-  .hero-carousel-all {
-    margin-left: 0;
-    width: 100%;
+  .hero-carousel .hero-card-title {
+    font-size: clamp(1.125rem, 5vw, 1.4rem);
+    overflow-wrap: anywhere;
   }
 
-  .hero-card-info-side {
-    justify-items: center;
-  }
-
-  .hero-card-author .author-popover-trigger {
-    margin-inline: auto;
-  }
-
-  .hero-card-annotation {
-    max-width: 36ch;
-    text-align: center;
-  }
-
-  .hero-card-progress {
-    width: 100%;
-    max-width: 320px;
-  }
-
-  .hero-card-actions {
-    width: 100%;
-    flex-direction: column;
-  }
-
+  .hero-card-progress { width: 100%; }
+  .hero-card-actions { flex-wrap: wrap; gap: 6px; }
   .premium-hero-card .hero-card-actions .button {
-    width: 100%;
+    min-height: 44px;
+    padding-inline: 12px;
     justify-content: center;
-  }
-  .hero-cover-link {
-    max-width: 180px;
-    margin-inline: auto;
   }
 
   .grid {
@@ -1229,7 +1204,8 @@ html[data-theme="light"] .sidebar-overlay {
   .book-detail-shell:not(.author-facet-hero) .book-detail-title { order: 1; }
   .book-detail-shell:not(.author-facet-hero) .book-deleted-note { order: 2; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-content > .author { order: 3; }
-  .book-detail-shell:not(.author-facet-hero) .book-detail-summary { order: 4; }
+  .book-detail-shell:not(.author-facet-hero) .book-detail-summary,
+  .book-detail-shell:not(.author-facet-hero) .book-editions { order: 4; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-content > .actions-primary { order: 5; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-content > .book-detail-corner-actions { order: 6; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-annotation { order: 7; text-align: start; }

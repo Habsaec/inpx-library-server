@@ -1151,6 +1151,30 @@ function _closeAllDownloadMenus(except = null) {
   }
 }
 
+// Cover menus stay flat and fit the viewport even with every conversion format enabled.
+function fitCardDownloadMenu(menu) {
+  if (!menu.closest('.card-cover-actions, .book-detail-shell .actions-primary')) return;
+  const popover = menu.querySelector('.download-menu-popover');
+  if (!popover) return;
+  if (!menu.open) {
+    delete menu.dataset.menuPlacement;
+    popover.style.removeProperty('max-height');
+    return;
+  }
+  const rect = menu.getBoundingClientRect();
+  const bottomNav = document.querySelector('.bottom-nav')?.getBoundingClientRect();
+  const viewportBottom = bottomNav?.height ? Math.min(window.innerHeight, bottomNav.top) : window.innerHeight;
+  const topbar = document.querySelector('[data-topbar]')?.getBoundingClientRect();
+  const above = Math.max(0, rect.top - Math.max(0, topbar?.bottom || 0) - 14);
+  const below = Math.max(0, viewportBottom - rect.bottom - 14);
+  const fitsBelow = popover.scrollHeight + 2 <= below;
+  const opensAbove = menu.closest('.card-cover-actions')
+    ? popover.scrollHeight + 2 <= above || above >= below
+    : !fitsBelow && above > below;
+  menu.dataset.menuPlacement = opensAbove ? 'above' : 'below';
+  popover.style.maxHeight = `${Math.floor(opensAbove ? above : below)}px`;
+}
+
 function attachDownloadMenus(scope = document) {
   const menus = [...scope.querySelectorAll('.download-menu')];
   if (!menus.length) {
@@ -1179,6 +1203,7 @@ function attachDownloadMenus(scope = document) {
     };
 
     menu.addEventListener('toggle', () => {
+      fitCardDownloadMenu(menu);
       if (menu.open) {
         cancelScheduledClose();
         _closeAllDownloadMenus(menu);
@@ -1209,6 +1234,13 @@ function attachDownloadMenus(scope = document) {
 
   if (!attachDownloadMenus._globalBound) {
     attachDownloadMenus._globalBound = true;
+    const fitOpenMenus = () => {
+      for (const menu of document.querySelectorAll('.card-cover-actions .download-menu[open], .book-detail-shell .actions-primary .download-menu[open]')) {
+        fitCardDownloadMenu(menu);
+      }
+    };
+    window.addEventListener('resize', fitOpenMenus);
+    window.addEventListener('scroll', fitOpenMenus, { passive: true });
     document.addEventListener('click', (event) => {
       const target = event.target;
       if (!(target instanceof Element)) {
@@ -3438,8 +3470,12 @@ function attachSearchHistory() {
         const itemId = `search-suggest-book-${seq++}`;
         const href = bookPagePath(book.id);
         return `<button type="button" class="suggest-item" id="${itemId}" data-suggest-item data-suggest-href="${escapeHtml(href)}" data-suggest-query="${escapeHtml(book.title || q)}" role="option">
-          <span class="suggest-item-title">${escapeHtml(book.title || '')}</span>
-          <span class="suggest-item-sub">${escapeHtml(book.authors || '')}</span>
+          <img class="suggest-cover" data-img-error="fallback" data-fallback-src="${escapeHtml(coverFallbackPair()[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'])}" src="${apiBookPath(book.id, 'cover-thumb')}" width="32" height="46" alt="" decoding="async">
+          <span class="suggest-copy">
+            <span class="suggest-item-title">${escapeHtml(book.title || '')}</span>
+            <span class="suggest-item-sub">${escapeHtml(uiFormatAuthorsLabel(book.authorsList, book.authors))}</span>
+          </span>
+          ${book.editionCount > 1 ? `<span class="suggest-count">${escapeHtml(uiT('book.editions'))} · ${Number(book.editionCount)}</span>` : ''}
         </button>`;
       });
       const authorRows = (lastApi.authors || []).slice(0, 4).map((row) => {
@@ -3526,6 +3562,8 @@ function attachSearchHistory() {
 
   input.addEventListener('input', () => {
     if (document.activeElement !== input) return;
+    suggestSeq++;
+    lastApi = { books: [], authors: [], series: [] };
     render();
     window.clearTimeout(suggestTimer);
     suggestTimer = window.setTimeout(fetchSuggest, 320);
@@ -4114,10 +4152,13 @@ function renderCardHtml(book, { batchSelect = false, seriesContext = null, readA
       ${getReadBookIdSet().has(book.id) ? `<span class="read-badge">${READ_BADGE_SVG}</span>` : ''}
       ${coverRating}
     </a>
+    </div>
     <div class="card-cover-actions">${downloadMenu}${renderCardCoverSecondaryAction(book, cardAttrs)}</div>
-    </div></div>
+    </div>
     <div class="meta">
       <h3><a href="${bookPagePath(book.id)}">${title}</a></h3>
+      ${book.editionCount > 1 ? `<a class="edition-count" href="${bookPagePath(book.id)}">${escapeHtml(uiT('book.editions'))} · ${Number(book.editionCount)}</a>` : ''}
+      ${book.sentToEreader ? `<span class="ereader-sent">✓ ${escapeHtml(uiT('yearReview.sent'))}</span>` : ''}
       <div class="author">${book.authors ? uiRenderAuthorLinks(book.authorsList, book.authors, `ajax-a-${book.id}`) : escapeHtml(uiT('book.authorUnknown'))}</div>
       ${bookLangBadgeHtml(book) ? `<div class="card-lang">${bookLangBadgeHtml(book)}</div>` : ''}
       ${showSeries ? `<div class="card-series">${uiRenderSeriesLinks(book.seriesList, `ajax-s-${book.id}`, authorKey)}</div>` : ''}
@@ -4177,6 +4218,7 @@ function renderListRowHtml(book, { batchSelect = false } = {}) {
   const cardAttrs = bookRefAttr;
   return `<li class="author-flibusta-book" ${cardAttrs}>
     ${batchCb}<a class="author-flibusta-title" href="${bookPagePath(book.id)}">${title}</a>
+    ${book.sentToEreader ? `<span class="ereader-sent">✓ ${escapeHtml(uiT('yearReview.sent'))}</span>` : ''}
     ${authorHtml}${rating}<span class="muted author-flibusta-meta">${langBadge}${langBadge ? '<span class="author-flibusta-meta-sep">·</span>' : ''}${ext}</span>${actions}
   </li>`;
 }
@@ -5383,6 +5425,17 @@ function rememberEreaderFormat(format) {
   try { localStorage.setItem(EREADER_FORMAT_KEY, String(format || '')); } catch { /* private mode */ }
 }
 
+function markEreaderSent(ids) {
+  const sent = new Set(ids);
+  for (const card of document.querySelectorAll('.card, .author-flibusta-book')) {
+    if (!sent.has(resolveBookIdFromElement(card)) || card.querySelector('.ereader-sent')) continue;
+    const label = document.createElement('span');
+    label.className = 'ereader-sent';
+    label.textContent = '✓ ' + uiT('yearReview.sent');
+    card.querySelector('.meta h3, .author-flibusta-title')?.after(label);
+  }
+}
+
 function attachSendToEreader() {
   if (attachSendToEreader._bound) return;
   attachSendToEreader._bound = true;
@@ -5463,6 +5516,7 @@ function attachSendToEreader() {
           const res = await fetch(apiSendToEreaderPath(bookId), { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ format }) });
           const data = await res.json();
           if (res.ok) {
+            markEreaderSent([bookId]);
             showToast(data.message || uiT('app.emailSent'), 'success');
             forceClose();
           } else {
@@ -5630,6 +5684,7 @@ function attachSendBatchToEreader() {
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
+          markEreaderSent(data.sentIds || []);
           let msg = data.message || uiT('app.emailSent');
           if (data.partial && data.skipped > 0) {
             msg += ' ' + uiTp('app.emailPartialSkipped', { skipped: data.skipped, requested: data.requested });

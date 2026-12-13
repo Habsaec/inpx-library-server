@@ -1716,11 +1716,11 @@ form.is-dirty button[type="submit"]::after {
     --gs-fill: var(--field-bg);
     --gs-line: var(--border);
     --gs-ease: cubic-bezier(0.32, 1.25, 0.5, 1);
-    --gs-h: 32px;
+    --gs-h: 36px;
     --gs-gap: 46px;
     position: relative;
     display: block;
-    width: 120px;
+    width: min(320px, 100%);
     height: var(--gs-h);
     transition: width 0.6s var(--gs-ease);
   }
@@ -2032,7 +2032,47 @@ form.is-dirty button[type="submit"]::after {
   min-height: 44px;
 }
 
-.suggest-item:hover,
+.search-suggest-dropdown button.suggest-item {
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  justify-content: flex-start;
+}
+
+.suggest-cover {
+  flex: none;
+  object-fit: cover;
+  border-radius: 3px;
+  background: var(--surface);
+}
+
+.suggest-copy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+
+.suggest-copy .suggest-item-sub {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 400;
+}
+
+.suggest-count {
+  flex: none;
+  font-size: .75rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.search-suggest-dropdown button.suggest-item:hover,
+.search-suggest-dropdown button.suggest-item.suggest-active,
 .suggest-item.suggest-active {
   background: var(--ui-glass-active-bg, color-mix(in srgb, var(--accent) 18%, var(--surface)));
   box-shadow: inset 0 0 0 1px var(--ui-glass-highlight-inset, color-mix(in srgb, var(--accent) 24%, transparent));
@@ -2927,7 +2967,7 @@ textarea:focus-visible {
   min-width: 0;
   outline: none;
   /* Vertical room only. Side room lives on the slide, so it scrolls away with the previous slide instead of showing it. */
-  padding: 20px 0 80px;
+  padding: 10px 0 72px;
   margin: 0 0 -64px;
 }
 
@@ -3349,6 +3389,10 @@ html[data-theme="light"] .actions-primary .button-primary:hover {
   background: transparent;
 }
 
+.card-cover-hit {
+  position: relative;
+}
+
 .card-cover {
   position: relative;
   transition: transform 0.35s var(--ease-premium);
@@ -3376,7 +3420,8 @@ html[data-theme="light"] .actions-primary .button-primary:hover {
 }
 
 .card:has(.download-menu[open]) {
-  z-index: 12;
+  /* Above the sticky search bar (90), below the sidebar (100) and dialogs. */
+  z-index: 95;
 }
 
 .book-detail-shell:has(.download-menu[open]) {
@@ -5767,23 +5812,6 @@ html[data-theme="light"] .page-link-active {
   min-width: 0;
 }
 
-/* Profile → Android devices: one row per issued reader token. */
-.profile-device-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.profile-device {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
 /* ?? Profile: identity hero ?? */
 .profile-identity {
   display: flex;
@@ -8089,6 +8117,24 @@ html[data-theme="light"] .page-link-active {
   font-weight: 600;
 }
 
+.book-editions {
+  text-align: start;
+  margin-block: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+.book-editions summary, .book-editions a {
+  cursor: pointer;
+  padding: 12px 14px;
+}
+.book-editions a { display: block; border-top: 1px solid var(--border); }
+.book-editions [aria-current] { color: inherit; font-weight: 700; }
+.book-editions [aria-current]::before { content: '✓ '; }
+.ereader-sent { display: block; color: var(--link); font-size: .78rem; font-weight: 600; }
+.edition-count { font-size: .8rem; color: var(--link); }
+
 .book-detail-summary {
   margin-top: 8px;
   color: var(--muted);
@@ -8230,6 +8276,13 @@ html[data-theme="light"] .page-link-active {
 
 .book-detail-shell .actions-primary .download-menu-popover {
   left: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.book-detail-shell .actions-primary .download-menu[data-menu-placement="above"] .download-menu-popover {
+  top: auto;
+  bottom: 100%;
 }
 
 .book-detail-shell .actions-primary .book-detail-send-menu .download-menu-popover {
@@ -9590,62 +9643,37 @@ html[data-theme="light"] .sidebar-overlay {
     font-size: 1.25rem;
   }
 
-  .premium-hero-card {
-    grid-template-columns: 1fr;
-    gap: 24px;
-    padding: 24px 20px;
-    text-align: center;
+  .premium-hero-card.hero-carousel {
+    gap: 4px;
+    padding: 14px 10px 10px;
   }
+
+  .hero-carousel-head { padding-left: 4px; }
 
   .hero-carousel-slide {
-    grid-template-columns: 1fr;
-    gap: 16px;
-    text-align: center;
-    padding-left: 8px;
-    padding-right: 8px;
+    grid-template-columns: clamp(88px, 29vw, 146px) minmax(0, 1fr);
+    gap: 14px;
+    padding: 4px;
+    align-items: start;
   }
 
-  .hero-carousel-head {
-    justify-content: center;
-    text-align: center;
-    padding-left: 0;
+  .hero-carousel .hero-card-info-side {
+    justify-items: start;
+    min-width: 0;
+    text-align: start;
   }
 
-  .hero-carousel-all {
-    margin-left: 0;
-    width: 100%;
+  .hero-carousel .hero-card-title {
+    font-size: clamp(1.125rem, 5vw, 1.4rem);
+    overflow-wrap: anywhere;
   }
 
-  .hero-card-info-side {
-    justify-items: center;
-  }
-
-  .hero-card-author .author-popover-trigger {
-    margin-inline: auto;
-  }
-
-  .hero-card-annotation {
-    max-width: 36ch;
-    text-align: center;
-  }
-
-  .hero-card-progress {
-    width: 100%;
-    max-width: 320px;
-  }
-
-  .hero-card-actions {
-    width: 100%;
-    flex-direction: column;
-  }
-
+  .hero-card-progress { width: 100%; }
+  .hero-card-actions { flex-wrap: wrap; gap: 6px; }
   .premium-hero-card .hero-card-actions .button {
-    width: 100%;
+    min-height: 44px;
+    padding-inline: 12px;
     justify-content: center;
-  }
-  .hero-cover-link {
-    max-width: 180px;
-    margin-inline: auto;
   }
 
   .grid {
@@ -9711,7 +9739,8 @@ html[data-theme="light"] .sidebar-overlay {
   .book-detail-shell:not(.author-facet-hero) .book-detail-title { order: 1; }
   .book-detail-shell:not(.author-facet-hero) .book-deleted-note { order: 2; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-content > .author { order: 3; }
-  .book-detail-shell:not(.author-facet-hero) .book-detail-summary { order: 4; }
+  .book-detail-shell:not(.author-facet-hero) .book-detail-summary,
+  .book-detail-shell:not(.author-facet-hero) .book-editions { order: 4; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-content > .actions-primary { order: 5; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-content > .book-detail-corner-actions { order: 6; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-annotation { order: 7; text-align: start; }
@@ -13750,6 +13779,13 @@ html[data-theme="light"] .card-cover-actions .download-menu-trigger:hover {
   left: 0;
   right: 0;
   min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.card-cover-actions .download-menu[data-menu-placement="below"] .download-menu-popover {
+  top: calc(100% + 6px);
+  bottom: auto;
 }
 
 /* Preferred-format split button: the menu hangs off the narrow ▾ caret, and left/right 0 made it exactly as wide
@@ -14131,10 +14167,10 @@ html[data-ui-manuscript="0"] .magic-manuscript {
 /* Home quote mirrors the continue-reading card (cover column + text column) so the swap does not jump */
 .welcome-hero-banner {
   display: grid;
-  grid-template-columns: 200px 1fr;
-  gap: 40px;
+  grid-template-columns: 144px minmax(0, 1fr);
+  gap: 32px;
   align-items: center;
-  padding: 32px 36px;
+  padding: 22px 32px;
 }
 
 .welcome-hero-cover {
@@ -14147,6 +14183,7 @@ html[data-ui-manuscript="0"] .magic-manuscript {
 
 .welcome-hero-content {
   display: grid;
+  justify-items: start;
   gap: 10px;
   max-width: none;
   min-width: 0;
@@ -14529,23 +14566,13 @@ html[data-theme="light"] .book-detail-shell > .book-detail-main {
 
 @media (max-width: 900px) {
   .welcome-hero-banner {
-    grid-template-columns: 1fr;
-    gap: 20px;
-    padding: 24px 20px;
-    text-align: center;
+    grid-template-columns: clamp(80px, 26vw, 128px) minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px 10px;
   }
 
-  .welcome-hero-cover {
-    max-width: 120px;
-  }
-
-  .welcome-hero-content {
-    justify-items: center;
-  }
-
-  .welcome-hero-quote {
-    font-size: 1.375rem;
-  }
+  .welcome-hero-author { margin-top: 0; }
+  .welcome-hero-quote { font-size: clamp(1.05rem, 4vw, 1.375rem); }
 }
 
 @media (max-width: 900px) {
@@ -15263,7 +15290,7 @@ html[data-ui-typography="1"] .admin-appearance-layout .admin-tab-panel {
 
 /* 3D book covers (mouse + motion allowed only): flat at rest, the book turns on hover.
    Wrapper gets a page edge (::before) and a back plate (::after); cards: .card-cover wraps
-   cover + hover actions, all lifted in front of the page edge.
+   the cover; hover actions are siblings in the still wrapper so menus never turn.
    At rest a cover is plain 2D — no preserve-3d, no translateZ, no edge / plate boxes — so a page
    with hundreds of covers is not hundreds of GPU layers (that made every page sluggish on weaker
    GPUs or without hardware acceleration). 3D switches on only for the book under the pointer and
@@ -15378,27 +15405,17 @@ html[data-ui-typography="1"] .admin-appearance-layout .admin-tab-panel {
     }
   }
 
-  /* The cover and the hover actions sit in front of the edge only while turning; afterwards they
-     drop back flat (the cover keeps its spotlight / shadow transitions). */
+  /* The cover sits in front of the edge only while turning; afterwards it drops back flat
+     (keeping its spotlight / shadow transitions). Actions stay outside the 3D context. */
   html:not([data-ui-book3d="0"]) .book-3d-body > .cover,
   html:not([data-ui-book3d="0"]) .card-cover > .cover {
     transition: transform 0s linear 0.6s, box-shadow 0.35s var(--ease-premium), --spot 0.35s var(--ease-premium);
-  }
-
-  html:not([data-ui-book3d="0"]) .card-cover-actions {
-    transition: opacity 0.16s ease-out, transform 0s linear 0.6s;
   }
 
   html:not([data-ui-book3d="0"]) .book-3d:hover .book-3d-body > .cover,
   html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover > .cover,
   html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover > .cover {
     transform: translateZ(calc(var(--bk-depth) / 2));
-    transition-delay: 0s;
-  }
-
-  html:not([data-ui-book3d="0"]) .card-cover-hit:hover .card-cover-actions,
-  html:not([data-ui-book3d="0"]) .card-cover-hit:has(:focus-visible) .card-cover-actions {
-    transform: translateZ(calc(var(--bk-depth) / 2 + 1px));
     transition-delay: 0s;
   }
 
@@ -15684,3 +15701,114 @@ html[data-ui-typography="1"] .admin-appearance-layout .admin-tab-panel {
 html {-webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;}
 button, a, [role="button"] {touch-action: manipulation;}
 button, [role="button"] {-webkit-touch-callout: none; user-select: none; -webkit-user-select: none;}
+
+/* Keep the illustrated masthead on the home screen and give interior pages room for books. */
+@media (max-width: 900px) {
+  html[data-ui-header="1"] body:has(.catalog-page-intro, .book-detail-shell) .site-header-banner {
+    display: none;
+  }
+
+  .book-detail-shell:has(.book-detail-cover.book-3d) > .book-detail-main {
+    display: grid;
+    grid-template-columns: clamp(94px, 30vw, 168px) minmax(0, 1fr);
+    gap: 0 16px;
+    align-items: start;
+  }
+
+  .book-detail-shell .book-detail-main > .book-detail-cover.book-3d {
+    grid-area: 1 / 1 / 5 / 2;
+    width: 100%;
+    margin: 0;
+  }
+
+  .book-detail-shell .book-detail-cover.book-3d + .book-detail-content { display: contents; }
+  .book-detail-cover.book-3d + .book-detail-content > * { grid-column: 1 / -1; min-width: 0; }
+  .book-detail-cover.book-3d + .book-detail-content > :is(.book-detail-title, .book-deleted-note, .author, .book-detail-summary) {
+    grid-column: 2;
+    text-align: start;
+    justify-content: flex-start;
+    overflow-wrap: anywhere;
+  }
+  .book-detail-cover.book-3d + .book-detail-content > .book-my-rating { order: 4; justify-content: space-between; }
+  .book-detail-cover.book-3d + .book-detail-content > .book-detail-progress { order: 4; }
+  .book-detail-cover.book-3d ~ .book-edit-disclosure { order: 10; grid-column: 1 / -1; }
+  .book-detail-cover.book-3d + .book-detail-content .my-rating-star { width: 36px; }
+  .book-detail-cover.book-3d + .book-detail-content .book-my-rating-label { margin-right: auto; }
+  :is(.book-detail-cover.book-3d, .hero-card-cover-side) .cover-fallback-title {
+    font-size: calc(clamp(.6rem, 7cqi, 1rem) * var(--cover-title-scale, 1));
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    flex-shrink: 0;
+  }
+  :is(.book-detail-cover.book-3d, .hero-card-cover-side) .cover-fallback-author {
+    font-size: clamp(.45rem, 4.2cqi, .875rem);
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+
+@media (max-width: 600px) {
+  .catalog-page-intro:has(> .catalog-filter-panel) {
+    row-gap: 8px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+  .catalog-page-intro .catalog-filter-shell > .catalog-filter-summary,
+  .catalog-page-intro .catalog-filter-shell[open] > .catalog-filter-summary {
+    padding-inline: 8px;
+    gap: 4px;
+    font-size: .8125rem;
+  }
+  .catalog-page-intro:has(> .catalog-filter-panel) > .actions {
+    flex: 1 1 205px;
+    gap: 5px;
+  }
+  .catalog-page-intro .actions .sort-control {
+    display: flex;
+    flex: 1 1 105px;
+    min-width: 0;
+    gap: 5px;
+  }
+  .catalog-page-intro .actions .sort-control select {
+    width: 0;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding-inline: 7px;
+    font-size: .8125rem;
+  }
+  .catalog-page-intro > .catalog-filter-panel:has(.catalog-filter-active) {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+  .catalog-page-intro .catalog-filter-bar,
+  .catalog-page-intro .catalog-filter-active,
+  .catalog-page-intro .catalog-filter-chip {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .catalog-page-intro .catalog-filter-active { flex: 1 1 100%; }
+  .catalog-page-intro + .search-nav { margin-block: 6px; }
+  .search-nav ~ .list-context-hint { margin-block: 6px 10px; }
+  .catalog-smart-save .shelf-create-form { flex-wrap: wrap; }
+  .catalog-smart-save input { min-width: 0; width: 100%; }
+}
+
+.catalog-filter-icon { display: none; }
+@media (max-width: 374px) {
+  .catalog-filter-icon { display: block; }
+  .catalog-filter-shell > .catalog-filter-summary::after { display: none; }
+  .catalog-filter-shell > .catalog-filter-summary { min-width: 44px; justify-content: center; }
+  .catalog-filter-summary-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (min-width: 901px) {
+  body:has(.catalog-page-intro, .book-detail-shell) .site-header-banner:has(picture) {
+    max-height: 108px;
+  }
+}

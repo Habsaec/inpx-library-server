@@ -2305,6 +2305,7 @@ function attachSeriesListsToBooks(books) {
 
 /* Search, FTS, browse, did-you-mean & prewarm engine moved to src/inpx-search.js. */
 const _searchStore = createInpxSearchStore({
+  getBooksByIds,
   applyOrder,
   resolveSort,
   resolveBookAliasSort,

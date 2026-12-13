@@ -1,5 +1,9 @@
 # Android app-only behaviour
 
+Home and catalog suggestions open book details via mapServerBook. Switching editions changes the file ID. Returning from the detail sheet restores the result list. A successful send updates the current catalog and facet lists.
+
+When disconnected with downloads, the home and catalog search shortcut opens the local search in «Скачанные». When there is no current book, the home screen shows downloaded books instead of requiring a connection. This fallback does not change saved device block preferences.
+
 Part of the INPX Library Server agent spec. The rules every task must obey are in
 [`AGENTS.md`](../../AGENTS.md); this file is the detailed reference of one subsystem.
 Read it before changing that area and update it in the same commit as the code.

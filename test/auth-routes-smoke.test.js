@@ -120,8 +120,10 @@ test('auth and profile routes render templates and process forms', async (t) => 
   assert.equal((await postForm('/profile/kosync-password', {})).status, 200);
   assert.equal((await postForm('/profile/kosync-password/revoke', {})).status, 200);
 
-  const device = mintDeviceToken('alice', 'Test Phone');
-  assert.equal((await postForm(`/profile/devices/${encodeURIComponent(device.tokenId)}/revoke`, {})).status, 200);
+  mintDeviceToken('alice', 'Test Phone');
+  const accountPage = await fetch(`${base}/profile/settings?section=account`);
+  assert.equal(accountPage.status, 200);
+  assert.doesNotMatch(await accountPage.text(), /profile-device-list|profile\/devices|Test Phone/);
 
   assert.equal((await postForm('/profile/content-langs', { contentLangs: 'ru' })).status, 200);
   assert.equal((await postForm('/profile/home-view', { view: 'list' })).status, 302);

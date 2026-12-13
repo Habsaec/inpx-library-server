@@ -788,8 +788,6 @@ export const {
   getMeta,
   setMeta,
   deleteMeta,
-  countMetaByPrefix,
-  listMetaByPrefix,
   writeLibraryStatsSnapshot,
   adjustCatalogCountsForBook,
   isBookInActiveView,
@@ -1584,6 +1582,14 @@ WHERE rp.progress >= 99
       FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
       FOREIGN KEY (genre_id) REFERENCES genres_catalog(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS ereader_sends (
+      username TEXT NOT NULL, book_id TEXT NOT NULL, year TEXT NOT NULL,
+      title TEXT NOT NULL, authors TEXT NOT NULL, series TEXT NOT NULL,
+      format TEXT NOT NULL, sent_at TEXT NOT NULL,
+      PRIMARY KEY (username, book_id, year)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ereader_sends_book ON ereader_sends(book_id);
 
     CREATE TABLE IF NOT EXISTS reading_history (
       username TEXT NOT NULL,

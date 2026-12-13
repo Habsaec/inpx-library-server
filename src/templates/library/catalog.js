@@ -249,14 +249,14 @@ function renderCatalogFilterPanel({
       ${(view === 'list' || view === 'grid') ? `<input type="hidden" name="view" value="${escapeHtml(view)}">` : ''}
       <div class="catalog-filter-bar">
         <details class="catalog-filter-shell">
-          <summary class="button catalog-filter-summary">
+          <summary class="button catalog-filter-summary" title="${escapeHtml(t('catalog.filtersTitle'))}">
+            <svg class="catalog-filter-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18l-7 9v7l-4-2v-5z"/></svg>
             <span class="catalog-filter-summary-label">${escapeHtml(t('catalog.filtersTitle'))}${escapeHtml(summaryCount)}</span>
           </summary>
         </details>
         ${hasActive ? `<div class="catalog-filter-active"><div class="catalog-filter-chips" aria-label="${escapeHtml(t('catalog.filtersActive'))}">${chips.join('')}</div><a class="catalog-filter-reset" href="${escapeHtml(resetHref)}">${escapeHtml(t('catalog.filtersReset'))}</a></div>` : ''}
       </div>
     </form>
-    ${smartSaveHtml}
     <div class="catalog-filter-body">
       <details class="catalog-filter-details"${genres.length ? ' open' : ''}>
         <summary>${escapeHtml(t('catalog.filtersGenres'))}${genres.length ? ` (${genres.length})` : ''}</summary>
@@ -309,6 +309,7 @@ function renderCatalogFilterPanel({
           <button type="submit" class="button button-primary" form="${filterFormId}">${escapeHtml(t('catalog.filtersApply'))}</button>
         </div>
       </div>
+      ${smartSaveHtml}
     </div>`;
 }
 

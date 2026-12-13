@@ -158,7 +158,6 @@ export function createUsersStore({
 
   /**
    * Issue a device and consume its one-time QR code in the same transaction.
-   * A valid code with no free device slot remains available until its normal expiration.
    */
   function consumeAppPairingToken(token, issueDevice) {
     const normalizedToken = String(token || '').trim();
@@ -182,7 +181,7 @@ export function createUsersStore({
         return null;
       }
       const device = issueDevice?.(row.username);
-      if (!issueDevice || device) db.prepare('DELETE FROM app_pairing_tokens WHERE token = ?').run(normalizedToken);
+      db.prepare('DELETE FROM app_pairing_tokens WHERE token = ?').run(normalizedToken);
       return issueDevice ? { username: row.username, device } : { username: row.username };
     }).immediate();
   }
@@ -515,6 +514,7 @@ export function createUsersStore({
       db.prepare(`DELETE FROM reader_bookmarks WHERE username = ?`).run(normalizedUsername);
       db.prepare(`DELETE FROM reading_positions WHERE username = ?`).run(normalizedUsername);
       db.prepare(`DELETE FROM bookmarks WHERE username = ?`).run(normalizedUsername);
+      db.prepare('DELETE FROM ereader_sends WHERE username = ?').run(normalizedUsername);
       db.prepare(`DELETE FROM reading_history WHERE username = ?`).run(normalizedUsername);
       db.prepare(`DELETE FROM favorite_authors WHERE username = ?`).run(normalizedUsername);
       db.prepare(`DELETE FROM favorite_series WHERE username = ?`).run(normalizedUsername);

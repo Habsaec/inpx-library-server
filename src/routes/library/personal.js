@@ -1,3 +1,4 @@
+import { bookEditions } from '../../editions.js';
 import { t } from '../../i18n.js';
 import { requireBrowseAuth, requireWebAuth, requireAdminWeb } from '../../middleware/auth.js';
 import { clearPageDataCache, invalidateUserPageCaches } from '../../services/cache.js';
@@ -51,7 +52,7 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
 
       res.send(
         renderBook({
-          book, details, bookmarked, isRead, wantToRead, myRating, readProgress, user, telegramSendAvailable,
+          book, editions: bookEditions(book.id), details, bookmarked, isRead, wantToRead, myRating, readProgress, user, telegramSendAvailable,
           stats: getCachedStats(),
           indexStatus: getIndexStatus(),
           similarBooks, csrfToken: req.csrfToken || '',

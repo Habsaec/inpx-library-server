@@ -1,3 +1,4 @@
+import { editionKey } from './editions.js';
 import { db } from './db.js';
 import { PAGE_CACHE_TTL_MS } from './constants.js';
 import { normalizeCachedAnnotation } from './html-sanitize.js';
@@ -57,6 +58,7 @@ export function createInpxLibraryViewsStore({
    * Additive catalog filters: genre (OR), lang, format, year, minRate, hasSeries.
    */
   function getRecentArrivals({
+    groupEditions = false,
     page = 1,
     pageSize = 24,
     sort = 'recent',
@@ -93,7 +95,7 @@ export function createInpxLibraryViewsStore({
     const whereSql = whereParts.join(' AND ');
 
     const total = Number(db.prepare(`
-      SELECT COUNT(*) AS count FROM active_books b WHERE ${whereSql}
+      SELECT COUNT(${groupEditions ? 'DISTINCT ' + editionKey('b') : '*'}) AS count FROM active_books b WHERE ${whereSql}
     `).get(...whereParams).count) || 0;
 
     if (total === 0 || offset >= total) {
@@ -107,14 +109,20 @@ export function createInpxLibraryViewsStore({
     const items = db.prepare(`
       SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
              b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
+             ${groupEditions ? ', MAX(substr(b.date,1,10) || b.id) AS newestKey' : ''}
       FROM active_books b
       WHERE ${whereSql}
+      ${groupEditions ? 'GROUP BY ' + editionKey('b') : ''}
       ORDER BY ${listOrderBy}
       LIMIT ? OFFSET ?
     `).all(...whereParams, limit, offset).map(mapBookListRow);
 
     attachSeriesListsToBooks(items);
     attachCachedAnnotationsToBooks(items);
+    if (groupEditions) {
+      for (const book of items) delete book.newestKey;
+      return { total, items, cutoff: bounds.cutoff };
+    }
     return { total, items };
   }
 
@@ -191,7 +199,7 @@ export function createInpxLibraryViewsStore({
       return { newest: [], titles: [], authors: [], series: [], genres: [], languages: [] };
     }
     _stmtLibSections ??= db.prepare(`
-      SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang, lib_rate AS libRate, archive_name AS archiveName
+      SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang, lib_rate AS libRate, archive_name AS archiveName, ${editionKey('active_books')} AS workKey
       FROM active_books
       WHERE ${ISO_DATE_PRED()} AND SUBSTR(date, 1, 10) >= ?
       ORDER BY SUBSTR(date, 1, 10) DESC, id DESC
@@ -199,7 +207,7 @@ export function createInpxLibraryViewsStore({
     `);
     const pool = _stmtLibSections.all(bounds.cutoff, POOL_SIZE).map(mapBookListRow);
     return {
-      newest: pool,
+      newest: pool, cutoff: bounds.cutoff,
       titles: [],
       authors: [],
       series: [],
@@ -263,6 +271,7 @@ export function createInpxLibraryViewsStore({
   }
 
   function getLibraryView(view = 'recent', {
+    groupEditions = false,
     page = 1,
     pageSize = 24,
     username = '',
@@ -476,7 +485,7 @@ export function createInpxLibraryViewsStore({
     }
 
     // Новинки: окно по INPX date + те же additive-фильтры, что у /api/catalog.
-    return getRecentArrivals({ page, pageSize, sort, order, genre, genreMode, lang, langs, format, year, minRate, hasSeries, hideReadUser });
+    return getRecentArrivals({ groupEditions, page, pageSize, sort, order, genre, genreMode, lang, langs, format, year, minRate, hasSeries, hideReadUser });
   }
 
   return {

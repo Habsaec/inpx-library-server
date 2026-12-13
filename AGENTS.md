@@ -34,6 +34,14 @@ in `docs/agents/<topic>.md` plus one row in the table below.
 
 ## Unified ecosystem (server + Android reader)
 
+Web and Android use GET/POST /api/ereader-email and POST /api/send-to-ereader/:id. Only accepted attachments enter the personal sent list in GET /api/reading-stats/year. See docs/agents/conversion-delivery.md.
+
+Android password and QR login use independent sessions. No device management UI or per-account device limit. Keep logout and existing tokens compatible (docs/agents/auth.md).
+
+Web and Android group catalog, facet and recent editions by normalized author/title before pagination. Search suggestions open details with editionCount, ext and lang. Pick matching editions and add personal sentToEreader flags after the shared cache. Keep per-edition IDs and the raw batch path (docs/agents/catalog-search.md).
+
+The web catalog lists books with an empty query. Android opens search and shortcuts without loading a book list until the user searches, filters or selects a section. Use the existing paginated catalog endpoint, never the recent arrivals feed. Keep smart shelf creation under filters and check long action labels on narrow screens. Offline access to device downloads is Android-only.
+
 **INPX Library Server** and **inpx-book-reader** (sibling repo `../inpx-book-reader`) are one product during development.
 
 | Rule | Meaning |
@@ -330,6 +338,8 @@ All OPDS responses must produce valid XML.
 ---
 
 ## Development Workflow
+
+Before local UI checks, read `AGENTS.local.md` if present. Reuse the development server and database specified there.
 
 Before modifying code:
 

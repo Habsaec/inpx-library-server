@@ -224,10 +224,13 @@ function renderCardHtml(book, { batchSelect = false, seriesContext = null, readA
       ${getReadBookIdSet().has(book.id) ? `<span class="read-badge">${READ_BADGE_SVG}</span>` : ''}
       ${coverRating}
     </a>
+    </div>
     <div class="card-cover-actions">${downloadMenu}${renderCardCoverSecondaryAction(book, cardAttrs)}</div>
-    </div></div>
+    </div>
     <div class="meta">
       <h3><a href="${bookPagePath(book.id)}">${title}</a></h3>
+      ${book.editionCount > 1 ? `<a class="edition-count" href="${bookPagePath(book.id)}">${escapeHtml(uiT('book.editions'))} · ${Number(book.editionCount)}</a>` : ''}
+      ${book.sentToEreader ? `<span class="ereader-sent">✓ ${escapeHtml(uiT('yearReview.sent'))}</span>` : ''}
       <div class="author">${book.authors ? uiRenderAuthorLinks(book.authorsList, book.authors, `ajax-a-${book.id}`) : escapeHtml(uiT('book.authorUnknown'))}</div>
       ${bookLangBadgeHtml(book) ? `<div class="card-lang">${bookLangBadgeHtml(book)}</div>` : ''}
       ${showSeries ? `<div class="card-series">${uiRenderSeriesLinks(book.seriesList, `ajax-s-${book.id}`, authorKey)}</div>` : ''}
@@ -287,6 +290,7 @@ function renderListRowHtml(book, { batchSelect = false } = {}) {
   const cardAttrs = bookRefAttr;
   return `<li class="author-flibusta-book" ${cardAttrs}>
     ${batchCb}<a class="author-flibusta-title" href="${bookPagePath(book.id)}">${title}</a>
+    ${book.sentToEreader ? `<span class="ereader-sent">✓ ${escapeHtml(uiT('yearReview.sent'))}</span>` : ''}
     ${authorHtml}${rating}<span class="muted author-flibusta-meta">${langBadge}${langBadge ? '<span class="author-flibusta-meta-sep">·</span>' : ''}${ext}</span>${actions}
   </li>`;
 }
