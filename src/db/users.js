@@ -33,6 +33,11 @@ function validatePassword(password) {
   if (!/[0-9]/.test(password)) throw new Error('Пароль должен содержать хотя бы одну цифру');
 }
 
+/** A fresh account must not accept a session cookie issued for an older user with the same name. */
+function newSessionGeneration() {
+  return crypto.randomInt(1, 0x7fffffff);
+}
+
 export function createUsersStore({
   db,
   getMeta,
@@ -459,12 +464,12 @@ export function createUsersStore({
     validatePassword(normalizedPassword);
     const passwordHash = hashPassword(normalizedPassword);
     db.prepare(`
-      INSERT INTO users(username, password_hash, role)
-      VALUES(?, ?, ?)
+      INSERT INTO users(username, password_hash, role, session_gen)
+      VALUES(?, ?, ?, ?)
       ON CONFLICT(username) DO UPDATE SET
         password_hash = excluded.password_hash,
         role = excluded.role
-    `).run(normalizedUsername, passwordHash, normalizedRole);
+    `).run(normalizedUsername, passwordHash, normalizedRole, newSessionGeneration());
 
     return getUserByUsername(normalizedUsername);
   }
@@ -571,7 +576,8 @@ export function createUsersStore({
     const existing = getUserByUsername(normalizedUsername);
     if (existing) throw new Error('Пользователь с таким логином уже существует');
     const passwordHash = hashPassword(normalizedPassword);
-    db.prepare('INSERT INTO users(username, password_hash, role) VALUES(?, ?, ?)').run(normalizedUsername, passwordHash, 'user');
+    db.prepare('INSERT INTO users(username, password_hash, role, session_gen) VALUES(?, ?, ?, ?)')
+      .run(normalizedUsername, passwordHash, 'user', newSessionGeneration());
     return getUserByUsername(normalizedUsername);
   }
 

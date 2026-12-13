@@ -62,7 +62,8 @@ function renderAlphaIndex({ path, facetBasePath, root, current }) {
 
 export function renderBrowsePage({ title, items, total, page, pageSize, user, stats, query, letter = '', path, facetBasePath, indexStatus, sort, order = '', csrfToken = '', readSeriesNames = null, alphaRoot = null, alphaIndex = null }) {
   const letterParam = letter ? `&letter=${encodeURIComponent(letter)}` : '';
-  const paginationBase = `${path}?sort=${encodeURIComponent(sort || 'count')}${letterParam}`;
+  const orderParam = order ? `&order=${encodeURIComponent(order)}` : '';
+  const paginationBase = `${path}?sort=${encodeURIComponent(sort || 'count')}${orderParam}${letterParam}`;
   const browseLabels = { '/authors': t('nav.authors'), '/series': t('nav.series'), '/genres': t('nav.genres'), '/languages': t('nav.languages') };
   const letterHint = letter && !query
     ? `<div class="list-context-hint list-context-hint-spacious">${escapeHtml(tp('catalog.letterResults', { letter: letter.toUpperCase() }))}</div>`

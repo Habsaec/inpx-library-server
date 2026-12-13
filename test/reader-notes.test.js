@@ -137,6 +137,10 @@ test('export builds Markdown and escaped HTML grouped by book or color', () => {
   assert.ok(html.content.includes('Second &lt;b&gt;quote&lt;/b&gt;'), 'HTML is escaped');
   assert.ok(!html.content.includes('<b>quote</b>'));
   assert.ok(html.content.includes('<h2>Yellow</h2>') || html.content.includes('<h2>Green</h2>'));
+
+  const fallback = buildNotesExport(items, { format: 'constructor' });
+  assert.match(fallback.fileName, /\.md$/);
+  assert.match(fallback.mimeType, /markdown/);
 });
 
 test('notes page renders filters, color chips with counts, cards and escapes the query', () => {

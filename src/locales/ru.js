@@ -2257,6 +2257,7 @@ export const ru = {
   'app.modalCancel': 'Отмена',
   'app.modalOk': 'Подтвердить',
   'app.loadFailed': 'Не удалось загрузить',
+  'readerJs.saveFailed': 'Не удалось сохранить',
   'app.errorShort': 'Ошибка',
   'app.loadErrorGeneric': 'Ошибка загрузки',
   'app.batchMarkMax': 'За раз можно отметить не более {{n}} книг',

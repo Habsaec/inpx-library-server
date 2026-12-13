@@ -8,6 +8,10 @@ Scope: the bot process in `src/services/telegram-*.js` and the «В Telegram» w
 
 ---
 
+## Webhook
+
+`POST <TELEGRAM_WEBHOOK_PATH>` always requires Telegram's `X-Telegram-Bot-Api-Secret-Token`: the update body chooses the linked user and chat, so an unauthenticated request must never reach `handleUpdate`. When `TELEGRAM_WEBHOOK_SECRET` is empty, `applyTelegramConfig` generates a random secret once, stores it in meta (`telegram_webhook_secret`) for every cluster worker/restart, and registers it through `setWebhook`. Without any secret the endpoint answers 503; a mismatch answers 403 before parsing the update.
+
 ## Rules
 
 | Rule | Meaning |

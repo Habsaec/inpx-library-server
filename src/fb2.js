@@ -18,7 +18,7 @@ import {
 } from './flibusta-sidecar.js';
 import { ensureEpubZipFromBookBuffer } from './epub-seven-zip.js';
 import { mergedFb2CacheKey, readMergedFb2, storeMergedFb2, withMergedFb2Lock } from './fb2-sidecar-cache.js';
-import { normalizeCachedAnnotation, unwrapEscapedMarkup } from './html-sanitize.js';
+import { decodeXmlEntitiesOnce, normalizeCachedAnnotation, unwrapEscapedMarkup } from './html-sanitize.js';
 import { isCalibreBook, readCalibreBookDetails } from './calibre.js';
 import { isDocumentFormat } from './utils/book-format.js';
 import { readFolderBookSidecarDetails } from './folder-sidecar-meta.js';
@@ -53,15 +53,9 @@ function shouldTryFlibustaCoverPaths(book) {
 }
 
 function decodeXml(value) {
-  return value
+  return decodeXmlEntitiesOnce(String(value)
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
+    .replace(/<[^>]+>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -715,8 +709,11 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
   const flibustaSsrSkipArchive = skipCoverAugment && bookHasFlibustaSidecar(book);
   // PDF, DJVU, CBZ, TXT…: no FB2-style annotation or cover inside — never read the whole file for them
   // (a 100 MB PDF decoded as text on every book page). A cover next to a loose file still counts.
+  const bookExt = String(book.ext || 'fb2').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
+  const fb2Like = bookExt === 'fb2' || bookExt === 'fbz';
   const needArchiveExtract =
     !flibustaSsrSkipArchive &&
+    fb2Like &&
     !isDocumentFormat(book.ext) &&
     (!String(details.annotation || '').trim() ||
       (!skipCoverAugment && !details.cover?.data?.length));

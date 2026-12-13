@@ -42,8 +42,8 @@ const OPDS_MIME_FOR_CONVERSION = {
 };
 
 /**
- * Acquisition links of a book: [{ href, type, title, length? }]. The first two links of an FB2 book are the old
- * ones (FB2+ZIP = the default download, EPUB) so clients that remember them keep working; then every other format
+ * Acquisition links of a book: [{ href, type, title, length? }]. The first links of an FB2 book are the old
+ * ones (FB2+ZIP, EPUB) so clients that remember them keep working; then every other format
  * the admin offers for FB2 (EPUB3, KEPUB, KFX, AZW8, PDF…, disabled ones left out), then stored extra files
  * (Calibre). `meta.size` (bytes) is given only for a file served as is.
  */
@@ -52,7 +52,11 @@ export function opdsAcquisitions(book, meta = null) {
   const dl = downloadBookPath(book.id, 'opds=1');
   const links = [];
   if (ext === 'fb2') {
-    links.push({ href: dl, type: 'application/fb2+zip', title: 'FB2+ZIP' });
+    /* The old first link pointed at the default download, which is a plain FB2, not a ZIP:
+       KOReader/FBReader trust the MIME and failed to open it. Keep the title, fix the payload. */
+    if (isDownloadFormatEnabled('fb2zip')) {
+      links.push({ href: `${dl}&format=fb2zip`, type: 'application/fb2+zip', title: 'FB2+ZIP' });
+    }
     if (isDownloadFormatEnabled('epub2')) links.push({ href: `${dl}&format=epub2`, type: 'application/epub+zip', title: 'EPUB' });
     for (const format of getAvailableDownloadFormats(book)) {
       if (format === 'fb2zip' || format === 'epub2') continue;

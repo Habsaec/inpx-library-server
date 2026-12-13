@@ -186,7 +186,7 @@ ${sections}
 
 /** items — результат queryReaderAnnotations (уже отсортирован под group). */
 export function buildNotesExport(items, { format = 'md', group = 'book', now = new Date(), branding = {} } = {}) {
-  const spec = NOTES_EXPORT_FORMATS[format] || NOTES_EXPORT_FORMATS.md;
+  const spec = Object.hasOwn(NOTES_EXPORT_FORMATS, format) ? NOTES_EXPORT_FORMATS[format] : NOTES_EXPORT_FORMATS.md;
   const date = now.toISOString().slice(0, 10);
   const groups = groupNotes(items, group);
   const content = spec === NOTES_EXPORT_FORMATS.html

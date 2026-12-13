@@ -103,7 +103,9 @@ function tryOpdsBasicAuth(req) {
  */
 function logOpdsAuthFailure(req, result) {
   if (!result || result.ok) return;
-  if (result.reason === 'no-credentials') return; // это нормальный «ping» от клиента до challenge
+  /* no-credentials — нормальный «ping» до challenge; rate-limited — уже наказанный клиент,
+     и запись на каждый его запрос только вытесняет реальные события журнала. */
+  if (result.reason === 'no-credentials' || result.reason === 'rate-limited') return;
   try {
     logSystemEvent('warn', 'auth', 'OPDS basic-auth failed', {
       reason: result.reason,

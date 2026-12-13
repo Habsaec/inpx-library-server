@@ -11,6 +11,7 @@ test('OPDS acquisitions: old FB2+ZIP / EPUB links first, then every offered form
   setDisabledDownloadFormats([]);
   const links = opdsAcquisitions(fb2);
   assert.equal(links[0].title, 'FB2+ZIP');
+  assert.ok(links[0].href.endsWith('&format=fb2zip'), 'FB2+ZIP link must serve a ZIP, not the default FB2');
   assert.equal(links[1].title, 'EPUB');
   for (const format of getAvailableDownloadFormats(fb2)) {
     if (format === 'fb2zip' || format === 'epub2') continue;
@@ -18,6 +19,8 @@ test('OPDS acquisitions: old FB2+ZIP / EPUB links first, then every offered form
   }
   setDisabledDownloadFormats(['epub2', 'kepub']);
   const cut = opdsAcquisitions(fb2);
+  setDisabledDownloadFormats(['fb2zip']);
+  assert.ok(!opdsAcquisitions(fb2).some((l) => l.title === 'FB2+ZIP'), 'disabled fb2zip is not advertised');
   assert.ok(!cut.some((l) => l.href.endsWith('&format=epub2')));
   assert.ok(!cut.some((l) => l.href.endsWith('&format=kepub')));
   setDisabledDownloadFormats([]);

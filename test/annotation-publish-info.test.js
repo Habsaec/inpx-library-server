@@ -48,6 +48,8 @@ test('extractPublishInfo: <publish-info> year + first ISBN, <title-info><date> f
   assert.deepEqual(extractPublishInfo('<title-info><date>около 1840</date></title-info>'), { publishYear: 1840, isbn: '' });
   assert.deepEqual(extractPublishInfo('<publish-info><year>9999</year><isbn>нет</isbn></publish-info>'), { publishYear: null, isbn: '' });
   assert.equal(extractPublishInfo('<publish-info><isbn>978-5-389-07435-x</isbn></publish-info>').isbn, '978-5-389-07435-X');
+  // Numeric entities are XML too; a single pass must decode &#2003; without re-decoding &amp;lt;.
+  assert.deepEqual(extractPublishInfo('<publish-info><year>&#50;&#48;&#48;&#51; г.</year></publish-info>'), { publishYear: 2003, isbn: '' });
 });
 
 test('e-mail attachments are named by the book title', () => {

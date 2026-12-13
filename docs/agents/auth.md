@@ -20,6 +20,7 @@ Optional OpenID Connect login (Authentik-compatible): Authorization Code + PKCE,
 - `POST /api/auth/pairing/redeem` — public + rate-limited; exchanges pairing `code` for a device Bearer token (`deviceToken`, `deviceTokenId`, `username`, `serverUrl`)
 - Password and QR login issue independent Android sessions without counting devices. Store only the token hash and lookup index. Previously issued tokens still work. QR consumption and session creation share one transaction.
 - Logout uses DELETE /api/auth/device/:tokenId. Old clients calling GET /api/auth/devices receive an empty list and limit 0, so no client needs a device management screen.
+- Session cookies carry `session_gen`. A new account (`createUser`, OIDC provisioning, user-backup restore) gets a random non-zero generation; deleting a user and re-creating the same username therefore cannot revive a cookie issued for the old account. Password changes bump the generation as before.
 
 ## Android HTTPS
 

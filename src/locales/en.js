@@ -2254,6 +2254,7 @@ export const en = {
   'app.modalCancel': 'Cancel',
   'app.modalOk': 'Confirm',
   'app.loadFailed': 'Could not load',
+  'readerJs.saveFailed': 'Could not save',
   'app.errorShort': 'Error',
   'app.loadErrorGeneric': 'Load error',
   'app.batchMarkMax': 'You can select at most {{n}} books at a time',

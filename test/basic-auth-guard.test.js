@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { initDb, upsertUser, deleteUser } from '../src/db.js';
-import { csrfGuard, requireApiAuth } from '../src/middleware/auth.js';
+import { initDb, db, upsertUser, deleteUser } from '../src/db.js';
+import { csrfGuard, requireApiAuth, requireOpdsAuth } from '../src/middleware/auth.js';
 import { clearLoginAttempts } from '../src/services/rate-limiter.js';
 import { config } from '../src/config.js';
 
@@ -18,6 +18,7 @@ function fakeReq({ headers = {}, user = null, authMethod = null, ip = '10.9.9.9'
 function fakeRes() {
   const res = { statusCode: 200 };
   res.status = (code) => { res.statusCode = code; return res; };
+  res.set = () => res;
   res.json = (body) => { res.body = body; return res; };
   res.type = () => res;
   res.send = (body) => { res.body = body; return res; };
@@ -55,6 +56,29 @@ test('failed Basic auth attempts are rate limited like the login form', () => {
       'correct password is refused while the client is rate limited');
   } finally {
     clearLoginAttempts(fakeReq({ ip }));
+    deleteUser(username);
+  }
+});
+
+test('a rate-limited OPDS client does not flood system events', () => {
+  const username = 'basic-opds-limit';
+  upsertUser({ username, password: 'Right-password-1', role: 'user' });
+  const auth = (pass) => ({ Authorization: `Basic ${Buffer.from(`${username}:${pass}`).toString('base64')}` });
+  const req = () => fakeReq({
+    ip: '10.7.7.7',
+    path: '/opds',
+    headers: auth('wrong'),
+  });
+  try {
+    for (let i = 0; i < config.loginMaxAttempts; i++) {
+      run(requireOpdsAuth, req());
+    }
+    const count = () => Number(db.prepare('SELECT COUNT(*) AS c FROM system_events').get().c);
+    const before = count();
+    for (let i = 0; i < 5; i++) run(requireOpdsAuth, req());
+    assert.equal(count(), before, 'already blocked requests are not logged');
+  } finally {
+    clearLoginAttempts(fakeReq({ ip: '10.7.7.7' }));
     deleteUser(username);
   }
 });

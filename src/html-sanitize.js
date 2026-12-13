@@ -9,7 +9,7 @@ const REAL_MARKUP_RE = /<\/?[a-z][^>]*>/i;
 /** Flibusta `etc/annotations.7z` stores the annotation as XML text: `&lt;p&gt;…&lt;/p&gt;`. */
 const ESCAPED_MARKUP_RE = /&(?:amp;)*(?:lt|#60|#x3c);\s*\/?[a-z]/i;
 
-function decodeXmlEntitiesOnce(value) {
+export function decodeXmlEntitiesOnce(value) {
   return String(value)
     .replace(/&#(\d+);/g, (all, n) => {
       const code = Number(n);

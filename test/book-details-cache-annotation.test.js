@@ -109,6 +109,37 @@ test('a legacy row with an empty annotation is re-read once the fb2 file is on d
   }
 });
 
+test('FB2 text decodes numeric entities once', async () => {
+  const fixture = makeSource('bd-annotation-entities-');
+  const id = 'bd1:entities';
+  try {
+    insertBook(id, fixture.source, { fileName: 'entities' });
+    fs.writeFileSync(
+      path.join(fixture.dir, 'entities.fb2'),
+      fb2Xml('A &amp;lt; B &#8212; C', '&#171;привет&#187;')
+    );
+    const details = await getOrExtractBookDetails(getBookById(id), { skipCoverAugment: true });
+    assert.equal(details.title, 'A &lt; B — C');
+    assert.equal(details.annotation, '«привет»');
+  } finally {
+    cleanup(fixture, [id]);
+  }
+});
+
+test('a folder EPUB is not decoded as FB2 and does not poison the details cache', async () => {
+  const fixture = makeSource('bd-epub-no-fb2-');
+  const id = 'bd1:epub';
+  try {
+    insertBook(id, fixture.source, { fileName: 'not-fb2', ext: 'epub' });
+    fs.writeFileSync(path.join(fixture.dir, 'not-fb2.epub'), 'PK not really an EPUB');
+    const details = await getOrExtractBookDetails(getBookById(id), { skipCoverAugment: true });
+    assert.equal(details.annotation, '');
+    assert.equal(cacheRow(id), undefined, 'non-FB2 bytes must not be cached as a settled annotation');
+  } finally {
+    cleanup(fixture, [id]);
+  }
+});
+
 test('a read that could not open the file writes no cache row (even when a cover is found)', async () => {
   const fixture = makeSource('bd-annotation-2-');
   const id = 'bd2:1';

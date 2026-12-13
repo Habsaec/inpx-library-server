@@ -1874,8 +1874,9 @@ export function serveUiAsset(asset, res, setId = '') {
     res.sendFile(full);
     return true;
   }
-  const spec = SERVE_MAP[asset];
-  if (!spec) return false;
+  /* `asset` comes from the URL: `__proto__` / `constructor` must not reach an inherited object. */
+  const spec = Object.hasOwn(SERVE_MAP, asset) ? SERVE_MAP[asset] : null;
+  if (!spec || typeof spec.file !== 'string') return false;
   const { full } = themeSetAssetPath(spec.file, explicitSet ? explicit : (explicit === MAIN_LOOK_ASSET_ID ? MAIN_LOOK_ASSET_ID : ''));
   if (!full || !fs.existsSync(full)) return false;
   res.type(sniffImageMime(full) || spec.type);

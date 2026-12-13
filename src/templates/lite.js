@@ -322,7 +322,8 @@ export function renderLiteCatalog({
     ${renderLiteSearchForm({ action: litePath('catalog'), query, field, sort, extraHidden: letter ? { letter } : {} })}
     ${totalLine}
     ${body}
-    ${listRendered ? renderPagination(paginationBase, page, pageSize, total, query) : ''}`;
+    /* base already carries q; a second q made Express parse an array ("а,а") and changed the query. */
+    ${listRendered ? renderPagination(paginationBase, page, pageSize, total) : ''}`;
   return litePageShell({ title: t('catalog.title'), content, user, csrfToken, headerSearch: false });
 }
 
@@ -355,7 +356,7 @@ export function renderLiteBrowsePage({
     </form>
     <p class="lite-hint">${escapeHtml(browseTotalLite(path, total, query))}</p>
     ${list}
-    ${genreGroups ? '' : renderPagination(paginationBase, page, pageSize, total, query)}`;
+    ${genreGroups ? '' : renderPagination(paginationBase, page, pageSize, total)}`;
   return litePageShell({ title, content, user, csrfToken, headerSearch: false });
 }
 

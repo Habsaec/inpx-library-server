@@ -73,6 +73,11 @@ test('saveUiAsset stores logo and exposes cache-busted URL', async () => {
   assert.ok(fs.existsSync(path.join(uiDir, 'logo.png')));
 });
 
+test('serveUiAsset rejects inherited object keys instead of throwing', () => {
+  assert.equal(serveUiAsset('__proto__', {}), false);
+  assert.equal(serveUiAsset('constructor', {}), false);
+});
+
 test('bundled header is on by default with current layout settings', () => {
   invalidateUiCustomizationCache();
   const ui = getUiCustomization();

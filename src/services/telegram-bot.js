@@ -1922,7 +1922,16 @@ async function applyTelegramConfig() {
   _allowedUsers = allowedUsers?.length ? new Set(allowedUsers.map(String)) : null;
   _accessMode = accessMode || 'whitelist_or_linked';
   _offset = 0;
-  _webhookSecret = config.telegramWebhookSecret || '';
+  const webhookUrl = resolveWebhookUrl();
+  _webhookSecret = String(config.telegramWebhookSecret || '').trim();
+  if (webhookUrl && !_webhookSecret) {
+    /* Telegram calls the webhook unauthenticated; without a secret anyone can forge an update
+       and act as a linked user. Generate one and register it with setWebhook (shared via meta,
+       so every cluster worker accepts the same header). */
+    _webhookSecret = String(getMeta('telegram_webhook_secret') || '').trim()
+      || crypto.randomBytes(32).toString('hex');
+    setMeta('telegram_webhook_secret', _webhookSecret);
+  }
 
   const me = await tgPost('getMe', {});
   if (!me.ok) {
@@ -1934,7 +1943,6 @@ async function applyTelegramConfig() {
 
   const username = me.result?.username ?? '?';
   setMeta('telegram_bot_username', username);
-  const webhookUrl = resolveWebhookUrl();
   const generation = _generation;
   _running = true;
   setClusterTelegramState();
@@ -2020,13 +2028,23 @@ function setupTelegramClusterRelay() {
 
 /** POST-обработчик webhook (монтируется в Express). */
 export async function handleTelegramWebhook(req, res) {
-  const secret = config.telegramWebhookSecret || _webhookSecret;
-  if (secret) {
-    const hdr = req.headers['x-telegram-bot-api-secret-token'];
-    if (hdr !== secret) {
-      res.sendStatus(403);
-      return;
-    }
+  /* Never accept an unauthenticated webhook: the update body chooses the linked user and chat. */
+  const secret = String(
+    config.telegramWebhookSecret
+    || _webhookSecret
+    || getMeta('telegram_webhook_secret')
+    || ''
+  ).trim();
+  if (!secret) {
+    res.sendStatus(503);
+    return;
+  }
+  const hdr = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+  const given = Buffer.from(hdr);
+  const expected = Buffer.from(secret);
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+    res.sendStatus(403);
+    return;
   }
   const update = req.body;
   if (!update || typeof update !== 'object') {

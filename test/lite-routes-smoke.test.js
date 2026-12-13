@@ -11,6 +11,7 @@ import path from 'node:path';
 import express from 'express';
 import { initDb, db, createUser, createShelf, addBookToShelf } from '../src/db.js';
 import { registerLiteRoutes } from '../src/routes/lite.js';
+import { renderLiteBrowsePage, renderLiteCatalog } from '../src/templates/lite.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 
 const AUTHOR_NAME = 'пелевин,виктор,олегович';
@@ -182,4 +183,35 @@ test('lite e-ink routes render pages and handle login/profile forms', async (t) 
   const logoutRes = await postForm('/lite/logout', {});
   assert.equal(logoutRes.status, 302);
   assert.equal(logoutRes.headers.get('location'), '/lite/login');
+});
+
+test('lite pagination keeps exactly one q in every page link', () => {
+  const catalog = renderLiteCatalog({
+    items: [{ id: 's1:1', title: 'Книга', authors: 'Автор' }],
+    total: 100,
+    page: 1,
+    pageSize: 10,
+    query: 'а',
+    field: 'books',
+    sort: 'title',
+    user: null,
+  });
+  const browse = renderLiteBrowsePage({
+    title: 'Авторы',
+    items: [{ name: 'Автор', bookCount: 2 }],
+    total: 100,
+    page: 1,
+    pageSize: 10,
+    query: 'а',
+    path: '/lite/authors',
+    sort: 'name',
+    user: null,
+  });
+  for (const html of [catalog, browse]) {
+    const hrefs = [...html.matchAll(/class="page-link[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(hrefs.length > 0, 'pager rendered');
+    for (const href of hrefs) {
+      assert.equal((href.match(/[?&]q=/g) || []).length, 1, `one q in ${href}`);
+    }
+  }
 });

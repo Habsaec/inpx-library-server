@@ -34,6 +34,28 @@ test('templates.js barrel exports all expected symbols', async () => {
   }
 });
 
+test('browse pagination keeps the requested order', async () => {
+  const { renderBrowsePage } = await import('../src/templates.js');
+  const html = renderBrowsePage({
+    title: 'Авторы',
+    items: [],
+    total: 100,
+    page: 1,
+    pageSize: 10,
+    user: null,
+    stats: {},
+    query: '',
+    path: '/authors',
+    facetBasePath: '/facet/authors',
+    sort: 'name',
+    order: 'desc',
+  });
+  assert.match(html, /[?&]order=desc/);
+  const links = [...html.matchAll(/class="page-link[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(links.length > 0);
+  for (const href of links) assert.match(href, /[?&]order=desc/);
+});
+
 test('server.js imports every template it passes to the routes', async () => {
   const fs = await import('node:fs');
   const source = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');

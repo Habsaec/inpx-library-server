@@ -69,10 +69,10 @@ function ensureStmts() {
   _stmtSeriesByDisplay ??= db.prepare('SELECT id FROM series_catalog WHERE display_name = ? COLLATE NOCASE LIMIT 1');
   _stmtInsertUser ??= db.prepare(`
     INSERT INTO users(
-      username, password_hash, role, created_at, email, has_local_password,
+      username, password_hash, role, created_at, email, has_local_password, session_gen,
       telegram_id, telegram_linked_at, telegram_bot_allowed,
       ereader_email, ereader_email_allowed, blocked
-    ) VALUES (?, ?, ?, COALESCE(?, datetime('now')), ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, COALESCE(?, datetime('now')), ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   _stmtInsertFavAuthor ??= db.prepare('INSERT OR IGNORE INTO favorite_authors(username, author_id) VALUES(?, ?)');
   _stmtInsertFavSeries ??= db.prepare('INSERT OR IGNORE INTO favorite_series(username, series_id) VALUES(?, ?)');
@@ -231,6 +231,7 @@ function insertImportedUser(entry) {
     createdAt,
     emailToStore,
     hasLocalPassword,
+    crypto.randomInt(1, 0x7fffffff),
     telegramToStore,
     telegramToStore ? (String(entry.telegramLinkedAt || '').trim() || null) : null,
     Number(entry.telegramBotAllowed) === 0 ? 0 : 1,

@@ -45,7 +45,7 @@ export function registerNotesRoutes(app, { batchEmailLocks }) {
 
   app.get('/api/reader-notes/export', requireApiAuth, asyncHandler(async (req, res) => {
     const format = String(req.query.format || 'md');
-    if (!NOTES_EXPORT_FORMATS[format]) {
+    if (!Object.hasOwn(NOTES_EXPORT_FORMATS, format)) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('notes.export.badFormat'));
     }
     const { items, filter } = collectNotes(req.user.username, req.query);
@@ -65,7 +65,7 @@ export function registerNotesRoutes(app, { batchEmailLocks }) {
     try {
       const body = req.body || {};
       const format = String(body.format || 'html');
-      if (!NOTES_EXPORT_FORMATS[format]) {
+      if (!Object.hasOwn(NOTES_EXPORT_FORMATS, format)) {
         return apiFail(res, 400, ApiErrorCode.VALIDATION, t('notes.export.badFormat'));
       }
       if (!isEreaderEmailAllowedForUser(getUserByUsername(username))) {
