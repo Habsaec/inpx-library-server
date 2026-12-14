@@ -48,7 +48,7 @@
     "openid-client": "^6.8.4",
     "qrcode": "^1.5.4",
     "sharp": "^0.35.6",
-    "unzipper": "^0.12.3"
+    "unzipper": "^0.12.5"
   },
   "devDependencies": {
     "eslint": "^10.16.0"
