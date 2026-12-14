@@ -56,7 +56,9 @@ export function renderBook({
   illustrationUrls = [],
   flash = '',
   readBookIds = null,
-  telegramSendAvailable = false
+  telegramSendAvailable = false,
+  fantlabEnabled = false,
+  litresEnabled = false
 }) {
   const similar = similarBooks || { title: t('book.similar'), items: [] };
   const isAuthenticated = Boolean(user);
@@ -135,6 +137,11 @@ export function renderBook({
                 : ''
           }
           <div class="book-detail-review-mount" data-book-review-mount data-book-review-for="${encodeURIComponent(String(book.id))}" data-review-heading="${escapeHtml(t('book.review'))}" hidden aria-hidden="true"></div>
+          ${
+            fantlabEnabled || litresEnabled
+              ? `<section class="book-detail-side-block book-fantlab" data-fantlab-root data-fantlab-for="${encodeURIComponent(String(book.id))}" data-fantlab-enabled="${fantlabEnabled ? '1' : '0'}" data-litres-enabled="${litresEnabled ? '1' : '0'}"><details class="book-detail-disclosure book-fantlab-details" data-fantlab-details><summary class="book-fantlab-summary"><span class="book-detail-disclosure-title">${escapeHtml(fantlabEnabled && litresEnabled ? t('book.fantlab.unifiedButton') : fantlabEnabled ? t('book.fantlab.button') : t('book.fantlab.litresButton'))}</span></summary><div class="book-fantlab-body" data-fantlab-body></div></details></section>`
+              : ''
+          }
           ${
             illustrationUrls.length
               ? `<section class="book-detail-side-block book-detail-illustrations"><details class="book-detail-disclosure book-detail-illustrations-disclosure"><summary><span class="book-detail-disclosure-title">${escapeHtml(t('book.illustrations'))}</span><span class="book-detail-disclosure-note">${formatLocaleInt(illustrationUrls.length)}</span></summary><div class="book-detail-illustrations-strip">${illustrationUrls.map((it, idx) => `<a href="${escapeHtml(it.url)}" data-illustration-link data-illustration-index="${idx}"><img src="${escapeHtml(it.url)}" alt="" loading="lazy"></a>`).join('')}</div></details></section>`

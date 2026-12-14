@@ -45,6 +45,8 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
       languages: allLangs, excludedLangSet,
       genres: allGenres, excludedGenreSet,
       showDeletedBooks: getSetting('show_deleted_books') === '1',
+      fantlabEnabled: getSetting('fantlab_enabled') === '1',
+      litresEnabled: getSetting('litres_enabled') === '1',
       defaultLocale: getSetting('default_locale') || 'auto',
       collectionsCardHtml: renderAdminCollectionsCard({
         collections: listCollections({ includeDisabled: true }),
@@ -244,6 +246,8 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
     const prevExcludedLangs = getSetting('excluded_languages') || '';
     const prevExcludedGenres = getSetting('excluded_genres') || '';
     const prevShowDeleted = getSetting('show_deleted_books') || '0';
+    const prevFantlabEnabled = getSetting('fantlab_enabled') || '0';
+    const prevLitresEnabled = getSetting('litres_enabled') || '0';
     let committed = false;
     try {
       const allLangs = getDistinctLanguages();
@@ -261,6 +265,8 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
       setSetting('excluded_genres', excludedGenre.join(','));
 
       setSetting('show_deleted_books', req.body.show_deleted_books === '1' ? '1' : '0');
+      setSetting('fantlab_enabled', req.body.fantlab_enabled === '1' ? '1' : '0');
+      setSetting('litres_enabled', req.body.litres_enabled === '1' ? '1' : '0');
 
       await rebuildActiveBooksView();
       invalidateDuplicatesCache();
@@ -279,6 +285,8 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
           setSetting('excluded_languages', prevExcludedLangs);
           setSetting('excluded_genres', prevExcludedGenres);
           setSetting('show_deleted_books', prevShowDeleted);
+          setSetting('fantlab_enabled', prevFantlabEnabled);
+          setSetting('litres_enabled', prevLitresEnabled);
           await rebuildActiveBooksView();
           invalidateDuplicatesCache();
         } catch (rollbackErr) {

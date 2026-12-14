@@ -19,6 +19,7 @@ import {
 } from '../../services/cover.js';
 import { scheduleCoverTone, setCoverToneSource } from '../../services/cover-tones.js';
 import { config } from '../../config.js';
+import { getSetting } from '../../db.js';
 import { t } from '../../i18n.js';
 import { ApiErrorCode, apiFail } from '../../api-errors.js';
 import { requireBrowseAuth, requireBrowseOrOpds } from '../../middleware/auth.js';
@@ -227,7 +228,9 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
         annotationIsHtml: Boolean(details.annotationIsHtml),
         coverAvailable: Boolean(details.cover),
         publishYear: details.publishYear || null,
-        isbn: details.isbn || ''
+        isbn: details.isbn || '',
+        fantlabEnabled: getSetting('fantlab_enabled') === '1',
+        litresEnabled: getSetting('litres_enabled') === '1'
       });
     } catch (error) {
       next(error);

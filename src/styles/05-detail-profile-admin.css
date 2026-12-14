@@ -1902,6 +1902,225 @@
   margin: 0.5em 0;
 }
 
+/* FantLab on-demand reader reviews & rating block */
+.book-fantlab {
+  margin-top: 14px;
+}
+
+.book-fantlab-body {
+  padding: 0 14px 14px;
+}
+
+.book-fantlab-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 70%, transparent);
+}
+
+.book-fantlab-tab {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, var(--text));
+  padding: 5px 12px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.book-fantlab-tab.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-text, var(--accent));
+  font-weight: 600;
+}
+
+.book-fantlab-panel {
+  padding-top: 4px;
+}
+
+.book-fantlab-status {
+  padding: 8px 0 2px;
+  font-size: 0.92rem;
+}
+
+.book-fantlab-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--danger, #c62828);
+}
+
+.book-fantlab-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+}
+
+.book-fantlab-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.92rem;
+}
+
+.book-fantlab-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-text, var(--accent));
+}
+
+.book-fantlab-ext-link {
+  font-weight: 600;
+  color: var(--accent-text, var(--accent));
+  text-decoration: none;
+}
+
+.book-fantlab-ext-link:hover {
+  text-decoration: underline;
+}
+
+.book-fantlab-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.book-fantlab-sort {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.book-fantlab-sort-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted, var(--text));
+  padding: 4px 10px;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.book-fantlab-sort-btn.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-text, var(--accent));
+  font-weight: 600;
+}
+
+.book-fantlab-list {
+  margin-top: 10px;
+  max-height: 460px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.book-fantlab-review {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 65%, transparent);
+}
+
+.book-fantlab-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.85rem;
+}
+
+.book-fantlab-review-mark {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 0.8rem;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-text, var(--accent));
+}
+
+.book-fantlab-review-text {
+  font-size: 0.93rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.book-fantlab-more-wrap {
+  margin-top: 10px;
+  text-align: center;
+}
+
+.book-fantlab-pick-title {
+  font-weight: 600;
+  margin-bottom: 10px;
+  font-size: 0.94rem;
+}
+
+.book-fantlab-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.book-fantlab-candidate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 60%, transparent);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.book-fantlab-candidate:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.book-fantlab-cand-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.book-fantlab-cand-orig,
+.book-fantlab-cand-meta {
+  font-size: 0.84rem;
+}
+
+.book-fantlab-cand-rating {
+  flex: none;
+  font-weight: 600;
+  font-size: 0.86rem;
+  color: var(--accent-text, var(--accent));
+}
+
 .book-detail-disclosure {
   border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
   border-radius: 10px;

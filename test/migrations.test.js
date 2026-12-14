@@ -23,7 +23,7 @@ test('migration aligns old ISO reading-history dates with SQLite UTC ordering', 
         ('previous-day', '2026-02-03T01:02:03.000+03:00');
     `);
     setSchemaVersion(db, 1);
-    assert.deepEqual(runMigrations(db, MIGRATIONS).applied, [2]);
+    assert.ok(runMigrations(db, MIGRATIONS).applied.includes(2));
     assert.deepEqual(db.prepare('SELECT * FROM reading_history ORDER BY last_opened_at DESC').all(), [
       { book_id: 'evening', last_opened_at: '2026-02-03 20:00:00' },
       { book_id: 'morning', last_opened_at: '2026-02-03 04:05:06.123' },

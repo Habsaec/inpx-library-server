@@ -42,3 +42,8 @@ Scope: finding a book: FTS, filters, facets, alpha index
 - `GET /api/search?q=` includes an additive `notes: { total }` field for authenticated users (`queryReaderAnnotations(username, { q, limit: 1 }).total`).
 - `GET /api/reader-notes?q=&page=&pageSize=` (`src/routes/notes.js`) returns paginated matching highlights/notes `{ items, total, page, pageSize }`.
 - Web `/catalog?q=` appends a «Заметки N» chip linking to `/library/notes?q=` when `notes.total > 0`; Android `CatalogTab` shows a collapsible «В ваших заметках: N» card above search results via `fetchReaderNotesSearch`.
+
+## FantLab & LitRes reader reviews (on-demand)
+
+- Optional settings `fantlab_enabled` and `litres_enabled` (`'0'` by default, toggled in `/admin/content`) enable `GET /api/books/:id/fantlab?page=&sort=&refresh=`, `POST/DELETE /api/books/:id/fantlab/link` (`src/routes/fantlab.js`, `src/services/fantlab.js`) and `GET /api/books/:id/litres?page=&sort=&refresh=`, `POST/DELETE /api/books/:id/litres/link` (`src/routes/litres.js`, `src/services/litres.js`), caching work bindings and paginated sanitized reviews in `fantlab_book_links` / `fantlab_responses_cache` (migration v3) and `litres_book_links` / `litres_reviews_cache` (migration v4, all skipped in portable backups).
+- `GET /api/books/:id/details` includes additive `fantlabEnabled` and `litresEnabled` (and `renderBook` receives both) so web and Android render the unified collapsible on-demand reviews block under the annotation only when at least one source is enabled.

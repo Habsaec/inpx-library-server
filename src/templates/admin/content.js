@@ -18,6 +18,8 @@ export function renderAdminContent({
   genres = [],
   excludedGenreSet = new Set(),
   showDeletedBooks = false,
+  fantlabEnabled = false,
+  litresEnabled = false,
   defaultLocale = 'auto',
   collectionsCardHtml = '',
   flash = '',
@@ -179,6 +181,24 @@ export function renderAdminContent({
             <span>
               <strong>${escapeHtml(t('admin.content.deletedToggle'))}</strong>
               <span class="muted" style="display:block;margin-top:4px;font-size:13px">${escapeHtml(t('admin.content.deletedToggleHint'))}</span>
+            </span>
+          </label>
+        </div>
+        <div class="admin-subsection" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border)">
+          <div class="admin-subsection-title">${escapeHtml(t('admin.content.fantlabSection'))}</div>
+          <p class="muted admin-compact-btn" style="margin:4px 0 12px;">${escapeHtml(t('admin.content.fantlabHint'))}</p>
+          <label class="admin-check-row" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer">
+            <input type="checkbox" name="fantlab_enabled" value="1" ${fantlabEnabled ? 'checked' : ''} style="margin-top:3px">
+            <span>
+              <strong>${escapeHtml(t('admin.content.fantlabToggle'))}</strong>
+              <span class="muted" style="display:block;margin-top:4px;font-size:13px">${escapeHtml(t('admin.content.fantlabToggleHint'))}</span>
+            </span>
+          </label>
+          <label class="admin-check-row" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin-top:12px">
+            <input type="checkbox" name="litres_enabled" value="1" ${litresEnabled ? 'checked' : ''} style="margin-top:3px">
+            <span>
+              <strong>${escapeHtml(t('admin.content.litresToggle'))}</strong>
+              <span class="muted" style="display:block;margin-top:4px;font-size:13px">${escapeHtml(t('admin.content.litresToggleHint'))}</span>
             </span>
           </label>
         </div>

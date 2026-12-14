@@ -84,7 +84,10 @@ export const PORTABLE_SKIPPED_TABLES = new Set([
   // KOReader progress is keyed by a per-download document hash that maps to a book only after a download
   'kosync_documents', 'kosync_progress',
   // ephemeral tokens
-  'app_pairing_tokens', 'password_reset_tokens', 'telegram_link_tokens'
+  'app_pairing_tokens', 'password_reset_tokens', 'telegram_link_tokens',
+  // on-demand FantLab & LitRes caches (refetched from API)
+  'fantlab_book_links', 'fantlab_responses_cache',
+  'litres_book_links', 'litres_reviews_cache'
 ]);
 
 /**

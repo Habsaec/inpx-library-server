@@ -10,7 +10,7 @@ import { safePage } from '../../utils/safe-int.js';
 import {
   getUserShelves, getSharedShelves, getVisibleShelfById, getVisibleShelfBooks, setShelfOnHome, setShelfShared, getReadBookIdSet, getFullyReadSeriesNames, getUserStats,
   getAllReaderBookmarksPage, queryReaderAnnotations, getReaderAnnotationFacets,
-  getUserByUsername, resolveTelegramRuntimeConfig, isTelegramBotAllowedForUser, getBookRating
+  getUserByUsername, resolveTelegramRuntimeConfig, isTelegramBotAllowedForUser, getBookRating, getSetting
 } from '../../db.js';
 import { effectiveContentLangs } from '../../user-content-langs.js';
 import { parseNotesFilter } from '../../services/reader-notes.js';
@@ -59,7 +59,9 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
           authorBioHtml: '', authorPortraitUrl: '',
           illustrationUrls: [],
           flash: String(req.query.flash || ''),
-          readBookIds: username ? getReadBookIdSet(username) : null
+          readBookIds: username ? getReadBookIdSet(username) : null,
+          fantlabEnabled: getSetting('fantlab_enabled') === '1',
+          litresEnabled: getSetting('litres_enabled') === '1'
         })
       );
     } catch (error) {

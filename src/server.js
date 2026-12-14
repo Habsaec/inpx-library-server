@@ -34,6 +34,8 @@ import { registerDownloadRoutes } from './routes/download.js';
 import { registerReaderRoutes } from './routes/reader.js';
 import { registerUserApiRoutes } from './routes/user-api.js';
 import { registerNotesRoutes } from './routes/notes.js';
+import { registerFantlabRoutes } from './routes/fantlab.js';
+import { registerLitresRoutes } from './routes/litres.js';
 import { setDisabledDownloadFormats } from './download-formats.js';
 import { setDownloadFilenameStyle } from './download-filename.js';
 import { setFb2WebpMode } from './fb2-webp-images.js';
@@ -856,6 +858,8 @@ registerUserApiRoutes(app, { batchEmailLocks });
 registerSmartShelfRoutes(app);
 registerCollectionRoutes(app, { getCachedStats });
 registerNotesRoutes(app, { batchEmailLocks });
+registerFantlabRoutes(app);
+registerLitresRoutes(app);
 if (cluster.isWorker) {
   process.on('message', (message) => {
     if (message?.type !== 'appearance-changed') return;

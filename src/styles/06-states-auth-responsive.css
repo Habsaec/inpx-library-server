@@ -1210,6 +1210,7 @@ html[data-theme="light"] .sidebar-overlay {
   .book-detail-shell:not(.author-facet-hero) .book-detail-content > .book-detail-corner-actions { order: 6; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-annotation { order: 7; text-align: start; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-review-mount { order: 8; text-align: start; }
+  .book-detail-shell:not(.author-facet-hero) .book-fantlab { order: 8; text-align: start; }
   .book-detail-shell:not(.author-facet-hero) .book-detail-side-block { order: 9; text-align: start; }
 
   .book-detail-shell:not(.author-facet-hero) .book-detail-content > .book-detail-corner-actions {

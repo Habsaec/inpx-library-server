@@ -804,6 +804,375 @@ async function loadBookPageReview() {
   }
 }
 
+function initBookFantlab() {
+  const root = document.querySelector('[data-fantlab-root]');
+  if (!root) return;
+  const bookId = root.dataset.fantlabFor ? decodeURIComponent(root.dataset.fantlabFor).replace(/\uFFFD/g, '\0') : '';
+  const detailsEl = root.querySelector('[data-fantlab-details]');
+  const body = root.querySelector('[data-fantlab-body]');
+  if (!bookId || !detailsEl || !body) return;
+
+  const fantlabOn = root.dataset.fantlabEnabled === '1';
+  const litresOn = root.dataset.litresEnabled === '1';
+  const sources = [];
+  if (fantlabOn) sources.push('fantlab');
+  if (litresOn) sources.push('litres');
+  if (!sources.length) return;
+
+  const makeSourceState = () => ({
+    loaded: false,
+    loading: false,
+    status: 'idle', // 'idle' | 'loading' | 'error' | 'not_found' | 'candidates' | 'linked'
+    errorMsg: '',
+    sort: 'rating',
+    page: 1,
+    hasMore: false,
+    work: null,
+    candidates: [],
+    items: [],
+    totalCount: null
+  });
+
+  const sourceStates = {
+    fantlab: makeSourceState(),
+    litres: makeSourceState()
+  };
+  let activeSource = sources[0];
+
+  function csrfHeaders(json = false) {
+    const csrf = getCsrfTokenFromPage();
+    const h = {};
+    if (json) h['Content-Type'] = 'application/json';
+    if (csrf) h['X-CSRF-Token'] = csrf;
+    return h;
+  }
+
+  function formatInt(n) {
+    try {
+      return Number(n || 0).toLocaleString(getUiLocale() === 'en' ? 'en-US' : 'ru-RU');
+    } catch {
+      return String(n || 0);
+    }
+  }
+
+  function renderTabsHtml() {
+    if (sources.length < 2) return '';
+    const btns = sources.map((src) => {
+      const label = src === 'litres' ? uiT('book.fantlab.tabLitres') : uiT('book.fantlab.tabFantlab');
+      const active = src === activeSource;
+      return `<button type="button" role="tab" aria-selected="${active ? 'true' : 'false'}" class="book-fantlab-tab${active ? ' is-active' : ''}" data-fantlab-tab="${src}">${escapeHtml(label)}</button>`;
+    }).join('');
+    return `<div class="book-fantlab-tabs" role="tablist">${btns}</div>`;
+  }
+
+  function renderReviewItem(item) {
+    const scale = Number(item.markScale) || 10;
+    const mark = item.mark != null && Number(item.mark) > 0
+      ? `<span class="book-fantlab-review-mark">${escapeHtml(uiTp('book.fantlab.mark', { n: item.mark, scale }))}</span>`
+      : '';
+    const votes = item.votes != null && Number(item.votes) !== 0
+      ? `<span class="book-fantlab-review-votes muted">${escapeHtml(uiTp('book.fantlab.votes', { n: item.votes }))}</span>`
+      : '';
+    const date = item.date ? `<span class="book-fantlab-review-date muted">${escapeHtml(item.date)}</span>` : '';
+    return `<article class="book-fantlab-review">
+      <header class="book-fantlab-review-head">
+        <strong class="book-fantlab-review-author">${escapeHtml(item.userName || '')}</strong>
+        ${date}
+        ${mark}
+        ${votes}
+      </header>
+      <div class="book-fantlab-review-text book-detail-annotation--html">${item.textHtml || ''}</div>
+    </article>`;
+  }
+
+  function renderActiveSource() {
+    const st = sourceStates[activeSource];
+    const tabs = renderTabsHtml();
+    let content = '';
+    if (st.status === 'loading' || st.status === 'idle') {
+      content = `<div class="book-fantlab-status muted">${escapeHtml(uiT('book.fantlab.loading'))}</div>`;
+    } else if (st.status === 'error') {
+      content = `<div class="book-fantlab-status book-fantlab-error"><span>${escapeHtml(st.errorMsg || uiT('book.fantlab.error'))}</span> <button type="button" class="button button-small" data-fantlab-retry>${escapeHtml(uiT('book.fantlab.retry'))}</button></div>`;
+    } else if (st.status === 'not_found') {
+      content = `<div class="book-fantlab-status muted">${escapeHtml(uiT('book.fantlab.notFound'))}</div>`;
+    } else if (st.status === 'candidates') {
+      const rows = (st.candidates || []).map((c) => {
+        const meta = [c.author, c.type, c.year].filter(Boolean).join(' · ');
+        const scale = Number(c.ratingScale) || 10;
+        const ratingText = c.rating != null && Number.isFinite(Number(c.rating))
+          ? `<span class="book-fantlab-cand-rating">★ ${escapeHtml(Number(c.rating).toFixed(2))}/${scale}${c.voters ? ` (${escapeHtml(formatInt(c.voters))})` : ''}</span>`
+          : '';
+        return `<button type="button" class="book-fantlab-candidate" data-fantlab-pick="${escapeHtml(String(c.workId))}">
+          <span class="book-fantlab-cand-main">
+            <strong class="book-fantlab-cand-title">${escapeHtml(c.name || c.nameOrig || '')}</strong>
+            ${c.nameOrig && c.nameOrig !== c.name ? `<span class="book-fantlab-cand-orig muted">${escapeHtml(c.nameOrig)}</span>` : ''}
+            ${meta ? `<span class="book-fantlab-cand-meta muted">${escapeHtml(meta)}</span>` : ''}
+          </span>
+          ${ratingText}
+        </button>`;
+      }).join('');
+      content = `<div class="book-fantlab-panel">
+        <div class="book-fantlab-pick-title">${escapeHtml(uiT('book.fantlab.pickTitle'))}</div>
+        <div class="book-fantlab-candidates">${rows}</div>
+      </div>`;
+    } else if (st.status === 'linked') {
+      const w = st.work || {};
+      const scale = Number(w.ratingScale) || 10;
+      const ratingVal = w.rating != null && Number.isFinite(Number(w.rating)) ? Number(w.rating).toFixed(2) : null;
+      const ratingBadge = ratingVal
+        ? `<span class="book-fantlab-rating" title="${escapeHtml(uiT('book.fantlab.ratingTitle'))}">★ ${escapeHtml(ratingVal)}/${scale}</span>`
+        : '';
+      const votersText = w.voters ? `<span class="muted">${escapeHtml(uiTp('book.fantlab.voters', { n: formatInt(w.voters) }))}</span>` : '';
+      const countText = st.totalCount != null
+        ? `<span class="muted">${escapeHtml(uiTp('book.fantlab.reviewsCount', { n: formatInt(st.totalCount) }))}</span>`
+        : '';
+      const openLabel = activeSource === 'litres' ? uiT('book.fantlab.openOnLitres') : uiT('book.fantlab.openOnFantlab');
+      const workLink = w.url
+        ? `<a class="book-fantlab-ext-link" href="${escapeHtml(w.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(openLabel)} ↗</a>`
+        : '';
+      const listHtml = st.items.length
+        ? st.items.map(renderReviewItem).join('')
+        : `<div class="book-fantlab-status muted">${escapeHtml(uiT('book.fantlab.noReviews'))}</div>`;
+      const loadMoreHtml = st.hasMore
+        ? `<div class="book-fantlab-more-wrap"><button type="button" class="button button-small" data-fantlab-more>${escapeHtml(uiT('book.fantlab.loadMore'))}</button></div>`
+        : '';
+      content = `<div class="book-fantlab-panel">
+        <div class="book-fantlab-header">
+          <div class="book-fantlab-meta">
+            ${ratingBadge}
+            ${votersText}
+            ${countText}
+            ${workLink}
+          </div>
+          <div class="book-fantlab-controls">
+            <div class="book-fantlab-sort" role="group">
+              <button type="button" class="book-fantlab-sort-btn${st.sort === 'rating' ? ' is-active' : ''}" data-fantlab-sort="rating">${escapeHtml(uiT('book.fantlab.sortRating'))}</button>
+              <button type="button" class="book-fantlab-sort-btn${st.sort === 'date' ? ' is-active' : ''}" data-fantlab-sort="date">${escapeHtml(uiT('book.fantlab.sortDate'))}</button>
+            </div>
+            <button type="button" class="button button-small" data-fantlab-refresh>${escapeHtml(uiT('book.fantlab.refresh'))}</button>
+            <button type="button" class="button button-small" data-fantlab-unlink>${escapeHtml(uiT('book.fantlab.changeWork'))}</button>
+          </div>
+        </div>
+        <div class="book-fantlab-list" data-fantlab-list>${listHtml}</div>
+        ${loadMoreHtml}
+      </div>`;
+    }
+    body.hidden = false;
+    body.innerHTML = tabs + content;
+  }
+
+  function applyPayload(src, data, append = false) {
+    const st = sourceStates[src];
+    if (!data || data.status === 'not_found') {
+      st.status = 'not_found';
+      st.loaded = true;
+      if (src === activeSource) renderActiveSource();
+      return;
+    }
+    if (data.status === 'candidates') {
+      st.status = 'candidates';
+      st.candidates = data.candidates || [];
+      st.loaded = true;
+      if (src === activeSource) renderActiveSource();
+      return;
+    }
+    if (data.status === 'linked') {
+      st.status = 'linked';
+      st.loaded = true;
+      st.work = data.work || st.work;
+      const rev = data.reviews || {};
+      st.page = Number(rev.page) || 1;
+      st.hasMore = Boolean(rev.hasMore);
+      st.totalCount = rev.totalCount == null ? null : Number(rev.totalCount);
+      const incoming = Array.isArray(rev.items) ? rev.items : [];
+      if (append) {
+        st.items = st.items.concat(incoming);
+        if (src === activeSource) {
+          const listEl = body.querySelector('[data-fantlab-list]');
+          const moreWrap = body.querySelector('.book-fantlab-more-wrap');
+          if (listEl) {
+            listEl.insertAdjacentHTML('beforeend', incoming.map(renderReviewItem).join(''));
+            if (moreWrap) {
+              if (!st.hasMore) moreWrap.remove();
+              else {
+                const btn = moreWrap.querySelector('[data-fantlab-more]');
+                if (btn) btn.disabled = false;
+              }
+            }
+            return;
+          }
+          renderActiveSource();
+        }
+        return;
+      }
+      st.items = incoming;
+      if (src === activeSource) renderActiveSource();
+      return;
+    }
+    st.status = 'error';
+    st.errorMsg = '';
+    if (src === activeSource) renderActiveSource();
+  }
+
+  async function fetchSource(src, { page = 1, sort = sourceStates[src].sort, refresh = 0, append = false } = {}) {
+    const st = sourceStates[src];
+    if (st.loading) return;
+    st.loading = true;
+    if (!append) {
+      st.status = 'loading';
+      if (src === activeSource) renderActiveSource();
+    }
+    try {
+      const qs = new URLSearchParams({ page: String(page), sort, refresh: refresh ? '1' : '0' });
+      const r = await fetch(`${apiBookPath(bookId, src)}?${qs.toString()}`, { credentials: 'same-origin' });
+      if (!r.ok) {
+        let msg = uiT('book.fantlab.error');
+        try {
+          const err = await r.json();
+          if (err && typeof err.error === 'string' && err.error) msg = err.error;
+        } catch {}
+        if (!append) {
+          st.status = 'error';
+          st.errorMsg = msg;
+          if (src === activeSource) renderActiveSource();
+        }
+        return;
+      }
+      const data = await r.json();
+      applyPayload(src, data, append);
+    } catch {
+      if (!append) {
+        st.status = 'error';
+        st.errorMsg = '';
+        if (src === activeSource) renderActiveSource();
+      }
+    } finally {
+      st.loading = false;
+    }
+  }
+
+  async function linkWork(src, workId) {
+    const st = sourceStates[src];
+    if (st.loading) return;
+    st.loading = true;
+    st.status = 'loading';
+    if (src === activeSource) renderActiveSource();
+    try {
+      const r = await fetch(apiBookPath(bookId, `${src}/link`), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: csrfHeaders(true),
+        body: JSON.stringify({ workId: Number(workId) })
+      });
+      if (!r.ok) {
+        st.status = 'error';
+        st.errorMsg = '';
+        if (src === activeSource) renderActiveSource();
+        return;
+      }
+      const data = await r.json();
+      applyPayload(src, data, false);
+    } catch {
+      st.status = 'error';
+      st.errorMsg = '';
+      if (src === activeSource) renderActiveSource();
+    } finally {
+      st.loading = false;
+    }
+  }
+
+  async function unlinkWork(src) {
+    const st = sourceStates[src];
+    if (st.loading) return;
+    st.loading = true;
+    st.status = 'loading';
+    if (src === activeSource) renderActiveSource();
+    try {
+      const r = await fetch(apiBookPath(bookId, `${src}/link`), {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: csrfHeaders(false)
+      });
+      if (!r.ok) {
+        st.status = 'error';
+        st.errorMsg = '';
+        if (src === activeSource) renderActiveSource();
+        return;
+      }
+      st.work = null;
+      st.items = [];
+      st.page = 1;
+      st.hasMore = false;
+      st.loaded = false;
+    } catch {
+      st.status = 'error';
+      st.errorMsg = '';
+      if (src === activeSource) renderActiveSource();
+      st.loading = false;
+      return;
+    }
+    st.loading = false;
+    await fetchSource(src, { page: 1, sort: st.sort, refresh: 0, append: false });
+  }
+
+  detailsEl.addEventListener('toggle', () => {
+    const st = sourceStates[activeSource];
+    if (detailsEl.open && !st.loaded && !st.loading) {
+      fetchSource(activeSource, { page: 1, sort: st.sort, refresh: 0, append: false });
+    }
+  });
+
+  body.addEventListener('click', (e) => {
+    const tabBtn = e.target.closest('[data-fantlab-tab]');
+    if (tabBtn) {
+      const nextSrc = tabBtn.dataset.fantlabTab;
+      if (nextSrc && sources.includes(nextSrc) && nextSrc !== activeSource) {
+        activeSource = nextSrc;
+        const st = sourceStates[activeSource];
+        if (!st.loaded && !st.loading) {
+          fetchSource(activeSource, { page: 1, sort: st.sort, refresh: 0, append: false });
+        } else {
+          renderActiveSource();
+        }
+      }
+      return;
+    }
+    const src = activeSource;
+    const st = sourceStates[src];
+    const pickBtn = e.target.closest('[data-fantlab-pick]');
+    if (pickBtn) {
+      linkWork(src, pickBtn.dataset.fantlabPick);
+      return;
+    }
+    if (e.target.closest('[data-fantlab-retry]')) {
+      fetchSource(src, { page: 1, sort: st.sort, refresh: 0, append: false });
+      return;
+    }
+    if (e.target.closest('[data-fantlab-refresh]')) {
+      fetchSource(src, { page: 1, sort: st.sort, refresh: 1, append: false });
+      return;
+    }
+    if (e.target.closest('[data-fantlab-unlink]')) {
+      unlinkWork(src);
+      return;
+    }
+    const sortBtn = e.target.closest('[data-fantlab-sort]');
+    if (sortBtn) {
+      const nextSort = sortBtn.dataset.fantlabSort === 'date' ? 'date' : 'rating';
+      if (nextSort !== st.sort) {
+        st.sort = nextSort;
+        fetchSource(src, { page: 1, sort: st.sort, refresh: 0, append: false });
+      }
+      return;
+    }
+    const moreBtn = e.target.closest('[data-fantlab-more]');
+    if (moreBtn && st.hasMore && !st.loading) {
+      moreBtn.disabled = true;
+      fetchSource(src, { page: st.page + 1, sort: st.sort, refresh: 0, append: true });
+    }
+  });
+}
+
 /** Year + ISBN on the book page when the server rendered it without them (Flibusta, old cache rows). */
 async function loadBookPagePublishInfo() {
   const mount = document.querySelector('[data-publish-info-for]');

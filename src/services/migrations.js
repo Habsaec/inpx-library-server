@@ -54,6 +54,64 @@ export const MIGRATIONS = [
       `);
     }
   },
+  {
+    version: 3,
+    name: 'fantlab_cache',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS fantlab_book_links (
+          book_id TEXT PRIMARY KEY,
+          work_id INTEGER NOT NULL,
+          work_name TEXT NOT NULL DEFAULT '',
+          work_name_orig TEXT NOT NULL DEFAULT '',
+          work_type TEXT NOT NULL DEFAULT '',
+          work_year INTEGER,
+          author_name TEXT NOT NULL DEFAULT '',
+          rating REAL,
+          voters INTEGER NOT NULL DEFAULT 0,
+          total_responses INTEGER NOT NULL DEFAULT 0,
+          fetched_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS fantlab_responses_cache (
+          work_id INTEGER NOT NULL,
+          sort TEXT NOT NULL DEFAULT 'rating',
+          page INTEGER NOT NULL,
+          total_count INTEGER NOT NULL DEFAULT 0,
+          items_json TEXT NOT NULL,
+          fetched_at TEXT NOT NULL,
+          PRIMARY KEY (work_id, sort, page)
+        );
+      `);
+    }
+  },
+  {
+    version: 4,
+    name: 'litres_cache',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS litres_book_links (
+          book_id TEXT PRIMARY KEY,
+          art_id INTEGER NOT NULL,
+          title TEXT NOT NULL DEFAULT '',
+          author_name TEXT NOT NULL DEFAULT '',
+          work_year INTEGER,
+          url TEXT NOT NULL DEFAULT '',
+          rating REAL,
+          voters INTEGER NOT NULL DEFAULT 0,
+          fetched_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS litres_reviews_cache (
+          art_id INTEGER NOT NULL,
+          sort TEXT NOT NULL DEFAULT 'rating',
+          page INTEGER NOT NULL,
+          has_more INTEGER NOT NULL DEFAULT 0,
+          items_json TEXT NOT NULL,
+          fetched_at TEXT NOT NULL,
+          PRIMARY KEY (art_id, sort, page)
+        );
+      `);
+    }
+  },
 ];
 
 export function getCurrentSchemaVersion(db) {

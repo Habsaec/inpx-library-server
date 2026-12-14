@@ -996,6 +996,7 @@ attachCoverErrorFallback(document);
 setTimeout(() => upgradeBookCoverQuality(document), 250);
 loadCardDetails();
 loadBookPageReview();
+initBookFantlab();
 loadBookPagePublishInfo();
 attachBookmarkActions();
 attachWantActions();
