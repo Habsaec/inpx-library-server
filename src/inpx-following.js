@@ -9,6 +9,20 @@ export const ISO_DATE_PRED = (alias = '') => {
   return `${col} IS NOT NULL AND LENGTH(TRIM(${col})) >= 10 AND SUBSTR(${col}, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`;
 };
 
+/** Row has a usable ISO `YYYY-MM-DD[ HH:MM:SS]` first-added timestamp (`books.created_at`). */
+export const ADDED_AT_PRED = (alias = '') => {
+  const col = alias ? `${alias}.created_at` : 'created_at';
+  return `${col} IS NOT NULL AND LENGTH(TRIM(${col})) >= 10 AND SUBSTR(${col}, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`;
+};
+
+/** Normalize a `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS` stamp to 19 chars for lexicographical comparison. */
+export function normalizeAddedStamp(value, { endOfDay = false } = {}) {
+  const s = String(value || '').trim();
+  if (s.length < 10) return '';
+  if (s.length === 10) return `${s} ${endOfDay ? '23:59:59' : '00:00:00'}`;
+  return s.slice(0, 19);
+}
+
 /*
  * «Новое у любимых»: unread books of the user's favorite authors and series added to the
  * catalog (INPX `date`) within FOLLOWING_WINDOW_DAYS of the newest dated book. The sidebar
@@ -41,10 +55,11 @@ export function createInpxFollowingStore({
   let _followingWindowMemo = null; // { cutoff, books: [{ id, d, lang, authors: number[], series: number[] }], at }
   let _followingWindowRefresh = null;
 
-  /** Catalog changed: per-user lists are dropped, the shared window is served once more and rebuilt off-thread. */
+  /** Catalog changed: per-user lists and badge counts are dropped; window is invalidated. */
   function clearCaches() {
     _followingListMemo.clear();
-    if (_followingWindowMemo) _followingWindowMemo.at = 0;
+    _followingBadgeMemo.clear();
+    _followingWindowMemo = null;
   }
 
   function followingCutoffDate() {
@@ -53,17 +68,19 @@ export function createInpxFollowingStore({
     const d = new Date(`${bounds.maxDate}T00:00:00Z`);
     if (Number.isNaN(d.getTime())) return null;
     d.setUTCDate(d.getUTCDate() - FOLLOWING_WINDOW_DAYS);
-    return { cutoff: d.toISOString().slice(0, 10), maxDate: bounds.maxDate };
+    const cutoff = d.toISOString().slice(0, 10);
+    const maxStamp = bounds.maxStamp || normalizeAddedStamp(bounds.maxDate, { endOfDay: true });
+    return { cutoff, cutoffStamp: `${cutoff} 00:00:00`, maxDate: bounds.maxDate, maxStamp };
   }
 
   /** True when the favorites cover fewer books than a quarter of the recent window (decided from catalog counters). */
-  function followingFavoritesDriven(username, cutoff) {
+  function followingFavoritesDriven(username, cutoffStamp) {
     try {
       const fav = db.prepare(`
         SELECT (SELECT COALESCE(SUM(a.book_count), 0) FROM favorite_authors fa JOIN authors a ON a.id = fa.author_id WHERE fa.username = ?)
              + (SELECT COALESCE(SUM(s.book_count), 0) FROM favorite_series fs JOIN series_catalog s ON s.id = fs.series_id WHERE fs.username = ?) AS volume
       `).get(username, username).volume;
-      const windowBooks = db.prepare(`SELECT COUNT(*) AS c FROM books WHERE deleted = 0 AND SUBSTR(date, 1, 10) >= ?`).get(cutoff).c;
+      const windowBooks = db.prepare(`SELECT COUNT(*) AS c FROM books WHERE deleted = 0 AND SUBSTR(created_at, 1, 19) >= ?`).get(cutoffStamp).c;
       return Number(fav) * 4 < Number(windowBooks);
     } catch {
       return true;
@@ -71,16 +88,17 @@ export function createInpxFollowingStore({
   }
 
   /** FROM/WHERE shared by the list and the counter; positional params in order. */
-  function followingSqlParts(username, cutoff, { lang = '', langs = null, newerThan = '' } = {}) {
+  function followingSqlParts(username, cutoffStamp, { lang = '', langs = null, newerThan = '' } = {}) {
     const extra = buildCatalogExtraFilters({ lang, langs });
+    const newerStamp = normalizeAddedStamp(newerThan, { endOfDay: true });
     const where = [
-      `${ISO_DATE_PRED('active_books')}`,
-      `SUBSTR(active_books.date, 1, 10) >= ?`,
+      `${ADDED_AT_PRED('active_books')}`,
+      `SUBSTR(active_books.created_at, 1, 19) >= ?`,
       `NOT EXISTS (SELECT 1 FROM read_books rb WHERE rb.username = ? AND rb.book_id = active_books.id)`,
-      ...(newerThan ? [`SUBSTR(active_books.date, 1, 10) > ?`] : []),
+      ...(newerStamp ? [`SUBSTR(active_books.created_at, 1, 19) > ?`] : []),
       ...extra.map((f) => f.where)
     ];
-    if (followingFavoritesDriven(username, cutoff)) {
+    if (followingFavoritesDriven(username, cutoffStamp)) {
       // Few favorites: start from their books (cheap when the favorites are small)
       const cte = `
       WITH fav(book_id) AS (
@@ -92,7 +110,7 @@ export function createInpxFollowingStore({
       FROM fav
       JOIN active_books ON active_books.id = fav.book_id
       WHERE ${where.join(' AND ')}`;
-      const params = [username, username, cutoff, username, ...(newerThan ? [newerThan] : []), ...extra.flatMap((f) => f.params)];
+      const params = [username, username, cutoffStamp, username, ...(newerStamp ? [newerStamp] : []), ...extra.flatMap((f) => f.params)];
       return { cte, body, params };
     }
     /* Many favorites: start from the recent window instead. Its books were imported together, so they sit in
@@ -107,23 +125,23 @@ export function createInpxFollowingStore({
                      WHERE ba.book_id = active_books.id AND fa.username = ?)
           OR EXISTS (SELECT 1 FROM book_series bs JOIN favorite_series fs ON fs.series_id = bs.series_id
                      WHERE bs.book_id = active_books.id AND fs.username = ?))`;
-    const params = [cutoff, username, ...(newerThan ? [newerThan] : []), ...extra.flatMap((f) => f.params), username, username];
+    const params = [cutoffStamp, username, ...(newerStamp ? [newerStamp] : []), ...extra.flatMap((f) => f.params), username, username];
     return { cte, body, params };
   }
 
-  function buildFollowingWindow(cutoff, bookRows, authorRows, seriesRows) {
+  function buildFollowingWindow(cutoffStamp, bookRows, authorRows, seriesRows) {
     const books = bookRows.map((r) => ({ id: r.id, d: r.d, lang: String(r.lang || '').trim().toLowerCase(), authors: [], series: [] }));
     const byId = new Map(books.map((b) => [b.id, b]));
     for (const row of authorRows) byId.get(row.bookId)?.authors.push(row.refId);
     for (const row of seriesRows) byId.get(row.bookId)?.series.push(row.refId);
-    _followingWindowMemo = { cutoff, books, at: Date.now() };
+    _followingWindowMemo = { cutoff: cutoffStamp, books, at: Date.now() };
     return books;
   }
 
   function followingWindowSql() {
-    const pred = `${ISO_DATE_PRED('ab')} AND SUBSTR(ab.date, 1, 10) >= ?`;
+    const pred = `${ADDED_AT_PRED('ab')} AND SUBSTR(ab.created_at, 1, 19) >= ?`;
     return {
-      books: `SELECT ab.id AS id, SUBSTR(ab.date, 1, 10) AS d, ab.lang AS lang FROM active_books ab WHERE ${pred} ORDER BY d DESC, ab.id DESC`,
+      books: `SELECT ab.id AS id, SUBSTR(ab.created_at, 1, 19) AS d, ab.lang AS lang FROM active_books ab WHERE ${pred} ORDER BY d DESC, ab.id DESC`,
       authors: `SELECT ba.book_id AS bookId, ba.author_id AS refId FROM active_books ab JOIN book_authors ba ON ba.book_id = ab.id WHERE ${pred}`,
       series: `SELECT bs.book_id AS bookId, bs.series_id AS refId FROM active_books ab JOIN book_series bs ON bs.book_id = ab.id WHERE ${pred}`
     };
@@ -135,12 +153,12 @@ export function createInpxFollowingStore({
       const window = followingCutoffDate();
       if (!window) return;
       const hit = _followingWindowMemo;
-      if (hit && hit.cutoff === window.cutoff && Date.now() - hit.at < FOLLOWING_LIST_TTL_MS) return;
+      if (hit && hit.cutoff === window.cutoffStamp && Date.now() - hit.at < FOLLOWING_LIST_TTL_MS) return;
       if (!_followingWindowRefresh) {
         const q = followingWindowSql();
-        const params = [window.cutoff];
+        const params = [window.cutoffStamp];
         _followingWindowRefresh = Promise.all([queryAsync(q.books, params), queryAsync(q.authors, params), queryAsync(q.series, params)])
-          .then(([b, a, s2]) => { buildFollowingWindow(window.cutoff, b, a, s2); })
+          .then(([b, a, s2]) => { buildFollowingWindow(window.cutoffStamp, b, a, s2); })
           .catch(() => {})
           .finally(() => { _followingWindowRefresh = null; });
       }
@@ -148,16 +166,16 @@ export function createInpxFollowingStore({
     } catch { /* the sync build below still works */ }
   }
 
-  function followingWindowBooks(cutoff) {
+  function followingWindowBooks(cutoffStamp) {
     const hit = _followingWindowMemo;
-    if (hit && hit.cutoff === cutoff) {
+    if (hit && hit.cutoff === cutoffStamp) {
       // a stale window is still good for a while: serve it and refresh in the background
       if (Date.now() - hit.at >= FOLLOWING_LIST_TTL_MS) void warmFollowingWindow();
       return hit.books;
     }
     const q = followingWindowSql();
     return buildFollowingWindow(
-      cutoff, db.prepare(q.books).all(cutoff), db.prepare(q.authors).all(cutoff), db.prepare(q.series).all(cutoff)
+      cutoffStamp, db.prepare(q.books).all(cutoffStamp), db.prepare(q.authors).all(cutoffStamp), db.prepare(q.series).all(cutoffStamp)
     );
   }
 
@@ -168,14 +186,14 @@ export function createInpxFollowingStore({
     const hit = _followingListMemo.get(username);
     const window = followingCutoffDate();
     if (!window) return [];
-    if (hit && Date.now() - hit.at < FOLLOWING_LIST_TTL_MS && hit.cutoff === window.cutoff) {
+    if (hit && Date.now() - hit.at < FOLLOWING_LIST_TTL_MS && hit.cutoff === window.cutoffStamp) {
       matched = hit.rows;
     } else {
       matched = [];
       const favAuthors = new Set(db.prepare('SELECT author_id AS id FROM favorite_authors WHERE username = ?').all(username).map((r) => r.id));
       const favSeries = new Set(db.prepare('SELECT series_id AS id FROM favorite_series WHERE username = ?').all(username).map((r) => r.id));
       if (favAuthors.size || favSeries.size) {
-        for (const book of followingWindowBooks(window.cutoff)) {
+        for (const book of followingWindowBooks(window.cutoffStamp)) {
           if (book.authors.some((id) => favAuthors.has(id)) || book.series.some((id) => favSeries.has(id))) {
             matched.push({ id: book.id, d: book.d, lang: book.lang });
             if (matched.length >= FOLLOWING_LIST_MAX) break;
@@ -183,7 +201,7 @@ export function createInpxFollowingStore({
         }
       }
       if (_followingListMemo.size >= 200) _followingListMemo.delete(_followingListMemo.keys().next().value);
-      _followingListMemo.set(username, { rows: matched, at: Date.now(), cutoff: window.cutoff });
+      _followingListMemo.set(username, { rows: matched, at: Date.now(), cutoff: window.cutoffStamp });
     }
     if (!matched.length) return matched;
     const clause = languageFilterClause('lang', '', langs);
@@ -200,21 +218,22 @@ export function createInpxFollowingStore({
     const offset = (Math.max(1, page) - 1) * pageSize;
     if (lang) {
       // an explicit page language: the rare path stays a direct query
-      const { cte, body, params } = followingSqlParts(u, window.cutoff, { lang, langs, newerThan });
+      const { cte, body, params } = followingSqlParts(u, window.cutoffStamp, { lang, langs, newerThan });
       const total = db.prepare(`${cte} SELECT COUNT(*) AS count ${body}`).get(...params).count;
       const items = db.prepare(`${cte}
         SELECT active_books.id, active_books.title, active_books.authors, active_books.genres, active_books.series,
                active_books.series_no AS seriesNo, active_books.ext, active_books.lang, active_books.lib_rate AS libRate,
                active_books.archive_name AS archiveName, active_books.deleted, active_books.date
         ${body}
-        ORDER BY SUBSTR(active_books.date, 1, 10) DESC, active_books.id DESC
+        ORDER BY SUBSTR(active_books.created_at, 1, 19) DESC, active_books.id DESC
         LIMIT ? OFFSET ?`).all(...params, pageSize, offset).map(mapBookListRow);
       attachSeriesListsToBooks(items);
       attachCachedAnnotationsToBooks(items);
       return { total, items };
     }
     const all = followingRows(u, langs);
-    const rows = newerThan ? all.filter((r) => r.d > newerThan) : all;
+    const newerStamp = normalizeAddedStamp(newerThan, { endOfDay: true });
+    const rows = newerStamp ? all.filter((r) => r.d > newerStamp) : all;
     const ids = rows.slice(offset, offset + pageSize).map((r) => r.id);
     let items = [];
     if (ids.length) {
@@ -243,7 +262,7 @@ export function createInpxFollowingStore({
         SELECT 1 FROM favorite_authors WHERE username = ? UNION ALL SELECT 1 FROM favorite_series WHERE username = ? LIMIT 1
       `).get(u, u);
       if (hasFavorites && followingCutoffDate()) {
-        const seen = unseenOnly ? String(getMeta(followingSeenKey(u)) || '') : '';
+        const seen = unseenOnly ? normalizeAddedStamp(getMeta(followingSeenKey(u)), { endOfDay: true }) : '';
         const rows = followingRows(u, langs);
         count = seen ? rows.filter((r) => r.d > seen).length : rows.length;
       }
@@ -254,13 +273,13 @@ export function createInpxFollowingStore({
     return count;
   }
 
-  /** Visiting /library/following marks everything up to the newest catalog date as seen. */
+  /** Visiting /library/following marks everything up to the newest added timestamp as seen. */
   function markFollowingSeen(username) {
     const u = String(username || '').trim();
     const window = followingCutoffDate();
     if (!u || !window) return;
-    setMeta(followingSeenKey(u), window.maxDate);
-    // everything up to maxDate is seen now: the badge is 0, no recount needed
+    setMeta(followingSeenKey(u), window.maxStamp || window.maxDate);
+    // everything up to maxStamp is seen now: the badge is 0, no recount needed
     _followingBadgeMemo.set(u, { count: 0, at: Date.now() });
   }
 

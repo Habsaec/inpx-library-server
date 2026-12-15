@@ -25,14 +25,14 @@ function insertBook(fields) {
       id, title, authors, genres, series, series_no, title_sort, author_sort,
       series_sort, series_index, title_search, authors_search, series_search,
       genres_search, keywords_search, file_name, archive_name, size, lib_id, deleted,
-      ext, date, lang, keywords, lib_rate, source_id
+      ext, date, lang, keywords, lib_rate, source_id, created_at
     ) VALUES (
       @id, @title, @authors, @genres, @series, @seriesNo, @titleSort, @authorSort,
       @seriesSort, @seriesIndex, @titleSearch, @authorsSearch, @seriesSearch,
       @genresSearch, @keywordsSearch, @fileName, @archiveName, @size, @libId, @deleted,
-      @ext, @date, @lang, @keywords, @libRate, @sourceId
+      @ext, @date, @lang, @keywords, @libRate, @sourceId, @createdAt
     )
-  `).run({ ...row, sourceId: null });
+  `).run({ ...row, sourceId: null, createdAt: f.date ? `${f.date} 12:00:00` : '2026-01-01 12:00:00' });
   return row.id;
 }
 

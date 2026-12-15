@@ -54,13 +54,16 @@ if (mode === 'seed') {
 
 await until(async () => {
   const res = await request('/api/catalog', { headers: authenticated });
-  return res.ok && (await res.json()).items.some((book) => book.title === title);
+  if (!res.ok) return false;
+  const catalog = await res.json();
+  return catalog.total > 0 && catalog.items.some((book) => book.title === title);
 }, 'fixture book in the catalog');
 await until(async () => {
   const res = await request('/api/index-status', { headers: authenticated });
   if (!res.ok) return false;
   const status = await res.json();
   assert.ok(!status.error, 'fixture index succeeded');
-  return !status.active;
+  return !status.active && status.ready;
 }, 'fixture index completion');
+assert.equal((await request('/ready')).status, 200, 'folder-only library ready without an INPX file');
 console.log(`Docker smoke ${mode} passed`);

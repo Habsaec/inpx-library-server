@@ -66,9 +66,10 @@ test('installMissingCoverTools installs missing tools via winget and resets cach
   assert.deepEqual(res.installed, ['pdf', 'djvu']);
   assert.equal(resetCalls, 1);
   assert.equal(calls.length, 2);
-  assert.equal(calls[0][0], 'winget');
+  assert.equal(calls[0][0], 'cmd.exe');
+  assert.ok(calls[0][1].includes('winget'));
   assert.ok(calls[0][1].includes('oschwartz10612.Poppler'));
-  assert.ok(calls[1][1].includes('DjVuLibre.DjVuLibre'));
+  assert.ok(calls[1][1].includes('DjVuLibre.DjView'));
   assert.equal(res.status.allAvailable, true);
 });
 

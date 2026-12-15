@@ -57,6 +57,9 @@ test('Calibre books with only PDF / DJVU / CBZ / DOCX are indexed and served as 
     const odd = lib.addBook({ title: 'Odd', authors: [['Ann Writer', 'Writer, Ann']], formats: [{ format: 'LIT' }] });
     const source = addSource({ name: 'Docs', type: 'calibre', path: dir });
     await indexCalibre(getSourceById(source.id), { incremental: false });
+    db.prepare("UPDATE books SET created_at = '2001-02-03 04:05:06' WHERE source_id = ?").run(source.id);
+    await indexCalibre(getSourceById(source.id), { incremental: false });
+    assert.deepEqual(db.prepare('SELECT DISTINCT created_at FROM books WHERE source_id = ?').pluck().all(source.id), ['2001-02-03 04:05:06']);
     resetBookFilesProbe();
 
     const row = (b) => db.prepare('SELECT ext FROM books WHERE id = ?').get(makeCalibreBookId(source.id, b.uuid));
@@ -85,7 +88,7 @@ test('Calibre books with only PDF / DJVU / CBZ / DOCX are indexed and served as 
   }
 });
 
-test('folder sources: loose PDF / DJVU / TXT… indexed by file name, not inside zip containers; never read for details', async () => {
+test('folder sources: loose documents without metadata use filenames, documents inside zip containers are ignored', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-docs-'));
   try {
     fs.writeFileSync(path.join(dir, 'Ann Writer - Manual.pdf'), '%PDF-1.4 fake');
@@ -111,7 +114,8 @@ test('folder sources: loose PDF / DJVU / TXT… indexed by file name, not inside
     assert.ok(!rows.some((r) => r.archiveName && r.ext === 'txt'), 'readme.txt inside a zip is not a book');
   } finally {
     cleanupSources(dir);
-    fs.rmSync(dir, { recursive: true, force: true });
+    // On Windows a background DjVuLibre process can still have the file open.
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 
@@ -143,6 +147,6 @@ test('send to a Kindle address: DJVU is refused with EREADER_FORMAT_UNSUPPORTED 
   } finally {
     await new Promise((resolve) => server.close(resolve));
     cleanupSources(dir);
-    fs.rmSync(dir, { recursive: true, force: true });
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });

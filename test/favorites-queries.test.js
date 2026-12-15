@@ -1,7 +1,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { initDb, db } from '../src/db.js';
-import { getFavoriteAuthors, getFavoriteSeries, getFollowingNewBooks, getFollowingNewCount } from '../src/inpx.js';
+import { getFavoriteAuthors, getFavoriteSeries, getFollowingNewBooks, getFollowingNewCount, markFollowingSeen, markLibraryDedupProjectionStale } from '../src/inpx.js';
 
 before(() => { initDb(); });
 
@@ -37,6 +37,18 @@ test('favorites lists: catalog counters, portrait-only authors, first-volume ser
     assert.equal(list.total, 3);
     assert.deepEqual(list.items.map((b) => b.id).sort(), ids);
     assert.equal(getFollowingNewCount(user, { unseenOnly: false }), 3);
+
+    db.prepare("UPDATE books SET date = '', lang = 'ru', created_at = '2099-01-01 09:00:00' WHERE source_id = ?").run(sourceId);
+    db.prepare("UPDATE books SET date = '2099-12-01', created_at = '2098-01-01 09:00:00' WHERE id = 'pf3'").run();
+    markLibraryDedupProjectionStale();
+    assert.equal(getFollowingNewBooks(user, { lang: 'ru' }).total, 2);
+    assert.equal(getFollowingNewCount(user), 2);
+    markFollowingSeen(user);
+    assert.equal(getFollowingNewCount(user), 0);
+    db.prepare("UPDATE books SET created_at = '2099-01-01 11:00:00' WHERE id = 'pf3'").run();
+    markLibraryDedupProjectionStale();
+    assert.equal(getFollowingNewCount(user), 1);
+    assert.equal(getFollowingNewBooks(user).items[0].id, 'pf3');
 
     // a bigger recent window flips the planner to the favorites-driven shape: same answers
     db.pragma('foreign_keys = OFF');

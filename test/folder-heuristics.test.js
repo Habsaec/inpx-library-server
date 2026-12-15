@@ -209,3 +209,32 @@ test('download filenames preserve titles, hyphenated surnames and omit provider 
   assert.equal(book.title, 'Tema i CHuchka');
   assert.equal(parseFilenameMetadata('Saint-Exupéry - Le Petit Prince.pdf').authors, 'Saint-Exupéry');
 });
+
+test('DjVuLibre metadata retains UTF-8 titles, authors and plain text descriptions', async () => {
+  const { parseDjvuMetadata } = await import('../src/folder-sidecar-meta.js');
+  const data = parseDjvuMetadata([
+    '\uFEFFTitle\t"Сонеты 26, 27, 28, 29"',
+    'Author\t"Иванов Иван;Свами Ранинанда;Иванов Иван"',
+    'Subject\t"Перевод \\"Сонетов\\""',
+    'Keywords\t"сонет;поэзия"'
+  ].join('\r\n'));
+  assert.equal(data.title, 'Сонеты 26, 27, 28, 29');
+  assert.equal(data.authors, 'Иванов Иван:Свами Ранинанда');
+  assert.equal(data.annotation, 'Перевод "Сонетов"');
+  assert.equal(data.keywords, 'сонет,поэзия');
+  assert.equal(parseDjvuMetadata('Title\t"Untitled"\nAuthor\t"Admin"'), null);
+});
+
+test('XMP uses the book description, never the outer RDF container', async t => {
+  const { readPdfMetadata } = await import('../src/folder-sidecar-meta.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xmp-fields-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'sample.pdf');
+  const write = description => fs.writeFileSync(file, '%PDF-1.6\n<x:xmpmeta><rdf:Description>' +
+    '<pdf:Producer>iLovePDF</pdf:Producer><dc:title>Book title</dc:title>' + description +
+    '</rdf:Description></x:xmpmeta>');
+  write('');
+  assert.equal((await readPdfMetadata(file)).annotation, '');
+  write('<dc:description><rdf:Alt><rdf:li>Сонеты</rdf:li></rdf:Alt></dc:description>');
+  assert.equal((await readPdfMetadata(file)).annotation, 'Сонеты');
+});

@@ -3,7 +3,7 @@
  *   - OPF рядом с книгой (`<имя книги>.opf` или `metadata.opf` в папке одной книги) — так раскладывают
  *     экспорт Calibre («Сохранить на диск»), Readarr, LazyLibrarian, Kavita;
  *   - ComicInfo.xml внутри CBZ (комиксы / манга, формат Komga / Kavita / ComicRack) + первая страница как обложка;
- *   - Info-словарь и XMP пакет PDF (читаются только начало и конец файла).
+ *   - Info-словарь и XMP пакет PDF, поля DjVuLibre.
  * Всё только для отдельных файлов (не записей внутри zip/7z) и без новых зависимостей.
  */
 import fs from 'node:fs';
@@ -468,14 +468,23 @@ async function findPdfObject(fh, size, chunks, num, gen) {
   }
   const tail = chunks[chunks.length - 1];
   const startxref = [...tail.matchAll(/startxref\s+(\d+)/g)].pop();
-  const xrefAt = startxref ? Number(startxref[1]) : NaN;
-  if (!Number.isFinite(xrefAt) || xrefAt <= 0 || xrefAt >= size) return '';
+  return readPdfXref(fh, size, Number(startxref?.[1]), num, re, 4);
+}
+
+// Incremental PDF updates often store only changed objects. Bound the number
+// of lookups and only follow earlier offsets, even for malformed trailers.
+async function readPdfXref(fh, size, xrefAt, num, re, remaining) {
+  if (!remaining || !Number.isSafeInteger(xrefAt) || xrefAt <= 0 || xrefAt >= size) return '';
   const xref = (await readRange(fh, xrefAt, 64 * 1024)).toString('latin1');
   if (!xref.startsWith('xref')) return ''; // xref stream: Info в сжатом потоке объектов — не читаем
   const lines = xref.split(/\r\n|\r|\n/);
   for (let i = 1; i < lines.length; i++) {
     const head = lines[i].trim().match(/^(\d+)\s+(\d+)$/);
-    if (!head) break;
+    if (!head) {
+      if (!lines[i].trimStart().startsWith('trailer')) return '';
+      const prev = lines.slice(i).join('\n').split('startxref', 1)[0].match(/\/Prev\s+(\d+)/);
+      return readPdfXref(fh, xrefAt, Number(prev?.[1]), num, re, remaining - 1);
+    }
     const first = Number(head[1]);
     const count = Number(head[2]);
     if (num >= first && num < first + count) {
@@ -522,8 +531,10 @@ export function splitPdfAuthors(value) {
 }
 
 function parseXmpPacket(xmp) {
+  // rdf:Description is a container, never the description of the book.
+  const contents = xmp.replace(/<\/?rdf:Description\b[^>]*>/gi, '');
   const altOrSeq = (name) => {
-    const el = findElements(xmp, name)[0];
+    const el = findElements(contents, 'dc:' + name)[0] || findElements(contents, name)[0];
     if (!el) return [];
     const items = findElements(el.inner, 'li').map((li) => xmlText(li.inner)).filter(Boolean);
     return items.length ? items : [xmlText(el.inner)].filter(Boolean);
@@ -534,6 +545,12 @@ function parseXmpPacket(xmp) {
     description: altOrSeq('description')[0] || '',
     lang: altOrSeq('language')[0] || ''
   };
+}
+
+function documentKeywords(value) {
+  const list = value.replace(/[:;]/g, ',');
+  if (list.length <= 2048) return list;
+  return list.slice(0, Math.max(0, list.lastIndexOf(',', 2048))).trim();
 }
 
 /**
@@ -563,7 +580,7 @@ export async function readPdfMetadata(filePath) {
     }
 
     let info = '';
-    const infoRef = [...(chunks[1] + '\n' + chunks[0]).matchAll(/\/Info\s+(\d+)\s+(\d+)\s+R/g)][0];
+    const infoRef = [...(chunks[0] + '\n' + chunks[1]).matchAll(/\/Info\s+(\d+)\s+(\d+)\s+R/g)].pop();
     if (infoRef) info = await findPdfObject(fh, size, chunks, Number(infoRef[1]), Number(infoRef[2]));
 
     const base = path.parse(filePath).name;
@@ -581,7 +598,7 @@ export async function readPdfMetadata(filePath) {
       series: '',
       seriesNo: '',
       lang: calibreLangToIso1(String(xmp.lang).split(/[-_]/)[0]),
-      keywords: keywords.length <= 300 ? keywords.replace(/[:;]/g, ',') : '',
+      keywords: documentKeywords(keywords),
       date: '',
       annotation,
       annotationIsHtml: false,
@@ -593,6 +610,26 @@ export async function readPdfMetadata(filePath) {
   } finally {
     await fh?.close().catch(() => {});
   }
+}
+
+/** djvused -u -e print-meta emits UTF-8 key/value lines with quoted strings. */
+export function parseDjvuMetadata(output) {
+  const fields = new Map();
+  for (const line of output.trim().split(/\r?\n/)) {
+    const match = /^(title|author|subject|keywords|language)\s+(".*")$/i.exec(line.trim());
+    if (!match) continue;
+    try {
+      const value = JSON.parse(match[2]).replace(ILLEGAL_XML_CHARS_RE, '').trim();
+      if (value) fields.set(match[1].toLowerCase(), value);
+    } catch { /* malformed value: keep other fields */ }
+  }
+  const title = cleanPdfTitle(fields.get('title'));
+  const authors = [...new Set(splitPdfAuthors(fields.get('author')))].join(':');
+  const annotation = fields.get('subject') || '';
+  const keywords = fields.get('keywords') || '';
+  const lang = calibreLangToIso1((fields.get('language') || '').split(/[-_]/)[0]);
+  if (!title && !authors && !annotation && !keywords && !lang) return null;
+  return { title, authors, annotation, lang, keywords: documentKeywords(keywords) };
 }
 
 /* ---------- Серия = папка ---------- */

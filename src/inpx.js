@@ -284,7 +284,8 @@ function clearRuntimeQueryCaches() {
   _searchStore.clearRuntimeCaches();
   scheduleBrowsePrewarm();
   _opdsStore.clearCaches();
-  _followingStore.clearCaches(); // stale window: served once more, rebuilt on the query worker
+  _libraryViewsStore.clearRecentCutoffMemo();
+  _followingStore.clearCaches();
   _facetsStore.clearCaches();
   clearArchiveStemLookupCache();
   _duplicatesStore.clearCache();
@@ -940,7 +941,11 @@ export function parseLine(line, archiveName, sourceId = null, fieldMap = null) {
 }
 
 export function getIndexStatus() {
-  const indexedAt = getMeta('indexed_at');
+  // A single-source pass records its timestamp on the source, not in global
+  // index metadata. Preserve that readiness across process restarts.
+  const indexedAt = getMeta('indexed_at') || db.prepare(
+    'SELECT MAX(last_indexed_at) AS stamp FROM sources WHERE enabled = 1'
+  ).get().stamp;
   let ftsStatus = null;
   try {
     ftsStatus = getBooksFtsStatus({ recover: false });
@@ -1511,7 +1516,12 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     dropBulkImportIndexes();
     ftsBulkEntered = true;
   }
+  const existingCreatedAt = new Map();
   if (!incremental) {
+    const loadCreated = sourceId != null && sourceId !== ''
+      ? db.prepare('SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').iterate(sourceId)
+      : db.prepare('SELECT id, created_at FROM books WHERE created_at IS NOT NULL').iterate();
+    for (const row of loadCreated) existingCreatedAt.set(row.id, row.created_at);
     // Пользовательские данные по книгам (позиции, «прочитано», закладки…) сохраняем:
     // отпечаток в detached_book_refs, удаление без FK-каскада, перепривязка после индексации.
     stashUserDataRefsForSource(sourceId || null);
@@ -1603,24 +1613,27 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
   const existingBookIds = new Set();
   if (incremental) {
     const loadExisting = sourceId != null && sourceId !== ''
-      ? db.prepare('SELECT id FROM books WHERE source_id = ?')
-      : db.prepare('SELECT id FROM books');
+      ? db.prepare('SELECT id, created_at FROM books WHERE source_id = ?')
+      : db.prepare('SELECT id, created_at FROM books');
     const rows = sourceId != null && sourceId !== ''
       ? loadExisting.iterate(sourceId)
       : loadExisting.iterate();
-    for (const row of rows) existingBookIds.add(row.id);
+    for (const row of rows) {
+      existingBookIds.add(row.id);
+      if (row.created_at) existingCreatedAt.set(row.id, row.created_at);
+    }
   }
   const insert = db.prepare(`
     INSERT INTO books (
       id, title, authors, genres, series, series_no, title_sort, author_sort,
       series_sort, series_index, title_search, authors_search, series_search,
       genres_search, keywords_search, file_name, archive_name, size, lib_id, deleted,
-      ext, date, lang, keywords, lib_rate, source_id
+      ext, date, lang, keywords, lib_rate, source_id, created_at
     ) VALUES (
       @id, @title, @authors, @genres, @series, @seriesNo, @titleSort, @authorSort,
       @seriesSort, @seriesIndex, @titleSearch, @authorsSearch, @seriesSearch,
       @genresSearch, @keywordsSearch, @fileName, @archiveName, @size, @libId, @deleted,
-      @ext, @date, @lang, @keywords, @libRate, @sourceId
+      @ext, @date, @lang, @keywords, @libRate, @sourceId, COALESCE(@createdAt, CURRENT_TIMESTAMP)
     )
     ON CONFLICT(id) DO UPDATE SET
       title = excluded.title,
@@ -1833,6 +1846,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       if (!resolved) continue;
       resolved.sourceId = sourceId;
       resolved.deleted = isDeleted ? 1 : 0;
+      resolved.createdAt = existingCreatedAt.get(resolved.id) || null;
       insert.run(resolved);
       if (incremental && !isDeleted && !existingBookIds.has(resolved.id)) bumpIndexNewBooks();
       if (incremental) existingBookIds.add(resolved.id);

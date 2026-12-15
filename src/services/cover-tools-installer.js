@@ -16,10 +16,31 @@ let _cachedInstallerCap = null;
 let _installerCapPromise = null;
 let _probeStarted = false;
 let _installing = false;
+let _installPromise = null;
+let _installProgress = {
+  running: false,
+  phase: 'idle',
+  currentTool: null,
+  doneCount: 0,
+  total: 0,
+  message: '',
+  ok: null
+};
 
-async function hasBinary(cmd, args = ['--version']) {
+function windowsWingetEnv() {
+  const localAppData = process.env.LOCALAPPDATA;
+  if (!localAppData) return process.env;
+  const winApps = path.join(localAppData, 'Microsoft', 'WindowsApps');
+  const currentPath = process.env.PATH || process.env.Path || '';
+  if (currentPath.toLowerCase().includes(winApps.toLowerCase())) {
+    return process.env;
+  }
+  return { ...process.env, PATH: `${winApps};${currentPath}` };
+}
+
+async function hasBinary(cmd, args = ['--version'], env = process.env) {
   try {
-    await execFileAsync(cmd, args, { timeout: PROBE_TIMEOUT_MS, windowsHide: true });
+    await execFileAsync(cmd, args, { timeout: PROBE_TIMEOUT_MS, windowsHide: true, env });
     return true;
   } catch (err) {
     return Boolean(err && err.code !== 'ENOENT' && err.code !== 'EACCES' && !err.killed);
@@ -28,13 +49,13 @@ async function hasBinary(cmd, args = ['--version']) {
 
 async function detectInstallerCapability(platform = process.platform, uid = process.getuid?.()) {
   if (platform === 'win32') {
-    const hasWinget = await hasBinary('winget', ['--version']);
+    const hasWinget = await hasBinary('cmd.exe', ['/d', '/c', 'winget', '--version'], windowsWingetEnv());
     return {
       canInstall: hasWinget,
       installer: hasWinget ? 'winget' : null,
       installHint: hasWinget
-        ? 'winget install --id oschwartz10612.Poppler -e && winget install --id DjVuLibre.DjVuLibre -e'
-        : 'winget install --id oschwartz10612.Poppler -e && winget install --id DjVuLibre.DjVuLibre -e (requires winget / App Installer)'
+        ? 'winget install --id oschwartz10612.Poppler -e && winget install --id DjVuLibre.DjView -e'
+        : 'winget install --id oschwartz10612.Poppler -e && winget install --id DjVuLibre.DjView -e (requires winget / App Installer)'
     };
   }
   if (platform === 'linux') {
@@ -77,7 +98,8 @@ export function buildCoverToolsStatus(tools, cap, installing = _installing) {
     allAvailable: pdfAvailable && djvuAvailable,
     canInstall: Boolean(cap?.canInstall),
     installing: Boolean(installing),
-    installHint: cap?.installHint || 'sudo apt-get update && sudo apt-get install -y poppler-utils djvulibre-bin'
+    installHint: cap?.installHint || 'sudo apt-get update && sudo apt-get install -y poppler-utils djvulibre-bin',
+    progress: { ..._installProgress }
   };
 }
 
@@ -166,24 +188,44 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
     if (cap.installer === 'winget') {
       const pkgs = [];
       if (needPdf) pkgs.push({ key: 'pdf', id: 'oschwartz10612.Poppler' });
-      if (needDjvu) pkgs.push({ key: 'djvu', id: 'DjVuLibre.DjVuLibre' });
+      if (needDjvu) pkgs.push({ key: 'djvu', id: 'DjVuLibre.DjView' });
+      _installProgress = {
+        running: true,
+        phase: 'installing',
+        currentTool: pkgs[0]?.id || null,
+        doneCount: 0,
+        total: pkgs.length,
+        message: '',
+        ok: null
+      };
       for (const pkg of pkgs) {
+        _installProgress = { ..._installProgress, currentTool: pkg.id };
         try {
           await execFn(
-            'winget',
-            ['install', '--id', pkg.id, '-e', '--accept-package-agreements', '--accept-source-agreements', '--silent'],
-            { timeout: INSTALL_TIMEOUT_MS, windowsHide: true }
+            'cmd.exe',
+            ['/d', '/c', 'winget', 'install', '--id', pkg.id, '-e', '--accept-package-agreements', '--accept-source-agreements', '--silent'],
+            { timeout: INSTALL_TIMEOUT_MS, windowsHide: true, env: windowsWingetEnv() }
           );
           installed.push(pkg.key);
         } catch (err) {
           errors.push(`${pkg.id}: ${err?.message || 'install failed'}`);
         }
+        _installProgress = { ..._installProgress, doneCount: _installProgress.doneCount + 1 };
       }
     } else if (cap.installer === 'apt-get') {
       const aptPkgs = [];
       if (needPdf) aptPkgs.push('poppler-utils');
       if (needDjvu) aptPkgs.push('djvulibre-bin');
       const aptEnv = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
+      _installProgress = {
+        running: true,
+        phase: 'installing',
+        currentTool: aptPkgs.join(', '),
+        doneCount: 0,
+        total: aptPkgs.length,
+        message: '',
+        ok: null
+      };
       try {
         await execFn('apt-get', ['update'], { timeout: INSTALL_TIMEOUT_MS, windowsHide: true, env: aptEnv });
         await execFn('apt-get', ['install', '-y', '--no-install-recommends', ...aptPkgs], {
@@ -193,6 +235,7 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
         });
         if (needPdf) installed.push('pdf');
         if (needDjvu) installed.push('djvu');
+        _installProgress = { ..._installProgress, doneCount: aptPkgs.length };
       } catch (err) {
         errors.push(err?.message || 'apt-get install failed');
       }
@@ -201,23 +244,59 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
     resetCacheFn();
     const freshTools = await detectToolsFn();
     _cachedTools = freshTools;
+    const resultMessage = errors.length
+      ? errors.join('; ')
+      : (installed.length ? `Installed: ${installed.join(', ')}` : 'Done');
+    const ok = errors.length === 0;
+    _installProgress = {
+      running: false,
+      phase: ok ? 'done' : 'error',
+      currentTool: null,
+      doneCount: _installProgress.total,
+      total: _installProgress.total,
+      message: resultMessage,
+      ok
+    };
     const freshStatus = buildCoverToolsStatus(freshTools, cap, false);
 
-    if (errors.length) {
+    if (!ok) {
       return {
         ok: false,
         installed,
-        message: errors.join('; '),
+        message: resultMessage,
         status: freshStatus
       };
     }
     return {
       ok: true,
       installed,
-      message: installed.length ? `Installed: ${installed.join(', ')}` : 'Done',
+      message: resultMessage,
       status: freshStatus
     };
   } finally {
     _installing = false;
+    _installProgress = { ..._installProgress, running: false };
+    _installPromise = null;
   }
+}
+
+/**
+ * Start installing missing cover tools in the background (single-flight).
+ * Returns immediately with `{ started, status }` so UI can poll progress.
+ */
+export function startInstallMissingCoverTools({ target = 'all', _deps } = {}) {
+  if (_installPromise) {
+    return { started: false, status: getCoverToolsStatus() };
+  }
+  _installProgress = {
+    running: true,
+    phase: 'starting',
+    currentTool: null,
+    doneCount: 0,
+    total: 0,
+    message: '',
+    ok: null
+  };
+  _installPromise = installMissingCoverTools({ target, _deps });
+  return { started: true, status: getCoverToolsStatus() };
 }

@@ -37,6 +37,9 @@ test('indexFolder with fastScan takes author and title from the file name', asyn
 
     const result = await indexFolder(source, { incremental: false });
     assert.equal(result.imported, 1);
+    db.prepare("UPDATE books SET created_at = '2001-02-03 04:05:06' WHERE source_id = ?").run(source.id);
+    await indexFolder(source, { incremental: false });
+    assert.deepEqual(db.prepare('SELECT DISTINCT created_at FROM books WHERE source_id = ?').pluck().all(source.id), ['2001-02-03 04:05:06']);
 
     const book = db.prepare('SELECT title, authors, genres FROM books WHERE source_id = ?').get(source.id);
     assert.ok(book, 'book is indexed');

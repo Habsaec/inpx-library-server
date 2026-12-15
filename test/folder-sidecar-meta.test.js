@@ -191,6 +191,12 @@ test('readPdfMetadata: UTF-16 Info strings, octal escapes, Info found through xr
     assert.equal(deep.title, 'Deep (Info)');
     assert.equal(deep.authors, 'Jane Roe:John Roe');
 
+    // An incremental save can append an empty xref that points back to the original table.
+    const prev = fs.readFileSync(big, 'latin1').match(/startxref\s+(\d+)/)[1];
+    const end = fs.statSync(big).size;
+    fs.appendFileSync(big, `xref\n0 0\ntrailer\n<</Info 4 0 R/Prev ${prev}>>\nstartxref\n${end}\n%%EOF\n`);
+    assert.equal((await readPdfMetadata(big))?.authors, 'Jane Roe:John Roe');
+
     // Raw cp1251 bytes (common in Russian PDFs) are not latin1 mojibake; a Western accent stays latin1.
     const octal = [...iconv.encode('Основание', 'win1251')].map((b) => `\\${b.toString(8)}`).join('');
     const cyr = path.join(dir, 'cp1251.pdf');

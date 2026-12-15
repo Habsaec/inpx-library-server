@@ -282,6 +282,10 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       if (!chunk.length) break;
       lastId = chunk[chunk.length - 1].id;
       scanned += chunk.length;
+      const existingCreatedAt = !incremental
+        ? new Map(db.prepare('SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').all(source.id).map((r) => [r.id, r.created_at]))
+        : null;
+
       if (!incremental) {
         for (const row of chunk) changedIds.push(row.id);
       } else {
@@ -345,6 +349,10 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
         db.prepare('DELETE FROM book_genres WHERE book_id = ?').run(bookId);
         db.prepare('DELETE FROM books WHERE id = ? AND source_id = ?').run(bookId, source.id);
       };
+
+      const existingCreatedAt = !incremental
+        ? new Map(db.prepare('SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').all(source.id).map((r) => [r.id, r.created_at]))
+        : null;
 
       if (!incremental) {
         // Пользовательские данные: отпечаток → удаление без FK-каскада → перепривязка в конце (id те же).
@@ -452,6 +460,14 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       for (const id of changedBookIds) invalidateCoverThumbCaches(id);
       commitCalibreSnapshot(source.id, snapshotFile, fingerprint);
       committed = true;
+      if (existingCreatedAt && existingCreatedAt.size > 0) {
+        const restoreCreatedAt = db.prepare('UPDATE books SET created_at = ? WHERE id = ? AND source_id = ?');
+        db.transaction(() => {
+          for (const [bookId, createdAt] of existingCreatedAt) {
+            restoreCreatedAt.run(createdAt, bookId, source.id);
+          }
+        })();
+      }
       resetBookFilesProbe();
       updateSourceBookCount(source.id);
       updateSourceIndexedAt(source.id);

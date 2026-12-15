@@ -4,7 +4,7 @@ import { PAGE_CACHE_TTL_MS } from './constants.js';
 import { normalizeCachedAnnotation } from './html-sanitize.js';
 import { withGenreNameEn } from './genre-map.js';
 import { buildGenreFilterSql, buildCatalogExtraFilters } from './inpx-filters.js';
-import { ISO_DATE_PRED } from './inpx-following.js';
+import { ADDED_AT_PRED } from './inpx-following.js';
 
 export function createInpxLibraryViewsStore({
   applyOrder,
@@ -40,15 +40,16 @@ export function createInpxLibraryViewsStore({
      с prepared statements (view rebuild) и по TTL — иначе это полный скан на каждую страницу новинок. */
   function resolveRecentCatalogCutoff() {
     if (_recentCutoffMemo && (Date.now() - _recentCutoffMemo.at) < PAGE_CACHE_TTL_MS) return _recentCutoffMemo.bounds;
-    const maxDate = db.prepare(`
-      SELECT MAX(SUBSTR(date, 1, 10)) AS d
+    const maxStamp = db.prepare(`
+      SELECT MAX(SUBSTR(created_at, 1, 19)) AS ts
       FROM active_books
-      WHERE ${ISO_DATE_PRED()}
-    `).get()?.d;
+      WHERE ${ADDED_AT_PRED()}
+    `).get()?.ts;
+    const maxDate = maxStamp ? maxStamp.slice(0, 10) : null;
     const cutoff = maxDate
       ? db.prepare(`SELECT date(?, ?) AS d`).get(maxDate, `-${RECENT_ARRIVAL_WINDOW_DAYS} days`)?.d
       : null;
-    const bounds = maxDate && cutoff ? { maxDate, cutoff } : null;
+    const bounds = maxDate && cutoff ? { maxDate, maxStamp, cutoff, cutoffStamp: `${cutoff} 00:00:00` } : null;
     _recentCutoffMemo = { bounds, at: Date.now() };
     return bounds;
   }
@@ -80,8 +81,8 @@ export function createInpxLibraryViewsStore({
       return { total: 0, items: [] };
     }
 
-    const whereParts = [`${ISO_DATE_PRED('b')}`, 'SUBSTR(b.date, 1, 10) >= ?'];
-    const whereParams = [bounds.cutoff];
+    const whereParts = [`${ADDED_AT_PRED('b')}`, 'SUBSTR(b.created_at, 1, 19) >= ?'];
+    const whereParams = [bounds.cutoffStamp];
     const genreFilter = buildGenreFilterSql(genre, genreMode);
     if (genreFilter) {
       whereParts.push(genreFilter.where.replace(/active_books\./g, 'b.'));
@@ -103,13 +104,13 @@ export function createInpxLibraryViewsStore({
     }
 
     const listOrderBy = sort === 'recent' || !sort
-      ? applyOrder('SUBSTR(b.date, 1, 10) DESC, b.id DESC', order)
+      ? applyOrder('SUBSTR(b.created_at, 1, 19) DESC, b.id DESC', order)
       : resolveBookAliasSort(sort, 'b', order);
 
     const items = db.prepare(`
       SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
              b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
-             ${groupEditions ? ', MAX(substr(b.date,1,10) || b.id) AS newestKey' : ''}
+             ${groupEditions ? ', MAX(substr(b.created_at,1,19) || b.id) AS newestKey' : ''}
       FROM active_books b
       WHERE ${whereSql}
       ${groupEditions ? 'GROUP BY ' + editionKey('b') : ''}
@@ -138,8 +139,8 @@ export function createInpxLibraryViewsStore({
     const bounds = resolveRecentCatalogCutoff();
     if (!bounds) return [];
 
-    const whereParts = [`${ISO_DATE_PRED('b')}`, 'SUBSTR(b.date, 1, 10) >= ?'];
-    const whereParams = [bounds.cutoff];
+    const whereParts = [`${ADDED_AT_PRED('b')}`, 'SUBSTR(b.created_at, 1, 19) >= ?'];
+    const whereParams = [bounds.cutoffStamp];
     for (const ef of buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries })) {
       whereParts.push(ef.where.replace(/active_books\./g, 'b.').replace(/\bb\.lang\b/g, '+b.lang'));
       whereParams.push(...ef.params);
@@ -201,11 +202,11 @@ export function createInpxLibraryViewsStore({
     _stmtLibSections ??= db.prepare(`
       SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang, lib_rate AS libRate, archive_name AS archiveName, ${editionKey('active_books')} AS workKey
       FROM active_books
-      WHERE ${ISO_DATE_PRED()} AND SUBSTR(date, 1, 10) >= ?
-      ORDER BY SUBSTR(date, 1, 10) DESC, id DESC
+      WHERE ${ADDED_AT_PRED()} AND SUBSTR(created_at, 1, 19) >= ?
+      ORDER BY SUBSTR(created_at, 1, 19) DESC, id DESC
       LIMIT ?
     `);
-    const pool = _stmtLibSections.all(bounds.cutoff, POOL_SIZE).map(mapBookListRow);
+    const pool = _stmtLibSections.all(bounds.cutoffStamp, POOL_SIZE).map(mapBookListRow);
     return {
       newest: pool, cutoff: bounds.cutoff,
       titles: [],
@@ -490,6 +491,7 @@ export function createInpxLibraryViewsStore({
 
   return {
     resetStatements,
+    clearRecentCutoffMemo: () => { _recentCutoffMemo = null; },
     resolveRecentCatalogCutoff,
     attachCachedAnnotationsToBooks,
     getRecentArrivals,

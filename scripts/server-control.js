@@ -83,19 +83,34 @@ function isProcessAlive(pid) {
 }
 
 function findPidByPort(port) {
-  let result;
   if (process.platform === 'win32') {
-    result = spawnSync('cmd', ['/c', `netstat -ano | findstr LISTENING | findstr :${port}`], {
+    const result = spawnSync('netstat', ['-ano'], {
       cwd: config.rootDir,
       encoding: 'utf8',
       windowsHide: true
     });
-  } else {
-    result = spawnSync('sh', ['-c', `lsof -iTCP:${port} -sTCP:LISTEN -t 2>/dev/null || ss -tlnp sport = :${port} 2>/dev/null | grep -oP 'pid=\K[0-9]+'`], {
-      cwd: config.rootDir,
-      encoding: 'utf8'
-    });
+    if (result.status !== 0 || !result.stdout) {
+      return 0;
+    }
+    const suffix = `:${port}`;
+    const lines = result.stdout.split(/\r?\n/);
+    for (const line of lines) {
+      const parts = line.trim().split(/\s+/).filter(Boolean);
+      if (parts.length < 5) continue;
+      if (parts[3].toUpperCase() !== 'LISTENING') continue;
+      if (!parts[1].endsWith(suffix)) continue;
+      const pid = Number(parts[4] || 0);
+      if (Number.isInteger(pid) && pid > 0) {
+        return pid;
+      }
+    }
+    return 0;
   }
+
+  const result = spawnSync('sh', ['-c', `lsof -iTCP:${port} -sTCP:LISTEN -t 2>/dev/null || ss -tlnp sport = :${port} 2>/dev/null | grep -oP 'pid=\\K[0-9]+'`], {
+    cwd: config.rootDir,
+    encoding: 'utf8'
+  });
 
   if (result.status !== 0 || !result.stdout) {
     return 0;
@@ -261,42 +276,55 @@ async function startServer() {
   console.log(`Server started on http://localhost:${targetPort} (PID ${child.pid}).`);
 }
 
-async function stopServer() {
-  const active = getLiveState();
-  if (!active) {
-    console.log('Server is not running.');
-    return;
-  }
-
-  let result;
+function killPid(pid) {
   if (process.platform === 'win32') {
-    result = spawnSync('taskkill', ['/PID', String(active.pid), '/T', '/F'], {
+    return spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
       cwd: config.rootDir,
       stdio: 'ignore',
       windowsHide: true
     });
-  } else {
-    result = spawnSync('kill', ['-TERM', String(active.pid)], {
-      cwd: config.rootDir,
-      stdio: 'ignore'
-    });
+  }
+  return spawnSync('kill', ['-TERM', String(pid)], {
+    cwd: config.rootDir,
+    stdio: 'ignore'
+  });
+}
+
+async function stopServer() {
+  const active = getLiveState();
+  const portPid = findPidByPort(targetPort);
+  const pidsToStop = [...new Set([active?.pid, portPid].map(Number).filter((pid) => Number.isInteger(pid) && pid > 0))];
+
+  if (pidsToStop.length === 0) {
+    removeState();
+    console.log('Server is not running.');
+    return;
   }
 
-  if (result.status !== 0 && isProcessAlive(Number(active.pid))) {
-    throw new Error(`Failed to stop server process ${active.pid}.`);
+  for (const pid of pidsToStop) {
+    const result = killPid(pid);
+    if (result.status !== 0 && isProcessAlive(pid)) {
+      throw new Error(`Failed to stop server process ${pid}.`);
+    }
   }
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (!isProcessAlive(Number(active.pid))) {
+    const remainingPortPid = findPidByPort(targetPort);
+    if (remainingPortPid > 0 && !pidsToStop.includes(remainingPortPid)) {
+      pidsToStop.push(remainingPortPid);
+      killPid(remainingPortPid);
+    }
+    const anyAlive = pidsToStop.some((pid) => isProcessAlive(pid)) || remainingPortPid > 0;
+    if (!anyAlive) {
       removeState();
-      console.log(`Server stopped (PID ${active.pid}).`);
+      console.log(`Server stopped (PID ${pidsToStop.join(', ')}).`);
       return;
     }
     await delay(250);
   }
 
   removeState();
-  console.log(`Stop signal sent to PID ${active.pid}.`);
+  console.log(`Stop signal sent to PID ${pidsToStop.join(', ')}.`);
 }
 
 async function restartServer() {

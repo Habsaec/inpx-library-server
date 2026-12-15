@@ -9,7 +9,7 @@ import { invalidateAllRecommendations } from '../../services/recommendations.js'
 import { logSystemEvent } from '../../services/system-events.js';
 import { getSchedulerIntervalHours, getScheduleConfig, getNextRunAt } from '../../services/scheduler.js';
 import { getFolderWatchConfig, readFolderWatchStatus, reconcileFolderWatchers } from '../../services/folder-watcher.js';
-import { refreshCoverToolsStatus, installMissingCoverTools } from '../../services/cover-tools-installer.js';
+import { refreshCoverToolsStatus, installMissingCoverTools, startInstallMissingCoverTools } from '../../services/cover-tools-installer.js';
 import {
   getSetting, getSources, getSourceById, addSource, updateSource,
   deleteSourceProgressive, forceDetachSourceRowUnsafe, convertFolderSourceToCalibre,
@@ -304,10 +304,25 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
     }
   });
 
+  app.get('/admin/sources/cover-tools-status', requireAdminWeb, asyncHandler(async (req, res) => {
+    const status = await refreshCoverToolsStatus();
+    res.json(status);
+  }));
+
   app.post('/admin/sources/install-cover-tools', requireAdminWeb, asyncHandler(async (req, res) => {
+    const isJson = req.headers.accept?.includes('application/json');
     const back = (msg) => res.redirect('/admin/sources?flash=' + encodeURIComponent(msg));
     try {
       const target = ['pdf', 'djvu', 'all'].includes(String(req.body?.target || '')) ? String(req.body.target) : 'all';
+      if (isJson) {
+        const started = startInstallMissingCoverTools({ target });
+        logSystemEvent('info', 'settings', 'cover tools install started', {
+          actor: req.user.username,
+          target,
+          started: started.started
+        });
+        return res.status(202).json({ ok: true, status: started.status });
+      }
       const result = await installMissingCoverTools({ target });
       logSystemEvent(result.ok ? 'info' : 'warn', 'settings', 'cover tools install', {
         actor: req.user.username,

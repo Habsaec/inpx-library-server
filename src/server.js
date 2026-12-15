@@ -7,7 +7,7 @@ import { brotliCompress, constants as zlibConstants } from 'node:zlib';
 import { precompressedStatic, warmPrecompressedStatic } from './services/static-precompress.js';
 import { isServerBusyError } from './services/heavy-task-limiter.js';
 import { isBookFileMissingError } from './fb2.js';
-import { STATIC_ASSET_VERSION } from './templates/shared.js';
+import { STATIC_ASSET_VERSION, clearCardHtmlCache } from './templates/shared.js';
 import { getClientI18nScript } from './i18n.js';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -107,6 +107,8 @@ import {
   getStats,
   setConfiguredInpxFile,
   startBackgroundIndexing,
+  markLibraryDedupProjectionStale,
+  clearWarmSearchBooksPages,
   onIndexComplete
 } from './inpx.js';
 
@@ -286,9 +288,11 @@ function clearBookDetailsCache() {
 }
 
 function getServiceValidation() {
-  const inpxFile = getConfiguredInpxFile();
+  const enabled = getSources().filter(source => source.enabled);
+  const needsInpx = !enabled.length || enabled.some(source => source.type === 'inpx');
+  const inpxFile = needsInpx ? getConfiguredInpxFile() : '';
   const checks = {
-    libraryRootExists: fs.existsSync(getLibraryRoot()),
+    libraryRootExists: needsInpx ? fs.existsSync(getLibraryRoot()) : enabled.some(source => fs.existsSync(source.path)),
     inpxFileExists: fs.existsSync(inpxFile),
     dbExists: fs.existsSync(config.dbPath),
     adminUserExists: hasAdminUser(),
@@ -297,7 +301,7 @@ function getServiceValidation() {
     loginRateLimitValid: Number(config.loginWindowMs) > 0 && Number(config.loginMaxAttempts) > 0
   };
   return {
-    ok: Object.values(checks).every(Boolean),
+    ok: Object.entries(checks).every(([key, valid]) => valid || (key === 'inpxFileExists' && !needsInpx)),
     checks
   };
 }
@@ -860,8 +864,17 @@ registerCollectionRoutes(app, { getCachedStats });
 registerNotesRoutes(app, { batchEmailLocks });
 registerFantlabRoutes(app);
 registerLitresRoutes(app);
+function invalidateIndexedCatalog() {
+  markLibraryDedupProjectionStale();
+  clearWarmSearchBooksPages();
+  clearPageDataCache();
+  clearCardHtmlCache();
+  detailsCache.clear();
+}
+
 if (cluster.isWorker) {
   process.on('message', (message) => {
+    if (message?.type === 'catalog-indexed') return invalidateIndexedCatalog();
     if (message?.type !== 'appearance-changed') return;
     invalidateSettingsCache();
     invalidateUiCustomizationCache();
@@ -959,10 +972,12 @@ async function bootstrap() {
   initCollections();
   // Book ids change on folder reindex / source re-add: re-match the collection lists in the background.
   onIndexComplete(({ unchanged }) => {
-    if (!unchanged) scheduleCollectionsMatch();
-  });
-  onIndexComplete(({ unchanged }) => {
     if (unchanged) return;
+    // A small folder can finish between two status polls. Drop pages read
+    // during the scan immediately, independently of deferred maintenance.
+    invalidateIndexedCatalog();
+    if (cluster.isWorker && process.connected) process.send({ type: 'catalog-indexed' }, () => {});
+    scheduleCollectionsMatch();
     setTimeout(() => { prewarmBrowseTotals().catch(() => {}); }, 30_000).unref?.();
     setTimeout(() => {
       mergeSeriesQualifiersAfterIndex().catch((err) => console.error('[series] qualifier merge:', err.message));

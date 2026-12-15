@@ -87,7 +87,7 @@ if (numWorkers > 1 && cluster.isPrimary) {
     } else if (msg?.type === 'telegram-send-card-reply') {
       const target = Object.values(cluster.workers || {}).find((w) => w.id === msg.fromWorkerId && w.isConnected());
       target?.send(msg, () => {});
-    } else if (msg?.type === 'appearance-changed') {
+    } else if (msg?.type === 'appearance-changed' || msg?.type === 'catalog-indexed') {
       for (const other of Object.values(cluster.workers || {})) {
         if (other.id !== worker.id && other.isConnected()) other.send(msg, () => {});
       }

@@ -6,6 +6,7 @@ import {
   renderAlert, t, tp, formatLocaleInt, formatLocaleDateTimeShort
 } from '../shared.js';
 import { config } from '../../config.js';
+import { cspNonceAttr } from '../../middleware/security-headers.js';
 
 /* ── Форма расписания сканирования (Off / Каждые N часов / Ежедневно / По дням недели) ── */
 function renderScanScheduleForm({ csrfToken, scanSchedule, scanScheduleNextRunAt, scanScheduleLog = [], scanIntervalHours = 0 }) {
@@ -198,6 +199,7 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
           <span>${escapeHtml(t('admin.sources.coverTools.pdfLabel'))}: ${renderBadge(pdf)}</span>
           <span>${escapeHtml(t('admin.sources.coverTools.djvuLabel'))}: ${renderBadge(djvu)}</span>
         </div>
+        <div class="muted" data-cover-tools-progress style="margin-top:6px;${installing ? '' : 'display:none'}"></div>
         ${!allAvailable && !canInstall && installHint ? `
           <div class="admin-field-group" style="margin-top:8px">
             <span class="admin-field-hint">${escapeHtml(t('admin.sources.coverTools.manualHint'))}</span>
@@ -206,13 +208,81 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
         ` : ''}
       </div>
       ${!allAvailable && canInstall ? `
-        <form action="/admin/sources/install-cover-tools" method="post" class="admin-actions-row">
+        <form action="/admin/sources/install-cover-tools" method="post" class="admin-actions-row" data-cover-tools-form>
           ${csrfHiddenField(csrfToken)}
           <input type="hidden" name="target" value="all">
           <button type="submit" class="button button-primary"${installing ? ' disabled' : ''}>${escapeHtml(t(installing ? 'admin.sources.coverTools.installing' : 'admin.sources.coverTools.installBtn'))}</button>
         </form>
       ` : ''}
     </div>
+    <script${cspNonceAttr()}>
+    (function () {
+      var section = document.querySelector('[data-cover-tools-section]');
+      if (!section) return;
+      var form = section.querySelector('[data-cover-tools-form]');
+      var btn = form ? form.querySelector('button[type="submit"]') : null;
+      var progressEl = section.querySelector('[data-cover-tools-progress]');
+      var timer = null;
+      var labelInstall = ${JSON.stringify(t('admin.sources.coverTools.installBtn'))};
+      var labelInstalling = ${JSON.stringify(t('admin.sources.coverTools.installing'))};
+
+      function renderProgress(p) {
+        if (!progressEl || !p) return;
+        if (p.running) {
+          var step = p.total > 0 ? ' (' + p.doneCount + '/' + p.total + ')' : '';
+          var tool = p.currentTool ? ': ' + p.currentTool : '';
+          progressEl.textContent = labelInstalling + step + tool;
+          progressEl.style.display = '';
+          if (btn) { btn.disabled = true; btn.textContent = labelInstalling; }
+        } else if (p.phase === 'error' && p.message) {
+          progressEl.textContent = p.message;
+          progressEl.style.display = '';
+          if (btn) { btn.disabled = false; btn.textContent = labelInstall; }
+        } else {
+          progressEl.style.display = 'none';
+        }
+      }
+
+      function poll() {
+        fetch('/admin/sources/cover-tools-status', { headers: { Accept: 'application/json' } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (!data) return;
+            renderProgress(data.progress);
+            if (data.installing || (data.progress && data.progress.running)) {
+              timer = setTimeout(poll, 1500);
+            } else if (data.progress && data.progress.phase === 'done') {
+              window.location.reload();
+            }
+          })
+          .catch(function () { timer = setTimeout(poll, 2000); });
+      }
+
+      if (form) {
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (btn) { btn.disabled = true; btn.textContent = labelInstalling; }
+          if (progressEl) { progressEl.textContent = labelInstalling; progressEl.style.display = ''; }
+          fetch(form.action, {
+            method: 'POST',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams(new FormData(form)).toString()
+          })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+              if (data && data.status) renderProgress(data.status.progress);
+              if (timer) clearTimeout(timer);
+              timer = setTimeout(poll, 1000);
+            })
+            .catch(function () { form.submit(); });
+        });
+      }
+
+      if (${installing ? 'true' : 'false'}) {
+        poll();
+      }
+    })();
+    </script>
   `;
 }
 

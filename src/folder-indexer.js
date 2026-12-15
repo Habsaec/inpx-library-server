@@ -38,7 +38,7 @@ import {
   bumpIndexNewBooks,
   repairBookJunctionLinks
 } from './inpx.js';
-import { getOrExtractBookDetails } from './fb2.js';
+import { getOrExtractBookDetails, detectDjvuMetadataTool, readDjvuMetadata } from './fb2.js';
 import { prepareBookCatalogWriter } from './index-book-writer.js';
 import { DOCUMENT_FORMATS } from './utils/book-format.js';
 import {
@@ -737,6 +737,7 @@ async function parseFbzMetadata(filePath, zipEntry) {
 }
 
 async function extractEmbeddedMetadata(filePath, relativePath, ext, zipEntry) {
+  if (ext === 'djvu' && !zipEntry) return readDjvuMetadata(filePath);
   if (ext === 'fb2') {
     try {
       const raw = zipEntry
@@ -910,6 +911,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   console.log(`[folder-index] ${allFiles.length} paths to stat (loose + inside archives)`);
   const filesToProcess = [];
   const currentFiles = {};
+  const canReadDjvu = !fastScan && looseFiles.some(file => file.ext === 'djvu') && await detectDjvuMetadataTool();
   /* fullPath → { mtimeMs, size } | null (сбой stat). Записи одного архива делят его stat.
      Асинхронный stat окнами: statSync на SMB/NFS держал event loop на каждом файле. */
   const statCache = new Map();
@@ -966,6 +968,11 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     // (иначе после обновления все книги источника выглядели бы изменёнными). Правка одного OPF
     // перечитывает книгу; сбой stat OPF оставляет прежнее значение.
     const prev = previousFiles[key];
+    // Refresh existing loose documents once. Fast scans and a missing optional
+    // tool must not invalidate previously extracted metadata.
+    if (!fastScan && !file.zipEntry && (file.ext === 'pdf' || (file.ext === 'djvu' && canReadDjvu))) {
+      currentFiles[key].documentVersion = 1;
+    }
     if (file.sidecarOpf) {
       const opfStat = statCache.get(file.sidecarOpf);
       const opf = opfStat ? `${opfStat.mtimeMs}:${opfStat.size}` : prev?.opf;
@@ -973,7 +980,9 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     }
 
     if (incremental && prev && prev.nameVersion === currentFiles[key].nameVersion &&
+        (!currentFiles[key].documentVersion || prev.documentVersion === currentFiles[key].documentVersion) &&
         prev.mtimeMs === mtimeMs && prev.size === size && (prev.opf || '') === (currentFiles[key].opf || '')) {
+      if (prev.documentVersion) currentFiles[key].documentVersion = prev.documentVersion;
       continue;
     }
     filesToProcess.push(file);
@@ -1014,6 +1023,9 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     dropBulkImportIndexes();
     ftsBulkEntered = true;
   }
+  const existingCreatedAt = !incremental
+    ? new Map(db.prepare('SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').all(source.id).map((r) => [r.id, r.created_at]))
+    : null;
   if (!incremental) {
     // Пользовательские данные сохраняем: отпечаток + удаление без FK-каскада + перепривязка в конце.
     stashUserDataRefsForSource(source.id);
@@ -1247,6 +1259,14 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     if (onProgress) {
       onProgress({ processed: Math.min(i + BATCH_SIZE, filesToProcess.length), total: filesToProcess.length, imported });
     }
+  }
+  if (existingCreatedAt && existingCreatedAt.size > 0) {
+    const restoreCreatedAt = db.prepare('UPDATE books SET created_at = ? WHERE id = ? AND source_id = ?');
+    db.transaction(() => {
+      for (const [bookId, createdAt] of existingCreatedAt) {
+        restoreCreatedAt.run(createdAt, bookId, source.id);
+      }
+    })();
   }
 
   if (incremental && !canReconcileDeletedFiles) {

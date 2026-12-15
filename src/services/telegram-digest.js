@@ -93,7 +93,7 @@ export async function runTelegramDigest({ now = new Date(), force = false, send 
         newerThan: since
       });
       // Remember the covered date even when nothing new came, so the next week starts from here.
-      setMeta(digestKey(row.username), JSON.stringify({ week, since: window.maxDate }));
+      setMeta(digestKey(row.username), JSON.stringify({ week, since: window.maxStamp || window.maxDate }));
       if (!result.items.length) continue;
       users++;
       try {

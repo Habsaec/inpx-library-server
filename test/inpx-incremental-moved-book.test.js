@@ -40,6 +40,9 @@ test('incremental INPX keeps user data of a book that moved to another .inp', as
     await writeInpx(inpxPath, { 'daily-1.inp': [moved, gone], 'main.inp': [stays] });
     source = addSource({ name: 'Moved', type: 'inpx', path: inpxPath });
     await rebuildIndex(inpxPath, false, source.id);
+    db.prepare("UPDATE books SET created_at = '2001-02-03 04:05:06' WHERE source_id = ?").run(source.id);
+    await rebuildIndex(inpxPath, false, source.id);
+    assert.deepEqual(db.prepare('SELECT DISTINCT created_at FROM books WHERE source_id = ?').pluck().all(source.id), ['2001-02-03 04:05:06']);
 
     const movedId = `${source.id}:101`;
     const goneId = `${source.id}:102`;

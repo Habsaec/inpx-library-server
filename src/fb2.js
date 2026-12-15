@@ -9,7 +9,7 @@ import { getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook } from '.
 import { readArchiveEntryBuffer } from './archives.js';
 import { isSevenZipPath } from './seven-zip.js';
 import { detectImageMimeFromBuffer } from './services/cover.js';
-import { coverRenderLimiter } from './services/heavy-task-limiter.js';
+import { coverRenderLimiter, createTaskLimiter } from './services/heavy-task-limiter.js';
 import { getSharp } from './services/sharp-loader.js';
 import {
   readFlibustaAnnotation,
@@ -25,7 +25,7 @@ import { mergedFb2CacheKey, readMergedFb2, storeMergedFb2, withMergedFb2Lock } f
 import { decodeXmlEntitiesOnce, normalizeCachedAnnotation, unwrapEscapedMarkup } from './html-sanitize.js';
 import { isCalibreBook, readCalibreBookDetails } from './calibre.js';
 import { isDocumentFormat } from './utils/book-format.js';
-import { readFolderBookSidecarDetails } from './folder-sidecar-meta.js';
+import { readFolderBookSidecarDetails, parseDjvuMetadata } from './folder-sidecar-meta.js';
 
 /** Кэш по корню источника: есть ли на диске covers|images (без обхода при каждой книге). */
 const coverImageMediaRootCache = new Map();
@@ -240,6 +240,8 @@ function windowsToolCandidates(kind) {
     if (wingetLinks) candidates.push(path.join(wingetLinks, 'ddjvu.exe'));
     candidates.push(path.join(pf, 'DjVuLibre', 'ddjvu.exe'));
     candidates.push(path.join(pf86, 'DjVuLibre', 'ddjvu.exe'));
+    candidates.push(path.join(pf, 'DjVuZone', 'DjVuLibre', 'ddjvu.exe'));
+    candidates.push(path.join(pf86, 'DjVuZone', 'DjVuLibre', 'ddjvu.exe'));
     for (const pkg of listDirMatches(wingetPkgs, 'DjVuLibre')) {
       candidates.push(path.join(pkg, 'ddjvu.exe'));
       for (const sub of listDirMatches(pkg, 'DjVuLibre')) {
@@ -281,6 +283,37 @@ export function detectCoverRenderTools() {
 
 export function resetCoverRenderToolsCache() {
   _coverRenderToolsPromise = null;
+  djvuMetadataTool = null;
+}
+
+let djvuMetadataTool;
+export function detectDjvuMetadataTool() {
+  if (!djvuMetadataTool) {
+    const candidates = ['djvused'];
+    if (process.platform === 'win32') {
+      for (const decoder of windowsToolCandidates('ddjvu')) {
+        candidates.push(path.join(path.dirname(decoder), 'djvused.exe'));
+      }
+    }
+    djvuMetadataTool = probeFirstBinary(candidates.map(cmd => [cmd, ['-h']]));
+  }
+  return djvuMetadataTool;
+}
+
+const djvuMetadataLimiter = createTaskLimiter({ name: 'djvu-meta', max: 2, maxQueue: 64, timeoutMs: 15000 });
+
+export async function readDjvuMetadata(filePath) {
+  try {
+    const cmd = await detectDjvuMetadataTool();
+    if (!cmd) return null;
+    return await djvuMetadataLimiter.run(async () => {
+      const { stdout } = await execFileAsync(cmd, ['-u', '-e', 'print-meta', path.resolve(filePath)],
+        { windowsHide: true, timeout: 5000, maxBuffer: 256 * 1024 });
+      return parseDjvuMetadata(stdout);
+    });
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -858,6 +891,7 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
     return cached;
   }
 
+  const bookExt = String(book.ext || 'fb2').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
   let details = {
     title: book.title || '',
     annotation: '',
@@ -904,6 +938,10 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
       if (details.publishYear || details.isbn) details.metaResolved = true;
       if (sidecar.cover && !findNearFileCover(book)) details.cover = sidecar.cover;
     }
+    if (!details.annotation && bookExt === 'djvu') {
+      const metadata = await readDjvuMetadata(loosePath);
+      if (metadata?.annotation) details.annotation = metadata.annotation;
+    }
   }
 
   /*
@@ -944,7 +982,6 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
   const flibustaSsrSkipArchive = skipCoverAugment && bookHasFlibustaSidecar(book);
   // PDF, DJVU, CBZ, TXT…: no FB2-style annotation or cover inside — never read the whole file for them
   // (a 100 MB PDF decoded as text on every book page). A cover next to a loose file still counts.
-  const bookExt = String(book.ext || 'fb2').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
   const fb2Like = bookExt === 'fb2' || bookExt === 'fbz';
   const needArchiveExtract =
     !flibustaSsrSkipArchive &&

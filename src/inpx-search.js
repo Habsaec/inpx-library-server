@@ -103,10 +103,11 @@ export function createInpxSearchStore({
 }) {
   function clearBrowseTotalMemo() {
     _browseTotalMemo.clear();
+    _browseTotalInflight.clear();
   }
 
   function clearRuntimeCaches() {
-    _browseTotalMemo.clear();
+    clearBrowseTotalMemo();
     _browsePageMemo.clear();
     _distinctLangsCache = null;
     _distinctFormatsCache = null;
@@ -1069,9 +1070,11 @@ export function createInpxSearchStore({
       const memoStale = Boolean(memoHit) && (Date.now() - memoHit.at) >= PAGE_CACHE_TTL_MS;
       if (memoStale && !_browseTotalInflight.has(memoKey)) {
         const job = queryAsync(countSql, countParams, { mode: 'get' })
-          .then((row) => { _browseTotalMemo.set(memoKey, { total: Number(row?.count) || 0, at: Date.now() }); })
+          .then((row) => {
+            if (_browseTotalInflight.get(memoKey) === job) _browseTotalMemo.set(memoKey, { total: Number(row?.count) || 0, at: Date.now() });
+          })
           .catch(() => {})
-          .finally(() => _browseTotalInflight.delete(memoKey));
+          .finally(() => { if (_browseTotalInflight.get(memoKey) === job) _browseTotalInflight.delete(memoKey); });
         _browseTotalInflight.set(memoKey, job);
       }
       const { total } = memoHit
@@ -2176,11 +2179,12 @@ export function createInpxSearchStore({
         const count = browseCountQuery(groupEditions, projectionFresh, from, whereSql, params, driven);
         job = queryAsync(count.sql, count.params, { mode: 'get' })
           .then((row) => {
+            if (_browseTotalInflight.get(key) !== job) return;
             if (_browseTotalMemo.size >= 64) _browseTotalMemo.delete(_browseTotalMemo.keys().next().value);
             _browseTotalMemo.set(key, { total: Number(row?.count) || 0, at: Date.now() });
           })
           .catch(() => {})
-          .finally(() => _browseTotalInflight.delete(key));
+          .finally(() => { if (_browseTotalInflight.get(key) === job) _browseTotalInflight.delete(key); });
         _browseTotalInflight.set(key, job);
       }
       await job;
