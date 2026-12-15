@@ -5,7 +5,7 @@ description: Подключение читалок через OPDS и синхр
 
 ## OPDS
 
-Адрес каталога — `http://<сервер>:3000/opds` (OPDS 2: `/opds/v2`). Вход — логин и пароль пользователя библиотеки. Работает с KOReader, FBReader, Moon+ Reader, Librera.
+Адрес каталога — `http://<сервер>:3000/opds` (OPDS 2: `/opds/v2`). Вход — логин и пароль пользователя библиотеки. Работает с KOReader, FBReader, Moon+ Reader, Librera, Lector.
 
 У начатых книг прогресс виден прямо в названии: ◔ ◑ ◕ ⬤.
 
