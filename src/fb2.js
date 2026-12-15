@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import unzipper from 'unzipper';
 import { config } from './config.js';
 import { db, getSourceById } from './db.js';
 import { statSyncCached } from './utils/fs-probe.js';
 import { getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook } from './inpx.js';
-import { readArchiveEntryBuffer } from './archives.js';
+import { readArchiveEntryBuffer, ARCHIVE_ENTRY_NOT_FOUND, MAX_ARCHIVE_ENTRY_SIZE } from './archives.js';
 import { isSevenZipPath } from './seven-zip.js';
 import { detectImageMimeFromBuffer } from './services/cover.js';
 import { coverRenderLimiter, createTaskLimiter } from './services/heavy-task-limiter.js';
@@ -406,10 +407,34 @@ async function tryRenderLooseDocumentCover(book, loosePath, bookExt) {
  * Flibusta range-archive fallback: archives like f.fb2-862059-866064.zip contain
  * books with numeric IDs in [start, end]. When the INPX-declared archive name
  * doesn't exist on disk (e.g. "usr-ru-ok-poetry.zip"), we scan for range archives
- * that may contain the book by its libId.
+ * that may contain the book by its libId. A dump may keep them in a folder next to
+ * the .inpx instead of the root, so immediate subdirectories are scanned as well.
  */
 const _rangeArchiveCache = new Map();
 const RANGE_CACHE_TTL = 120_000;
+const RANGE_ARCHIVE_NAME_RE = /^(.+)-(\d+)-(\d+)\.(zip|7z)$/i;
+
+function readRangeArchives(dir, into) {
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      // Match patterns like: f.fb2-862059-866064.zip, f.usr-862059-866064.zip
+      const m = f.match(RANGE_ARCHIVE_NAME_RE);
+      if (!m) continue;
+      into.push({ file: path.join(dir, f), start: Number(m[2]), end: Number(m[3]) });
+    }
+  } catch { /* no access */ }
+}
+
+function scanRangeArchiveDirs(root) {
+  const dirs = [root];
+  try {
+    for (const f of fs.readdirSync(root)) {
+      const abs = path.join(root, f);
+      try { if (statSyncCached(abs)?.isDirectory()) dirs.push(abs); } catch { /* skip */ }
+    }
+  } catch { /* no access */ }
+  return dirs;
+}
 
 function findRangeArchive(libraryRoot, book) {
   const libId = Number(book.libId || book.fileName || '');
@@ -420,16 +445,7 @@ function findRangeArchive(libraryRoot, book) {
   let cached = _rangeArchiveCache.get(root);
   if (!cached || cached.expiresAt < now) {
     const entries = [];
-    try {
-      for (const f of fs.readdirSync(root)) {
-        // Match patterns like: f.fb2-862059-866064.zip, f.usr-862059-866064.zip
-        const m = f.match(/^(.+)-(\d+)-(\d+)\.(zip|7z)$/i);
-        if (!m) continue;
-        const abs = path.join(root, f);
-        try { const st = statSyncCached(abs); if (!st || !st.isFile()) continue; } catch { continue; }
-        entries.push({ file: f, start: Number(m[2]), end: Number(m[3]) });
-      }
-    } catch { /* no access */ }
+    for (const dir of scanRangeArchiveDirs(root)) readRangeArchives(dir, entries);
     cached = { entries, expiresAt: now + RANGE_CACHE_TTL };
     _rangeArchiveCache.set(root, cached);
     // Limit cache size
@@ -441,8 +457,9 @@ function findRangeArchive(libraryRoot, book) {
 
   for (const entry of cached.entries) {
     if (libId >= entry.start && libId <= entry.end) {
-      const abs = path.join(root, entry.file);
-      if (abs.startsWith(root + path.sep)) return abs;
+      if (!entry.file.startsWith(root + path.sep)) continue;
+      if (!statSyncCached(entry.file)?.isFile()) continue;
+      return entry.file;
     }
   }
   return null;
@@ -498,7 +515,53 @@ export async function readBookBuffer(book) {
   }
   if (!fs.existsSync(archivePath)) throw bookFileMissingError(archivePath);
   const normalizedFileName = `${book.fileName}.${book.ext}`;
-  return readArchiveEntryBuffer(archivePath, normalizedFileName);
+  try {
+    return await readArchiveEntryBuffer(archivePath, normalizedFileName);
+  } catch (err) {
+    if (err?.code !== ARCHIVE_ENTRY_NOT_FOUND) throw err;
+    // Libruks packs the book as <libid>.zip inside the range archive; the FB2 is inside that zip.
+    const nested = await readNestedArchiveBookBuffer(archivePath, book);
+    if (!nested) throw err;
+    return nested;
+  }
+}
+
+/**
+ * Book packed as `<libid>.zip` inside a range archive (Libruks), the FB2 lying inside that zip:
+ * the buffer of the FB2, or null when the archive holds no such entry.
+ */
+async function readNestedArchiveBookBuffer(archivePath, book) {
+  let nested;
+  try {
+    nested = await readArchiveEntryBuffer(archivePath, `${book.fileName}.zip`);
+  } catch {
+    return null;
+  }
+  let dir;
+  try {
+    dir = await unzipper.Open.buffer(nested);
+  } catch {
+    return null;
+  }
+  const wanted = `${book.fileName}.${book.ext}`.toLowerCase();
+  const files = (dir.files || []).filter((f) => f.type !== 'Directory');
+  const alone = files.length === 1 && path.extname(files[0].path).toLowerCase() === `.${String(book.ext).toLowerCase()}`;
+  const normPath = (p) => String(p || '').replace(/\\/g, '/').toLowerCase();
+  const entry =
+    files.find((f) => normPath(f.path) === wanted) ||
+    files.find((f) => normPath(f.path).endsWith(`/${wanted}`)) ||
+    (alone ? files[0] : null);
+  if (!entry) return null;
+  if (entry.uncompressedSize > MAX_ARCHIVE_ENTRY_SIZE) {
+    throw new Error(
+      `Book file too large: ${(entry.uncompressedSize / (1024 * 1024)).toFixed(1)} MB`
+    );
+  }
+  try {
+    return await entry.buffer();
+  } catch {
+    return null;
+  }
 }
 
 async function readDirectFile(book) {

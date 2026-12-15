@@ -10,7 +10,7 @@ import { config } from './config.js';
 import { ARCHIVE_MAX_ENTRY_BYTES } from './constants.js';
 import { parseEnvTimeoutMs, promiseWithTimeout } from './utils/async-timeout.js';
 
-const MAX_ARCHIVE_ENTRY_SIZE = ARCHIVE_MAX_ENTRY_BYTES;
+export const MAX_ARCHIVE_ENTRY_SIZE = ARCHIVE_MAX_ENTRY_BYTES;
 const ZIP_OPEN_MS = parseEnvTimeoutMs('ARCHIVE_ZIP_OPEN_TIMEOUT_MS', 120_000);
 const ZIP_DIRECTORY_CACHE_TTL_MS = 120_000;
 const ZIP_DIRECTORY_CACHE_MAX = 24;
@@ -193,6 +193,9 @@ export async function listArchiveFiles(archivePath) {
     }));
 }
 
+/** The archive holds no entry with that name (a caller may still look for a nested archive). */
+export const ARCHIVE_ENTRY_NOT_FOUND = 'ARCHIVE_ENTRY_NOT_FOUND';
+
 /**
  * Прочитать один файл из ZIP или 7z (как readBookBuffer).
  * `listFallback: false` — не запускать `7z l` на промахе. Нужно для обложек/портретов:
@@ -209,7 +212,10 @@ export async function readArchiveEntryBuffer(archivePath, entryPath, options = {
       if (!listFallback) throw first;
       const entries = await getSevenZipEntriesCached(archivePath);
       const hit = findEntryInSevenList(entries, normalized);
-      if (!hit) throw first;
+      if (!hit) {
+        if (first && typeof first === 'object') first.code = ARCHIVE_ENTRY_NOT_FOUND;
+        throw first;
+      }
       if (hit.uncompressedSize > MAX_ARCHIVE_ENTRY_SIZE) {
         throw new Error(
           `Book file too large: ${(hit.uncompressedSize / (1024 * 1024)).toFixed(1)} MB`
@@ -229,7 +235,9 @@ export async function readArchiveEntryBuffer(archivePath, entryPath, options = {
   const directHit = entryLookup.get(normalized.toLowerCase());
   const entry = directHit || findEntryInZipFiles(directory.files, normalized);
   if (!entry) {
-    throw new Error(`Book file not found in archive: ${normalized}`);
+    const error = new Error(`Book file not found in archive: ${normalized}`);
+    error.code = ARCHIVE_ENTRY_NOT_FOUND;
+    throw error;
   }
   if (entry.uncompressedSize > MAX_ARCHIVE_ENTRY_SIZE) {
     throw new Error(
