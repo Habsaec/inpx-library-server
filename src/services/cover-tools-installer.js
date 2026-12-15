@@ -85,7 +85,7 @@ async function detectInstallerCapability(platform = process.platform, uid = proc
 
 function shortToolName(toolPath) {
   if (!toolPath) return null;
-  const base = path.basename(String(toolPath));
+  const base = path.basename(String(toolPath).replace(/\\/g, '/'));
   return base.replace(/\.exe$/i, '');
 }
 
