@@ -343,6 +343,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
         actor: req.user.username,
         error: error.message
       });
+      if (isJson) return res.status(500).json({ ok: false, error: translateKnownErrorMessage(error.message) });
       return back(translateKnownErrorMessage(error.message));
     }
   }));

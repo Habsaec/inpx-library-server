@@ -2422,6 +2422,8 @@ export function ensureSchemaIndexes({ sync = false } = {}) {
     "CREATE INDEX IF NOT EXISTS idx_books_recent_sort ON books(COALESCE(NULLIF(date, ''), imported_at) DESC, imported_at DESC, id DESC)",
     // Новинки: MAX/диапазон/сортировка по SUBSTR(date,1,10) — без индекса это три полных скана по ~850 мс
     'CREATE INDEX IF NOT EXISTS idx_books_date10 ON books(SUBSTR(date, 1, 10))',
+    // Новинки и «Новое у любимых»: MAX/диапазон/сортировка по SUBSTR(created_at,1,19) DESC, id DESC
+    'CREATE INDEX IF NOT EXISTS idx_books_created_at19 ON books(SUBSTR(created_at, 1, 19) DESC, id DESC) WHERE deleted = 0',
     // Каталог по названию (сортировка по умолчанию): точное совпадение с ORDER BY resolveSort('title'),
     // иначе каждая страница листания = сортировка всех книг в TEMP B-TREE
     'CREATE INDEX IF NOT EXISTS idx_books_title_nocase_id ON books(title_sort ASC, title COLLATE NOCASE ASC, id DESC)',

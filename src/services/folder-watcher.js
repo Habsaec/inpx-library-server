@@ -222,12 +222,15 @@ export function invalidateFolderBookCovers(sourceId, relFiles) {
     SET cover_content_type = NULL, cover_data = NULL, updated_at = CURRENT_TIMESTAMP
     WHERE book_id = ?
   `);
+  try {
+    const clearBatch = db.transaction((ids) => {
+      for (const bookId of ids) clearCoverStmt.run(bookId);
+    });
+    clearBatch(bookIds);
+  } catch {
+    /* cache table update is optional */
+  }
   for (const bookId of bookIds) {
-    try {
-      clearCoverStmt.run(bookId);
-    } catch {
-      /* cache table update is optional */
-    }
     invalidateCoverThumbCaches(bookId);
   }
   return bookIds.size;
@@ -252,11 +255,15 @@ function fireCoverInvalidation(id) {
   }
 }
 
+const MAX_PENDING_COVER_FILES = 500;
+
 function scheduleCoverInvalidation(id, files) {
   const state = watchers.get(id);
   if (!state || !options || !Array.isArray(files)) return;
   for (const f of files) {
-    if (f) state.coverFiles.add(f);
+    if (!f) continue;
+    if (state.coverFiles.size >= MAX_PENDING_COVER_FILES) break;
+    state.coverFiles.add(f);
   }
   if (!state.coverFiles.size) return;
   clearTimeout(state.coverTimer);

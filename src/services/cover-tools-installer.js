@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { db } from '../db.js';
 import { detectCoverRenderTools, resetCoverRenderToolsCache } from '../fb2.js';
 
 const execFileAsync = promisify(execFile);
@@ -38,18 +39,19 @@ function windowsWingetEnv() {
   return { ...process.env, PATH: `${winApps};${currentPath}` };
 }
 
-async function hasBinary(cmd, args = ['--version'], env = process.env) {
+async function hasBinary(cmd, args = ['--version'], env = process.env, { requireExitZero = false } = {}) {
   try {
     await execFileAsync(cmd, args, { timeout: PROBE_TIMEOUT_MS, windowsHide: true, env });
     return true;
   } catch (err) {
+    if (requireExitZero) return false;
     return Boolean(err && err.code !== 'ENOENT' && err.code !== 'EACCES' && !err.killed);
   }
 }
 
 async function detectInstallerCapability(platform = process.platform, uid = process.getuid?.()) {
   if (platform === 'win32') {
-    const hasWinget = await hasBinary('cmd.exe', ['/d', '/c', 'winget', '--version'], windowsWingetEnv());
+    const hasWinget = await hasBinary('cmd.exe', ['/d', '/c', 'winget', '--version'], windowsWingetEnv(), { requireExitZero: true });
     return {
       canInstall: hasWinget,
       installer: hasWinget ? 'winget' : null,
@@ -242,6 +244,23 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
     }
 
     resetCacheFn();
+    if (errors.length === 0 && installed.length > 0) {
+      const exts = [];
+      if (installed.includes('pdf')) exts.push('pdf');
+      if (installed.includes('djvu')) exts.push('djvu', 'djv');
+      if (exts.length) {
+        try {
+          const placeholders = exts.map(() => '?').join(', ');
+          db.prepare(`
+            DELETE FROM book_details_cache
+            WHERE cover_data IS NULL
+              AND book_id IN (SELECT id FROM books WHERE LOWER(ext) IN (${placeholders}))
+          `).run(...exts);
+        } catch {
+          /* cache cleanup is best-effort */
+        }
+      }
+    }
     const freshTools = await detectToolsFn();
     _cachedTools = freshTools;
     const resultMessage = errors.length
@@ -297,6 +316,14 @@ export function startInstallMissingCoverTools({ target = 'all', _deps } = {}) {
     message: '',
     ok: null
   };
-  _installPromise = installMissingCoverTools({ target, _deps });
+  _installPromise = installMissingCoverTools({ target, _deps }).catch((err) => {
+    _installProgress = {
+      ..._installProgress,
+      running: false,
+      phase: 'error',
+      message: err?.message || 'install failed',
+      ok: false
+    };
+  });
   return { started: true, status: getCoverToolsStatus() };
 }

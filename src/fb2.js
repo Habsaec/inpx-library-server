@@ -285,6 +285,7 @@ export function detectCoverRenderTools() {
 export function resetCoverRenderToolsCache() {
   _coverRenderToolsPromise = null;
   djvuMetadataTool = null;
+  failedCoverRenderCache.clear();
 }
 
 let djvuMetadataTool;

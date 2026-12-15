@@ -1262,11 +1262,17 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   }
   if (existingCreatedAt && existingCreatedAt.size > 0) {
     const restoreCreatedAt = db.prepare('UPDATE books SET created_at = ? WHERE id = ? AND source_id = ?');
-    db.transaction(() => {
-      for (const [bookId, createdAt] of existingCreatedAt) {
-        restoreCreatedAt.run(createdAt, bookId, source.id);
-      }
-    })();
+    const entries = [...existingCreatedAt.entries()];
+    const RESTORE_CHUNK = 1000;
+    for (let i = 0; i < entries.length; i += RESTORE_CHUNK) {
+      const slice = entries.slice(i, i + RESTORE_CHUNK);
+      db.transaction(() => {
+        for (const [bookId, createdAt] of slice) {
+          restoreCreatedAt.run(createdAt, bookId, source.id);
+        }
+      })();
+      await yieldEventLoop();
+    }
   }
 
   if (incremental && !canReconcileDeletedFiles) {

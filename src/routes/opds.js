@@ -87,7 +87,7 @@ export function registerOpdsRoutes(app, deps) {
     res.send(renderOpdsRoot(baseUrl(req), { userEntries: buildUserOpdsEntries(req.user?.username), hasCollections: opdsHasCollections() }));
   });
 
-  /* «Новинки» (INPX date, like /library/recent) with sort / language facets. */
+  /* «Новинки» (books.created_at, like /library/recent) with sort / language facets. */
   app.get('/opds/new', requireOpdsAuth, asyncHandler(async (req, res) => {
     const username = req.user?.username || '';
     const page = safePage(req.query.page);

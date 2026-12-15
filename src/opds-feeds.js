@@ -14,7 +14,7 @@ import { withParam } from './opds-common.js';
 
 export const OPDS_NEW_SORTS = ['recent', 'title', 'rating'];
 
-/** «Новинки» (INPX date, like /library/recent): a page, profile languages applied, shared cache like the API. */
+/** «Новинки» (books.created_at, like /library/recent): a page, profile languages applied, shared cache like the API. */
 export function getOpdsNewBooks(username, { page = 1, pageSize = 100, sort = 'recent', lang = '' } = {}) {
   const safeSort = OPDS_NEW_SORTS.includes(sort) ? sort : 'recent';
   const langFilter = resolveContentLangFilter(username || '', String(lang || ''));

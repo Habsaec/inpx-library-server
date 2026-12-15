@@ -45,3 +45,5 @@ Portable restore uses a worker for validation and SQLite writes. The health and 
 For a fresh projection with at most 512 visible IDs, drive browse pages and grouped totals from active_book_ids and probe books by ID. The bounded LIMIT/OFFSET probe avoids counting the whole projection. This avoids scanning a large disabled source when the visible rows cannot fill one page. Larger projections keep the ordered books-first plan.
 
 A changed index pass invalidates query totals, pages, book details and rendered cards directly in onIndexComplete. Cluster peers receive catalog-indexed. A count started before invalidation cannot repopulate the memo. The 3 s status poll can miss short imports, so catalog correctness cannot depend on the later ANALYZE. The Docker smoke test checks both the total and the visible fixture.
+
+«Новинки» (`recent`) and «Новое у любимых» (`following`) queries use partial index `idx_books_created_at19` (`SUBSTR(created_at, 1, 19) DESC, id DESC WHERE deleted = 0`) so recent-window scans and ordering walk the index directly instead of sorting the catalog.

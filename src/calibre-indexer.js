@@ -282,9 +282,6 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       if (!chunk.length) break;
       lastId = chunk[chunk.length - 1].id;
       scanned += chunk.length;
-      const existingCreatedAt = !incremental
-        ? new Map(db.prepare('SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').all(source.id).map((r) => [r.id, r.created_at]))
-        : null;
 
       if (!incremental) {
         for (const row of chunk) changedIds.push(row.id);
@@ -462,11 +459,17 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       committed = true;
       if (existingCreatedAt && existingCreatedAt.size > 0) {
         const restoreCreatedAt = db.prepare('UPDATE books SET created_at = ? WHERE id = ? AND source_id = ?');
-        db.transaction(() => {
-          for (const [bookId, createdAt] of existingCreatedAt) {
-            restoreCreatedAt.run(createdAt, bookId, source.id);
-          }
-        })();
+        const entries = [...existingCreatedAt.entries()];
+        const RESTORE_CHUNK = 1000;
+        for (let i = 0; i < entries.length; i += RESTORE_CHUNK) {
+          const slice = entries.slice(i, i + RESTORE_CHUNK);
+          db.transaction(() => {
+            for (const [bookId, createdAt] of slice) {
+              restoreCreatedAt.run(createdAt, bookId, source.id);
+            }
+          })();
+          await yieldEventLoop();
+        }
       }
       resetBookFilesProbe();
       updateSourceBookCount(source.id);
