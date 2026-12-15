@@ -169,9 +169,7 @@ function readRangeArchives(dir, into) {
       // Match patterns like: f.fb2-862059-866064.zip, f.usr-862059-866064.zip
       const m = f.match(RANGE_ARCHIVE_NAME_RE);
       if (!m) continue;
-      const abs = path.join(dir, f);
-      try { const st = statSyncCached(abs); if (!st || !st.isFile()) continue; } catch { continue; }
-      into.push({ file: abs, start: Number(m[2]), end: Number(m[3]) });
+      into.push({ file: path.join(dir, f), start: Number(m[2]), end: Number(m[3]) });
     }
   } catch { /* no access */ }
 }
@@ -208,7 +206,9 @@ function findRangeArchive(libraryRoot, book) {
 
   for (const entry of cached.entries) {
     if (libId >= entry.start && libId <= entry.end) {
-      if (entry.file.startsWith(root + path.sep) && fs.existsSync(entry.file)) return entry.file;
+      if (!entry.file.startsWith(root + path.sep)) continue;
+      if (!statSyncCached(entry.file)?.isFile()) continue;
+      return entry.file;
     }
   }
   return null;
