@@ -193,6 +193,9 @@ export async function listArchiveFiles(archivePath) {
     }));
 }
 
+/** The archive holds no entry with that name (a caller may still look for a nested archive). */
+export const ARCHIVE_ENTRY_NOT_FOUND = 'ARCHIVE_ENTRY_NOT_FOUND';
+
 /**
  * Прочитать один файл из ZIP или 7z (как readBookBuffer).
  * `listFallback: false` — не запускать `7z l` на промахе. Нужно для обложек/портретов:
@@ -229,7 +232,9 @@ export async function readArchiveEntryBuffer(archivePath, entryPath, options = {
   const directHit = entryLookup.get(normalized.toLowerCase());
   const entry = directHit || findEntryInZipFiles(directory.files, normalized);
   if (!entry) {
-    throw new Error(`Book file not found in archive: ${normalized}`);
+    const error = new Error(`Book file not found in archive: ${normalized}`);
+    error.code = ARCHIVE_ENTRY_NOT_FOUND;
+    throw error;
   }
   if (entry.uncompressedSize > MAX_ARCHIVE_ENTRY_SIZE) {
     throw new Error(
