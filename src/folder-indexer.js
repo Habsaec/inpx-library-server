@@ -393,13 +393,23 @@ const TRAILING_FORMAT_TAG_RE = /(?:\s*(?:[-–—]\s*)?(?:[\[(](?:eBook|FB2|EPUB
 const YEAR_TOKEN_RE = /(?<!\d)((?:19|20)\d{2})(?!\d)/;
 const MAGAZINE_ISSUE_RE = /^(.+?)\s*[-–—]\s*(?:№\s*)?(\d{1,3}(?:\s*[-–—]\s*\d{1,3})?)$/;
 
+const DOWNLOAD_SUFFIX = /_(?:rulit_me_\d+|litmir\.net_bid\d+(?:_original)?(?:_[a-f0-9]+)?)$/i;
+
 export function parseFilenameMetadata(relativePath) {
   const parsed = path.parse(relativePath);
   const rawBaseName = parsed.name;
   const dirParts = parsed.dir ? parsed.dir.split(/[\\/]/).filter(Boolean) : [];
 
   // 1. Strip trailing format tags (eBook, FB2, EPUB, PDF, DJVU, DJV).
-  let cleaned = rawBaseName.replace(TRAILING_FORMAT_TAG_RE, '').trim();
+  let cleaned = rawBaseName.replace(DOWNLOAD_SUFFIX, '').trim();
+  if (cleaned !== rawBaseName.trim()) {
+    if (/_litmir\.net_/i.test(rawBaseName)) {
+      cleaned = cleaned.replace(/^([\p{L}-]+)_([\p{L}-]+)_(?=.)/u, '$1 $2 - ').replaceAll('_', ' ');
+    } else {
+      cleaned = cleaned.replace(/[-_]+/g, ' ').replace(/^./u, c => c.toUpperCase());
+    }
+  }
+  cleaned = cleaned.replace(TRAILING_FORMAT_TAG_RE, '').trim();
   if (!cleaned) cleaned = rawBaseName.trim();
 
   // 2. Extract 4-digit year (1900-2099) as fallback publishYear and strip it when safe
@@ -433,7 +443,7 @@ export function parseFilenameMetadata(relativePath) {
     const issueNum = magMatch[2].replace(/\s*[-–—]\s*/g, '-').trim();
     title = `${magTitle} - №${issueNum} (${publishYear})`;
   } else {
-    const dashMatch = cleaned.match(/^(.+?)\s*[-–—]\s*(.+)$/);
+    const dashMatch = cleaned.match(/^(.+?)(?:\s+-\s+|\s*[–—]\s*)(.+)$/);
     if (dashMatch) {
       author = dashMatch[1].trim();
       title = dashMatch[2].trim();
@@ -903,6 +913,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   /* fullPath → { mtimeMs, size } | null (сбой stat). Записи одного архива делят его stat.
      Асинхронный stat окнами: statSync на SMB/NFS держал event loop на каждом файле. */
   const statCache = new Map();
+  let statFailed = false;
   const STAT_WINDOW = 2500;
   const STAT_CONCURRENCY = 8;
 
@@ -932,6 +943,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
           const st = await fs.promises.stat(p);
           statCache.set(p, { mtimeMs: st.mtimeMs, size: st.size });
         } catch {
+          statFailed = true;
           statCache.set(p, null);
         }
       });
@@ -948,6 +960,8 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     const size = stat.size;
     file._statSize = size;
     currentFiles[key] = { mtimeMs, size };
+    // Revisit old download slugs once, without invalidating the entire folder.
+    if (DOWNLOAD_SUFFIX.test(path.parse(key).name)) currentFiles[key].nameVersion = 1;
     // Отпечаток OPF рядом — только когда он есть: книги без OPF сохраняют прежний вид отпечатка
     // (иначе после обновления все книги источника выглядели бы изменёнными). Правка одного OPF
     // перечитывает книгу; сбой stat OPF оставляет прежнее значение.
@@ -958,7 +972,8 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       if (opf) currentFiles[key].opf = opf;
     }
 
-    if (incremental && prev && prev.mtimeMs === mtimeMs && prev.size === size && (prev.opf || '') === (currentFiles[key].opf || '')) {
+    if (incremental && prev && prev.nameVersion === currentFiles[key].nameVersion &&
+        prev.mtimeMs === mtimeMs && prev.size === size && (prev.opf || '') === (currentFiles[key].opf || '')) {
       continue;
     }
     filesToProcess.push(file);
@@ -1312,6 +1327,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   });
   const result = {
     imported,
+    unchanged: incremental && canReconcileDeletedFiles && !statFailed && workUnits === 0 && allFiles.length > 0,
     total: allFiles.length,
     processed: filesToProcess.length,
     skipped: allFiles.length - filesToProcess.length,
@@ -1322,7 +1338,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     }
   };
   completedSuccessfully = true;
-  repairBookJunctionLinks();
+  if (!result.unchanged) repairBookJunctionLinks();
   
   // Фоновое предизвлечение обложек/аннотаций для новых книг (не блокирует завершение индексации;
   // при быстром сканировании архивы не распаковываем)

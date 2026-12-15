@@ -47,3 +47,5 @@ Scope: finding a book: FTS, filters, facets, alpha index
 
 - Optional settings `fantlab_enabled` and `litres_enabled` (`'0'` by default, toggled in `/admin/content`) enable `GET /api/books/:id/fantlab?page=&sort=&refresh=`, `POST/DELETE /api/books/:id/fantlab/link` (`src/routes/fantlab.js`, `src/services/fantlab.js`) and `GET /api/books/:id/litres?page=&sort=&refresh=`, `POST/DELETE /api/books/:id/litres/link` (`src/routes/litres.js`, `src/services/litres.js`), caching work bindings and paginated sanitized reviews in `fantlab_book_links` / `fantlab_responses_cache` (migration v3) and `litres_book_links` / `litres_reviews_cache` (migration v4, all skipped in portable backups).
 - `GET /api/books/:id/details` includes additive `fantlabEnabled` and `litresEnabled` (and `renderBook` receives both) so web and Android render the unified collapsible on-demand reviews block under the annotation only when at least one source is enabled.
+
+Plain browse and its worker warmups use the same size-dependent join order described in performance.md. The small projection path counts distinct edition keys after visibility and user filters.

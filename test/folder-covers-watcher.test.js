@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { config } from '../src/config.js';
 import { initDb, db, addSource, updateSourceIndexedAt } from '../src/db.js';
 import { isRelevantWatchName, isRelevantCoverWatchName } from '../src/services/folder-watch-worker.js';
 import {
@@ -15,6 +16,17 @@ import { coverRenderLimiter } from '../src/services/heavy-task-limiter.js';
 import { detectCoverRenderTools, renderDocumentFirstPageCover } from '../src/fb2.js';
 
 initDb();
+
+test('failed PDF rendering cleans up its server-owned temp folder', async t => {
+  const mkdir = t.mock.method(fs.promises, 'mkdtemp');
+  const result = await renderDocumentFirstPageCover('missing.pdf', 'pdf', {
+    toolsOverride: { pdftoppm: path.join(config.dataDir, 'missing-tool') }
+  });
+  assert.equal(result, null);
+  const dir = await mkdir.mock.calls[0].result;
+  assert.equal(path.dirname(dir), config.conversionTempDir);
+  assert.equal(fs.existsSync(dir), false);
+});
 
 async function waitFor(predicate, timeoutMs) {
   const until = Date.now() + timeoutMs;

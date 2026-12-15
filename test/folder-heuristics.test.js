@@ -176,14 +176,16 @@ test('indexFolder: fbz, cb7, zip-inner OPF, archive basename fallback, and folde
   assert.ok(reasons.has('unparseable_name'), 'should record unparseable_name');
 
   // Incremental scan with no changes must preserve existing folder_attention_<sourceId>
-  await indexFolder(source, { incremental: true });
+  const noop = await indexFolder(source, { incremental: true });
+  assert.equal(noop.unchanged, true);
   const afterNoop = JSON.parse(getMeta(`folder_attention_${source.id}`) || 'null');
   assert.ok(afterNoop && afterNoop.total > 0, 'incremental no-op scan must preserve existing attention items');
   assert.ok(afterNoop.items.some((i) => i.reason === 'broken_opf'), 'broken_opf should still be present');
 
   // Removing the unparseable file and running incremental scan should drop only its entry
   fs.unlinkSync(path.join(root, '001.pdf'));
-  await indexFolder(source, { incremental: true });
+  const removed = await indexFolder(source, { incremental: true });
+  assert.equal(removed.unchanged, false);
   const afterDelete = JSON.parse(getMeta(`folder_attention_${source.id}`) || 'null');
   assert.ok(afterDelete && afterDelete.items.every((i) => i.path !== '001.pdf'), 'deleted file should be dropped from attention');
   assert.ok(afterDelete.items.some((i) => i.reason === 'broken_opf'), 'untouched broken_opf should remain');
@@ -195,4 +197,15 @@ test('indexFolder: fbz, cb7, zip-inner OPF, archive basename fallback, and folde
   const cleanSource = addSource({ name: 'Clean Test', path: cleanRoot, type: 'folder' });
   await indexFolder(cleanSource, { incremental: false });
   assert.equal(getMeta(`folder_attention_${cleanSource.id}`), null);
+});
+
+test('download filenames preserve titles, hyphenated surnames and omit provider ids', () => {
+  const slug = parseFilenameMetadata('just-english-anglijskij-dlya-yuristov_RuLit_Me_382566.djvu');
+  assert.equal(slug.title, 'Just english anglijskij dlya yuristov');
+  assert.equal(slug.authors, '');
+  assert.equal(parseFilenameMetadata('heir_RuLit_Me_1158110.pdf').title, 'Heir');
+  const book = parseFilenameMetadata('Garin-Mihailovskii_Nikolai_Tema_i_CHuchka_Litmir.net_bid235345_original_4334d.djvu');
+  assert.equal(book.authors, 'Garin-Mihailovskii Nikolai');
+  assert.equal(book.title, 'Tema i CHuchka');
+  assert.equal(parseFilenameMetadata('Saint-Exupéry - Le Petit Prince.pdf').authors, 'Saint-Exupéry');
 });

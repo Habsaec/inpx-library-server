@@ -5,7 +5,7 @@ import { searchCatalog } from '../src/inpx.js';
 
 before(() => { initDb(); });
 
-test('plain catalog browse (books driven first) returns exactly the pages of the projection view', async () => {
+test('small visible catalog drives pages and edition totals from the visible IDs', async t => {
   db.pragma('foreign_keys = OFF');
   const sourceId = Number(db.prepare("INSERT INTO sources(name, type, path, enabled) VALUES('browse-plan', 'folder', 'browse-plan-path', 1)").run().lastInsertRowid);
   const insert = db.prepare(`INSERT OR REPLACE INTO books(id, title, authors, lib_id, archive_name, file_name, ext, deleted, source_id, title_sort, author_sort, date, imported_at)
@@ -20,6 +20,14 @@ test('plain catalog browse (books driven first) returns exactly the pages of the
   try {
     await ensureActiveBooksProjection();
     assert.equal(isActiveBooksProjectionFresh(), true, 'the projection is built');
+    const prepared = t.mock.method(db, 'prepare');
+    const grouped = searchCatalog({ groupEditions: true, pageSize: 24 });
+    assert.equal(grouped.total, 40);
+    const queries = prepared.mock.calls.map(call => call.arguments[0])
+      .filter(sql => sql.includes('active_book_ids visible CROSS JOIN books b'));
+    assert.ok(queries.some(sql => sql.includes('COUNT(DISTINCT')));
+    assert.ok(queries.some(sql => sql.includes('ORDER BY')));
+    prepared.mock.restore();
     const orderBy = {
       title: 'b.title_sort ASC, b.title COLLATE NOCASE ASC, b.id DESC',
       recent: "COALESCE(NULLIF(b.date, ''), b.imported_at) DESC, b.imported_at DESC, b.id DESC"

@@ -73,6 +73,15 @@ const SEARCH_LIKE_SCAN_CHUNK = 20_000;
 const SEARCH_SYNC_EMPTY_RECOVERY = process.env.SEARCH_SYNC_EMPTY_RECOVERY === '1';
 
 export const BROWSE_FROM_PROJECTION = 'books b CROSS JOIN active_book_ids visible ON visible.book_id = b.id';
+const SMALL_PROJECTION = 'active_book_ids visible CROSS JOIN books b ON b.id = visible.book_id';
+
+function browseSource(projected) {
+  if (!projected) return 'active_books b';
+  // When a large source is disabled, an ordered books scan can exhaust the
+  // entire library before filling one page. Bound both the probe and the sort.
+  return db.prepare('SELECT 1 FROM active_book_ids LIMIT 1 OFFSET 512').get()
+    ? BROWSE_FROM_PROJECTION : SMALL_PROJECTION;
+}
 
 export function createInpxSearchStore({
   applyOrder,
@@ -953,6 +962,9 @@ export function createInpxSearchStore({
   // Count only the excess editions. Candidate pairs stream from idx_books_author_title_id;
   // the temporary DISTINCT set then contains duplicates, not the whole library.
   function browseCountQuery(group, projected, from, where, params, driven) {
+    if (!driven && from === SMALL_PROJECTION) {
+      driven = { from, whereSql: where, params };
+    }
     if (driven) {
       const what = group ? 'DISTINCT ' + editionKey('b') : '*';
       return { sql: `SELECT COUNT(${what}) AS count FROM ${driven.from} LEFT JOIN sources s ON s.id = b.source_id ${driven.whereSql}`, params: driven.params };
@@ -1030,7 +1042,7 @@ export function createInpxSearchStore({
          look every book up and sort the whole catalog in a TEMP B-TREE for every page (~1 s, 2.8 s for `recent` on
          620k books — the «slow catalog q=""» / event-loop stalls). CROSS JOIN fixes the order: `books` is walked in
          the ORDER BY index order, each row probes the id list by primary key, and LIMIT stops the walk (0–50 ms). */
-      const browseFrom = projectionFresh ? BROWSE_FROM_PROJECTION : 'active_books b';
+      const browseFrom = browseSource(projectionFresh);
       const { whereSql, params: gfParams } = browseWhere(genreFilter, letterNorm, extraFilters);
       /* Ключ по s.flibusta_sidecar живёт в присоединённой таблице — с ним индекс books бесполезен и
          каждая страница сортирует весь каталог (~1.2 с). Нужен он только если у включённых источников
@@ -2085,7 +2097,7 @@ export function createInpxSearchStore({
       const { whereSql, params } = browseWhere(genreFilter, letterNorm, extraFilters);
       const driven = genreFilter ? genreDrivenBrowse(genre, genreMode, projectionFresh, letterNorm, extraFilters, offset) : null;
       const pageQuery = browsePageQuery({
-        pageFrom: driven ? driven.from : (projectionFresh ? BROWSE_FROM_PROJECTION : 'active_books b'),
+        pageFrom: driven ? driven.from : browseSource(projectionFresh),
         pageWhere: driven ? driven.whereSql : whereSql,
         pageParams: driven ? driven.params : params,
         listOrderBy: browseListOrderBy(sort, order),
@@ -2146,7 +2158,7 @@ export function createInpxSearchStore({
       if (String(prepareSearchQueryInput(query) || '').trim()) return;
       const projectionFresh = isActiveBooksProjectionFresh();
       const view = projectionFresh ? 'catalog_active_books' : 'active_books';
-      const from = projectionFresh ? BROWSE_FROM_PROJECTION : 'active_books b';
+      const from = browseSource(projectionFresh);
       const { whereSql, params } = browseWhere(
         buildGenreFilterSql(genre, genreMode),
         String(letter || '').trim().toLowerCase(),

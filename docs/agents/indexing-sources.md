@@ -39,3 +39,7 @@ An unchanged Calibre snapshot is reported as a skipped source without a per-book
 ## Cluster coordination
 
 `tryClaimClusterIndexLock` checks the FTS owner before claiming the index in an IMMEDIATE transaction. Heartbeats and release check the index PID in the same transaction. Read-only status checks never clear a stale lock. Only the indexing process may claim FTS during its own bulk pass. See performance.md for recovery.
+
+## Loose document fallback
+
+First-page renderers use a private temporary directory under config.conversionTempDir and remove it after each job. Folder filename fallback strips RuLit and Litmir download suffixes, keeps hyphenated words intact and recognizes a spaced ASCII dash as the author separator. Only matching source fingerprints gain nameVersion so an incremental pass can refresh existing slugs. A clean nonempty incremental folder pass with no changed or deleted files returns unchanged and skips global junction repair, single-source recount and post-index ANALYZE. Partial scans and deletions still take the maintenance path.

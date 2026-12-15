@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -286,7 +285,7 @@ export function resetCoverRenderToolsCache() {
 
 /**
  * Render page 1 of a loose PDF or DJVU/DJV file into a JPEG buffer using external CLI tools.
- * Strictly read-only toward the user's folder; uses os.tmpdir() with guaranteed cleanup.
+ * The server may only have write access to its data directory.
  * Returns { contentType, data } or null when tools are unavailable or rendering fails.
  */
 export async function renderDocumentFirstPageCover(filePath, ext, { toolsOverride } = {}) {
@@ -301,7 +300,8 @@ export async function renderDocumentFirstPageCover(filePath, ext, { toolsOverrid
 
   try {
     return await coverRenderLimiter.run(async () => {
-      const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'inpx-cover-'));
+      await fs.promises.mkdir(config.conversionTempDir, { recursive: true });
+      const tmpDir = await fs.promises.mkdtemp(path.join(config.conversionTempDir, 'inpx-cover-'));
       try {
         let data = null;
         if (isPdf) {
