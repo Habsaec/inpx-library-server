@@ -9,6 +9,7 @@ import { invalidateAllRecommendations } from '../../services/recommendations.js'
 import { logSystemEvent } from '../../services/system-events.js';
 import { getSchedulerIntervalHours, getScheduleConfig, getNextRunAt } from '../../services/scheduler.js';
 import { getFolderWatchConfig, readFolderWatchStatus, reconcileFolderWatchers } from '../../services/folder-watcher.js';
+import { refreshCoverToolsStatus, installMissingCoverTools } from '../../services/cover-tools-installer.js';
 import {
   getSetting, getSources, getSourceById, addSource, updateSource,
   deleteSourceProgressive, forceDetachSourceRowUnsafe, convertFolderSourceToCalibre,
@@ -22,14 +23,34 @@ import { clearArchiveReadCaches } from '../../archives.js';
 import { forgetCalibreSource, isCalibreLibraryDir } from '../../calibre.js';
 import { asyncHandler } from '../../utils/async-handler.js';
 
+function readFolderAttention(sourceId) {
+  const raw = getMeta(`folder_attention_${sourceId}`);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    const total = Number(parsed?.total) || 0;
+    if (!parsed || typeof parsed !== 'object' || total <= 0) return null;
+    return {
+      updatedAt: parsed.updatedAt || null,
+      total,
+      truncated: Boolean(parsed.truncated),
+      items: Array.isArray(parsed.items) ? parsed.items : []
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function registerAdminSourcesRoutes(app, { operationsState, getCachedStats, renderAdminSources }) {
-  app.get('/admin/sources', requireAdminWeb, (req, res) => {
+  app.get('/admin/sources', requireAdminWeb, asyncHandler(async (req, res) => {
     const stats = getCachedStats();
     const sources = getSources().map((s) => ({
       ...s,
       calibreConvertible: s.type === 'folder' && isCalibreLibraryDir(s.path),
-      scanReport: getSourceScanReport(s.id)
+      scanReport: getSourceScanReport(s.id),
+      attentionReport: s.type === 'folder' ? readFolderAttention(s.id) : null
     }));
+    const coverToolsStatus = await refreshCoverToolsStatus();
     res.send(renderAdminSources({
       user: req.user, stats, indexStatus: getIndexStatus(), sources,
       flash: String(req.query.flash || ''), csrfToken: req.csrfToken || '',
@@ -38,11 +59,12 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
       scanScheduleNextRunAt: getNextRunAt(),
       scanScheduleLog: getScheduleLog(10),
       folderWatch: { config: getFolderWatchConfig(), status: readFolderWatchStatus(getMeta) },
+      coverToolsStatus,
       coverWidth: Number(getSetting('cover_max_width')) || config.coverMaxWidth,
       coverHeight: Number(getSetting('cover_max_height')) || config.coverMaxHeight,
       coverQuality: Number(getSetting('cover_quality')) || config.coverQuality
     }));
-  });
+  }));
 
   app.post('/admin/sources/add', requireAdminWeb, (req, res) => {
     const isJson = req.headers.accept?.includes('application/json');
@@ -281,4 +303,32 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
       res.redirect('/admin/sources?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
     }
   });
+
+  app.post('/admin/sources/install-cover-tools', requireAdminWeb, asyncHandler(async (req, res) => {
+    const back = (msg) => res.redirect('/admin/sources?flash=' + encodeURIComponent(msg));
+    try {
+      const target = ['pdf', 'djvu', 'all'].includes(String(req.body?.target || '')) ? String(req.body.target) : 'all';
+      const result = await installMissingCoverTools({ target });
+      logSystemEvent(result.ok ? 'info' : 'warn', 'settings', 'cover tools install', {
+        actor: req.user.username,
+        target,
+        ok: Boolean(result.ok),
+        installed: result.installed || [],
+        message: result.message || ''
+      });
+      if (result.ok) {
+        const msg = result.installed?.length
+          ? tp('admin.sources.coverTools.flashInstalled', { tools: result.installed.join(', ') })
+          : t('admin.sources.coverTools.flashAlreadyAvailable');
+        return back(msg);
+      }
+      return back(result.message || t('admin.sources.coverTools.flashFailed'));
+    } catch (error) {
+      logSystemEvent('warn', 'settings', 'cover tools install failed', {
+        actor: req.user.username,
+        error: error.message
+      });
+      return back(translateKnownErrorMessage(error.message));
+    }
+  }));
 }

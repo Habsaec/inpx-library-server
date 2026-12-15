@@ -82,3 +82,14 @@ export const downloadLimiter = createTaskLimiter({
   maxQueue: envInt('DOWNLOAD_MAX_QUEUE', 100, 0, 10_000),
   timeoutMs: envInt('DOWNLOAD_QUEUE_TIMEOUT_MS', 120_000, 1_000, 3_600_000)
 });
+
+/*
+ * On-the-fly PDF/DJVU first-page cover rendering via external CLI tools (pdftoppm/gs/ddjvu).
+ * Small concurrency & queue so cover rendering never stalls NAS / Raspberry Pi CPUs.
+ */
+export const coverRenderLimiter = createTaskLimiter({
+  name: 'cover-render',
+  max: envInt('COVER_RENDER_MAX_CONCURRENT', 2, 1, 16),
+  maxQueue: envInt('COVER_RENDER_MAX_QUEUE', 16, 0, 1_000),
+  timeoutMs: envInt('COVER_RENDER_QUEUE_TIMEOUT_MS', 15_000, 1_000, 120_000)
+});

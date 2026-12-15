@@ -23,7 +23,7 @@ ARG FB2CNG_VERSION=v2.1.1
 ARG TARGETARCH
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+  && apt-get install -y --no-install-recommends ca-certificates curl unzip poppler-utils djvulibre-bin \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app-image

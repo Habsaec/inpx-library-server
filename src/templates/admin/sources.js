@@ -176,7 +176,47 @@ function renderFolderWatchForm({ csrfToken, folderWatch }) {
   `;
 }
 
-export function renderAdminSources({ user, stats, indexStatus, sources = [], flash = '', csrfToken = '', scanIntervalHours = 0, scanSchedule = null, scanScheduleNextRunAt = null, scanScheduleLog = [], folderWatch = null, coverWidth = 220, coverHeight = 320, coverQuality = 86 }) {
+function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
+  if (!coverToolsStatus) return '';
+  const pdf = coverToolsStatus.pdf || { available: false, tool: null };
+  const djvu = coverToolsStatus.djvu || { available: false, tool: null };
+  const allAvailable = Boolean(coverToolsStatus.allAvailable);
+  const canInstall = Boolean(coverToolsStatus.canInstall);
+  const installing = Boolean(coverToolsStatus.installing);
+  const installHint = String(coverToolsStatus.installHint || '');
+
+  const renderBadge = (entry) => entry.available
+    ? `<span class="admin-chip admin-compact-btn">${escapeHtml(tp('admin.sources.coverTools.available', { tool: entry.tool || '' }))}</span>`
+    : `<span class="admin-chip admin-compact-btn">${escapeHtml(t('admin.sources.coverTools.missing'))}</span>`;
+
+  return `
+    <div class="admin-action-item admin-action-item--stack" data-cover-tools-section>
+      <div class="admin-action-item-info">
+        <strong>${escapeHtml(t('admin.sources.coverTools.title'))}</strong>
+        <span class="muted">${escapeHtml(t('admin.sources.coverTools.hint'))}</span>
+        <div class="admin-inline-row" style="gap:12px;flex-wrap:wrap;margin-top:8px">
+          <span>${escapeHtml(t('admin.sources.coverTools.pdfLabel'))}: ${renderBadge(pdf)}</span>
+          <span>${escapeHtml(t('admin.sources.coverTools.djvuLabel'))}: ${renderBadge(djvu)}</span>
+        </div>
+        ${!allAvailable && !canInstall && installHint ? `
+          <div class="admin-field-group" style="margin-top:8px">
+            <span class="admin-field-hint">${escapeHtml(t('admin.sources.coverTools.manualHint'))}</span>
+            <code style="display:inline-block;margin-top:4px;word-break:break-all">${escapeHtml(installHint)}</code>
+          </div>
+        ` : ''}
+      </div>
+      ${!allAvailable && canInstall ? `
+        <form action="/admin/sources/install-cover-tools" method="post" class="admin-actions-row">
+          ${csrfHiddenField(csrfToken)}
+          <input type="hidden" name="target" value="all">
+          <button type="submit" class="button button-primary"${installing ? ' disabled' : ''}>${escapeHtml(t(installing ? 'admin.sources.coverTools.installing' : 'admin.sources.coverTools.installBtn'))}</button>
+        </form>
+      ` : ''}
+    </div>
+  `;
+}
+
+export function renderAdminSources({ user, stats, indexStatus, sources = [], flash = '', csrfToken = '', scanIntervalHours = 0, scanSchedule = null, scanScheduleNextRunAt = null, scanScheduleLog = [], folderWatch = null, coverToolsStatus = null, coverWidth = 220, coverHeight = 320, coverQuality = 86 }) {
   const typeBadge = (stype) => stype === 'inpx'
     ? '<span class="admin-chip admin-compact-btn">INPX</span>'
     : `<span class="admin-chip admin-compact-btn">${escapeHtml(t(stype === 'calibre' ? 'admin.sources.typeCalibre' : 'admin.sources.typeFolder'))}</span>`;
@@ -215,6 +255,22 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
     return `<div class="muted admin-compact-btn" data-source-scan-report>${lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}</div>`;
   };
 
+  const renderFolderAttention = (report) => {
+    if (!report || !(report.total > 0)) return '';
+    const items = Array.isArray(report.items) ? report.items : [];
+    const listHtml = items.map((item) => {
+      const reason = String(item?.reason || '');
+      const reasonKey = `admin.sources.attention.reason.${reason}`;
+      const translated = t(reasonKey);
+      const label = translated !== reasonKey ? translated : reason;
+      return `<li><code>${escapeHtml(item?.path || '')}</code> — <span class="muted">${escapeHtml(label)}</span></li>`;
+    }).join('');
+    const truncatedHtml = report.truncated
+      ? `<div class="muted" style="margin-top:4px">${escapeHtml(tp('admin.sources.attention.truncated', { shown: formatLocaleInt(items.length), total: formatLocaleInt(report.total) }))}</div>`
+      : '';
+    return `<details class="admin-compact-btn" data-source-attention style="margin-top:6px"><summary class="muted" style="cursor:pointer">${escapeHtml(tp('admin.sources.attention.summary', { count: formatLocaleInt(report.total) }))}</summary>${listHtml ? `<ul style="margin:6px 0 0;padding-left:18px;list-style:disc">${listHtml}</ul>` : ''}${truncatedHtml}</details>`;
+  };
+
   const sourceRows = sources.map((s) => `
     <tr data-source-id="${s.id}" data-source-path="${escapeHtml(s.path)}">
       <td data-label="${escapeHtml(t('admin.sources.thType'))}">${typeBadge(s.type)}${s.type === 'folder' && s.fastScan ? ` <span class="admin-chip admin-compact-btn" title="${escapeHtml(t('admin.sources.fastScanHint'))}">${escapeHtml(t('admin.sources.fastScanBadge'))}</span>` : ''}</td>
@@ -225,6 +281,7 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
         </div>
         ${renderFolderWatchLine(s, folderWatch)}
         ${renderScanReport(s.scanReport)}
+        ${renderFolderAttention(s.attentionReport)}
         ${s.type === 'calibre' ? `
           <form action="/admin/sources/${s.id}/update" method="post" class="admin-inline-form" style="margin-top:6px;gap:6px;align-items:center" title="${escapeHtml(t('admin.sources.calibreTagsHint'))}">
             ${csrfHiddenField(csrfToken)}
@@ -356,6 +413,7 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
       ${renderFolderWatchForm({ csrfToken, folderWatch })}
       <hr class="admin-divider">
       ${renderScanScheduleForm({ csrfToken, scanSchedule, scanScheduleNextRunAt, scanScheduleLog, scanIntervalHours })}
+      ${coverToolsStatus ? `<hr class="admin-divider">${renderCoverToolsSection({ csrfToken, coverToolsStatus })}` : ''}
     </div>
   `;
   /* Блок «Обложки» (ширина/высота/качество WebP-миниатюр) убран из UI:

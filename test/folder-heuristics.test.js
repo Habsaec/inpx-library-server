@@ -1,0 +1,198 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { addSource, db, getMeta, initDb } from '../src/db.js';
+import { indexFolder, parseFilenameMetadata } from '../src/folder-indexer.js';
+import {
+  isGarbageOpfTitle,
+  parseSidecarOpf,
+  sanitizeOpfXml
+} from '../src/folder-sidecar-meta.js';
+
+/** Minimal uncompressed (STORE) ZIP builder for tests — no external tools needed. */
+function buildZip(entries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const body = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
+    const crc = zlib.crc32(body) >>> 0;
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(body.length, 18);
+    local.writeUInt32LE(body.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+    localParts.push(local, body);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(body.length, 20);
+    central.writeUInt32LE(body.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+    centralParts.push(central);
+
+    offset += local.length + body.length;
+  }
+  const centralBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, centralBuf, eocd]);
+}
+
+test('sanitizeOpfXml strips illegal XML 1.0 control chars in memory', () => {
+  const dirty = '<package>\x00<metadata><dc:title>Clean\x07\x0B\x0C\x1F Title\uFFFE</dc:title>\n\t</metadata></package>';
+  const cleaned = sanitizeOpfXml(dirty);
+  assert.equal(cleaned.includes('\x00'), false);
+  assert.equal(cleaned.includes('\x07'), false);
+  assert.equal(cleaned.includes('\x0B'), false);
+  assert.equal(cleaned.includes('\uFFFE'), false);
+  assert.equal(cleaned.includes('\n\t'), true);
+
+  const parsed = parseSidecarOpf(dirty);
+  assert.equal(parsed.title, 'Clean Title');
+  assert.equal(parsed.garbageTitle, false);
+  assert.equal(parsed.brokenOpf, false);
+});
+
+test('isGarbageOpfTitle & parseSidecarOpf reject garbage OPF titles and flag garbageTitle', () => {
+  for (const bad of ['CH01', 'Chap12', 'AppA', 'INDEX', 'TOC', 'Preface', 'Biblio', 'DEFAULT', 'ab', '1234', '---']) {
+    assert.equal(isGarbageOpfTitle(bad), true, `expected garbage: ${bad}`);
+  }
+  assert.equal(isGarbageOpfTitle('Dune'), false);
+  assert.equal(isGarbageOpfTitle(''), false);
+
+  const parsed = parseSidecarOpf('<package><metadata><dc:title>CH01</dc:title><dc:creator>Asimov</dc:creator></metadata></package>');
+  assert.equal(parsed.title, '');
+  assert.equal(parsed.garbageTitle, true);
+  assert.equal(parsed.authors, 'Asimov');
+});
+
+test('parseFilenameMetadata strips format tags, extracts year, and formats magazine issues', () => {
+  const tagged = parseFilenameMetadata('Isaac Asimov - Foundation (1951) [EPUB].epub');
+  assert.equal(tagged.authors, 'Isaac Asimov');
+  assert.equal(tagged.title, 'Foundation');
+  assert.equal(tagged.publishYear, 1951);
+  assert.equal(tagged.date, '1951');
+  assert.equal(tagged.unparseableName, false);
+
+  const bareTag = parseFilenameMetadata('Author Name - Book Title PDF.pdf');
+  assert.equal(bareTag.authors, 'Author Name');
+  assert.equal(bareTag.title, 'Book Title');
+
+  const mag = parseFilenameMetadata('Авиамастер 2003 - 04.djvu');
+  assert.equal(mag.title, 'Авиамастер - №04 (2003)');
+  assert.equal(mag.authors, '');
+  assert.equal(mag.publishYear, 2003);
+
+  const magRange = parseFilenameMetadata('Техника молодёжи - 1-2 (1985) DJVU.djvu');
+  assert.equal(magRange.title, 'Техника молодёжи - №1-2 (1985)');
+  assert.equal(magRange.publishYear, 1985);
+
+  const yearTitle = parseFilenameMetadata('George Orwell - 1984.epub');
+  assert.equal(yearTitle.title, '1984');
+  assert.equal(yearTitle.publishYear, 1984);
+
+  const junk = parseFilenameMetadata('001.pdf');
+  assert.equal(junk.unparseableName, true);
+});
+
+test('indexFolder: fbz, cb7, zip-inner OPF, archive basename fallback, and folder_attention_<id>', async (t) => {
+  initDb();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-heuristics-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  // 1. Loose .fbz (zipped FB2)
+  const fb2Xml = '<?xml version="1.0" encoding="utf-8"?><FictionBook><description><title-info><book-title>FBZ Book</book-title><author><first-name>Ivan</first-name><last-name>Petrov</last-name></author></title-info></description></FictionBook>';
+  fs.writeFileSync(path.join(root, 'sample.fbz'), buildZip([{ name: 'sample.fb2', data: fb2Xml }]));
+
+  // 2. Loose .cb7
+  fs.writeFileSync(path.join(root, 'Comic Author - Issue One.cb7'), Buffer.from('7z-placeholder'));
+
+  // 3. Loose PDF with garbage OPF title -> falls back to filename & records garbage_title
+  fs.writeFileSync(path.join(root, 'Real Author - Real Title.pdf'), Buffer.from('%PDF-1.4\n%%EOF'));
+  fs.writeFileSync(
+    path.join(root, 'Real Author - Real Title.opf'),
+    '<package><metadata><dc:title>INDEX</dc:title></metadata></package>'
+  );
+
+  // 4. Loose PDF with broken OPF -> records broken_opf
+  fs.writeFileSync(path.join(root, 'Good Author - Broken Opf Book.pdf'), Buffer.from('%PDF-1.4\n%%EOF'));
+  fs.writeFileSync(path.join(root, 'Good Author - Broken Opf Book.opf'), 'NOT XML AT ALL $$$');
+
+  // 5. Unparseable filename -> records unparseable_name
+  fs.writeFileSync(path.join(root, '001.pdf'), Buffer.from('%PDF-1.4\n%%EOF'));
+
+  // 6. ZIP container with inner OPF + generic inner file needing archive basename context
+  const zipBuf = buildZip([
+    { name: 'book1.fb2', data: '<FictionBook><description><title-info></title-info></description></FictionBook>' },
+    { name: 'book1.opf', data: '<package><metadata><dc:title>Inner OPF Title</dc:title><dc:creator>Inner Author</dc:creator></metadata></package>' },
+    { name: '01.fb2', data: '<FictionBook><description><title-info></title-info></description></FictionBook>' }
+  ]);
+  fs.writeFileSync(path.join(root, 'My Anthology.zip'), zipBuf);
+
+  const source = addSource({ name: 'Heuristics Test', path: root, type: 'folder' });
+  await indexFolder(source, { incremental: false });
+
+  const books = db.prepare('SELECT title, authors, ext, file_name AS fileName FROM books WHERE source_id = ?').all(source.id);
+  const byTitle = new Map(books.map((b) => [b.title, b]));
+
+  assert.ok(byTitle.has('FBZ Book'), 'fbz should be indexed with embedded FB2 title');
+  assert.equal(byTitle.get('FBZ Book').ext, 'fbz');
+
+  assert.ok(byTitle.has('Issue One'), 'cb7 should be indexed');
+  assert.equal(byTitle.get('Issue One').ext, 'cb7');
+
+  assert.ok(byTitle.has('Real Title'), 'garbage OPF title should fall back to filename');
+  assert.ok(byTitle.has('Inner OPF Title'), 'OPF inside .zip container should be read');
+  assert.ok(byTitle.has('My Anthology - 01'), 'generic inner zip book should prepend archive basename');
+
+  const rawAttention = getMeta(`folder_attention_${source.id}`);
+  assert.ok(rawAttention, 'folder_attention meta should be persisted');
+  const report = JSON.parse(rawAttention);
+  assert.equal(report.truncated, false);
+  const reasons = new Set(report.items.map((i) => i.reason));
+  assert.ok(reasons.has('garbage_title'), 'should record garbage_title');
+  assert.ok(reasons.has('broken_opf'), 'should record broken_opf');
+  assert.ok(reasons.has('unparseable_name'), 'should record unparseable_name');
+
+  // Incremental scan with no changes must preserve existing folder_attention_<sourceId>
+  await indexFolder(source, { incremental: true });
+  const afterNoop = JSON.parse(getMeta(`folder_attention_${source.id}`) || 'null');
+  assert.ok(afterNoop && afterNoop.total > 0, 'incremental no-op scan must preserve existing attention items');
+  assert.ok(afterNoop.items.some((i) => i.reason === 'broken_opf'), 'broken_opf should still be present');
+
+  // Removing the unparseable file and running incremental scan should drop only its entry
+  fs.unlinkSync(path.join(root, '001.pdf'));
+  await indexFolder(source, { incremental: true });
+  const afterDelete = JSON.parse(getMeta(`folder_attention_${source.id}`) || 'null');
+  assert.ok(afterDelete && afterDelete.items.every((i) => i.path !== '001.pdf'), 'deleted file should be dropped from attention');
+  assert.ok(afterDelete.items.some((i) => i.reason === 'broken_opf'), 'untouched broken_opf should remain');
+
+  // Clean source should delete folder_attention_<sourceId>
+  const cleanRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-clean-'));
+  t.after(() => fs.rmSync(cleanRoot, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(cleanRoot, 'Clean Author - Clean Book.pdf'), Buffer.from('%PDF-1.4\n%%EOF'));
+  const cleanSource = addSource({ name: 'Clean Test', path: cleanRoot, type: 'folder' });
+  await indexFolder(cleanSource, { incremental: false });
+  assert.equal(getMeta(`folder_attention_${cleanSource.id}`), null);
+});

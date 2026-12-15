@@ -1,5 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { config } from './config.js';
 import { db, getSourceById } from './db.js';
 import { statSyncCached } from './utils/fs-probe.js';
@@ -7,6 +10,8 @@ import { getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook } from '.
 import { readArchiveEntryBuffer } from './archives.js';
 import { isSevenZipPath } from './seven-zip.js';
 import { detectImageMimeFromBuffer } from './services/cover.js';
+import { coverRenderLimiter } from './services/heavy-task-limiter.js';
+import { getSharp } from './services/sharp-loader.js';
 import {
   readFlibustaAnnotation,
   readFlibustaCover,
@@ -148,6 +153,219 @@ function findNearFileCover(book) {
   } catch {
     /* ignore */
   }
+  return null;
+}
+
+const execFileAsync = promisify(execFile);
+const COVER_RENDER_TIMEOUT_MS = 15_000;
+const COVER_RENDER_TOOL_PROBE_TIMEOUT_MS = 3_000;
+const COVER_RENDER_MAX_BYTES = 10 * 1024 * 1024;
+
+let _coverRenderToolsPromise = null;
+
+async function probeBinary(cmd, args) {
+  try {
+    await execFileAsync(cmd, args, { timeout: COVER_RENDER_TOOL_PROBE_TIMEOUT_MS, windowsHide: true });
+    return cmd;
+  } catch (err) {
+    // Non-zero exit (e.g. ddjvu --help) still proves the binary exists; ENOENT/EACCES means absent/unusable.
+    if (err && err.code !== 'ENOENT' && err.code !== 'EACCES' && !err.killed) {
+      return cmd;
+    }
+    return null;
+  }
+}
+
+async function probeFirstBinary(candidates) {
+  for (const [cmd, args] of candidates) {
+    const found = await probeBinary(cmd, args);
+    if (found) return found;
+  }
+  return null;
+}
+
+function listDirMatches(parentDir, prefix) {
+  if (!parentDir) return [];
+  try {
+    const lowerPrefix = prefix.toLowerCase();
+    return fs.readdirSync(parentDir)
+      .filter((name) => name.toLowerCase().startsWith(lowerPrefix))
+      .map((name) => path.join(parentDir, name));
+  } catch {
+    return [];
+  }
+}
+
+function existingPaths(paths) {
+  const out = [];
+  for (const p of paths) {
+    if (!p) continue;
+    try {
+      if (fs.existsSync(p)) out.push(p);
+    } catch {
+      /* ignore */
+    }
+  }
+  return out;
+}
+
+function windowsToolCandidates(kind) {
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const localAppData = process.env.LOCALAPPDATA || '';
+  const wingetLinks = localAppData ? path.join(localAppData, 'Microsoft', 'WinGet', 'Links') : '';
+  const wingetPkgs = localAppData ? path.join(localAppData, 'Microsoft', 'WinGet', 'Packages') : '';
+  const candidates = [];
+
+  if (kind === 'pdftoppm') {
+    if (wingetLinks) candidates.push(path.join(wingetLinks, 'pdftoppm.exe'));
+    for (const dir of [...listDirMatches(pf, 'poppler'), ...listDirMatches(pf86, 'poppler')]) {
+      candidates.push(path.join(dir, 'Library', 'bin', 'pdftoppm.exe'));
+      candidates.push(path.join(dir, 'bin', 'pdftoppm.exe'));
+    }
+    for (const pkg of listDirMatches(wingetPkgs, 'oschwartz10612.Poppler')) {
+      candidates.push(path.join(pkg, 'Library', 'bin', 'pdftoppm.exe'));
+      for (const sub of listDirMatches(pkg, 'poppler')) {
+        candidates.push(path.join(sub, 'Library', 'bin', 'pdftoppm.exe'));
+        candidates.push(path.join(sub, 'bin', 'pdftoppm.exe'));
+      }
+    }
+  } else if (kind === 'gs') {
+    for (const gsDir of listDirMatches(path.join(pf, 'gs'), 'gs')) {
+      candidates.push(path.join(gsDir, 'bin', 'gswin64c.exe'));
+    }
+    for (const gsDir of listDirMatches(path.join(pf86, 'gs'), 'gs')) {
+      candidates.push(path.join(gsDir, 'bin', 'gswin32c.exe'));
+    }
+  } else if (kind === 'ddjvu') {
+    if (wingetLinks) candidates.push(path.join(wingetLinks, 'ddjvu.exe'));
+    candidates.push(path.join(pf, 'DjVuLibre', 'ddjvu.exe'));
+    candidates.push(path.join(pf86, 'DjVuLibre', 'ddjvu.exe'));
+    for (const pkg of listDirMatches(wingetPkgs, 'DjVuLibre')) {
+      candidates.push(path.join(pkg, 'ddjvu.exe'));
+      for (const sub of listDirMatches(pkg, 'DjVuLibre')) {
+        candidates.push(path.join(sub, 'ddjvu.exe'));
+      }
+    }
+  }
+  return existingPaths(candidates);
+}
+
+/** Detect available CLI tools for PDF/DJVU first-page cover rendering (cached once per process). */
+export function detectCoverRenderTools() {
+  if (!_coverRenderToolsPromise) {
+    const isWin = process.platform === 'win32';
+    const pdftoppmCandidates = [
+      ['pdftoppm', ['-v']],
+      ...(isWin ? windowsToolCandidates('pdftoppm').map((p) => [p, ['-v']]) : [])
+    ];
+    const gsCandidates = isWin
+      ? [
+          ['gswin64c', ['--version']],
+          ['gswin32c', ['--version']],
+          ['gs', ['--version']],
+          ...windowsToolCandidates('gs').map((p) => [p, ['--version']])
+        ]
+      : [['gs', ['--version']]];
+    const ddjvuCandidates = [
+      ['ddjvu', ['--help']],
+      ...(isWin ? windowsToolCandidates('ddjvu').map((p) => [p, ['--help']]) : [])
+    ];
+    _coverRenderToolsPromise = Promise.all([
+      probeFirstBinary(pdftoppmCandidates),
+      probeFirstBinary(gsCandidates),
+      probeFirstBinary(ddjvuCandidates)
+    ]).then(([pdftoppm, gs, ddjvu]) => ({ pdftoppm, gs, ddjvu }));
+  }
+  return _coverRenderToolsPromise;
+}
+
+export function resetCoverRenderToolsCache() {
+  _coverRenderToolsPromise = null;
+}
+
+/**
+ * Render page 1 of a loose PDF or DJVU/DJV file into a JPEG buffer using external CLI tools.
+ * Strictly read-only toward the user's folder; uses os.tmpdir() with guaranteed cleanup.
+ * Returns { contentType, data } or null when tools are unavailable or rendering fails.
+ */
+export async function renderDocumentFirstPageCover(filePath, ext, { toolsOverride } = {}) {
+  const normExt = String(ext || '').toLowerCase().replace(/^\./, '');
+  const isPdf = normExt === 'pdf';
+  const isDjvu = normExt === 'djvu' || normExt === 'djv';
+  if (!filePath || (!isPdf && !isDjvu)) return null;
+
+  const tools = toolsOverride ?? await detectCoverRenderTools();
+  if (isPdf && !tools?.pdftoppm && !tools?.gs) return null;
+  if (isDjvu && !tools?.ddjvu) return null;
+
+  try {
+    return await coverRenderLimiter.run(async () => {
+      const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'inpx-cover-'));
+      try {
+        let data = null;
+        if (isPdf) {
+          const outPrefix = path.join(tmpDir, 'page');
+          const outFile = `${outPrefix}.jpg`;
+          if (tools.pdftoppm) {
+            await execFileAsync(
+              tools.pdftoppm,
+              ['-jpeg', '-f', '1', '-l', '1', '-r', '100', '-singlefile', filePath, outPrefix],
+              { timeout: COVER_RENDER_TIMEOUT_MS, windowsHide: true }
+            );
+          } else {
+            await execFileAsync(
+              tools.gs,
+              [
+                '-q', '-dSAFER', '-dBATCH', '-dNOPAUSE',
+                '-sDEVICE=jpeg', '-dFirstPage=1', '-dLastPage=1', '-r100',
+                `-sOutputFile=${outFile}`, '--', filePath
+              ],
+              { timeout: COVER_RENDER_TIMEOUT_MS, windowsHide: true }
+            );
+          }
+          data = await fs.promises.readFile(outFile);
+        } else if (isDjvu) {
+          const sharp = await getSharp();
+          if (!sharp) return null;
+          const tifFile = path.join(tmpDir, 'page.tif');
+          await execFileAsync(
+            tools.ddjvu,
+            ['-page=1', '-format=tiff', filePath, tifFile],
+            { timeout: COVER_RENDER_TIMEOUT_MS, windowsHide: true }
+          );
+          const tifBuf = await fs.promises.readFile(tifFile);
+          if (!tifBuf.length) return null;
+          data = await sharp(tifBuf, { failOn: 'none' }).jpeg({ quality: 82 }).toBuffer();
+        }
+        if (!data || !data.length || data.length > COVER_RENDER_MAX_BYTES) return null;
+        const mime = detectImageMimeFromBuffer(data);
+        return mime ? { contentType: mime, data } : null;
+      } finally {
+        await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
+const failedCoverRenderCache = new Map();
+const FAILED_COVER_RENDER_MAX = 512;
+
+async function tryRenderLooseDocumentCover(book, loosePath, bookExt) {
+  if (!loosePath || (bookExt !== 'pdf' && bookExt !== 'djvu' && bookExt !== 'djv')) return null;
+  const failTs = failedCoverRenderCache.get(book.id);
+  if (failTs && Date.now() - failTs < FAILED_EXTRACT_TTL_MS) return null;
+  const rendered = await renderDocumentFirstPageCover(loosePath, bookExt);
+  if (rendered) {
+    failedCoverRenderCache.delete(book.id);
+    return rendered;
+  }
+  if (failedCoverRenderCache.size >= FAILED_COVER_RENDER_MAX && !failedCoverRenderCache.has(book.id)) {
+    failedCoverRenderCache.delete(failedCoverRenderCache.keys().next().value);
+  }
+  failedCoverRenderCache.set(book.id, Date.now());
   return null;
 }
 
@@ -616,6 +834,23 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
     if (!cached.cover && !book.archiveName && !isCalibreBook(book)) {
       const nearCover = findNearFileCover(book);
       if (nearCover) return { ...cached, cover: nearCover };
+      if (!skipCoverAugment) {
+        const loosePath = looseFolderBookPath(book);
+        const bookExt = String(book.ext || '').toLowerCase().replace(/^\./, '');
+        const rendered = await tryRenderLooseDocumentCover(book, loosePath, bookExt);
+        if (rendered) {
+          try {
+            db.prepare(`
+              UPDATE book_details_cache
+              SET cover_content_type = ?, cover_data = ?, updated_at = CURRENT_TIMESTAMP
+              WHERE book_id = ?
+            `).run(rendered.contentType, rendered.data, book.id);
+          } catch {
+            /* cache update is optional */
+          }
+          return { ...cached, cover: rendered };
+        }
+      }
     }
     if (!skipCoverAugment && shouldTryFlibustaCoverPaths(book)) {
       return augmentFlibustaCoverIfMissing(cached, book);
@@ -756,6 +991,11 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
   if (!details.cover && !book.archiveName) {
     const nearCover = findNearFileCover(book);
     if (nearCover) details.cover = nearCover;
+  }
+
+  if (!skipCoverAugment && !details.cover && loosePath) {
+    const rendered = await tryRenderLooseDocumentCover(book, loosePath, bookExt);
+    if (rendered) details.cover = rendered;
   }
 
   if (!details.annotationIsHtml) details.annotationIsHtml = false;

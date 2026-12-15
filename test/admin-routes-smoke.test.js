@@ -43,6 +43,15 @@ test('admin pages render on a minimal install', async (t) => {
     scannedAt: '2026-01-02T00:00:00Z', lastSuccessAt: '2026-01-01T00:00:00Z',
     error: 'Missing <fixture> folder'
   }));
+  setMeta('folder_attention_1', JSON.stringify({
+    updatedAt: '2026-01-02T00:00:00Z',
+    total: 3,
+    truncated: true,
+    items: [
+      { path: 'sub/<bad>.opf', reason: 'broken_opf' },
+      { path: 'raw/001.pdf', reason: 'unparseable_name' }
+    ]
+  }));
   if (!db.prepare('SELECT 1 FROM users WHERE username = ?').get('smokeadmin')) {
     createUser({ username: 'smokeadmin', password: 'SmokeAdmin1!', role: 'admin' });
   }
@@ -129,6 +138,10 @@ test('admin pages render on a minimal install', async (t) => {
   assert.ok(sources.includes('/library'), 'the source row shows its path');
   assert.match(sources, /data-source-scan-report/);
   assert.match(sources, /Missing &lt;fixture&gt; folder/);
+  assert.match(sources, /data-source-attention/);
+  assert.match(sources, /sub\/&lt;bad&gt;\.opf/);
+  assert.match(sources, /raw\/001\.pdf/);
+  assert.match(sources, /data-cover-tools-section/);
 
   const users = await (await fetch(`${base}/admin/users`)).text();
   assert.ok(users.includes('smokeadmin'), 'the user list shows the admin account');

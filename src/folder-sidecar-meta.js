@@ -29,6 +29,27 @@ const PDF_PROBE_BYTES = 256 * 1024;
 
 /* ---------- XML helpers ---------- */
 
+// Illegal XML 1.0 control characters (keep TAB 0x09, LF 0x0A, CR 0x0D) plus FFFE/FFFF.
+// eslint-disable-next-line no-control-regex
+const ILLEGAL_XML_CHARS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g;
+
+/** Strip illegal XML 1.0 control characters in memory without touching files on disk. */
+export function sanitizeOpfXml(xml) {
+  return String(xml || '').replace(ILLEGAL_XML_CHARS_RE, '');
+}
+
+const GARBAGE_OPF_TITLE_RE = /^(CH\d+|Chap\d+|App\w*|INDEX|TOC|Preface|Biblio|DEFAULT)$/i;
+
+/** Detect placeholder/garbage OPF titles so callers fall back to embedded metadata or filename. */
+export function isGarbageOpfTitle(title) {
+  const s = String(title || '').trim();
+  if (!s) return false;
+  if (s.length < 3) return true;
+  if (!/\p{L}{2,}/u.test(s)) return true;
+  if (GARBAGE_OPF_TITLE_RE.test(s)) return true;
+  return false;
+}
+
 export function decodeXmlEntities(value) {
   return String(value || '').replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, ent) => {
     const e = ent.toLowerCase();
@@ -147,7 +168,8 @@ export async function findSidecarOpfPath(bookPath, isBookFileName) {
  * добавления, как у Calibre), иначе dc:date. Издатель — в keywords.
  */
 export function parseSidecarOpf(xml) {
-  const text = String(xml || '');
+  const text = sanitizeOpfXml(xml);
+  const hasOpfStructure = /<(?:[\w.-]+:)?(?:package|metadata|title|creator)\b/i.test(text);
   const metadataBlock = text.match(/<(?:[\w.-]+:)?metadata[\s>][\s\S]*?<\/(?:[\w.-]+:)?metadata\s*>/i)?.[0] || text;
   const metas = findMetaTags(metadataBlock);
   const refines = new Map(); // id → Map(property → value)
@@ -164,7 +186,9 @@ export function parseSidecarOpf(xml) {
     }
   }
 
-  const title = xmlText(findElements(metadataBlock, 'title')[0]?.inner);
+  const rawTitle = xmlText(findElements(metadataBlock, 'title')[0]?.inner);
+  const garbageTitle = isGarbageOpfTitle(rawTitle);
+  const title = garbageTitle ? '' : rawTitle;
 
   const authors = [];
   for (const creator of findElements(metadataBlock, 'creator')) {
@@ -228,7 +252,9 @@ export function parseSidecarOpf(xml) {
     annotation,
     annotationIsHtml: /<[a-z][\s\S]*>/i.test(annotation),
     publishYear: calibreYear(pubdate),
-    isbn
+    isbn,
+    garbageTitle,
+    brokenOpf: Boolean(text.trim()) && !hasOpfStructure
   };
 }
 

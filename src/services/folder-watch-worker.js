@@ -10,7 +10,10 @@
 import fs from 'node:fs';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 
-const BOOK_EXTENSIONS = new Set(['fb2', 'epub', 'mobi', 'azw3', 'zip', '7z', 'pdf', 'djvu', 'cbz', 'cbr', 'txt', 'rtf', 'docx', 'opf']);
+const BOOK_EXTENSIONS = new Set([
+  'fb2', 'fbz', 'epub', 'mobi', 'azw3', 'zip', '7z', 'pdf', 'djvu', 'djv', 'cbz', 'cbr', 'cb7', 'txt', 'rtf', 'docx', 'opf'
+]);
+const COVER_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp']);
 const COALESCE_MS = 1000;
 
 const CALIBRE_DB_NAMES = new Set(['metadata.db', 'metadata.db-journal']);
@@ -31,14 +34,39 @@ export function isRelevantWatchName(filename) {
   return BOOK_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
 }
 
+/** Картинка-обложка рядом с книгой в папочном источнике (для лёгкой инвалидации кэша обложек без переиндексации). */
+export function isRelevantCoverWatchName(filename) {
+  const name = String(filename ?? '').replace(/\\/g, '/').split('/').pop() || '';
+  if (!name) return false;
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return false;
+  return COVER_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+}
+
 if (!isMainThread && parentPort) {
   let pending = false;
+  let coverPending = false;
+  const pendingCoverFiles = new Set();
   const post = (message) => parentPort.postMessage(message);
   try {
     // Calibre: только корень (metadata.db), без рекурсивного обхода дерева.
     const calibre = Boolean(workerData.calibre);
     const relevant = calibre ? isRelevantCalibreWatchName : isRelevantWatchName;
     const watcher = fs.watch(workerData.path, { recursive: !calibre }, (_eventType, filename) => {
+      if (!calibre && isRelevantCoverWatchName(filename)) {
+        const rel = String(filename ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
+        if (rel) pendingCoverFiles.add(rel);
+        if (!coverPending) {
+          coverPending = true;
+          setTimeout(() => {
+            coverPending = false;
+            const files = [...pendingCoverFiles];
+            pendingCoverFiles.clear();
+            if (files.length) post({ type: 'cover', files });
+          }, COALESCE_MS);
+        }
+        return;
+      }
       if (!relevant(filename) || pending) return;
       pending = true;
       setTimeout(() => {

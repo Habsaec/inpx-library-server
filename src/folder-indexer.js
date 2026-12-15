@@ -43,8 +43,10 @@ import { prepareBookCatalogWriter } from './index-book-writer.js';
 import { DOCUMENT_FORMATS } from './utils/book-format.js';
 import {
   folderSeriesMetadata,
+  isGarbageOpfTitle,
   isZipComicFile,
   mergeBookMetadata,
+  parseSidecarOpf,
   pickSidecarOpfName,
   readComicInfo,
   readPdfMetadata,
@@ -149,12 +151,35 @@ async function asyncMapLimit(items, limit, mapper) {
   return out;
 }
 
-const SUPPORTED_EXTENSIONS = new Set(['fb2', 'epub', 'mobi', 'azw3']);
+const SUPPORTED_EXTENSIONS = new Set(['fb2', 'fbz', 'epub', 'mobi', 'azw3']);
 /**
- * PDF, DJVU, CBZ, CBR, TXT, RTF, DOCX — only as loose files (inside zip/7z containers readme.txt и т. п.
+ * PDF, DJVU, CBZ, CBR, CB7, TXT, RTF, DOCX — only as loose files (inside zip/7z containers readme.txt и т. п.
  * засорили бы каталог); метаданные — только из имени файла, файл не открывается.
  */
-const LOOSE_ONLY_EXTENSIONS = new Set(DOCUMENT_FORMATS);
+const LOOSE_ONLY_EXTENSIONS = new Set([...DOCUMENT_FORMATS, 'cb7']);
+
+const MAX_ATTENTION_ITEMS = 100;
+
+function createAttentionCollector() {
+  const items = [];
+  let total = 0;
+  return {
+    add(relPath, reason) {
+      total += 1;
+      if (items.length < MAX_ATTENTION_ITEMS) {
+        items.push({ path: String(relPath || '').replace(/\\/g, '/'), reason });
+      }
+    },
+    snapshot() {
+      return {
+        updatedAt: new Date().toISOString(),
+        total,
+        truncated: total > items.length,
+        items
+      };
+    }
+  };
+}
 
 function makeBookId(sourceId, relativePath) {
   return crypto.createHash('sha256').update(`${sourceId}:${relativePath}`).digest('hex').slice(0, 32);
@@ -163,7 +188,7 @@ function makeBookId(sourceId, relativePath) {
 /** Рекурсивный обход дерева; уступки циклу событий — иначе на больших зеркалах (Флибуста) HTTP «висит» минутами. */
 const SCAN_YIELD_EVERY_DIRS = 48;
 
-async function scanDirectory(rootPath, onScanTick = null, control = null) {
+async function scanDirectory(rootPath, onScanTick = null, control = null, attention = null) {
   const waitIfPaused = async () => {
     if (typeof control?.waitIfPaused === 'function') {
       await control.waitIfPaused();
@@ -205,6 +230,7 @@ async function scanDirectory(rootPath, onScanTick = null, control = null) {
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch (err) {
       hadReadErrors = true;
+      attention?.add(path.relative(rootPath, dir) || '.', 'read_error');
       console.warn(`[folder-indexer] Cannot read directory ${dir}: ${err.message}`);
       continue;
     }
@@ -264,7 +290,7 @@ const ARCHIVE_SCAN_CONCURRENCY = Math.max(
   Math.min(6, Number.parseInt(String(process.env.ARCHIVE_SCAN_CONCURRENCY || ''), 10) || 3)
 );
 
-async function scanContainerArchives(rootPath, archives, onArchiveTick = null, control = null) {
+async function scanContainerArchives(rootPath, archives, onArchiveTick = null, control = null, attention = null) {
   const waitIfPaused = async () => {
     if (typeof control?.waitIfPaused === 'function') {
       await control.waitIfPaused();
@@ -289,16 +315,51 @@ async function scanContainerArchives(rootPath, archives, onArchiveTick = null, c
         await waitIfPaused();
         const listed = await listArchiveFiles(arch.fullPath);
         await yieldEventLoop();
+        // Lightweight central-directory OPF matching for .zip containers only (never full-extract solid 7z).
+        const zipDirMap = arch.ext === 'zip' ? new Map() : null;
+        const normToRaw = arch.ext === 'zip' ? new Map() : null;
+        if (zipDirMap) {
+          for (const entry of listed) {
+            const norm = String(entry.path || '').replace(/\\/g, '/');
+            normToRaw.set(norm, entry.path);
+            const dir = path.posix.dirname(norm);
+            const base = path.posix.basename(norm);
+            let bucket = zipDirMap.get(dir);
+            if (!bucket) {
+              bucket = { all: [], books: [], hasOpf: false };
+              zipDirMap.set(dir, bucket);
+            }
+            bucket.all.push(base);
+            if (base.toLowerCase().endsWith('.opf')) bucket.hasOpf = true;
+            const ext = path.extname(base).slice(1).toLowerCase();
+            if (SUPPORTED_EXTENSIONS.has(ext)) bucket.books.push(base);
+          }
+        }
         for (const entry of listed) {
           const ext = path.extname(entry.path).slice(1).toLowerCase();
           if (!SUPPORTED_EXTENSIONS.has(ext)) continue;
           const virtualRelPath = arch.relativePath + '/' + entry.path;
+          let sidecarOpfEntry = null;
+          if (zipDirMap) {
+            const norm = String(entry.path || '').replace(/\\/g, '/');
+            const dir = path.posix.dirname(norm);
+            const base = path.posix.basename(norm);
+            const bucket = zipDirMap.get(dir);
+            if (bucket?.hasOpf) {
+              const opfName = pickSidecarOpfName(bucket.all, base, bucket.books);
+              if (opfName) {
+                const candidate = dir === '.' ? opfName : `${dir}/${opfName}`;
+                sidecarOpfEntry = normToRaw.get(candidate) || null;
+              }
+            }
+          }
           results.push({
             fullPath: arch.fullPath,
             relativePath: virtualRelPath,
             ext,
             zipPath: arch.relativePath,
             zipEntry: entry.path,
+            sidecarOpfEntry,
             uncompressedSize: entry.uncompressedSize || 0
           });
         }
@@ -307,6 +368,7 @@ async function scanContainerArchives(rootPath, archives, onArchiveTick = null, c
           throw err;
         }
         hadListErrors = true;
+        attention?.add(arch.relativePath, 'read_error');
         const label = arch.ext === '7z' ? '7z' : 'ZIP';
         console.error(`[folder-indexer] Failed to read ${label} ${arch.fullPath}: ${err.message}`);
         logSystemEvent('warn', 'index', `Corrupted or unreadable ${label} archive: ${path.basename(arch.fullPath)}`, {
@@ -327,29 +389,74 @@ async function scanContainerArchives(rootPath, archives, onArchiveTick = null, c
   return { entries: results, hadListErrors };
 }
 
-function parseFilenameMetadata(relativePath) {
+const TRAILING_FORMAT_TAG_RE = /(?:\s*(?:[-–—]\s*)?(?:[\[(](?:eBook|FB2|EPUB|PDF|DJVU|DJV)[\])]|(?<![\p{L}\d])(?:eBook|FB2|EPUB|PDF|DJVU|DJV)(?![\p{L}\d])))+\s*$/iu;
+const YEAR_TOKEN_RE = /(?<!\d)((?:19|20)\d{2})(?!\d)/;
+const MAGAZINE_ISSUE_RE = /^(.+?)\s*[-–—]\s*(?:№\s*)?(\d{1,3}(?:\s*[-–—]\s*\d{1,3})?)$/;
+
+export function parseFilenameMetadata(relativePath) {
   const parsed = path.parse(relativePath);
-  const baseName = parsed.name;
+  const rawBaseName = parsed.name;
   const dirParts = parsed.dir ? parsed.dir.split(/[\\/]/).filter(Boolean) : [];
 
+  // 1. Strip trailing format tags (eBook, FB2, EPUB, PDF, DJVU, DJV).
+  let cleaned = rawBaseName.replace(TRAILING_FORMAT_TAG_RE, '').trim();
+  if (!cleaned) cleaned = rawBaseName.trim();
+
+  // 2. Extract 4-digit year (1900-2099) as fallback publishYear and strip it when safe
+  // (never strip when the year is the entire title, e.g. "George Orwell - 1984" or "1984").
+  let publishYear = null;
+  const yearMatch = cleaned.match(YEAR_TOKEN_RE);
+  if (yearMatch) {
+    publishYear = Number.parseInt(yearMatch[1], 10);
+    const isWholeDashTitle = new RegExp(`[-–—]\\s*${yearMatch[1]}\\s*$`).test(cleaned);
+    if (!isWholeDashTitle) {
+      const stripped = cleaned
+        .replace(new RegExp(`\\s*[\\[\\(]\\s*${yearMatch[1]}\\s*[\\]\\)]\\s*`), ' ')
+        .replace(new RegExp(`(?:^|\\s*[-–—]\\s*|\\s+)${yearMatch[1]}(?=$|\\s*[-–—]\\s*|\\s+)`), ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^[-–—\s]+|[-–—\s]+$/g, '')
+        .trim();
+      if (stripped && /\p{L}{2,}/u.test(stripped)) {
+        cleaned = stripped;
+      }
+    }
+  }
+
   let author = '';
-  let title = baseName;
+  let title = cleaned;
   let series = '';
 
-  const dashMatch = baseName.match(/^(.+?)\s*[-–—]\s*(.+)$/);
-  if (dashMatch) {
-    author = dashMatch[1].trim();
-    title = dashMatch[2].trim();
+  // 3. Magazine heuristic: year present + "<title> - <num>" or "<title> - <num>-<num>".
+  const magMatch = publishYear ? cleaned.match(MAGAZINE_ISSUE_RE) : null;
+  if (magMatch) {
+    const magTitle = magMatch[1].trim();
+    const issueNum = magMatch[2].replace(/\s*[-–—]\s*/g, '-').trim();
+    title = `${magTitle} - №${issueNum} (${publishYear})`;
+  } else {
+    const dashMatch = cleaned.match(/^(.+?)\s*[-–—]\s*(.+)$/);
+    if (dashMatch) {
+      author = dashMatch[1].trim();
+      title = dashMatch[2].trim();
+    }
+
+    if (!author && dirParts.length >= 1) {
+      author = dirParts[0];
+    }
+    if (!series && dirParts.length >= 2) {
+      series = dirParts[1];
+    }
   }
 
-  if (!author && dirParts.length >= 1) {
-    author = dirParts[0];
-  }
-  if (!series && dirParts.length >= 2) {
-    series = dirParts[1];
-  }
+  const unparseableName = !cleaned || cleaned.length < 3 || !/\p{L}{2,}/u.test(cleaned);
 
-  return { title, authors: author, series };
+  return {
+    title,
+    authors: author,
+    series,
+    publishYear,
+    date: publishYear ? String(publishYear) : '',
+    unparseableName
+  };
 }
 
 function parseFb2Metadata(content) {
@@ -543,22 +650,80 @@ function parseFb2FromBuffer(raw) {
  * тома, которых нет ни в одном слое, берутся из папки и имени файла. Быстрое сканирование книгу
  * не открывает, но OPF рядом читает (маленький файл, найден ещё при обходе папок).
  */
-async function extractMetadata(filePath, relativePath, ext, { zipEntry = null, fastScan = false, sidecarOpf = null, folderSeries = false } = {}) {
+async function extractMetadata(filePath, relativePath, ext, { zipEntry = null, zipPath = null, fastScan = false, sidecarOpf = null, sidecarOpfEntry = null, folderSeries = false, attention = null } = {}) {
   const nameForParsing = zipEntry || relativePath;
   const loose = !zipEntry;
-  const opf = loose && sidecarOpf ? await readSidecarOpf(sidecarOpf) : null;
+  let opf = null;
+  if (loose && sidecarOpf) {
+    opf = await readSidecarOpf(sidecarOpf);
+    if (!opf || opf.brokenOpf) {
+      attention?.add(relativePath, 'broken_opf');
+    } else if (opf.garbageTitle) {
+      attention?.add(relativePath, 'garbage_title');
+    }
+  } else if (zipEntry && sidecarOpfEntry && String(filePath || '').toLowerCase().endsWith('.zip')) {
+    try {
+      const opfBuf = await readArchiveEntryForIndexer(filePath, sidecarOpfEntry);
+      opf = parseSidecarOpf(opfBuf.toString('utf8'));
+      if (opf.brokenOpf) attention?.add(relativePath, 'broken_opf');
+      else if (opf.garbageTitle) attention?.add(relativePath, 'garbage_title');
+    } catch {
+      attention?.add(relativePath, 'broken_opf');
+    }
+  }
   const comic = loose && !fastScan && await isZipComicFile(filePath, ext) ? await readComicInfo(filePath) : null;
   const pdf = loose && !fastScan && ext === 'pdf' ? await readPdfMetadata(filePath) : null;
   const embedded = fastScan ? null : await extractEmbeddedMetadata(filePath, relativePath, ext, zipEntry);
   const layers = [comic, opf, embedded, pdf];
+  const hadMetadataTitle = layers.some((layer) => layer?.title);
   // Имя файла — когда больше нечего взять (как раньше), а для документов (PDF, CBZ…) всегда: прежде у них
   // были только имя файла, и автор «Автор - Название.pdf» не должен пропасть из-за названия из PDF.
-  if (!layers.some((layer) => layer?.title) || LOOSE_ONLY_EXTENSIONS.has(ext)) {
-    layers.push(folderSeries ? folderSeriesMetadata(nameForParsing) : parseFilenameMetadata(nameForParsing));
+  let filenameMeta = null;
+  if (!hadMetadataTitle || LOOSE_ONLY_EXTENSIONS.has(ext)) {
+    filenameMeta = folderSeries ? folderSeriesMetadata(nameForParsing) : parseFilenameMetadata(nameForParsing);
+    layers.push(filenameMeta);
+    if (!hadMetadataTitle && filenameMeta?.unparseableName) {
+      attention?.add(relativePath, 'unparseable_name');
+    }
   } else if (folderSeries) {
     layers.push({ ...folderSeriesMetadata(nameForParsing), title: '' });
   }
-  return mergeBookMetadata(...layers);
+  const merged = mergeBookMetadata(...layers);
+
+  // For books inside .zip/.7z archives whose parsed title is generic/unnamed or missing author context,
+  // prepend the archive basename (without full archive extraction).
+  if (zipEntry && zipPath) {
+    const archiveBase = path.parse(zipPath).name.trim();
+    const entryBase = path.parse(zipEntry).name.trim();
+    const needsArchiveContext = !merged.authors && (
+      !merged.title ||
+      isGarbageOpfTitle(merged.title) ||
+      (!hadMetadataTitle && (filenameMeta?.unparseableName || merged.title === entryBase))
+    );
+    if (archiveBase && needsArchiveContext) {
+      const lowerArchive = archiveBase.toLowerCase();
+      const lowerTitle = String(merged.title || '').toLowerCase();
+      if (!lowerTitle.startsWith(lowerArchive)) {
+        merged.title = merged.title ? `${archiveBase} - ${merged.title}` : archiveBase;
+      }
+    }
+  }
+
+  return merged;
+}
+
+async function parseFbzMetadata(filePath, zipEntry) {
+  let buf;
+  if (zipEntry) {
+    buf = await readArchiveEntryForIndexer(filePath, zipEntry);
+  } else {
+    buf = await fs.promises.readFile(filePath);
+  }
+  const directory = await unzipper.Open.buffer(buf);
+  const fb2Entry = directory.files.find((f) => f.type !== 'Directory' && f.path.toLowerCase().endsWith('.fb2'));
+  if (!fb2Entry) return null;
+  const raw = await fb2Entry.buffer();
+  return parseFb2FromBuffer(raw);
 }
 
 async function extractEmbeddedMetadata(filePath, relativePath, ext, zipEntry) {
@@ -571,6 +736,15 @@ async function extractEmbeddedMetadata(filePath, relativePath, ext, zipEntry) {
       if (meta.title) return meta;
     } catch (err) {
       console.warn(`[folder-indexer] FB2 metadata extraction failed for ${relativePath}: ${err.message}`);
+    }
+  }
+
+  if (ext === 'fbz') {
+    try {
+      const meta = await parseFbzMetadata(filePath, zipEntry);
+      if (meta?.title) return meta;
+    } catch (err) {
+      console.warn(`[folder-indexer] FBZ metadata extraction failed for ${relativePath}: ${err.message}`);
     }
   }
 
@@ -663,6 +837,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   let slowBatchStreak = 0;
   const scanLogEvery = SCAN_YIELD_EVERY_DIRS * 25;
   const scanProgressEvery = SCAN_YIELD_EVERY_DIRS * 10;
+  const attention = createAttentionCollector();
   const { files: looseFiles, containerArchives, hadReadErrors } = await scanDirectory(rootPath, (tick) => {
     if (tick.done) {
       console.log(
@@ -696,7 +871,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         currentArchive: `${sourceLabel}: обход папок… ${tick.dirs} кат., ${tick.containerArchives} арх., ${tick.looseFiles} файлов`
       });
     }
-  }, control);
+  }, control, attention);
 
   const { entries: zipEntries, hadListErrors } = await scanContainerArchives(rootPath, containerArchives, (tick) => {
     onProgress?.({
@@ -705,7 +880,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       imported: 0,
       currentArchive: `${sourceLabel}: список архивов ${tick.listed}/${tick.totalArchives}, записей ${tick.virtualFiles}`
     });
-  }, control);
+  }, control, attention);
   const allFiles = [...zipEntries, ...looseFiles];
   // Пустой обход при уже проиндексированных книгах — почти всегда не смонтированный том, а не «все файлы удалены».
   // Прерываемся до любых изменений БД, иначе чистка удалит книги источника (вместе с пользовательскими данными).
@@ -905,11 +1080,15 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       try {
         meta = await extractMetadata(file.fullPath, file.relativePath, file.ext, {
           zipEntry: file.zipEntry,
+          zipPath: file.zipPath,
           fastScan,
           sidecarOpf: file.sidecarOpf,
-          folderSeries
+          sidecarOpfEntry: file.sidecarOpfEntry,
+          folderSeries,
+          attention
         });
       } catch {
+        attention.add(file.relativePath, 'read_error');
         return null;
       }
       let archiveName = '';
@@ -1061,6 +1240,41 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     }
   }
   setMeta(metaKey, JSON.stringify(currentFiles));
+  const attentionKey = `folder_attention_${source.id}`;
+  let attentionReport = attention.snapshot();
+  if (incremental) {
+    let prevItems = [];
+    try {
+      const parsed = JSON.parse(getMeta(attentionKey) || 'null');
+      if (Array.isArray(parsed?.items)) prevItems = parsed.items;
+    } catch { /* ignore malformed meta */ }
+    if (prevItems.length > 0) {
+      const stalePaths = new Set();
+      for (const f of filesToProcess) stalePaths.add(String(f.relativePath || '').replace(/\\/g, '/'));
+      for (const k of deletedKeys) stalePaths.add(String(k || '').replace(/\\/g, '/'));
+      const kept = prevItems.filter((item) => item?.path && !stalePaths.has(String(item.path).replace(/\\/g, '/')));
+      const mergedItems = [];
+      const seen = new Set();
+      for (const item of [...kept, ...attentionReport.items]) {
+        const sig = `${item.path}\0${item.reason}`;
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        mergedItems.push(item);
+      }
+      const total = Math.max(mergedItems.length, kept.length + attentionReport.total);
+      attentionReport = {
+        updatedAt: attentionReport.updatedAt,
+        total,
+        truncated: total > MAX_ATTENTION_ITEMS,
+        items: mergedItems.slice(0, MAX_ATTENTION_ITEMS)
+      };
+    }
+  }
+  if (attentionReport.total > 0) {
+    setMeta(attentionKey, JSON.stringify(attentionReport));
+  } else {
+    db.prepare('DELETE FROM meta WHERE key = ?').run(attentionKey);
+  }
   updateSourceBookCount(source.id);
   updateSourceIndexedAt(source.id);
   reattachDetachedUserData(source.id);

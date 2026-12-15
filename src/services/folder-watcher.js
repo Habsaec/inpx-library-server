@@ -23,6 +23,7 @@ import { config } from '../config.js';
 import { db, getEnabledSources, getSourceById, setMeta } from '../db.js';
 import { startSourceIndexing, onIndexComplete } from '../inpx.js';
 import { calibreDbFingerprint, calibreDbPath, getStoredCalibreFingerprint } from '../calibre.js';
+import { invalidateCoverThumbCaches } from './cover.js';
 import { logSystemEvent } from './system-events.js';
 
 const RECONCILE_MS = 60_000;
@@ -92,6 +93,8 @@ function stopWatcher(id) {
   const state = watchers.get(id);
   if (!state) return;
   clearTimeout(state.timer);
+  clearTimeout(state.coverTimer);
+  state.coverFiles?.clear();
   const { worker } = state;
   state.worker = null;
   if (worker) worker.terminate().catch(() => {});
@@ -165,6 +168,102 @@ function schedule(id) {
   state.timer.unref?.();
 }
 
+function escapeSqlLike(value) {
+  return String(value || '').replace(/[\\%_]/g, '\\$&');
+}
+
+function normalizedDirOf(relPath) {
+  const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const slash = norm.lastIndexOf('/');
+  return slash < 0 ? '' : norm.slice(0, slash);
+}
+
+/**
+ * Лёгкая инвалидация кэша обложек для отдельных книг в затронутых каталогах папочного источника
+ * без запуска полной переиндексации.
+ */
+export function invalidateFolderBookCovers(sourceId, relFiles) {
+  const sid = Number(sourceId);
+  if (!sid || !Array.isArray(relFiles) || !relFiles.length) return 0;
+  const dirs = new Set();
+  for (const f of relFiles) {
+    if (!f) continue;
+    dirs.add(normalizedDirOf(f));
+  }
+  if (!dirs.size) return 0;
+
+  const bookIds = new Set();
+  const stmtRoot = db.prepare(`
+    SELECT id FROM books
+    WHERE source_id = ? AND (archive_name IS NULL OR archive_name = '')
+      AND file_name NOT LIKE '%/%' AND file_name NOT LIKE '%\\%'
+  `);
+  const stmtSub = db.prepare(`
+    SELECT id, file_name FROM books
+    WHERE source_id = ? AND (archive_name IS NULL OR archive_name = '')
+      AND (file_name LIKE ? ESCAPE '\\' OR file_name LIKE ? ESCAPE '\\')
+  `);
+
+  for (const dir of dirs) {
+    if (!dir) {
+      for (const row of stmtRoot.all(sid)) bookIds.add(row.id);
+    } else {
+      const likeSlash = `${escapeSqlLike(dir)}/%`;
+      const likeBackslash = `${escapeSqlLike(dir.replace(/\//g, '\\'))}\\\\%`;
+      for (const row of stmtSub.all(sid, likeSlash, likeBackslash)) {
+        if (normalizedDirOf(row.file_name) === dir) bookIds.add(row.id);
+      }
+    }
+  }
+
+  if (!bookIds.size) return 0;
+  const clearCoverStmt = db.prepare(`
+    UPDATE book_details_cache
+    SET cover_content_type = NULL, cover_data = NULL, updated_at = CURRENT_TIMESTAMP
+    WHERE book_id = ?
+  `);
+  for (const bookId of bookIds) {
+    try {
+      clearCoverStmt.run(bookId);
+    } catch {
+      /* cache table update is optional */
+    }
+    invalidateCoverThumbCaches(bookId);
+  }
+  return bookIds.size;
+}
+
+function fireCoverInvalidation(id) {
+  const state = watchers.get(id);
+  if (!state || !options) return;
+  const files = [...state.coverFiles];
+  state.coverFiles.clear();
+  if (!files.length) return;
+  const source = getSourceById(id);
+  if (!source || !source.enabled || !source.lastIndexedAt) return;
+  const count = invalidateFolderBookCovers(id, files);
+  options.onCoverInvalidate?.(id, files, count);
+  if (count > 0) {
+    logSystemEvent('info', 'folder-watch', 'folder cover changed, invalidated cover cache', {
+      sourceId: id,
+      name: source.name,
+      count
+    });
+  }
+}
+
+function scheduleCoverInvalidation(id, files) {
+  const state = watchers.get(id);
+  if (!state || !options || !Array.isArray(files)) return;
+  for (const f of files) {
+    if (f) state.coverFiles.add(f);
+  }
+  if (!state.coverFiles.size) return;
+  clearTimeout(state.coverTimer);
+  state.coverTimer = setTimeout(() => fireCoverInvalidation(id), options.quietMs);
+  state.coverTimer.unref?.();
+}
+
 /**
  * Опрос metadata.db: отличается от отпечатка последней индексации и изменился с прошлой проверки → пауза
  * тишины и инкрементальный проход. «С прошлой проверки» — чтобы ежеминутный опрос не сбрасывал уже идущий
@@ -190,7 +289,8 @@ function startWatcher(source) {
   let state = watchers.get(source.id);
   if (!state) {
     state = {
-      path: source.path, worker: null, timer: null, failures: 0, retryAt: 0, readyAt: 0, gaveUp: false, lastError: '',
+      path: source.path, worker: null, timer: null, coverTimer: null, coverFiles: new Set(),
+      failures: 0, retryAt: 0, readyAt: 0, gaveUp: false, lastError: '',
       dirty: false, calibre: source.type === 'calibre'
     };
     watchers.set(source.id, state);
@@ -213,6 +313,8 @@ function startWatcher(source) {
       publishStatus(true);
     } else if (msg.type === 'event') {
       schedule(source.id);
+    } else if (msg.type === 'cover') {
+      scheduleCoverInvalidation(source.id, msg.files);
     } else if (msg.type === 'error') {
       failWatcher(source.id, state, `${msg.code || 'ERROR'}: ${msg.message}`);
     }
@@ -276,6 +378,7 @@ export function startFolderWatcher(opts = {}) {
   }
   options = {
     trigger: opts.trigger || ((sourceId) => startSourceIndexing(sourceId, false)),
+    onCoverInvalidate: opts.onCoverInvalidate || null,
     quietMs: opts.quietMs ?? config.folderWatchQuietSec * 1000,
     fixedQuiet: opts.quietMs != null
   };
