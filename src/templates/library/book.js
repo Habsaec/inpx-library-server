@@ -136,17 +136,6 @@ export function renderBook({
                 ? `<p class="book-detail-annotation">${escapeHtml(details.annotation)}</p>`
                 : ''
           }
-          <div class="book-detail-review-mount" data-book-review-mount data-book-review-for="${encodeURIComponent(String(book.id))}" data-review-heading="${escapeHtml(t('book.review'))}" hidden aria-hidden="true"></div>
-          ${
-            fantlabEnabled || litresEnabled
-              ? `<section class="book-detail-side-block book-fantlab" data-fantlab-root data-fantlab-for="${encodeURIComponent(String(book.id))}" data-fantlab-enabled="${fantlabEnabled ? '1' : '0'}" data-litres-enabled="${litresEnabled ? '1' : '0'}"><details class="book-detail-disclosure book-fantlab-details" data-fantlab-details><summary class="book-fantlab-summary"><span class="book-detail-disclosure-title">${escapeHtml(fantlabEnabled && litresEnabled ? t('book.fantlab.unifiedButton') : fantlabEnabled ? t('book.fantlab.button') : t('book.fantlab.litresButton'))}</span></summary><div class="book-fantlab-body" data-fantlab-body></div></details></section>`
-              : ''
-          }
-          ${
-            illustrationUrls.length
-              ? `<section class="book-detail-side-block book-detail-illustrations"><details class="book-detail-disclosure book-detail-illustrations-disclosure"><summary><span class="book-detail-disclosure-title">${escapeHtml(t('book.illustrations'))}</span><span class="book-detail-disclosure-note">${formatLocaleInt(illustrationUrls.length)}</span></summary><div class="book-detail-illustrations-strip">${illustrationUrls.map((it, idx) => `<a href="${escapeHtml(it.url)}" data-illustration-link data-illustration-index="${idx}"><img src="${escapeHtml(it.url)}" alt="" loading="lazy"></a>`).join('')}</div></details></section>`
-              : ''
-          }
           <div class="actions actions-primary">
             ${canOpenInWebReader(book.ext) ? `<a href="${readPagePath(book.id)}" class="button button-primary" target="_blank" rel="noopener noreferrer" title="${escapeHtml(readBookLabel)}" aria-label="${escapeHtml(readBookLabel)}"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>${escapeHtml(readProgress > 0 && !isRead ? t('home.shelfContinue') : t('home.heroReadBook'))}</a>` : ''}
             ${renderDownloadMenu(book, { accent: true, user })}
@@ -160,6 +149,17 @@ export function renderBook({
                 : '';
             })()}
           </div>
+          <div class="book-detail-review-mount" data-book-review-mount data-book-review-for="${encodeURIComponent(String(book.id))}" data-review-heading="${escapeHtml(t('book.review'))}" hidden aria-hidden="true"></div>
+          ${
+            fantlabEnabled || litresEnabled
+              ? `<section class="book-detail-side-block book-fantlab" data-fantlab-root data-fantlab-for="${encodeURIComponent(String(book.id))}" data-fantlab-enabled="${fantlabEnabled ? '1' : '0'}" data-litres-enabled="${litresEnabled ? '1' : '0'}"><div class="book-fantlab-topbar"><div class="book-fantlab-tabs" role="tablist"><button type="button" role="tab" aria-selected="false" aria-expanded="false" class="book-fantlab-tab" data-fantlab-tab="local" hidden>${escapeHtml(t('book.review'))}</button>${fantlabEnabled ? `<button type="button" role="tab" aria-selected="false" aria-expanded="false" class="book-fantlab-tab" data-fantlab-tab="fantlab">${escapeHtml(t('book.fantlab.tabFantlab'))}</button>` : ''}${litresEnabled ? `<button type="button" role="tab" aria-selected="false" aria-expanded="false" class="book-fantlab-tab" data-fantlab-tab="litres">${escapeHtml(t('book.fantlab.tabLitres'))}</button>` : ''}</div><div class="book-fantlab-top-rating" data-fantlab-top-rating></div></div><div class="book-fantlab-body" data-fantlab-body hidden></div></section>`
+              : ''
+          }
+          ${
+            illustrationUrls.length
+              ? `<section class="book-detail-side-block book-detail-illustrations"><details class="book-detail-disclosure book-detail-illustrations-disclosure"><summary><span class="book-detail-disclosure-title">${escapeHtml(t('book.illustrations'))}</span><span class="book-detail-disclosure-note">${formatLocaleInt(illustrationUrls.length)}</span></summary><div class="book-detail-illustrations-strip">${illustrationUrls.map((it, idx) => `<a href="${escapeHtml(it.url)}" data-illustration-link data-illustration-index="${idx}"><img src="${escapeHtml(it.url)}" alt="" loading="lazy"></a>`).join('')}</div></details></section>`
+              : ''
+          }
         </div>
         ${user?.role === 'admin' ? `<details class="book-edit-disclosure book-edit-disclosure--inline">
           <summary class="book-edit-summary book-edit-summary--inline book-detail-icon-action" title="${escapeHtml(t('book.edit.title'))}" aria-label="${escapeHtml(t('book.edit.title'))}">

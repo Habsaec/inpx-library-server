@@ -4,7 +4,7 @@ import http from 'node:http';
 import express from 'express';
 import { initDb, db, setSetting } from '../src/db.js';
 import { registerFantlabRoutes } from '../src/routes/fantlab.js';
-import { formatFantlabReviewHtml } from '../src/services/fantlab.js';
+import { formatFantlabReviewHtml, getBookFantlabData } from '../src/services/fantlab.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 
 function insertBook(id, title, authors) {
@@ -86,7 +86,7 @@ test('FantLab API routes: disabled 404, exact match auto-link, cache, pagination
               name_show_im: 'сценарий',
               year: 1968,
               rating: [7.5],
-              markcount: 120
+              markcount: 4500
             }
           ]
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -264,4 +264,110 @@ test('FantLab API routes: disabled 404, exact match auto-link, cache, pagination
   assert.equal(unlinked.body.ok, true);
   const row = db.prepare('SELECT 1 FROM fantlab_book_links WHERE book_id = ?').get('b2');
   assert.equal(row, undefined);
+});
+
+test('FantLab matching filters out unrelated authors and auto-links series-prefixed titles', async () => {
+  initDb();
+  for (const table of ['fantlab_responses_cache', 'fantlab_book_links']) {
+    db.exec(`DELETE FROM ${table}`);
+  }
+
+  // 1. Unrelated authors on title-only fallback -> not_found
+  const unrelatedFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/search-works.json')) {
+      return new Response(JSON.stringify({
+        matches: [
+          { work_id: 701, rusname: 'Угроза возвращения', all_autor_rusname: 'Эдмонд Гамильтон', year: 1955, rating: [7.1], markcount: 50 },
+          { work_id: 702, rusname: 'Угроза возвращения', all_autor_rusname: 'Виталий Останин', year: 2019, rating: [7.4], markcount: 30 }
+        ]
+      }), { status: 200 });
+    }
+    return new Response('Not found', { status: 404 });
+  };
+
+  const notFoundRes = await getBookFantlabData(
+    { id: 'f_unrelated', title: 'Угроза возвращения', authors: 'Имп Алексей' },
+    { fetchImpl: unrelatedFetch }
+  );
+  assert.equal(notFoundRes.status, 'not_found');
+  assert.deepEqual(notFoundRes.candidates, []);
+
+  // 2. Series-prefixed title with matching author + unrelated authors -> auto-links the matching one
+  const seriesFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/search-works.json')) {
+      return new Response(JSON.stringify({
+        matches: [
+          { work_id: 801, rusname: 'Путь Орла. Книга 5. Угроза возвращения', all_autor_rusname: 'Алексей Имп', year: 2024, rating: [8.2], markcount: 90 },
+          { work_id: 802, rusname: 'Угроза возвращения', all_autor_rusname: 'Эдмонд Гамильтон', year: 1955, rating: [7.1], markcount: 50 }
+        ]
+      }), { status: 200 });
+    }
+    if (u.endsWith('/work/801')) {
+      return new Response(JSON.stringify({
+        work_id: 801,
+        work_name: 'Путь Орла. Книга 5. Угроза возвращения',
+        work_type: 'роман',
+        work_year: 2024,
+        rating: { rating: '8.20', voters: 90 },
+        authors: [{ id: 10, name: 'Алексей Имп' }]
+      }), { status: 200 });
+    }
+    if (u.includes('/work/801/responses')) {
+      return new Response(JSON.stringify({ total_count: 0, items: [] }), { status: 200 });
+    }
+    return new Response('Not found', { status: 404 });
+  };
+
+  const linkedRes = await getBookFantlabData(
+    { id: 'f_series', title: 'Угроза возвращения', authorsList: [{ name: 'имп,алексей', displayName: 'Имп Алексей' }] },
+    { fetchImpl: seriesFetch }
+  );
+  assert.equal(linkedRes.status, 'linked');
+  assert.equal(linkedRes.work.workId, 801);
+
+  // 3. Query 1 ("Град обреченный Стругацкий Аркадий") returns ONLY excerpt work943843 (36 voters),
+  //    title-only Query 2 ("Град обреченный") returns main novel work564 (6669 voters, "Аркадий и Борис Стругацкие")
+  //    -> merges both and auto-links work564!
+  const strugatskyFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/search-works.json')) {
+      const qParam = decodeURIComponent(u.split('q=')[1] || '');
+      if (qParam !== 'Град обреченный') {
+        return new Response(JSON.stringify({
+          matches: [
+            { work_id: 943843, rusname: '«Град обреченный»', all_autor_rusname: 'Борис Стругацкий', name_show_im: 'отрывок', year: 1988, rating: [6.13], markcount: 36 }
+          ]
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        matches: [
+          { work_id: 943843, rusname: '«Град обреченный»', all_autor_rusname: 'Борис Стругацкий', name_show_im: 'отрывок', year: 1988, rating: [6.13], markcount: 36 },
+          { work_id: 564, rusname: 'Град обреченный', all_autor_rusname: 'Аркадий и Борис Стругацкие', name_show_im: 'роман', year: 1972, rating: [8.49], markcount: 6669 }
+        ]
+      }), { status: 200 });
+    }
+    if (u.endsWith('/work/564')) {
+      return new Response(JSON.stringify({
+        work_id: 564,
+        work_name: 'Град обреченный',
+        work_type: 'роман',
+        work_year: 1972,
+        rating: { rating: '8.49', voters: 6669 },
+        authors: [{ id: 1, name: 'Аркадий и Борис Стругацкие' }]
+      }), { status: 200 });
+    }
+    if (u.includes('/work/564/responses')) {
+      return new Response(JSON.stringify({ total_count: 400, items: [] }), { status: 200 });
+    }
+    return new Response('Not found', { status: 404 });
+  };
+
+  const strugatskyRes = await getBookFantlabData(
+    { id: 'f_grad', title: 'Град обреченный', authors: 'Стругацкий Аркадий Натанович, Стругацкий Борис Натанович' },
+    { fetchImpl: strugatskyFetch }
+  );
+  assert.equal(strugatskyRes.status, 'linked');
+  assert.equal(strugatskyRes.work.workId, 564);
 });

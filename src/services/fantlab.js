@@ -45,11 +45,30 @@ function normalizeMatchText(value) {
     .trim();
 }
 
+function extractBookAuthors(book) {
+  if (Array.isArray(book?.authorsList) && book.authorsList.length) {
+    const list = book.authorsList
+      .map((item) => String(typeof item === 'string' ? item : (item?.displayName || item?.name || '')).trim())
+      .filter(Boolean);
+    if (list.length) return list;
+  }
+  const raw = String(book?.authors || book?.author || '').trim();
+  if (!raw) return [];
+  return splitAuthorValues(raw).map((s) => s.trim()).filter(Boolean);
+}
+
 function extractPrimaryAuthor(book) {
-  const raw = String(book?.author || '').trim();
-  if (!raw) return '';
-  const parts = splitAuthorValues(raw);
-  return (parts[0] || raw).trim();
+  const first = extractBookAuthors(book)[0] || '';
+  return first.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function authorTokenMatches(a, b) {
+  if (a === b) return true;
+  if (a.length >= 5 && b.length >= 5 && Math.abs(a.length - b.length) <= 2) {
+    const prefixLen = Math.max(5, Math.min(a.length, b.length) - 2);
+    return a.slice(0, prefixLen) === b.slice(0, prefixLen);
+  }
+  return false;
 }
 
 function authorMatches(bookAuthor, candidateAuthor) {
@@ -59,9 +78,61 @@ function authorMatches(bookAuthor, candidateAuthor) {
   if (normCand.includes(normBook) || normBook.includes(normCand)) return true;
   const bookTokens = normBook.split(' ').filter((t) => t.length >= 2);
   if (!bookTokens.length) return false;
-  const candTokens = new Set(normCand.split(' ').filter((t) => t.length >= 2));
-  // Primary token (usually surname in INPX "Фамилия Имя") must match.
-  return candTokens.has(bookTokens[0]);
+  const candTokens = normCand.split(' ').filter((t) => t.length >= 2);
+  if (candTokens.some((ct) => authorTokenMatches(bookTokens[0], ct))) return true;
+  if (bookTokens.length >= 2) {
+    let matched = 0;
+    for (const tok of bookTokens) {
+      if (candTokens.some((ct) => authorTokenMatches(tok, ct))) matched += 1;
+    }
+    if (matched >= 2) return true;
+  }
+  return false;
+}
+
+function filterCandidatesByBookAuthors(candidates, book) {
+  const authors = extractBookAuthors(book);
+  if (!authors.length) return candidates;
+  return candidates.filter((c) => authors.some((a) => authorMatches(a, c.author)));
+}
+
+function titleContainsWordBounded(haystack, needle) {
+  if (!haystack || !needle || needle.length < 4) return false;
+  return ` ${haystack} `.includes(` ${needle} `);
+}
+
+function titleMatchScore(candidate, normTitle) {
+  if (!normTitle) return 0;
+  const n1 = normalizeMatchText(candidate.name);
+  const n2 = normalizeMatchText(candidate.nameOrig);
+  if ((n1 && n1 === normTitle) || (n2 && n2 === normTitle)) return 2;
+  if (
+    titleContainsWordBounded(n1, normTitle) ||
+    titleContainsWordBounded(normTitle, n1) ||
+    titleContainsWordBounded(n2, normTitle) ||
+    titleContainsWordBounded(normTitle, n2)
+  ) {
+    return 1;
+  }
+  return 0;
+}
+
+const EXCERPT_TYPE_RE = /отрывок|фрагмент|глава|excerpt/i;
+
+function isExcerptWork(candidate) {
+  return EXCERPT_TYPE_RE.test(String(candidate?.type || ''));
+}
+
+function mergeCandidatesByWorkId(primary, secondary) {
+  const seen = new Set(primary.map((c) => c.workId));
+  const merged = [...primary];
+  for (const c of secondary) {
+    if (!seen.has(c.workId)) {
+      seen.add(c.workId);
+      merged.push(c);
+    }
+  }
+  return merged;
 }
 
 export function pickExactCandidate(candidates, book) {
@@ -69,23 +140,39 @@ export function pickExactCandidate(candidates, book) {
   if (candidates.length === 1) return candidates[0];
 
   const normTitle = normalizeMatchText(book?.title || '');
-  const primaryAuthor = extractPrimaryAuthor(book);
   if (!normTitle) return null;
 
-  const titleMatches = candidates.filter((c) => {
-    const n1 = normalizeMatchText(c.name);
-    const n2 = normalizeMatchText(c.nameOrig);
-    return (n1 && n1 === normTitle) || (n2 && n2 === normTitle);
-  });
+  const exactMatches = candidates
+    .filter((c) => titleMatchScore(c, normTitle) === 2)
+    .sort((a, b) => {
+      const exDiff = Number(isExcerptWork(a)) - Number(isExcerptWork(b));
+      if (exDiff !== 0) return exDiff;
+      return (b.voters || 0) - (a.voters || 0);
+    });
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) {
+    const [top, second] = exactMatches;
+    if (!isExcerptWork(top) && isExcerptWork(second)) {
+      return top;
+    }
+    if ((top.voters || 0) >= 50 && (top.voters || 0) >= (second.voters || 0) * 5) {
+      return top;
+    }
+  }
 
-  if (titleMatches.length === 1 && (!primaryAuthor || authorMatches(primaryAuthor, titleMatches[0].author))) {
-    return titleMatches[0];
-  }
-  if (primaryAuthor && titleMatches.length > 1) {
-    const exactBoth = titleMatches.filter((c) => authorMatches(primaryAuthor, c.author));
-    if (exactBoth.length === 1) return exactBoth[0];
-  }
+  const containedMatches = candidates.filter((c) => titleMatchScore(c, normTitle) >= 1);
+  if (containedMatches.length === 1) return containedMatches[0];
+
   return null;
+}
+
+function sortCandidates(candidates, book) {
+  const normTitle = normalizeMatchText(book?.title || '');
+  return [...candidates].sort((a, b) => {
+    const scoreDiff = titleMatchScore(b, normTitle) - titleMatchScore(a, normTitle);
+    if (scoreDiff !== 0) return scoreDiff;
+    return (b.voters || 0) - (a.voters || 0);
+  });
 }
 
 function parseRating(value) {
@@ -387,13 +474,37 @@ export async function getBookFantlabData(book, { page = 1, sort = 'rating', refr
     });
   }
 
-  // Not linked yet: search FantLab by title + primary author, fallback to title.
+  // Not linked yet: search FantLab by title + primary author (dropping patronymic if >= 3 words),
+  // then title + surname; if results are weak (empty, max voters < 100, only excerpts, or co-authored),
+  // also run title-only search and merge author-matched candidates before picking.
   const title = String(book?.title || '').trim();
+  const bookAuthors = extractBookAuthors(book);
   const primaryAuthor = extractPrimaryAuthor(book);
-  const fullQuery = [title, primaryAuthor].filter(Boolean).join(' ').trim();
-  let candidates = fullQuery ? await searchFantlabWorks(fullQuery, fetchOpts) : [];
-  if (!candidates.length && title && primaryAuthor) {
-    candidates = await searchFantlabWorks(title, fetchOpts);
+  const authorWords = primaryAuthor.split(' ').filter(Boolean);
+  const shortAuthor = authorWords.length >= 3 ? authorWords.slice(0, 2).join(' ') : primaryAuthor;
+  const surnameOnly = authorWords[0] || '';
+
+  const authorQueries = [];
+  if (title && shortAuthor) authorQueries.push(`${title} ${shortAuthor}`);
+  if (title && surnameOnly && surnameOnly !== shortAuthor) authorQueries.push(`${title} ${surnameOnly}`);
+
+  let candidates = [];
+  for (const q of authorQueries) {
+    const raw = await searchFantlabWorks(q, fetchOpts);
+    candidates = filterCandidatesByBookAuthors(raw, book);
+    if (candidates.length) break;
+  }
+
+  const maxVoters = candidates.reduce((m, c) => Math.max(m, c.voters || 0), 0);
+  const onlyExcerpts = candidates.length > 0 && candidates.every((c) => isExcerptWork(c));
+  const shouldAlsoSearchTitleOnly =
+    Boolean(title) &&
+    (candidates.length === 0 || maxVoters < 100 || onlyExcerpts || bookAuthors.length >= 2);
+
+  if (shouldAlsoSearchTitleOnly) {
+    const rawTitleOnly = await searchFantlabWorks(title, fetchOpts);
+    const titleFiltered = filterCandidatesByBookAuthors(rawTitleOnly, book);
+    candidates = mergeCandidatesByWorkId(candidates, titleFiltered);
   }
   if (!candidates.length) {
     return { status: 'not_found', candidates: [] };
@@ -410,6 +521,6 @@ export async function getBookFantlabData(book, { page = 1, sort = 'rating', refr
 
   return {
     status: 'candidates',
-    candidates: candidates.slice(0, 10)
+    candidates: sortCandidates(candidates, book).slice(0, 10)
   };
 }

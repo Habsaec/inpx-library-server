@@ -4,7 +4,7 @@ import http from 'node:http';
 import express from 'express';
 import { initDb, db, setSetting } from '../src/db.js';
 import { registerLitresRoutes } from '../src/routes/litres.js';
-import { formatLitresReviewHtml } from '../src/services/litres.js';
+import { formatLitresReviewHtml, getBookLitresData } from '../src/services/litres.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 
 function insertBook(id, title, authors) {
@@ -87,7 +87,7 @@ test('LitRes API routes: disabled 404, exact match auto-link, cache, pagination,
                   title: 'Дюна',
                   url: '/book/frenk-gerbert/dyuna-2002/',
                   release_date: '2020-05-01',
-                  rating: { rated_avg: 4.5, rated_total_count: 300 },
+                  rating: { rated_avg: 4.5, rated_total_count: 3000 },
                   persons: [{ full_name: 'Фрэнк Герберт', role: 'author' }]
                 }
               }
@@ -294,4 +294,151 @@ test('LitRes API routes: disabled 404, exact match auto-link, cache, pagination,
   assert.equal(unlinked.body.ok, true);
   const row = db.prepare('SELECT 1 FROM litres_book_links WHERE book_id = ?').get('l2');
   assert.equal(row, undefined);
+});
+
+test('LitRes matching filters out unrelated authors and auto-links series-prefixed titles', async () => {
+  initDb();
+  for (const table of ['litres_reviews_cache', 'litres_book_links']) {
+    db.exec(`DELETE FROM ${table}`);
+  }
+
+  // 1. Unrelated authors only -> not_found
+  const unrelatedFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/search?')) {
+      return new Response(JSON.stringify({
+        payload: {
+          data: [
+            {
+              instance: {
+                id: 3001,
+                title: 'Угроза возвращения',
+                url: '/book/edmond-gamilton/ugroza-3001/',
+                rating: { rated_avg: 4.1, rated_total_count: 40 },
+                persons: [{ full_name: 'Эдмонд Гамильтон', role: 'author' }]
+              }
+            },
+            {
+              instance: {
+                id: 3002,
+                title: 'Угроза возвращения',
+                url: '/book/vitaliy-ostanin/ugroza-3002/',
+                rating: { rated_avg: 4.3, rated_total_count: 20 },
+                persons: [{ full_name: 'Виталий Останин', role: 'author' }]
+              }
+            }
+          ]
+        }
+      }), { status: 200 });
+    }
+    return new Response('Not found', { status: 404 });
+  };
+
+  const notFoundRes = await getBookLitresData(
+    { id: 'l_unrelated', title: 'Угроза возвращения', authors: 'Имп Алексей' },
+    { fetchImpl: unrelatedFetch }
+  );
+  assert.equal(notFoundRes.status, 'not_found');
+  assert.deepEqual(notFoundRes.candidates, []);
+
+  // 2. Series-prefixed title with matching author + unrelated authors -> auto-links the matching one
+  const seriesFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/search?')) {
+      return new Response(JSON.stringify({
+        payload: {
+          data: [
+            {
+              instance: {
+                id: 4001,
+                title: 'Путь Орла. Книга 5. Угроза возвращения',
+                url: '/book/aleksey-imp/put-orla-kniga-5-4001/',
+                date_written_at: '2024-01-01',
+                rating: { rated_avg: 4.8, rated_total_count: 210 },
+                persons: [{ full_name: 'Алексей Имп', role: 'author' }]
+              }
+            },
+            {
+              instance: {
+                id: 4002,
+                title: 'Угроза возвращения',
+                url: '/book/other-author/ugroza-4002/',
+                rating: { rated_avg: 4.0, rated_total_count: 15 },
+                persons: [{ full_name: 'Другой Автор', role: 'author' }]
+              }
+            }
+          ]
+        }
+      }), { status: 200 });
+    }
+    if (u.endsWith('/arts/4001')) {
+      return new Response(JSON.stringify({
+        payload: {
+          data: {
+            id: 4001,
+            title: 'Путь Орла. Книга 5. Угроза возвращения',
+            url: '/book/aleksey-imp/put-orla-kniga-5-4001/',
+            date_written_at: '2024-01-01',
+            rating: { rated_avg: 4.8, rated_total_count: 210 },
+            persons: [{ full_name: 'Алексей Имп', role: 'author' }]
+          }
+        }
+      }), { status: 200 });
+    }
+    if (u.includes('/arts/4001/reviews')) {
+      return new Response(JSON.stringify({
+        payload: { pagination: { next_page: null }, data: [] }
+      }), { status: 200 });
+    }
+    return new Response('Not found', { status: 404 });
+  };
+
+  const linkedRes = await getBookLitresData(
+    { id: 'l_series', title: 'Угроза возвращения', authorsList: [{ name: 'имп,алексей', displayName: 'Имп Алексей' }] },
+    { fetchImpl: seriesFetch }
+  );
+  assert.equal(linkedRes.status, 'linked');
+  assert.equal(linkedRes.work.workId, 4001);
+
+  // 3. Plural surname ("Стругацкий" <-> "Стругацкие") matches "Аркадий и Борис Стругацкие"
+  const strugatskyFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/search?')) {
+      return new Response(JSON.stringify({
+        payload: {
+          data: [
+            {
+              instance: {
+                id: 121732,
+                title: 'Град обреченный',
+                url: '/book/strugackie/grad-121732/',
+                date_written_at: '1972-01-01',
+                rating: { rated_avg: 4.8, rated_total_count: 1102 },
+                persons: [{ full_name: 'Аркадий и Борис Стругацкие', role: 'author' }]
+              }
+            },
+            {
+              instance: {
+                id: 23467482,
+                title: 'Град обреченный',
+                url: '/book/strugackie/grad-23467482/',
+                date_written_at: '1972-01-01',
+                rating: { rated_avg: 4.9, rated_total_count: 1806 },
+                persons: [{ full_name: 'Аркадий и Борис Стругацкие', role: 'author' }]
+              }
+            }
+          ]
+        }
+      }), { status: 200 });
+    }
+    return new Response('Not found', { status: 404 });
+  };
+
+  const strugatskyRes = await getBookLitresData(
+    { id: 'l_grad', title: 'Град обреченный', authors: 'Стругацкий Аркадий Натанович, Стругацкий Борис Натанович' },
+    { fetchImpl: strugatskyFetch }
+  );
+  assert.equal(strugatskyRes.status, 'candidates');
+  assert.equal(strugatskyRes.candidates.length, 2);
+  assert.equal(strugatskyRes.candidates[0].workId, 23467482); // sorted by voters DESC
 });

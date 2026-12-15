@@ -782,6 +782,13 @@ async function loadBookPageReview() {
       mount.remove();
       return;
     }
+    const unifiedRoot = document.querySelector('[data-fantlab-root]');
+    if (unifiedRoot && unifiedRoot.querySelector('[data-fantlab-tab="local"]')) {
+      unifiedRoot._localReviewHtml = html;
+      unifiedRoot.dispatchEvent(new CustomEvent('inpx-local-review-ready', { detail: { html } }));
+      mount.remove();
+      return;
+    }
     const section = document.createElement('section');
     section.className = 'book-detail-side-block book-detail-review-block';
     const details = document.createElement('details');
@@ -808,16 +815,32 @@ function initBookFantlab() {
   const root = document.querySelector('[data-fantlab-root]');
   if (!root) return;
   const bookId = root.dataset.fantlabFor ? decodeURIComponent(root.dataset.fantlabFor).replace(/\uFFFD/g, '\0') : '';
-  const detailsEl = root.querySelector('[data-fantlab-details]');
   const body = root.querySelector('[data-fantlab-body]');
-  if (!bookId || !detailsEl || !body) return;
+  const topRatingEl = root.querySelector('[data-fantlab-top-rating]');
+  const tabBtns = Array.from(root.querySelectorAll('[data-fantlab-tab]'));
+  if (!bookId || !body || !tabBtns.length) return;
 
   const fantlabOn = root.dataset.fantlabEnabled === '1';
   const litresOn = root.dataset.litresEnabled === '1';
+  const localTabBtn = root.querySelector('[data-fantlab-tab="local"]');
+  let localReviewHtml = typeof root._localReviewHtml === 'string' ? root._localReviewHtml : '';
   const sources = [];
+  if (localReviewHtml) sources.push('local');
   if (fantlabOn) sources.push('fantlab');
   if (litresOn) sources.push('litres');
-  if (!sources.length) return;
+  if (!sources.length && !localTabBtn) return;
+
+  function enableLocalTab(html) {
+    if (!html || !localTabBtn) return;
+    localReviewHtml = html;
+    localTabBtn.hidden = false;
+    if (!sources.includes('local')) sources.unshift('local');
+  }
+  if (localReviewHtml) enableLocalTab(localReviewHtml);
+  root.addEventListener('inpx-local-review-ready', (e) => {
+    const html = typeof e?.detail?.html === 'string' ? e.detail.html : '';
+    enableLocalTab(html);
+  });
 
   const makeSourceState = () => ({
     loaded: false,
@@ -837,7 +860,7 @@ function initBookFantlab() {
     fantlab: makeSourceState(),
     litres: makeSourceState()
   };
-  let activeSource = sources[0];
+  let activeSource = null; // null = collapsed
 
   function csrfHeaders(json = false) {
     const csrf = getCsrfTokenFromPage();
@@ -855,14 +878,40 @@ function initBookFantlab() {
     }
   }
 
-  function renderTabsHtml() {
-    if (sources.length < 2) return '';
-    const btns = sources.map((src) => {
-      const label = src === 'litres' ? uiT('book.fantlab.tabLitres') : uiT('book.fantlab.tabFantlab');
-      const active = src === activeSource;
-      return `<button type="button" role="tab" aria-selected="${active ? 'true' : 'false'}" class="book-fantlab-tab${active ? ' is-active' : ''}" data-fantlab-tab="${src}">${escapeHtml(label)}</button>`;
-    }).join('');
-    return `<div class="book-fantlab-tabs" role="tablist">${btns}</div>`;
+  function syncTabButtons() {
+    root.classList.toggle('is-open', activeSource !== null);
+    for (const btn of tabBtns) {
+      const isAct = btn.dataset.fantlabTab === activeSource;
+      btn.classList.toggle('is-active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+      btn.setAttribute('aria-expanded', isAct ? 'true' : 'false');
+    }
+  }
+
+  function syncTopRating() {
+    if (!topRatingEl) return;
+    if (!activeSource || activeSource === 'local') {
+      topRatingEl.innerHTML = '';
+      return;
+    }
+    const st = sourceStates[activeSource];
+    if (st.status !== 'linked' || !st.work) {
+      topRatingEl.innerHTML = '';
+      return;
+    }
+    const w = st.work;
+    const scale = Number(w.ratingScale) || 10;
+    const ratingVal = w.rating != null && Number.isFinite(Number(w.rating))
+      ? (scale <= 5 ? Number(w.rating).toFixed(1) : Number(w.rating).toFixed(2))
+      : null;
+    const parts = [];
+    if (ratingVal) {
+      parts.push(`<span class="book-fantlab-rating" title="${escapeHtml(uiT('book.fantlab.ratingTitle'))}">★ ${escapeHtml(ratingVal)}/${scale}</span>`);
+    }
+    if (w.voters) {
+      parts.push(`<span class="book-fantlab-voters muted">${escapeHtml(formatInt(w.voters))}</span>`);
+    }
+    topRatingEl.innerHTML = parts.join('<span class="book-fantlab-dot muted" aria-hidden="true">·</span>');
   }
 
   function renderReviewItem(item) {
@@ -886,8 +935,18 @@ function initBookFantlab() {
   }
 
   function renderActiveSource() {
+    syncTabButtons();
+    syncTopRating();
+    if (!activeSource) {
+      body.hidden = true;
+      return;
+    }
+    if (activeSource === 'local') {
+      body.hidden = false;
+      body.innerHTML = `<div class="book-fantlab-local-review book-detail-annotation--html">${localReviewHtml}</div>`;
+      return;
+    }
     const st = sourceStates[activeSource];
-    const tabs = renderTabsHtml();
     let content = '';
     if (st.status === 'loading' || st.status === 'idle') {
       content = `<div class="book-fantlab-status muted">${escapeHtml(uiT('book.fantlab.loading'))}</div>`;
@@ -900,7 +959,7 @@ function initBookFantlab() {
         const meta = [c.author, c.type, c.year].filter(Boolean).join(' · ');
         const scale = Number(c.ratingScale) || 10;
         const ratingText = c.rating != null && Number.isFinite(Number(c.rating))
-          ? `<span class="book-fantlab-cand-rating">★ ${escapeHtml(Number(c.rating).toFixed(2))}/${scale}${c.voters ? ` (${escapeHtml(formatInt(c.voters))})` : ''}</span>`
+          ? `<span class="book-fantlab-cand-rating">★ ${escapeHtml(scale <= 5 ? Number(c.rating).toFixed(1) : Number(c.rating).toFixed(2))}/${scale}${c.voters ? ` (${escapeHtml(formatInt(c.voters))})` : ''}</span>`
           : '';
         return `<button type="button" class="book-fantlab-candidate" data-fantlab-pick="${escapeHtml(String(c.workId))}">
           <span class="book-fantlab-cand-main">
@@ -917,18 +976,15 @@ function initBookFantlab() {
       </div>`;
     } else if (st.status === 'linked') {
       const w = st.work || {};
-      const scale = Number(w.ratingScale) || 10;
-      const ratingVal = w.rating != null && Number.isFinite(Number(w.rating)) ? Number(w.rating).toFixed(2) : null;
-      const ratingBadge = ratingVal
-        ? `<span class="book-fantlab-rating" title="${escapeHtml(uiT('book.fantlab.ratingTitle'))}">★ ${escapeHtml(ratingVal)}/${scale}</span>`
-        : '';
-      const votersText = w.voters ? `<span class="muted">${escapeHtml(uiTp('book.fantlab.voters', { n: formatInt(w.voters) }))}</span>` : '';
-      const countText = st.totalCount != null
-        ? `<span class="muted">${escapeHtml(uiTp('book.fantlab.reviewsCount', { n: formatInt(st.totalCount) }))}</span>`
-        : '';
       const openLabel = activeSource === 'litres' ? uiT('book.fantlab.openOnLitres') : uiT('book.fantlab.openOnFantlab');
+      const workTitle = [w.name, w.year ? `(${w.year})` : ''].filter(Boolean).join(' ');
       const workLink = w.url
-        ? `<a class="book-fantlab-ext-link" href="${escapeHtml(w.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(openLabel)} ↗</a>`
+        ? `<a class="book-fantlab-ext-link" href="${escapeHtml(w.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(openLabel)}">${escapeHtml(workTitle || openLabel)} ↗</a>`
+        : workTitle
+          ? `<span class="book-fantlab-work-title">${escapeHtml(workTitle)}</span>`
+          : '';
+      const countText = st.totalCount != null
+        ? `<span class="book-fantlab-count muted">${escapeHtml(uiTp('book.fantlab.reviewsCount', { n: formatInt(st.totalCount) }))}</span>`
         : '';
       const listHtml = st.items.length
         ? st.items.map(renderReviewItem).join('')
@@ -937,20 +993,18 @@ function initBookFantlab() {
         ? `<div class="book-fantlab-more-wrap"><button type="button" class="button button-small" data-fantlab-more>${escapeHtml(uiT('book.fantlab.loadMore'))}</button></div>`
         : '';
       content = `<div class="book-fantlab-panel">
-        <div class="book-fantlab-header">
+        <div class="book-fantlab-subbar">
           <div class="book-fantlab-meta">
-            ${ratingBadge}
-            ${votersText}
-            ${countText}
             ${workLink}
+            ${countText}
           </div>
           <div class="book-fantlab-controls">
             <div class="book-fantlab-sort" role="group">
               <button type="button" class="book-fantlab-sort-btn${st.sort === 'rating' ? ' is-active' : ''}" data-fantlab-sort="rating">${escapeHtml(uiT('book.fantlab.sortRating'))}</button>
               <button type="button" class="book-fantlab-sort-btn${st.sort === 'date' ? ' is-active' : ''}" data-fantlab-sort="date">${escapeHtml(uiT('book.fantlab.sortDate'))}</button>
             </div>
-            <button type="button" class="button button-small" data-fantlab-refresh>${escapeHtml(uiT('book.fantlab.refresh'))}</button>
-            <button type="button" class="button button-small" data-fantlab-unlink>${escapeHtml(uiT('book.fantlab.changeWork'))}</button>
+            <button type="button" class="book-fantlab-action-btn" data-fantlab-refresh title="${escapeHtml(uiT('book.fantlab.refresh'))}">${escapeHtml(uiT('book.fantlab.refresh'))}</button>
+            <button type="button" class="book-fantlab-action-btn" data-fantlab-unlink title="${escapeHtml(uiT('book.fantlab.changeWork'))}">${escapeHtml(uiT('book.fantlab.changeWork'))}</button>
           </div>
         </div>
         <div class="book-fantlab-list" data-fantlab-list>${listHtml}</div>
@@ -958,7 +1012,7 @@ function initBookFantlab() {
       </div>`;
     }
     body.hidden = false;
-    body.innerHTML = tabs + content;
+    body.innerHTML = content;
   }
 
   function applyPayload(src, data, append = false) {
@@ -1115,28 +1169,30 @@ function initBookFantlab() {
     await fetchSource(src, { page: 1, sort: st.sort, refresh: 0, append: false });
   }
 
-  detailsEl.addEventListener('toggle', () => {
-    const st = sourceStates[activeSource];
-    if (detailsEl.open && !st.loaded && !st.loading) {
-      fetchSource(activeSource, { page: 1, sort: st.sort, refresh: 0, append: false });
-    }
-  });
-
-  body.addEventListener('click', (e) => {
+  root.addEventListener('click', (e) => {
     const tabBtn = e.target.closest('[data-fantlab-tab]');
     if (tabBtn) {
       const nextSrc = tabBtn.dataset.fantlabTab;
-      if (nextSrc && sources.includes(nextSrc) && nextSrc !== activeSource) {
-        activeSource = nextSrc;
-        const st = sourceStates[activeSource];
-        if (!st.loaded && !st.loading) {
-          fetchSource(activeSource, { page: 1, sort: st.sort, refresh: 0, append: false });
-        } else {
-          renderActiveSource();
-        }
+      if (!nextSrc || !sources.includes(nextSrc)) return;
+      if (activeSource === nextSrc) {
+        activeSource = null;
+        renderActiveSource();
+        return;
+      }
+      activeSource = nextSrc;
+      if (activeSource === 'local') {
+        renderActiveSource();
+        return;
+      }
+      const st = sourceStates[activeSource];
+      if (!st.loaded && !st.loading) {
+        fetchSource(activeSource, { page: 1, sort: st.sort, refresh: 0, append: false });
+      } else {
+        renderActiveSource();
       }
       return;
     }
+    if (!activeSource) return;
     const src = activeSource;
     const st = sourceStates[src];
     const pickBtn = e.target.closest('[data-fantlab-pick]');
