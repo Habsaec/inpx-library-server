@@ -5,7 +5,7 @@ description: Connect e-reader apps through OPDS and sync KOReader progress.
 
 ## OPDS
 
-The catalog address is `http://<server>:3000/opds` (OPDS 2: `/opds/v2`). Sign in with a library user's login and password. Works with KOReader, FBReader, Moon+ Reader, Librera.
+The catalog address is `http://<server>:3000/opds` (OPDS 2: `/opds/v2`). Sign in with a library user's login and password. Works with KOReader, FBReader, Moon+ Reader, Librera, Lector.
 
 Books you have started show their progress in the title: ◔ ◑ ◕ ⬤.
 
