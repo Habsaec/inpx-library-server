@@ -42,6 +42,7 @@ import { setFb2WebpMode } from './fb2-webp-images.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerLiveLogsRoutes } from './routes/live-logs.js';
 import { registerLibraryRoutes, detailsCache, getDetailsFull, bookFlibustaSidecarEffective } from './routes/library.js';
+import { clearCoverThumbMemoryCache } from './services/cover.js';
 import { registerLiteRoutes } from './routes/lite.js';
 // --- Extracted modules ---
 import { securityHeaders } from './middleware/security-headers.js';
@@ -869,16 +870,38 @@ function invalidateIndexedCatalog() {
   clearWarmSearchBooksPages();
   clearPageDataCache();
   clearCardHtmlCache();
+  clearCoverThumbMemoryCache();
   detailsCache.clear();
+}
+
+function invalidateCoverDependentCaches() {
+  detailsCache.clear();
+  clearPageDataCache();
+  clearCardHtmlCache();
+  clearCoverThumbMemoryCache();
+}
+
+function broadcastWorkerMessage(type) {
+  if (cluster.isWorker && process.connected) process.send({ type }, () => {});
 }
 
 if (cluster.isWorker) {
   process.on('message', (message) => {
     if (message?.type === 'catalog-indexed') return invalidateIndexedCatalog();
-    if (message?.type !== 'appearance-changed') return;
-    invalidateSettingsCache();
-    invalidateUiCustomizationCache();
-    clearPageDataCache();
+    if (message?.type === 'cover-tools-installed' || message?.type === 'cover-cache-invalidated') {
+      return invalidateCoverDependentCaches();
+    }
+    if (message?.type === 'settings-changed') {
+      invalidateSettingsCache();
+      clearPageDataCache();
+      clearCardHtmlCache();
+      return;
+    }
+    if (message?.type === 'appearance-changed') {
+      invalidateSettingsCache();
+      invalidateUiCustomizationCache();
+      clearPageDataCache();
+    }
   });
 }
 registerAdminRoutes(app, {
@@ -898,8 +921,11 @@ registerAdminRoutes(app, {
   isTelegramBotRunning,
   testAnnounceNewBooksInTelegram,
   syncTelegramBotProfilePhoto,
-  broadcastAppearanceChange: () => {
-    if (cluster.isWorker && process.connected) process.send({ type: 'appearance-changed' }, () => {});
+  broadcastAppearanceChange: () => broadcastWorkerMessage('appearance-changed'),
+  broadcastSettingsChanged: () => broadcastWorkerMessage('settings-changed'),
+  onCoverToolsInstalled: () => {
+    invalidateCoverDependentCaches();
+    broadcastWorkerMessage('cover-tools-installed');
   },
   templates: {
     renderOperations, renderAdminUsers, renderAdminUpdate, renderAdminSmtp,
@@ -1147,7 +1173,12 @@ async function bootstrap() {
 
     // Start scan scheduler (if SCAN_INTERVAL_HOURS > 0)
     startScanScheduler(({ full = false } = {}) => startBackgroundIndexing(full, !full));
-    startFolderWatcher();
+    startFolderWatcher({
+      onCoverInvalidate: () => {
+        invalidateCoverDependentCaches();
+        broadcastWorkerMessage('cover-cache-invalidated');
+      }
+    });
     startPortableBackupSchedule({ appVersion: readPackageVersion() });
   }, 100);
 

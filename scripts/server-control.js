@@ -87,7 +87,10 @@ function findPidByPort(port) {
     const result = spawnSync('netstat', ['-ano'], {
       cwd: config.rootDir,
       encoding: 'utf8',
-      windowsHide: true
+      windowsHide: true,
+      // A busy Windows host can easily exceed spawnSync's 1 MiB default and then
+      // stdout is lost completely, making status/stop/start unable to find the server.
+      maxBuffer: 16 * 1024 * 1024
     });
     if (result.status !== 0 || !result.stdout) {
       return 0;
@@ -292,39 +295,35 @@ function killPid(pid) {
 
 async function stopServer() {
   const active = getLiveState();
-  const portPid = findPidByPort(targetPort);
-  const pidsToStop = [...new Set([active?.pid, portPid].map(Number).filter((pid) => Number.isInteger(pid) && pid > 0))];
-
-  if (pidsToStop.length === 0) {
+  if (!active) {
     removeState();
     console.log('Server is not running.');
     return;
   }
 
-  for (const pid of pidsToStop) {
-    const result = killPid(pid);
-    if (result.status !== 0 && isProcessAlive(pid)) {
-      throw new Error(`Failed to stop server process ${pid}.`);
-    }
+  const pid = Number(active.pid);
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error('Invalid server process id in state file.');
+  }
+  const result = killPid(pid);
+  if (result.status !== 0 && isProcessAlive(pid)) {
+    throw new Error(`Failed to stop server process ${pid}.`);
   }
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const remainingPortPid = findPidByPort(targetPort);
-    if (remainingPortPid > 0 && !pidsToStop.includes(remainingPortPid)) {
-      pidsToStop.push(remainingPortPid);
-      killPid(remainingPortPid);
-    }
-    const anyAlive = pidsToStop.some((pid) => isProcessAlive(pid)) || remainingPortPid > 0;
-    if (!anyAlive) {
+    // Only signal the process recorded/inferred for this server. Another service
+    // listening on the same port number (different interface or a new process
+    // that bound it during shutdown) is not ours to kill.
+    if (!isProcessAlive(pid)) {
       removeState();
-      console.log(`Server stopped (PID ${pidsToStop.join(', ')}).`);
+      console.log(`Server stopped (PID ${pid}).`);
       return;
     }
     await delay(250);
   }
 
   removeState();
-  console.log(`Stop signal sent to PID ${pidsToStop.join(', ')}.`);
+  console.log(`Stop signal sent to PID ${pid}.`);
 }
 
 async function restartServer() {

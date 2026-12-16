@@ -643,7 +643,12 @@ export function registerAdminRoutes(app, deps) {
   });
 
   // --- Sources, Users, Operations, Duplicates, Content/Conversion ---
-  registerAdminSourcesRoutes(app, { operationsState, getCachedStats, renderAdminSources });
+  registerAdminSourcesRoutes(app, {
+    operationsState,
+    getCachedStats,
+    renderAdminSources,
+    onCoverToolsInstalled: deps.onCoverToolsInstalled
+  });
   registerAdminUsersRoutes(app);
   registerAdminOperationsRoutes(app, {
     operationsState,
@@ -654,5 +659,9 @@ export function registerAdminRoutes(app, deps) {
     gracefulExit
   });
   registerAdminDuplicatesRoutes(app, { operationsState, getCachedStats, renderAdminDuplicates });
-  registerAdminConversionContentRoutes(app, { getCachedStats, renderAdminContent });
+  registerAdminConversionContentRoutes(app, {
+    getCachedStats,
+    renderAdminContent,
+    broadcastSettingsChanged: deps.broadcastSettingsChanged
+  });
 }

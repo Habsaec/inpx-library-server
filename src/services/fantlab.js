@@ -346,6 +346,15 @@ export function saveFantlabLink(bookId, work, totalResponses, fetchedAt) {
   );
 }
 
+/** Drop cached pages for a work (all sorts by default) after a fresh upstream fetch. */
+export function clearFantlabResponsesCache(workId, sort = '') {
+  if (sort) {
+    return db.prepare('DELETE FROM fantlab_responses_cache WHERE work_id = ? AND sort = ?')
+      .run(workId, sort).changes;
+  }
+  return db.prepare('DELETE FROM fantlab_responses_cache WHERE work_id = ?').run(workId).changes;
+}
+
 export function deleteFantlabLink(bookId) {
   return db.prepare('DELETE FROM fantlab_book_links WHERE book_id = ?').run(String(bookId)).changes > 0;
 }
@@ -420,8 +429,13 @@ export async function linkBookToFantlabWork(bookId, workId, { page = 1, sort = '
   ]);
 
   const now = new Date().toISOString();
-  saveFantlabLink(bookId, work, responses.totalCount, now);
-  saveCachedFantlabResponses(work.workId, safeSort, safePage, responses.totalCount, responses.items, now);
+  db.transaction(() => {
+    // A refresh only re-fetches one page. Drop every cached page for the work first so
+    // previously cached later pages cannot survive with older text/counts.
+    clearFantlabResponsesCache(work.workId);
+    saveFantlabLink(bookId, work, responses.totalCount, now);
+    saveCachedFantlabResponses(work.workId, safeSort, safePage, responses.totalCount, responses.items, now);
+  })();
 
   const savedLink = getFantlabLink(bookId);
   return formatLinkedPayload(savedLink, {
@@ -432,7 +446,7 @@ export async function linkBookToFantlabWork(bookId, workId, { page = 1, sort = '
   });
 }
 
-export async function getBookFantlabData(book, { page = 1, sort = 'rating', refresh = false, fetchImpl } = {}) {
+export async function getBookFantlabData(book, { page = 1, sort = 'rating', refresh = false, auto = true, fetchImpl } = {}) {
   const safePage = Math.max(1, Math.floor(Number(page) || 1));
   const safeSort = sort === 'date' ? 'date' : 'rating';
   const fetchOpts = fetchImpl ? { fetchImpl } : {};
@@ -508,6 +522,15 @@ export async function getBookFantlabData(book, { page = 1, sort = 'rating', refr
   }
   if (!candidates.length) {
     return { status: 'not_found', candidates: [] };
+  }
+
+  // Explicit candidate-pick mode: never save a link from a GET. This is used after
+  // «Change work» so the deterministic auto-match cannot immediately bind the old work again.
+  if (auto === false) {
+    return {
+      status: 'candidates',
+      candidates: sortCandidates(candidates, book).slice(0, 10)
+    };
   }
 
   const exact = pickExactCandidate(candidates, book);

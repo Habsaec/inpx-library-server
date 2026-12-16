@@ -112,7 +112,94 @@ export const MIGRATIONS = [
       `);
     }
   },
+  {
+    version: 5,
+    name: 'review_links_follow_book_lifecycle',
+    up(db) {
+      const tables = new Set(
+        db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all().map((row) => row.name)
+      );
+      if (!tables.has('books')) return;
+
+      const linkDeletes = [];
+      if (tables.has('fantlab_book_links')) {
+        linkDeletes.push('DELETE FROM fantlab_book_links WHERE book_id = OLD.id;');
+      }
+      if (tables.has('litres_book_links')) {
+        linkDeletes.push('DELETE FROM litres_book_links WHERE book_id = OLD.id;');
+      }
+      if (!linkDeletes.length) return;
+      const deleteBody = linkDeletes.join('\n        ');
+
+      // Remove orphan bindings accumulated before this migration introduced lifecycle triggers.
+      if (tables.has('fantlab_book_links')) {
+        db.exec('DELETE FROM fantlab_book_links WHERE book_id NOT IN (SELECT id FROM books)');
+      }
+      if (tables.has('litres_book_links')) {
+        db.exec('DELETE FROM litres_book_links WHERE book_id NOT IN (SELECT id FROM books)');
+      }
+
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS trg_review_links_books_delete
+        AFTER DELETE ON books
+        BEGIN
+          ${deleteBody}
+        END;
+      `);
+
+      // Only columns that identify the book/file/content. Counters, sort/search fields and
+      // visibility flags deliberately stay out, otherwise every index pass would drop links.
+      const availableColumns = new Set(db.prepare('PRAGMA table_info(books)').all().map((row) => row.name));
+      const identityColumns = ['title', 'authors', 'lib_id', 'file_name', 'archive_name', 'ext', 'size']
+        .filter((name) => availableColumns.has(name));
+      if (!identityColumns.length) return;
+      const changed = identityColumns.map((name) => `OLD.${name} IS NOT NEW.${name}`).join(' OR ');
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS trg_review_links_books_metadata_update
+        AFTER UPDATE OF ${identityColumns.join(', ')} ON books
+        WHEN ${changed}
+        BEGIN
+          ${deleteBody}
+        END;
+      `);
+    }
+  },
 ];
+
+/**
+ * Explicit cleanup for code paths that re-read a book file without changing its catalog
+ * identity columns (for example an incremental folder/Calibre reread). The v5 triggers cover
+ * DELETE and meaningful UPDATE on books; call this inside the same transaction when the
+ * file/content changed, even if the metadata strings stayed the same.
+ *
+ * @param {import('better-sqlite3').Database} database
+ * @param {Iterable<string | number>} bookIds
+ * @returns {number} removed link rows across both review providers
+ */
+export function clearReviewLinksForBooks(database, bookIds) {
+  const tables = new Set(
+    database.prepare(`
+      SELECT name FROM sqlite_master
+      WHERE type = 'table' AND name IN ('fantlab_book_links', 'litres_book_links')
+    `).all().map((row) => row.name)
+  );
+  if (!tables.size) return 0;
+  const statements = [];
+  if (tables.has('fantlab_book_links')) statements.push(database.prepare('DELETE FROM fantlab_book_links WHERE book_id = ?'));
+  if (tables.has('litres_book_links')) statements.push(database.prepare('DELETE FROM litres_book_links WHERE book_id = ?'));
+  let removed = 0;
+  for (const rawId of bookIds || []) {
+    if (rawId == null) continue;
+    const bookId = String(rawId);
+    for (const statement of statements) removed += Number(statement.run(bookId).changes) || 0;
+  }
+  return removed;
+}
+
+/** Single-book convenience wrapper around {@link clearReviewLinksForBooks}. */
+export function clearReviewLinksForBook(database, bookId) {
+  return clearReviewLinksForBooks(database, [bookId]);
+}
 
 export function getCurrentSchemaVersion(db) {
   const row = db.prepare('PRAGMA user_version').get();

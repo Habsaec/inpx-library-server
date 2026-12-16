@@ -40,6 +40,7 @@ test('FantLab API routes: disabled 404, exact match auto-link, cache, pagination
 
   insertBook('b1', 'Пикник на обочине', 'Стругацкий Аркадий, Стругацкий Борис');
   insertBook('b2', 'Солярис', 'Лем Станислав');
+  insertBook('b3', 'Пикник на обочине', 'Стругацкий Аркадий, Стругацкий Борис');
 
   const fetchCalls = [];
   const originalFetch = globalThis.fetch;
@@ -232,6 +233,11 @@ test('FantLab API routes: disabled 404, exact match auto-link, cache, pagination
   const refreshed = await reqJson('/api/books/b1/fantlab?page=1&refresh=1');
   assert.equal(refreshed.status, 200);
   assert.equal(fetchCalls.length, callsAfterFirst + 3);
+  // Refresh must also invalidate the previously cached page 2, not just page 1.
+  const page2AfterRefresh = await reqJson('/api/books/b1/fantlab?page=2');
+  assert.equal(page2AfterRefresh.status, 200);
+  assert.equal(page2AfterRefresh.body.reviews.page, 2);
+  assert.equal(fetchCalls.length, callsAfterFirst + 4);
 
   // 6. Multiple candidates -> returns candidates list
   const cand = await reqJson('/api/books/b2/fantlab');
@@ -251,11 +257,12 @@ test('FantLab API routes: disabled 404, exact match auto-link, cache, pagination
   const linked = await reqJson('/api/books/b2/fantlab/link', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ workId: 601 })
+    body: JSON.stringify({ workId: 601, sort: 'date' })
   });
   assert.equal(linked.status, 200);
   assert.equal(linked.body.status, 'linked');
   assert.equal(linked.body.work.workId, 601);
+  assert.equal(linked.body.reviews.sort, 'date');
   assert.equal(linked.body.reviews.items[0].textHtml, 'Океан мыслит.');
 
   // 9. Unlink -> removes binding
@@ -264,6 +271,20 @@ test('FantLab API routes: disabled 404, exact match auto-link, cache, pagination
   assert.equal(unlinked.body.ok, true);
   const row = db.prepare('SELECT 1 FROM fantlab_book_links WHERE book_id = ?').get('b2');
   assert.equal(row, undefined);
+
+  // 10. auto=0 returns candidates (even an exact single match) without silently saving a link.
+  const autoOff = await reqJson('/api/books/b3/fantlab?auto=0&sort=date');
+  assert.equal(autoOff.status, 200);
+  assert.equal(autoOff.body.status, 'candidates');
+  assert.equal(autoOff.body.candidates[0].workId, 500);
+  assert.equal(db.prepare('SELECT 1 FROM fantlab_book_links WHERE book_id = ?').get('b3'), undefined);
+
+  // Normal GET keeps the default auto-link behavior.
+  const autoOn = await reqJson('/api/books/b3/fantlab');
+  assert.equal(autoOn.status, 200);
+  assert.equal(autoOn.body.status, 'linked');
+  assert.equal(autoOn.body.work.workId, 500);
+  assert.ok(db.prepare('SELECT 1 FROM fantlab_book_links WHERE book_id = ?').get('b3'));
 });
 
 test('FantLab matching filters out unrelated authors and auto-links series-prefixed titles', async () => {

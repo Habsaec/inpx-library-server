@@ -75,8 +75,11 @@ test('sanitizeOpfXml strips illegal XML 1.0 control chars in memory', () => {
 });
 
 test('isGarbageOpfTitle & parseSidecarOpf reject garbage OPF titles and flag garbageTitle', () => {
-  for (const bad of ['CH01', 'Chap12', 'AppA', 'INDEX', 'TOC', 'Preface', 'Biblio', 'DEFAULT', 'ab', '1234', '---']) {
+  for (const bad of ['CH01', 'Chap12', 'AppA', 'Appendix', 'INDEX', 'TOC', 'Preface', 'Biblio', 'DEFAULT', '---']) {
     assert.equal(isGarbageOpfTitle(bad), true, `expected garbage: ${bad}`);
+  }
+  for (const valid of ['It', 'Us', '1984', '300', 'Approach', 'Apprentice', 'A.I.', '1234']) {
+    assert.equal(isGarbageOpfTitle(valid), false, `expected real title: ${valid}`);
   }
   assert.equal(isGarbageOpfTitle('Dune'), false);
   assert.equal(isGarbageOpfTitle(''), false);
@@ -111,6 +114,34 @@ test('parseFilenameMetadata strips format tags, extracts year, and formats magaz
   const yearTitle = parseFilenameMetadata('George Orwell - 1984.epub');
   assert.equal(yearTitle.title, '1984');
   assert.equal(yearTitle.publishYear, 1984);
+
+  const spacedYearTitle = parseFilenameMetadata('Author - 2001 A Space Odyssey.pdf');
+  assert.equal(spacedYearTitle.authors, 'Author');
+  assert.equal(spacedYearTitle.title, '2001 A Space Odyssey');
+  assert.equal(spacedYearTitle.publishYear, null);
+
+  const colonYearTitle = parseFilenameMetadata('Arthur C. Clarke - 2001: A Space Odyssey.epub');
+  assert.equal(colonYearTitle.authors, 'Arthur C. Clarke');
+  assert.equal(colonYearTitle.title, '2001: A Space Odyssey');
+  assert.equal(colonYearTitle.publishYear, null);
+
+  const numberedTitle = parseFilenameMetadata('Author - Title - 02 (2010).pdf');
+  assert.equal(numberedTitle.authors, 'Author');
+  assert.equal(numberedTitle.title, 'Title - 02');
+  assert.equal(numberedTitle.publishYear, 2010);
+
+  const yearInsideTitle = parseFilenameMetadata('Author - 1984 - 2.pdf');
+  assert.equal(yearInsideTitle.authors, 'Author');
+  assert.equal(yearInsideTitle.title, '1984 - 2');
+  assert.equal(yearInsideTitle.publishYear, null);
+
+  const tailYear = parseFilenameMetadata('Author - Moscow 2042.epub');
+  assert.equal(tailYear.title, 'Moscow 2042');
+  assert.equal(tailYear.publishYear, null);
+
+  const annualYear = parseFilenameMetadata('Author - The 2001 Annual Report.epub');
+  assert.equal(annualYear.title, 'The 2001 Annual Report');
+  assert.equal(annualYear.publishYear, null);
 
   const junk = parseFilenameMetadata('001.pdf');
   assert.equal(junk.unparseableName, true);

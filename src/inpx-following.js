@@ -54,11 +54,14 @@ export function createInpxFollowingStore({
      read set — no SQL per user, which was 0.3–0.5 s with dozens of favorite authors. */
   let _followingWindowMemo = null; // { cutoff, books: [{ id, d, lang, authors: number[], series: number[] }], at }
   let _followingWindowRefresh = null;
+  let _followingWindowGeneration = 0;
 
-  /** Catalog changed: per-user lists and badge counts are dropped; window is invalidated. */
+  /** Catalog changed: drop per-user lists/badges and the shared window (new rows must show at once). */
   function clearCaches() {
     _followingListMemo.clear();
     _followingBadgeMemo.clear();
+    _followingWindowGeneration += 1;
+    _followingWindowRefresh = null; // an older in-flight refresh is ignored by its generation guard
     _followingWindowMemo = null;
   }
 
@@ -155,12 +158,16 @@ export function createInpxFollowingStore({
       const hit = _followingWindowMemo;
       if (hit && hit.cutoff === window.cutoffStamp && Date.now() - hit.at < FOLLOWING_LIST_TTL_MS) return;
       if (!_followingWindowRefresh) {
+        const generation = _followingWindowGeneration;
         const q = followingWindowSql();
         const params = [window.cutoffStamp];
-        _followingWindowRefresh = Promise.all([queryAsync(q.books, params), queryAsync(q.authors, params), queryAsync(q.series, params)])
-          .then(([b, a, s2]) => { buildFollowingWindow(window.cutoffStamp, b, a, s2); })
+        const job = Promise.all([queryAsync(q.books, params), queryAsync(q.authors, params), queryAsync(q.series, params)])
+          .then(([b, a, s2]) => {
+            if (generation === _followingWindowGeneration) buildFollowingWindow(window.cutoffStamp, b, a, s2);
+          })
           .catch(() => {})
-          .finally(() => { _followingWindowRefresh = null; });
+          .finally(() => { if (_followingWindowRefresh === job) _followingWindowRefresh = null; });
+        _followingWindowRefresh = job;
       }
       await _followingWindowRefresh;
     } catch { /* the sync build below still works */ }
@@ -177,6 +184,11 @@ export function createInpxFollowingStore({
     return buildFollowingWindow(
       cutoffStamp, db.prepare(q.books).all(cutoffStamp), db.prepare(q.authors).all(cutoffStamp), db.prepare(q.series).all(cutoffStamp)
     );
+  }
+
+  /** True when the shared in-memory window matches the current catalog cutoff and can serve a request. */
+  function hasWarmFollowingWindow(window) {
+    return Boolean(window && _followingWindowMemo && _followingWindowMemo.cutoff === window.cutoffStamp);
   }
 
   function followingRows(username, langs) {
@@ -216,8 +228,10 @@ export function createInpxFollowingStore({
     const window = followingCutoffDate();
     if (!u || !window) return { total: 0, items: [] };
     const offset = (Math.max(1, page) - 1) * pageSize;
-    if (lang) {
-      // an explicit page language: the rare path stays a direct query
+    if (lang || !hasWarmFollowingWindow(window)) {
+      // Explicit language, or the shared window was invalidated and its async
+      // warm-up has not finished yet: query the favorites directly instead of
+      // synchronously rebuilding the whole 90-day window in the request path.
       const { cte, body, params } = followingSqlParts(u, window.cutoffStamp, { lang, langs, newerThan });
       const total = db.prepare(`${cte} SELECT COUNT(*) AS count ${body}`).get(...params).count;
       const items = db.prepare(`${cte}
@@ -261,10 +275,16 @@ export function createInpxFollowingStore({
       const hasFavorites = db.prepare(`
         SELECT 1 FROM favorite_authors WHERE username = ? UNION ALL SELECT 1 FROM favorite_series WHERE username = ? LIMIT 1
       `).get(u, u);
-      if (hasFavorites && followingCutoffDate()) {
+      const window = followingCutoffDate();
+      if (hasFavorites && window) {
         const seen = unseenOnly ? normalizeAddedStamp(getMeta(followingSeenKey(u)), { endOfDay: true }) : '';
-        const rows = followingRows(u, langs);
-        count = seen ? rows.filter((r) => r.d > seen).length : rows.length;
+        if (hasWarmFollowingWindow(window)) {
+          const rows = followingRows(u, langs);
+          count = seen ? rows.filter((r) => r.d > seen).length : rows.length;
+        } else {
+          const { cte, body, params } = followingSqlParts(u, window.cutoffStamp, { langs, newerThan: seen });
+          count = Number(db.prepare(`${cte} SELECT COUNT(*) AS count ${body}`).get(...params).count) || 0;
+        }
       }
     } catch (err) {
       console.warn('[following] badge count failed:', err.message);

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import unzipper from 'unzipper';
 import {
@@ -8,9 +9,12 @@ import {
 } from './seven-zip.js';
 import { config } from './config.js';
 import { ARCHIVE_MAX_ENTRY_BYTES } from './constants.js';
+import { isServerBusyError } from './services/heavy-task-limiter.js';
 import { parseEnvTimeoutMs, promiseWithTimeout } from './utils/async-timeout.js';
 
 export const MAX_ARCHIVE_ENTRY_SIZE = ARCHIVE_MAX_ENTRY_BYTES;
+export const ARCHIVE_ENTRY_TOO_LARGE = 'ARCHIVE_ENTRY_TOO_LARGE';
+export const ARCHIVE_READ_TIMEOUT = 'ARCHIVE_READ_TIMEOUT';
 const ZIP_OPEN_MS = parseEnvTimeoutMs('ARCHIVE_ZIP_OPEN_TIMEOUT_MS', 120_000);
 const ZIP_DIRECTORY_CACHE_TTL_MS = 120_000;
 const ZIP_DIRECTORY_CACHE_MAX = 24;
@@ -27,9 +31,134 @@ const SEVEN_ZIP_LIST_CACHE_MAX = Math.max(
  */
 const UNZIPPER_METHODS = new Set([0, 8]);
 
-function zipEntryNeedsSevenZip(entry) {
+export function zipEntryNeedsSevenZip(entry) {
   const method = Number(entry?.compressionMethod);
   return Number.isFinite(method) && !UNZIPPER_METHODS.has(method);
+}
+
+function archiveEntryTooLargeError(maxBytes) {
+  const error = new Error(
+    `Book file too large: >${(maxBytes / (1024 * 1024)).toFixed(1)} MB (decompressed while reading)`
+  );
+  error.code = ARCHIVE_ENTRY_TOO_LARGE;
+  return error;
+}
+
+function archiveReadTimeoutError(label, timeoutMs) {
+  const error = new Error(`${label}: таймаут ${Math.round(timeoutMs / 1000)} с`);
+  error.code = ARCHIVE_READ_TIMEOUT;
+  return error;
+}
+
+/** Errors that must not be reclassified as a missing archive entry. */
+export function isTransientArchiveError(error) {
+  if (!error) return false;
+  if (isServerBusyError(error)) return true;
+  if (error.code === ARCHIVE_ENTRY_TOO_LARGE || error.code === ARCHIVE_READ_TIMEOUT) return true;
+  const message = String(error.message || '');
+  return /\b(?:timed out|timeout after)\b/i.test(message)
+    || /таймаут(?:\s+(?:извлечения|команды|распаковки)|\s+\d+)/i.test(message)
+    || /too large\s*[:(>]/i.test(message)
+    || /queue is full|waited too long/i.test(message);
+}
+
+/**
+ * Decompress one ZIP entry with a real byte limit. The central-directory `uncompressedSize`
+ * can lie, so the limit is enforced on every streamed chunk instead of trusting the header.
+ */
+export async function readZipEntryBuffer(
+  entry,
+  { maxBytes = MAX_ARCHIVE_ENTRY_SIZE, timeoutMs, label = 'zip entry' } = {}
+) {
+  if (!entry || typeof entry.stream !== 'function') {
+    throw new Error('Invalid ZIP entry');
+  }
+  const declared = Number(entry.uncompressedSize) || 0;
+  if (declared > maxBytes) throw archiveEntryTooLargeError(maxBytes);
+  const limitMs = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? timeoutMs
+    : Math.min(600_000, 60_000 + Math.floor(declared / 25_000));
+  const stream = entry.stream();
+  const chunks = [];
+  let total = 0;
+  let settled = false;
+  let timer = null;
+  return await new Promise((resolve, reject) => {
+    const finish = (error, buffer) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try { stream.destroy(); } catch { /* ignore */ }
+      if (error) reject(error);
+      else resolve(buffer);
+    };
+    if (limitMs > 0) {
+      timer = setTimeout(() => finish(archiveReadTimeoutError(label, limitMs)), limitMs);
+    }
+    stream.on('data', (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        finish(archiveEntryTooLargeError(maxBytes));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on('end', () => finish(null, Buffer.concat(chunks, total)));
+    stream.on('error', (error) => finish(error));
+  });
+}
+
+async function readZipEntryThroughSevenZipBuffer(buffer, entryPath) {
+  await fs.promises.mkdir(config.conversionTempDir, { recursive: true });
+  const tmpDir = await fs.promises.mkdtemp(path.join(config.conversionTempDir, 'inpx-zip-'));
+  const tempPath = path.join(tmpDir, 'archive.zip');
+  try {
+    await fs.promises.writeFile(tempPath, buffer);
+    return await readSevenZipEntry(tempPath, entryPath, config.sevenZipPath);
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Read an entry from a ZIP held in memory (nested book archive, FBZ). Entries using ZIP
+ * compression methods unsupported by unzipper (BZIP2/LZMA/PPMd/Zstd) use the 7z fallback.
+ */
+export async function readZipEntryFromBuffer(
+  buffer,
+  entryPath,
+  { maxBytes = MAX_ARCHIVE_ENTRY_SIZE, timeoutMs } = {}
+) {
+  const directory = await promiseWithTimeout(
+    unzipper.Open.buffer(buffer),
+    ZIP_OPEN_MS,
+    'zip open buffer'
+  );
+  const normalized = normalizeEntryKey(entryPath);
+  const entry = findEntryInZipFiles(directory.files, normalized);
+  if (!entry) {
+    const error = new Error(`Book file not found in archive: ${normalized}`);
+    error.code = ARCHIVE_ENTRY_NOT_FOUND;
+    throw error;
+  }
+  const declared = Number(entry.uncompressedSize) || 0;
+  if (declared > maxBytes) throw archiveEntryTooLargeError(maxBytes);
+  const limitMs = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? timeoutMs
+    : Math.min(600_000, 60_000 + Math.floor(declared / 25_000));
+  if (zipEntryNeedsSevenZip(entry)) {
+    return promiseWithTimeout(
+      readZipEntryThroughSevenZipBuffer(buffer, normalizeEntryKey(entry.path)),
+      limitMs,
+      `7z nested archive ${normalized}`
+    );
+  }
+  return readZipEntryBuffer(entry, {
+    maxBytes,
+    timeoutMs: limitMs,
+    label: `zip entry ${normalized}`,
+  });
 }
 
 const zipDirectoryCache = new Map();
@@ -204,6 +333,7 @@ export const ARCHIVE_ENTRY_NOT_FOUND = 'ARCHIVE_ENTRY_NOT_FOUND';
  */
 export async function readArchiveEntryBuffer(archivePath, entryPath, options = {}) {
   const listFallback = options.listFallback !== false;
+  const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : MAX_ARCHIVE_ENTRY_SIZE;
   const normalized = normalizeEntryKey(entryPath);
   if (isSevenZipPath(archivePath)) {
     try {
@@ -213,13 +343,14 @@ export async function readArchiveEntryBuffer(archivePath, entryPath, options = {
       const entries = await getSevenZipEntriesCached(archivePath);
       const hit = findEntryInSevenList(entries, normalized);
       if (!hit) {
-        if (first && typeof first === 'object') first.code = ARCHIVE_ENTRY_NOT_FOUND;
-        throw first;
+        if (isTransientArchiveError(first)) throw first;
+        const error = new Error(`Book file not found in archive: ${normalized}`);
+        error.code = ARCHIVE_ENTRY_NOT_FOUND;
+        error.cause = first;
+        throw error;
       }
       if (hit.uncompressedSize > MAX_ARCHIVE_ENTRY_SIZE) {
-        throw new Error(
-          `Book file too large: ${(hit.uncompressedSize / (1024 * 1024)).toFixed(1)} MB`
-        );
+        throw archiveEntryTooLargeError(MAX_ARCHIVE_ENTRY_SIZE);
       }
       const uc = Number(hit.uncompressedSize) || 0;
       const retryMs = Math.min(600_000, 60_000 + Math.floor(uc / 25_000));
@@ -239,11 +370,7 @@ export async function readArchiveEntryBuffer(archivePath, entryPath, options = {
     error.code = ARCHIVE_ENTRY_NOT_FOUND;
     throw error;
   }
-  if (entry.uncompressedSize > MAX_ARCHIVE_ENTRY_SIZE) {
-    throw new Error(
-      `Book file too large: ${(entry.uncompressedSize / (1024 * 1024)).toFixed(1)} MB`
-    );
-  }
+  if (entry.uncompressedSize > maxBytes) throw archiveEntryTooLargeError(maxBytes);
   const uc = Number(entry.uncompressedSize) || 0;
   const bufMs = Math.min(600_000, 60_000 + Math.floor(uc / 25_000));
   if (zipEntryNeedsSevenZip(entry)) {
@@ -253,7 +380,11 @@ export async function readArchiveEntryBuffer(archivePath, entryPath, options = {
       `7z zip entry ${normalized}`
     );
   }
-  return promiseWithTimeout(entry.buffer(), bufMs, `zip entry ${normalized}`);
+  return readZipEntryBuffer(entry, {
+    maxBytes,
+    timeoutMs: bufMs,
+    label: `zip entry ${normalized}`,
+  });
 }
 
 /**

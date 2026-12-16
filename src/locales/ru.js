@@ -1326,6 +1326,7 @@ export const ru = {
   'book.fantlab.error': 'Не удалось загрузить отзывы.',
   'book.fantlab.notFound': 'Произведение не найдено.',
   'book.fantlab.pickTitle': 'Найдено несколько произведений — выберите нужное:',
+  'book.fantlab.pickTitleReadOnly': 'Найдено несколько произведений. Войдите, чтобы выбрать нужное.',
   'book.fantlab.ratingTitle': 'Рейтинг читателей',
   'book.fantlab.voters': 'оценок: {{n}}',
   'book.fantlab.reviewsCount': 'отзывов: {{n}}',

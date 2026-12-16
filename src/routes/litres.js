@@ -1,6 +1,6 @@
 import { t } from '../i18n.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
-import { requireBrowseAuth } from '../middleware/auth.js';
+import { requireApiAuth, requireBrowseAuth } from '../middleware/auth.js';
 import { getBookById } from '../inpx.js';
 import {
   isLitresEnabled,
@@ -22,8 +22,9 @@ export function registerLitresRoutes(app) {
       const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
       const sort = req.query.sort === 'date' ? 'date' : 'rating';
       const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const auto = req.query.auto !== '0' && req.query.auto !== 'false';
 
-      const payload = await getBookLitresData(book, { page, sort, refresh });
+      const payload = await getBookLitresData(book, { page, sort, refresh, auto });
       res.json(payload);
     } catch (error) {
       if (error?.code === 'LITRES_UPSTREAM') {
@@ -33,7 +34,7 @@ export function registerLitresRoutes(app) {
     }
   });
 
-  app.post('/api/books/:id/litres/link', requireBrowseAuth, async (req, res, next) => {
+  app.post('/api/books/:id/litres/link', requireApiAuth, async (req, res, next) => {
     try {
       if (!isLitresEnabled()) {
         return apiFail(res, 404, 'LITRES_DISABLED', 'LitRes integration is disabled');
@@ -58,7 +59,7 @@ export function registerLitresRoutes(app) {
     }
   });
 
-  app.delete('/api/books/:id/litres/link', requireBrowseAuth, (req, res, next) => {
+  app.delete('/api/books/:id/litres/link', requireApiAuth, (req, res, next) => {
     try {
       if (!isLitresEnabled()) {
         return apiFail(res, 404, 'LITRES_DISABLED', 'LitRes integration is disabled');

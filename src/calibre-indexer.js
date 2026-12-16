@@ -57,6 +57,7 @@ import {
 import { invalidateCoverThumbCaches } from './services/cover.js';
 import { resetBookFilesProbe } from './download-formats.js';
 import { appendIndexDiaryLine } from './services/file-log.js';
+import { clearReviewLinksForBooks } from './services/migrations.js';
 import { logSystemEvent } from './services/system-events.js';
 
 const yieldEventLoop = () => new Promise((resolve) => setImmediate(resolve));
@@ -175,12 +176,13 @@ export function calibreExtraFiles(book, primaryExt) {
  * сопоставляются с книгами Calibre по file_name + ext — сначала основной файл, потом book_files.
  * Один проход по книгам источника порциями по rowid; в памяти — только отпечатки книг с данными.
  */
-async function moveConvertedFolderUserData(sourceId, refs) {
-  if (!refs.length) return { moved: 0, unmatched: 0 };
+async function moveConvertedFolderUserData(sourceId, refs, createdAtByFile = null) {
+  if (!refs.length && !(createdAtByFile?.size)) return { moved: 0, unmatched: 0 };
   const key = (fileName, ext) => `${String(fileName || '').toLowerCase()}|${String(ext || '').toLowerCase()}`;
   const wanted = new Map(refs.map((r) => [key(r.fileName, r.ext), r.oldId]));
   const primaryPairs = [];
   const extraPairs = [];
+  const createdUpdates = new Map();
   const books = db.prepare(`
     SELECT rowid AS rid, id, file_name AS fileName, ext FROM books WHERE source_id = ? AND rowid > ? ORDER BY rowid LIMIT 5000
   `);
@@ -193,16 +195,33 @@ async function moveConvertedFolderUserData(sourceId, refs) {
     for (const b of chunk) {
       const oldId = wanted.get(key(b.fileName, b.ext));
       if (oldId) primaryPairs.push([oldId, b.id]);
+      let createdAt = createdAtByFile?.size ? createdAtByFile.get(key(b.fileName, b.ext)) : '';
       for (const f of extras.all(b.id)) {
         const extraOld = wanted.get(key(f.fileName, f.ext));
         if (extraOld) extraPairs.push([extraOld, b.id]);
+        const extraCreated = createdAtByFile?.size ? createdAtByFile.get(key(f.fileName, f.ext)) : '';
+        if (extraCreated && (!createdAt || extraCreated < createdAt)) createdAt = extraCreated;
       }
+      if (createdAt) createdUpdates.set(b.id, createdAt);
     }
     await yieldEventLoop();
   }
   // Основной формат первым: при конфликте (одна позиция чтения на книгу) остаётся его позиция.
   const pairs = [...primaryPairs, ...extraPairs];
   moveUserDataToBooks(pairs);
+  if (createdUpdates.size) {
+    const updateCreated = db.prepare(`
+      UPDATE books
+      SET created_at = CASE
+        WHEN created_at IS NULL OR TRIM(created_at) = '' OR created_at > ? THEN ?
+        ELSE created_at
+      END
+      WHERE id = ?
+    `);
+    db.transaction(() => {
+      for (const [bookId, createdAt] of createdUpdates) updateCreated.run(createdAt, createdAt, bookId);
+    })();
+  }
   return { moved: pairs.length, unmatched: refs.length - pairs.length };
 }
 
@@ -350,11 +369,17 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       const existingCreatedAt = !incremental
         ? new Map(db.prepare('SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').all(source.id).map((r) => [r.id, r.created_at]))
         : null;
+      let convertCreatedAt = null;
 
       if (!incremental) {
         // Пользовательские данные: отпечаток → удаление без FK-каскада → перепривязка в конце (id те же).
         stashUserDataRefsForSource(source.id);
         if (converting) {
+          const fileKey = (fileName, ext) => `${String(fileName || '').toLowerCase()}|${String(ext || '').toLowerCase()}`;
+          convertCreatedAt = new Map(db.prepare(`
+            SELECT file_name AS fileName, ext, created_at AS createdAt
+            FROM books WHERE source_id = ? AND created_at IS NOT NULL AND TRIM(created_at) != ''
+          `).all(source.id).map((r) => [fileKey(r.fileName, r.ext), r.createdAt]));
           convertRefs = db.prepare(`
             SELECT d.old_book_id AS oldId, d.file_name AS fileName, d.ext
             FROM detached_book_refs d JOIN books b ON b.id = d.old_book_id
@@ -455,6 +480,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       }
 
       for (const id of changedBookIds) invalidateCoverThumbCaches(id);
+      if (changedBookIds.length) clearReviewLinksForBooks(db, changedBookIds);
       commitCalibreSnapshot(source.id, snapshotFile, fingerprint);
       committed = true;
       if (existingCreatedAt && existingCreatedAt.size > 0) {
@@ -475,7 +501,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       updateSourceBookCount(source.id);
       updateSourceIndexedAt(source.id);
       if (converting) {
-        const result = await moveConvertedFolderUserData(source.id, convertRefs);
+        const result = await moveConvertedFolderUserData(source.id, convertRefs, convertCreatedAt);
         db.prepare('DELETE FROM meta WHERE key = ?').run(convertKey);
         logSystemEvent('info', 'index', 'folder source converted to Calibre library', { sourceId: source.id, name: sourceLabel, ...result });
       }

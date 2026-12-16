@@ -7,10 +7,15 @@ import { config } from './config.js';
 import { db, getSourceById } from './db.js';
 import { statSyncCached } from './utils/fs-probe.js';
 import { getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook } from './inpx.js';
-import { readArchiveEntryBuffer, ARCHIVE_ENTRY_NOT_FOUND, MAX_ARCHIVE_ENTRY_SIZE } from './archives.js';
+import {
+  readArchiveEntryBuffer,
+  readZipEntryFromBuffer,
+  isTransientArchiveError,
+  ARCHIVE_ENTRY_NOT_FOUND
+} from './archives.js';
 import { isSevenZipPath } from './seven-zip.js';
 import { detectImageMimeFromBuffer } from './services/cover.js';
-import { coverRenderLimiter, createTaskLimiter } from './services/heavy-task-limiter.js';
+import { coverRenderLimiter, createTaskLimiter, isServerBusyError } from './services/heavy-task-limiter.js';
 import { getSharp } from './services/sharp-loader.js';
 import {
   readFlibustaAnnotation,
@@ -162,6 +167,8 @@ const COVER_RENDER_TOOL_PROBE_TIMEOUT_MS = 3_000;
 const COVER_RENDER_MAX_BYTES = 10 * 1024 * 1024;
 
 let _coverRenderToolsPromise = null;
+let _coverRenderToolsExpiresAt = 0;
+const COVER_RENDER_TOOLS_CACHE_MS = 30_000;
 
 async function probeBinary(cmd, args) {
   try {
@@ -253,8 +260,12 @@ function windowsToolCandidates(kind) {
   return existingPaths(candidates);
 }
 
-/** Detect available CLI tools for PDF/DJVU first-page cover rendering (cached once per process). */
+/** Detect available CLI tools for PDF/DJVU first-page cover rendering (short-lived cache). */
 export function detectCoverRenderTools() {
+  if (_coverRenderToolsExpiresAt && Date.now() >= _coverRenderToolsExpiresAt) {
+    _coverRenderToolsPromise = null;
+    _coverRenderToolsExpiresAt = 0;
+  }
   if (!_coverRenderToolsPromise) {
     const isWin = process.platform === 'win32';
     const pdftoppmCandidates = [
@@ -278,12 +289,14 @@ export function detectCoverRenderTools() {
       probeFirstBinary(gsCandidates),
       probeFirstBinary(ddjvuCandidates)
     ]).then(([pdftoppm, gs, ddjvu]) => ({ pdftoppm, gs, ddjvu }));
+    _coverRenderToolsExpiresAt = Date.now() + COVER_RENDER_TOOLS_CACHE_MS;
   }
   return _coverRenderToolsPromise;
 }
 
 export function resetCoverRenderToolsCache() {
   _coverRenderToolsPromise = null;
+  _coverRenderToolsExpiresAt = 0;
   djvuMetadataTool = null;
   failedCoverRenderCache.clear();
 }
@@ -313,7 +326,8 @@ export async function readDjvuMetadata(filePath) {
         { windowsHide: true, timeout: 5000, maxBuffer: 256 * 1024 });
       return parseDjvuMetadata(stdout);
     });
-  } catch {
+  } catch (error) {
+    if (isServerBusyError(error)) throw error;
     return null;
   }
 }
@@ -392,7 +406,14 @@ async function tryRenderLooseDocumentCover(book, loosePath, bookExt) {
   if (!loosePath || (bookExt !== 'pdf' && bookExt !== 'djvu' && bookExt !== 'djv')) return null;
   const failTs = failedCoverRenderCache.get(book.id);
   if (failTs && Date.now() - failTs < FAILED_EXTRACT_TTL_MS) return null;
-  const rendered = await renderDocumentFirstPageCover(loosePath, bookExt);
+  let rendered;
+  try {
+    rendered = await renderDocumentFirstPageCover(loosePath, bookExt);
+  } catch (error) {
+    // Queue saturation / timeout is transient — do not poison the negative cache for 10 minutes.
+    if (isServerBusyError(error)) return null;
+    throw error;
+  }
   if (rendered) {
     failedCoverRenderCache.delete(book.id);
     return rendered;
@@ -414,6 +435,11 @@ async function tryRenderLooseDocumentCover(book, loosePath, bookExt) {
 const _rangeArchiveCache = new Map();
 const RANGE_CACHE_TTL = 120_000;
 const RANGE_ARCHIVE_NAME_RE = /^(.+)-(\d+)-(\d+)\.(zip|7z)$/i;
+/** Sidecar/service directories that can contain archives with the same range names (covers, images). */
+const RANGE_ARCHIVE_SKIP_DIRS = new Set([
+  'covers', 'images', 'etc', '.unwanted',
+  'node_modules', '.git', 'data', 'runtime', 'tmp', 'cover-thumb-cache'
+]);
 
 function readRangeArchives(dir, into) {
   try {
@@ -430,6 +456,8 @@ function scanRangeArchiveDirs(root) {
   const dirs = [root];
   try {
     for (const f of fs.readdirSync(root)) {
+      if (f.startsWith('.')) continue;
+      if (RANGE_ARCHIVE_SKIP_DIRS.has(f.toLowerCase())) continue;
       const abs = path.join(root, f);
       try { if (statSyncCached(abs)?.isDirectory()) dirs.push(abs); } catch { /* skip */ }
     }
@@ -535,8 +563,9 @@ async function readNestedArchiveBookBuffer(archivePath, book) {
   let nested;
   try {
     nested = await readArchiveEntryBuffer(archivePath, `${book.fileName}.zip`);
-  } catch {
-    return null;
+  } catch (err) {
+    if (err?.code === ARCHIVE_ENTRY_NOT_FOUND) return null;
+    throw err;
   }
   let dir;
   try {
@@ -553,14 +582,11 @@ async function readNestedArchiveBookBuffer(archivePath, book) {
     files.find((f) => normPath(f.path).endsWith(`/${wanted}`)) ||
     (alone ? files[0] : null);
   if (!entry) return null;
-  if (entry.uncompressedSize > MAX_ARCHIVE_ENTRY_SIZE) {
-    throw new Error(
-      `Book file too large: ${(entry.uncompressedSize / (1024 * 1024)).toFixed(1)} MB`
-    );
-  }
   try {
-    return await entry.buffer();
-  } catch {
+    return await readZipEntryFromBuffer(nested, entry.path);
+  } catch (err) {
+    if (err?.code === ARCHIVE_ENTRY_NOT_FOUND) return null;
+    if (isTransientArchiveError(err)) throw err;
     return null;
   }
 }
@@ -587,8 +613,26 @@ async function readDirectFile(book) {
   return fs.promises.readFile(filePath);
 }
 
+/** Extract the first FB2 entry from a `.fbz` (ZIP with FB2 inside) without trusting its sizes. */
+export async function readFbzFb2Buffer(buffer) {
+  const directory = await unzipper.Open.buffer(buffer);
+  const fb2Entry = (directory.files || []).find(
+    (entry) => entry.type !== 'Directory' && String(entry.path || '').toLowerCase().endsWith('.fb2')
+  );
+  if (!fb2Entry) {
+    const error = new Error('FBZ archive contains no .fb2 entry');
+    error.code = 'FBZ_ENTRY_NOT_FOUND';
+    throw error;
+  }
+  return readZipEntryFromBuffer(buffer, fb2Entry.path);
+}
+
 export async function readBookXml(book) {
   const buffer = await readBookBuffer(book);
+  const ext = String(book?.ext || '').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
+  if (ext === 'fbz') {
+    return decodeFb2BufferToString(await readFbzFb2Buffer(buffer));
+  }
   return decodeFb2BufferToString(buffer);
 }
 
@@ -684,7 +728,8 @@ async function extractBookDetails(book) {
   let annotation = annotationMatch ? decodeXml(annotationMatch[1]) : '';
   if (annotation.includes('\uFFFD')) annotation = '';
 
-  const isFb2 = String(book?.ext || 'fb2').toLowerCase() === 'fb2';
+  const bookExt = String(book?.ext || 'fb2').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
+  const isFb2 = bookExt === 'fb2' || bookExt === 'fbz';
   const { publishYear, isbn } = isFb2 ? extractPublishInfo(xml) : { publishYear: null, isbn: '' };
 
   return { title, annotation, cover, publishYear, isbn };
@@ -933,8 +978,26 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
       if (nearCover) return { ...cached, cover: nearCover };
       if (!skipCoverAugment) {
         const loosePath = looseFolderBookPath(book);
-        const bookExt = String(book.ext || '').toLowerCase().replace(/^\./, '');
-        const rendered = await tryRenderLooseDocumentCover(book, loosePath, bookExt);
+        const cachedExt = String(book.ext || '').toLowerCase().replace(/^\./, '');
+        // Zip comics carry their cover in the first page: the cheap invalidation path drops
+        // book_details_cache.cover_data, so restore it from the still-fresh archive instead of
+        // leaving the book without a cover until a full reindex.
+        if (loosePath && (cachedExt === 'cbz' || cachedExt === 'cbr')) {
+          const sidecar = await readFolderBookSidecarDetails(loosePath, book.ext).catch(() => null);
+          if (sidecar?.cover?.data?.length) {
+            try {
+              db.prepare(`
+                UPDATE book_details_cache
+                SET cover_content_type = ?, cover_data = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE book_id = ?
+              `).run(sidecar.cover.contentType || null, sidecar.cover.data, book.id);
+            } catch {
+              /* cache update is optional */
+            }
+            return { ...cached, cover: sidecar.cover };
+          }
+        }
+        const rendered = await tryRenderLooseDocumentCover(book, loosePath, cachedExt);
         if (rendered) {
           try {
             db.prepare(`

@@ -41,7 +41,7 @@ function readFolderAttention(sourceId) {
   }
 }
 
-export function registerAdminSourcesRoutes(app, { operationsState, getCachedStats, renderAdminSources }) {
+export function registerAdminSourcesRoutes(app, { operationsState, getCachedStats, renderAdminSources, onCoverToolsInstalled = null }) {
   app.get('/admin/sources', requireAdminWeb, asyncHandler(async (req, res) => {
     const stats = getCachedStats();
     const sources = getSources().map((s) => ({
@@ -50,7 +50,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
       scanReport: getSourceScanReport(s.id),
       attentionReport: s.type === 'folder' ? readFolderAttention(s.id) : null
     }));
-    const coverToolsStatus = await refreshCoverToolsStatus();
+    const coverToolsStatus = await refreshCoverToolsStatus({ forceProbe: true });
     res.send(renderAdminSources({
       user: req.user, stats, indexStatus: getIndexStatus(), sources,
       flash: String(req.query.flash || ''), csrfToken: req.csrfToken || '',
@@ -315,7 +315,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
     try {
       const target = ['pdf', 'djvu', 'all'].includes(String(req.body?.target || '')) ? String(req.body.target) : 'all';
       if (isJson) {
-        const started = startInstallMissingCoverTools({ target });
+        const started = startInstallMissingCoverTools({ target, onInstalled: onCoverToolsInstalled });
         logSystemEvent('info', 'settings', 'cover tools install started', {
           actor: req.user.username,
           target,
@@ -324,6 +324,13 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
         return res.status(202).json({ ok: true, status: started.status });
       }
       const result = await installMissingCoverTools({ target });
+      if (result.ok && result.installed?.length) {
+        try {
+          onCoverToolsInstalled?.(result);
+        } catch {
+          /* cache invalidation / IPC is best-effort */
+        }
+      }
       logSystemEvent(result.ok ? 'info' : 'warn', 'settings', 'cover tools install', {
         actor: req.user.username,
         target,

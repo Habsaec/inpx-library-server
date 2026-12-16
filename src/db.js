@@ -1890,7 +1890,12 @@ WHERE rp.progress >= 99
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_sources_change
       AFTER UPDATE OF enabled ON sources WHEN OLD.enabled IS NOT NEW.enabled BEGIN
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
+        DELETE FROM active_book_ids WHERE book_id IN (SELECT id FROM books WHERE source_id = NEW.id)
+          AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
+        INSERT OR IGNORE INTO active_book_ids(book_id)
+          SELECT id FROM active_books WHERE source_id = NEW.id
+            AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
+        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty = 2;
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_genres_insert
       AFTER INSERT ON book_genres BEGIN

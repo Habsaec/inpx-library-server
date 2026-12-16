@@ -38,14 +38,13 @@ export function sanitizeOpfXml(xml) {
   return String(xml || '').replace(ILLEGAL_XML_CHARS_RE, '');
 }
 
-const GARBAGE_OPF_TITLE_RE = /^(CH\d+|Chap\d+|App\w*|INDEX|TOC|Preface|Biblio|DEFAULT)$/i;
+const GARBAGE_OPF_TITLE_RE = /^(?:CH\d+|Chap\d+|App(?:endix)?(?:\s*[A-Z]|\d{1,3})?|INDEX|TOC|Preface|Biblio|DEFAULT)$/i;
 
 /** Detect placeholder/garbage OPF titles so callers fall back to embedded metadata or filename. */
 export function isGarbageOpfTitle(title) {
   const s = String(title || '').trim();
   if (!s) return false;
-  if (s.length < 3) return true;
-  if (!/\p{L}{2,}/u.test(s)) return true;
+  if (!/[\p{L}\p{N}]/u.test(s)) return true;
   if (GARBAGE_OPF_TITLE_RE.test(s)) return true;
   return false;
 }
@@ -668,8 +667,8 @@ export function folderSeriesMetadata(relativePath) {
 /* ---------- Детали книги (страница книги, обложка) ---------- */
 
 /** Отдельные файлы книг папочного источника (как в folder-indexer: SUPPORTED_EXTENSIONS + документы). */
-const FOLDER_BOOK_EXTS = new Set(['fb2', 'epub', 'mobi', 'azw3', ...DOCUMENT_FORMATS]);
-const isFolderBookFileName = (name) => FOLDER_BOOK_EXTS.has(path.extname(name).slice(1).toLowerCase());
+const FOLDER_BOOK_EXTS = new Set(['fb2', 'fbz', 'epub', 'mobi', 'azw3', 'cb7', ...DOCUMENT_FORMATS]);
+export const isFolderBookFileName = (name) => FOLDER_BOOK_EXTS.has(path.extname(name).slice(1).toLowerCase());
 
 /**
  * Аннотация / год / ISBN / обложка отдельного файла папочного источника не из самой книги:

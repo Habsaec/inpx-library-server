@@ -239,7 +239,13 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
           progressEl.style.display = '';
           if (btn) { btn.disabled = false; btn.textContent = labelInstall; }
         } else {
-          progressEl.style.display = 'none';
+          if (p.phase === 'done' && p.message) {
+            progressEl.textContent = p.message;
+            progressEl.style.display = '';
+          } else {
+            progressEl.style.display = 'none';
+          }
+          if (btn) { btn.disabled = false; btn.textContent = labelInstall; }
         }
       }
 
@@ -247,11 +253,14 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
         fetch('/admin/sources/cover-tools-status', { headers: { Accept: 'application/json' } })
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (data) {
-            if (!data) return;
+            if (!data) {
+              timer = setTimeout(poll, 2000);
+              return;
+            }
             renderProgress(data.progress);
             if (data.installing || (data.progress && data.progress.running)) {
               timer = setTimeout(poll, 1500);
-            } else if (data.progress && data.progress.phase === 'done') {
+            } else if (data.progress && data.progress.phase === 'done' && data.progress.ok !== false) {
               window.location.reload();
             }
           })

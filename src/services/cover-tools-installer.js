@@ -5,19 +5,29 @@
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { db } from '../db.js';
+import { randomUUID } from 'node:crypto';
+import { db, getMeta, setMeta, deleteMeta } from '../db.js';
 import { detectCoverRenderTools, resetCoverRenderToolsCache } from '../fb2.js';
 
 const execFileAsync = promisify(execFile);
 const PROBE_TIMEOUT_MS = 3_000;
 const INSTALL_TIMEOUT_MS = 5 * 60_000;
+const INSTALL_LEASE_MS = 90_000;
+const INSTALL_HEARTBEAT_MS = 30_000;
+const INSTALLER_CAP_CACHE_MS = 30_000;
+const INSTALL_LEASE_KEY = 'cover_tools_install_lock';
+const INSTALL_STATE_KEY = 'cover_tools_install_state';
 
 let _cachedTools = { pdftoppm: null, gs: null, ddjvu: null };
 let _cachedInstallerCap = null;
 let _installerCapPromise = null;
+let _installerCapAt = 0;
 let _probeStarted = false;
 let _installing = false;
 let _installPromise = null;
+let _activeLeaseToken = null;
+let _leaseHeartbeat = null;
+let _lastAppliedInstallMarker = null;
 let _installProgress = {
   running: false,
   phase: 'idle',
@@ -27,6 +37,126 @@ let _installProgress = {
   message: '',
   ok: null
 };
+
+function parseStoredJson(raw) {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function readInstallLease() {
+  try {
+    return parseStoredJson(getMeta(INSTALL_LEASE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function installLeaseActive(now = Date.now()) {
+  const lease = readInstallLease();
+  return Boolean(lease?.token && Number(lease.expiresAt) > now);
+}
+
+function tryAcquireInstallLease() {
+  const token = `${process.pid}:${randomUUID()}`;
+  const now = Date.now();
+  let acquired = false;
+  try {
+    db.transaction(() => {
+      const lease = readInstallLease();
+      if (lease?.token && Number(lease.expiresAt) > now) return;
+      setMeta(INSTALL_LEASE_KEY, JSON.stringify({ token, expiresAt: now + INSTALL_LEASE_MS, ownerPid: process.pid }));
+      acquired = true;
+    }).immediate();
+  } catch (err) {
+    if (err?.code === 'SQLITE_BUSY' || err?.code === 'SQLITE_LOCKED') return null;
+    // Unit tools / a not-yet-initialized DB: the in-process _installing guard
+    // still gives single-flight semantics for this worker.
+    return `local:${token}`;
+  }
+  return acquired ? token : null;
+}
+
+function renewInstallLease(token) {
+  if (!token || _activeLeaseToken !== token) return;
+  try {
+    const lease = readInstallLease();
+    if (lease?.token === token) {
+      setMeta(INSTALL_LEASE_KEY, JSON.stringify({ ...lease, expiresAt: Date.now() + INSTALL_LEASE_MS }));
+    }
+  } catch {
+    /* the next renew/finalizer can recover; an expired lease just allows a retry */
+  }
+}
+
+function releaseInstallLease(token) {
+  if (!token) return;
+  try {
+    const lease = readInstallLease();
+    if (lease?.token === token) deleteMeta(INSTALL_LEASE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function startLeaseHeartbeat(token) {
+  stopLeaseHeartbeat();
+  _activeLeaseToken = token;
+  _leaseHeartbeat = setInterval(() => renewInstallLease(token), INSTALL_HEARTBEAT_MS);
+  _leaseHeartbeat.unref?.();
+}
+
+function stopLeaseHeartbeat() {
+  if (_leaseHeartbeat) clearInterval(_leaseHeartbeat);
+  _leaseHeartbeat = null;
+}
+
+function readSharedInstallState() {
+  try {
+    return parseStoredJson(getMeta(INSTALL_STATE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function writeSharedInstallState(state) {
+  try {
+    setMeta(INSTALL_STATE_KEY, JSON.stringify(state));
+  } catch {
+    /* installation still works; another worker just won't see progress */
+  }
+}
+
+function applyCompletedInstallIfNew(state) {
+  if (!state || state.phase !== 'done' || !state.ok) return false;
+  const marker = String(state.revision || state.updatedAt || '');
+  if (!marker || marker === _lastAppliedInstallMarker) return false;
+  _lastAppliedInstallMarker = marker;
+  // Tools were installed by another worker/process: forget the old negative
+  // probe result and capability cache before answering the next status poll.
+  resetCoverRenderToolsCache();
+  _installerCapPromise = null;
+  _cachedInstallerCap = null;
+  return true;
+}
+
+function setProgress(patch) {
+  _installProgress = { ..._installProgress, ...patch };
+  const state = {
+    ..._installProgress,
+    updatedAt: Date.now(),
+    owner: _activeLeaseToken || null
+  };
+  writeSharedInstallState(state);
+  if (state.phase === 'done' && state.ok && state.revision) {
+    _lastAppliedInstallMarker = String(state.revision);
+  }
+  return _installProgress;
+}
 
 function windowsWingetEnv() {
   const localAppData = process.env.LOCALAPPDATA;
@@ -94,21 +224,41 @@ export function buildCoverToolsStatus(tools, cap, installing = _installing) {
   const djvuTool = tools?.ddjvu || null;
   const pdfAvailable = Boolean(pdfTool);
   const djvuAvailable = Boolean(djvuTool);
+  const shared = readSharedInstallState();
+  const localActive = Boolean(_installing || _installProgress.running);
+  const sharedActive = installLeaseActive();
+  const effectiveInstalling = Boolean(installing || localActive || sharedActive);
+  const progress = localActive || !shared ? { ..._installProgress } : { ...shared };
+  delete progress.owner;
+  delete progress.updatedAt;
   return {
     pdf: { available: pdfAvailable, tool: shortToolName(pdfTool) },
     djvu: { available: djvuAvailable, tool: shortToolName(djvuTool) },
     allAvailable: pdfAvailable && djvuAvailable,
     canInstall: Boolean(cap?.canInstall),
-    installing: Boolean(installing),
+    installing: effectiveInstalling,
     installHint: cap?.installHint || 'sudo apt-get update && sudo apt-get install -y poppler-utils djvulibre-bin',
-    progress: { ..._installProgress }
+    progress
   };
 }
 
 /** Refresh cached tool & installer capability detection asynchronously (fast after first probe). */
-export async function refreshCoverToolsStatus() {
+export async function refreshCoverToolsStatus({ forceProbe = false } = {}) {
   _probeStarted = true;
+  const shared = readSharedInstallState();
+  applyCompletedInstallIfNew(shared);
+  const now = Date.now();
+  if (forceProbe) {
+    // Manual installs (brew / sudo apt-get) are the only path on macOS and
+    // non-root Linux. Re-probe when the admin opens/reloads Sources instead
+    // of keeping the first negative result for the lifetime of the process.
+    if (!installLeaseActive()) resetCoverRenderToolsCache();
+    _installerCapPromise = null;
+  } else if (_installerCapPromise && now - _installerCapAt >= INSTALLER_CAP_CACHE_MS) {
+    _installerCapPromise = null;
+  }
   if (!_installerCapPromise) {
+    _installerCapAt = now;
     _installerCapPromise = detectInstallerCapability().catch(() => ({
       canInstall: false,
       installer: null,
@@ -132,14 +282,16 @@ export function getCoverToolsStatus() {
   if (!_probeStarted) {
     void refreshCoverToolsStatus();
   }
+  const shared = readSharedInstallState();
+  applyCompletedInstallIfNew(shared);
   return buildCoverToolsStatus(_cachedTools, _cachedInstallerCap, _installing);
 }
 
 /**
  * Install missing PDF/DJVU cover-rendering CLI tools when supported by the current OS/environment.
- * Single-flight guarded so concurrent requests never spawn duplicate installers.
+ * Single-flight guarded locally and through a short SQLite lease shared by cluster workers.
  */
-export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
+export async function installMissingCoverTools({ target = 'all', _deps, _leaseToken } = {}) {
   if (_installing) {
     return {
       ok: false,
@@ -149,7 +301,30 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
     };
   }
 
+  const leaseToken = _leaseToken || tryAcquireInstallLease();
+  if (!leaseToken) {
+    return {
+      ok: false,
+      installed: [],
+      message: 'Installation is already in progress',
+      status: getCoverToolsStatus()
+    };
+  }
+
   _installing = true;
+  startLeaseHeartbeat(leaseToken);
+  if (!_installProgress.running) {
+    setProgress({
+      running: true,
+      phase: 'starting',
+      currentTool: null,
+      doneCount: 0,
+      total: 0,
+      message: '',
+      ok: null,
+      revision: null
+    });
+  }
   try {
     const execFn = _deps?.execFileAsync || execFileAsync;
     const detectToolsFn = _deps?.detectCoverRenderTools || detectCoverRenderTools;
@@ -167,6 +342,16 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
     const needDjvu = wantDjvu && !currentTools?.ddjvu;
 
     if (!needPdf && !needDjvu) {
+      setProgress({
+        running: false,
+        phase: 'done',
+        currentTool: null,
+        doneCount: 0,
+        total: 0,
+        message: 'All requested cover tools are already installed',
+        ok: true,
+        revision: null
+      });
       return {
         ok: true,
         installed: [],
@@ -176,10 +361,21 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
     }
 
     if (!cap?.canInstall || !cap?.installer) {
+      const message = cap?.installHint || 'Automatic installation is not available in this environment';
+      setProgress({
+        running: false,
+        phase: 'error',
+        currentTool: null,
+        doneCount: 0,
+        total: 0,
+        message,
+        ok: false,
+        revision: null
+      });
       return {
         ok: false,
         installed: [],
-        message: cap?.installHint || 'Automatic installation is not available in this environment',
+        message,
         status: buildCoverToolsStatus(currentTools, cap, false)
       };
     }
@@ -191,7 +387,7 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
       const pkgs = [];
       if (needPdf) pkgs.push({ key: 'pdf', id: 'oschwartz10612.Poppler' });
       if (needDjvu) pkgs.push({ key: 'djvu', id: 'DjVuLibre.DjView' });
-      _installProgress = {
+      setProgress({
         running: true,
         phase: 'installing',
         currentTool: pkgs[0]?.id || null,
@@ -199,9 +395,9 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
         total: pkgs.length,
         message: '',
         ok: null
-      };
+      });
       for (const pkg of pkgs) {
-        _installProgress = { ..._installProgress, currentTool: pkg.id };
+        setProgress({ currentTool: pkg.id });
         try {
           await execFn(
             'cmd.exe',
@@ -212,14 +408,14 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
         } catch (err) {
           errors.push(`${pkg.id}: ${err?.message || 'install failed'}`);
         }
-        _installProgress = { ..._installProgress, doneCount: _installProgress.doneCount + 1 };
+        setProgress({ doneCount: (Number(_installProgress.doneCount) || 0) + 1 });
       }
     } else if (cap.installer === 'apt-get') {
       const aptPkgs = [];
       if (needPdf) aptPkgs.push('poppler-utils');
       if (needDjvu) aptPkgs.push('djvulibre-bin');
       const aptEnv = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
-      _installProgress = {
+      setProgress({
         running: true,
         phase: 'installing',
         currentTool: aptPkgs.join(', '),
@@ -227,7 +423,7 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
         total: aptPkgs.length,
         message: '',
         ok: null
-      };
+      });
       try {
         await execFn('apt-get', ['update'], { timeout: INSTALL_TIMEOUT_MS, windowsHide: true, env: aptEnv });
         await execFn('apt-get', ['install', '-y', '--no-install-recommends', ...aptPkgs], {
@@ -237,7 +433,7 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
         });
         if (needPdf) installed.push('pdf');
         if (needDjvu) installed.push('djvu');
-        _installProgress = { ..._installProgress, doneCount: aptPkgs.length };
+        setProgress({ doneCount: aptPkgs.length });
       } catch (err) {
         errors.push(err?.message || 'apt-get install failed');
       }
@@ -267,15 +463,16 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
       ? errors.join('; ')
       : (installed.length ? `Installed: ${installed.join(', ')}` : 'Done');
     const ok = errors.length === 0;
-    _installProgress = {
+    const revision = ok && installed.length ? `${Date.now()}:${randomUUID()}` : null;
+    setProgress({
       running: false,
       phase: ok ? 'done' : 'error',
       currentTool: null,
-      doneCount: _installProgress.total,
-      total: _installProgress.total,
+      doneCount: Number(_installProgress.total) || 0,
       message: resultMessage,
-      ok
-    };
+      ok,
+      revision
+    });
     const freshStatus = buildCoverToolsStatus(freshTools, cap, false);
 
     if (!ok) {
@@ -293,9 +490,12 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
       status: freshStatus
     };
   } finally {
+    stopLeaseHeartbeat();
+    releaseInstallLease(leaseToken);
     _installing = false;
-    _installProgress = { ..._installProgress, running: false };
     _installPromise = null;
+    if (_installProgress.running) setProgress({ running: false });
+    _activeLeaseToken = null;
   }
 }
 
@@ -303,27 +503,48 @@ export async function installMissingCoverTools({ target = 'all', _deps } = {}) {
  * Start installing missing cover tools in the background (single-flight).
  * Returns immediately with `{ started, status }` so UI can poll progress.
  */
-export function startInstallMissingCoverTools({ target = 'all', _deps } = {}) {
-  if (_installPromise) {
+export function startInstallMissingCoverTools({ target = 'all', _deps, onInstalled } = {}) {
+  if (_installPromise || installLeaseActive()) {
     return { started: false, status: getCoverToolsStatus() };
   }
-  _installProgress = {
+  const leaseToken = tryAcquireInstallLease();
+  if (!leaseToken) {
+    return { started: false, status: getCoverToolsStatus() };
+  }
+  _activeLeaseToken = leaseToken;
+  setProgress({
     running: true,
     phase: 'starting',
     currentTool: null,
     doneCount: 0,
     total: 0,
     message: '',
-    ok: null
-  };
-  _installPromise = installMissingCoverTools({ target, _deps }).catch((err) => {
-    _installProgress = {
-      ..._installProgress,
-      running: false,
-      phase: 'error',
-      message: err?.message || 'install failed',
-      ok: false
-    };
+    ok: null,
+    revision: null
   });
+  const job = installMissingCoverTools({ target, _deps, _leaseToken: leaseToken })
+    .then((result) => {
+      if (result?.ok && result.installed?.length) {
+        try {
+          onInstalled?.(result);
+        } catch {
+          /* cache invalidation / IPC is best-effort */
+        }
+      }
+      return result;
+    })
+    .catch((err) => {
+      setProgress({
+        running: false,
+        phase: 'error',
+        currentTool: null,
+        message: err?.message || 'install failed',
+        ok: false
+      });
+    });
+  _installPromise = job;
+  job.finally(() => {
+    if (_installPromise === job) _installPromise = null;
+  }).catch(() => {});
   return { started: true, status: getCoverToolsStatus() };
 }

@@ -112,6 +112,9 @@ test('folder source → Calibre library: user data moves to Calibre books by fil
   db.prepare('INSERT INTO reading_positions(username, book_id, position, progress) VALUES(?, ?, ?, ?)').run(USER, oldMobi, 'mobi-pos', 70);
   db.prepare('INSERT INTO bookmarks(username, book_id) VALUES(?, ?)').run(USER, oldMobi);
   db.prepare('INSERT INTO read_books(username, book_id) VALUES(?, ?)').run(USER, oldFb2);
+  db.prepare('UPDATE books SET created_at = ? WHERE id = ?').run('2020-02-03 04:05:06', oldEpub);
+  db.prepare('UPDATE books SET created_at = ? WHERE id = ?').run('2021-03-04 05:06:07', oldMobi);
+  db.prepare('UPDATE books SET created_at = ? WHERE id = ?').run('2019-01-02 03:04:05', oldFb2);
 
   const converted = convertFolderSourceToCalibre(folder.id);
   assert.equal(converted.type, 'calibre');
@@ -125,6 +128,10 @@ test('folder source → Calibre library: user data moves to Calibre books by fil
     'the primary format wins a position conflict');
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM bookmarks WHERE username = ? AND book_id = ?').get(USER, newA).c, 1, 'MOBI file data → same book');
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM read_books WHERE username = ? AND book_id = ?').get(USER, newB).c, 1);
+  assert.equal(db.prepare('SELECT created_at FROM books WHERE id = ?').get(newA).created_at, '2020-02-03 04:05:06',
+    'conversion keeps the earliest first-added timestamp across the book formats');
+  assert.equal(db.prepare('SELECT created_at FROM books WHERE id = ?').get(newB).created_at, '2019-01-02 03:04:05',
+    'conversion keeps first-added timestamp for a book without user data');
   for (const oldId of [oldEpub, oldMobi, oldFb2]) {
     for (const t of ['reading_positions', 'bookmarks', 'read_books']) {
       assert.equal(db.prepare(`SELECT COUNT(*) AS c FROM ${t} WHERE book_id = ?`).get(oldId).c, 0, `${t} left on ${oldId}`);

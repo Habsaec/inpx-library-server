@@ -72,6 +72,7 @@ export function createSourcesStore({
       archive_name TEXT NOT NULL DEFAULT '',
       file_name TEXT NOT NULL DEFAULT '',
       ext TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT '',
       detached_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     CREATE INDEX IF NOT EXISTS idx_detached_book_refs_match
@@ -85,6 +86,7 @@ export function createSourcesStore({
     if (!names.has('source_id')) db.exec('ALTER TABLE detached_book_refs ADD COLUMN source_id INTEGER');
     if (!names.has('size')) db.exec('ALTER TABLE detached_book_refs ADD COLUMN size INTEGER NOT NULL DEFAULT 0');
     if (!names.has('title_key')) db.exec("ALTER TABLE detached_book_refs ADD COLUMN title_key TEXT NOT NULL DEFAULT ''");
+    if (!names.has('created_at')) db.exec("ALTER TABLE detached_book_refs ADD COLUMN created_at TEXT NOT NULL DEFAULT ''");
     db.exec('CREATE INDEX IF NOT EXISTS idx_detached_book_refs_source ON detached_book_refs(source_id) WHERE source_id IS NOT NULL');
   }
 
@@ -278,8 +280,9 @@ export function createSourcesStore({
     db.transaction(() => {
       for (const table of USER_BOOK_TABLES) {
         const stmt = db.prepare(`
-          INSERT OR IGNORE INTO detached_book_refs(old_book_id, lib_id, archive_name, file_name, ext)
-          SELECT b.id, COALESCE(b.lib_id, ''), COALESCE(b.archive_name, ''), COALESCE(b.file_name, ''), COALESCE(b.ext, '')
+          INSERT OR IGNORE INTO detached_book_refs(old_book_id, lib_id, archive_name, file_name, ext, created_at)
+          SELECT b.id, COALESCE(b.lib_id, ''), COALESCE(b.archive_name, ''), COALESCE(b.file_name, ''), COALESCE(b.ext, ''),
+                 COALESCE(b.created_at, '')
           FROM books b
           WHERE ${all ? '1' : 'b.source_id = ?'} AND b.id IN (SELECT DISTINCT book_id FROM ${table})
         `);
@@ -324,6 +327,19 @@ export function createSourcesStore({
     }
   }
 
+  /** Keep the original first-added timestamp when a book moves to a new id. */
+  function carryBookCreatedAt(oldId, newId, oldCreatedAt) {
+    if (!newId || oldId === newId || !String(oldCreatedAt || '').trim()) return;
+    db.prepare(`
+      UPDATE books
+      SET created_at = CASE
+        WHEN created_at IS NULL OR TRIM(created_at) = '' OR created_at > ? THEN ?
+        ELSE created_at
+      END
+      WHERE id = ?
+    `).run(oldCreatedAt, oldCreatedAt, newId);
+  }
+
   /**
    * Переносит пользовательские данные со старых id книг удалённого источника на заново
    * проиндексированные книги источника sourceId (совпадение lib_id + archive + file + ext).
@@ -336,7 +352,7 @@ export function createSourcesStore({
     if (!db.prepare('SELECT 1 FROM detached_book_refs LIMIT 1').get()) return 0;
 
     const matchStmt = db.prepare(`
-      SELECT d.old_book_id AS oldId, MIN(b.id) AS newId
+      SELECT d.old_book_id AS oldId, MIN(b.id) AS newId, MAX(d.created_at) AS oldCreatedAt
       FROM books b
       CROSS JOIN detached_book_refs d
         ON d.lib_id = COALESCE(b.lib_id, '')
@@ -351,7 +367,7 @@ export function createSourcesStore({
     // Calibre: путь и формат книги меняются в Calibre (правка названия, новый основной формат), uuid — нет.
     // lib_id = calibre:<uuid> уникален, поэтому совпадения по нему одного достаточно.
     const calibreStmt = db.prepare(`
-      SELECT d.old_book_id AS oldId, MIN(b.id) AS newId
+      SELECT d.old_book_id AS oldId, MIN(b.id) AS newId, MAX(d.created_at) AS oldCreatedAt
       FROM detached_book_refs d
       JOIN books b ON b.lib_id = d.lib_id AND b.deleted = 0
        AND (d.source_id IS NULL OR d.source_id = b.source_id)
@@ -364,8 +380,11 @@ export function createSourcesStore({
 
     const dropRef = db.prepare('DELETE FROM detached_book_refs WHERE old_book_id = ?');
     db.transaction(() => {
-      for (const { oldId, newId } of matches) {
-        if (oldId !== newId) moveUserBookRows(oldId, newId);
+      for (const { oldId, newId, oldCreatedAt } of matches) {
+        if (oldId !== newId) {
+          moveUserBookRows(oldId, newId);
+          carryBookCreatedAt(oldId, newId, oldCreatedAt);
+        }
         dropRef.run(oldId);
       }
     })();
@@ -391,19 +410,18 @@ export function createSourcesStore({
   }
 
   /**
-   * Инкрементальная индексация папки: файл пропал (удалён, переименован или перенесён). Если по книге есть
-   * пользовательские данные — запоминает отпечаток, переживающий перенос (size + ext + title/authors + имя файла),
-   * и возвращает true. Вызывать до удаления книги; удалять — без FK-каскада (runWithForeignKeysOff).
+   * Инкрементальная индексация папки: файл пропал (удалён, переименован или перенесён). Запоминает отпечаток,
+   * переживающий перенос (size + ext + title/authors + имя файла), и created_at. Ссылки для книг без
+   * пользовательских данных тоже нужны: иначе переименование сбрасывает дату первого добавления и «Новинки».
    */
   function stashMovedFolderBookRef(bookId, sourceId) {
     // Лениво: books и reader_* создаются позже загрузки модуля.
     stashMovedRefStmt ||= db.prepare(`
-      INSERT OR IGNORE INTO detached_book_refs(old_book_id, lib_id, archive_name, file_name, ext, source_id, size, title_key)
+      INSERT OR IGNORE INTO detached_book_refs(old_book_id, lib_id, archive_name, file_name, ext, source_id, size, title_key, created_at)
       SELECT b.id, COALESCE(b.lib_id, ''), COALESCE(b.archive_name, ''), COALESCE(b.file_name, ''), COALESCE(b.ext, ''),
-             b.source_id, COALESCE(b.size, 0), ${TITLE_KEY_SQL}
+             b.source_id, COALESCE(b.size, 0), ${TITLE_KEY_SQL}, COALESCE(b.created_at, '')
       FROM books b
       WHERE b.id = ? AND b.source_id = ?
-        AND (${USER_BOOK_TABLES.map((t) => `EXISTS (SELECT 1 FROM ${t} WHERE book_id = b.id)`).join(' OR ')})
     `);
     return stashMovedRefStmt.run(bookId, Number(sourceId)).changes > 0;
   }
@@ -424,7 +442,8 @@ export function createSourcesStore({
     const sid = Number(sourceId);
     if (!Number.isFinite(sid)) return 0;
     const refs = db.prepare(`
-      SELECT old_book_id AS id, archive_name AS archiveName, file_name AS fileName, ext, size, title_key AS titleKey
+      SELECT old_book_id AS id, archive_name AS archiveName, file_name AS fileName, ext, size, title_key AS titleKey,
+             created_at AS createdAt
       FROM detached_book_refs WHERE source_id = ?
     `).all(sid);
     let moved = 0;
@@ -473,9 +492,11 @@ export function createSourcesStore({
       }
       if (pairs.length) {
         const dropRef = db.prepare('DELETE FROM detached_book_refs WHERE old_book_id = ?');
+        const createdAtByOld = new Map(refs.map((r) => [r.id, r.createdAt]));
         db.transaction(() => {
           for (const [oldId, newId] of pairs) {
             moveUserBookRows(oldId, newId);
+            carryBookCreatedAt(oldId, newId, createdAtByOld.get(oldId));
             dropRef.run(oldId);
           }
         })();

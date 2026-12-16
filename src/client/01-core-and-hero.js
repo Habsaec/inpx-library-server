@@ -822,6 +822,7 @@ function initBookFantlab() {
 
   const fantlabOn = root.dataset.fantlabEnabled === '1';
   const litresOn = root.dataset.litresEnabled === '1';
+  const canLink = root.dataset.fantlabCanLink === '1';
   const localTabBtn = root.querySelector('[data-fantlab-tab="local"]');
   let localReviewHtml = typeof root._localReviewHtml === 'string' ? root._localReviewHtml : '';
   const sources = [];
@@ -853,7 +854,9 @@ function initBookFantlab() {
     work: null,
     candidates: [],
     items: [],
-    totalCount: null
+    totalCount: null,
+    retryRefresh: false,
+    retryAuto: true
   });
 
   const sourceStates = {
@@ -868,6 +871,15 @@ function initBookFantlab() {
     if (json) h['Content-Type'] = 'application/json';
     if (csrf) h['X-CSRF-Token'] = csrf;
     return h;
+  }
+
+  async function readReviewError(r) {
+    let msg = uiT('book.fantlab.error');
+    try {
+      const err = await r.json();
+      if (err && typeof err.error === 'string' && err.error) msg = err.error;
+    } catch {}
+    return msg;
   }
 
   function formatInt(n) {
@@ -961,17 +973,19 @@ function initBookFantlab() {
         const ratingText = c.rating != null && Number.isFinite(Number(c.rating))
           ? `<span class="book-fantlab-cand-rating">★ ${escapeHtml(scale <= 5 ? Number(c.rating).toFixed(1) : Number(c.rating).toFixed(2))}/${scale}${c.voters ? ` (${escapeHtml(formatInt(c.voters))})` : ''}</span>`
           : '';
-        return `<button type="button" class="book-fantlab-candidate" data-fantlab-pick="${escapeHtml(String(c.workId))}">
+        const candidateMain = `
           <span class="book-fantlab-cand-main">
             <strong class="book-fantlab-cand-title">${escapeHtml(c.name || c.nameOrig || '')}</strong>
             ${c.nameOrig && c.nameOrig !== c.name ? `<span class="book-fantlab-cand-orig muted">${escapeHtml(c.nameOrig)}</span>` : ''}
             ${meta ? `<span class="book-fantlab-cand-meta muted">${escapeHtml(meta)}</span>` : ''}
           </span>
-          ${ratingText}
-        </button>`;
+          ${ratingText}`;
+        return canLink
+          ? `<button type="button" class="book-fantlab-candidate" data-fantlab-pick="${escapeHtml(String(c.workId))}">${candidateMain}</button>`
+          : `<div class="book-fantlab-candidate" style="cursor:default">${candidateMain}</div>`;
       }).join('');
       content = `<div class="book-fantlab-panel">
-        <div class="book-fantlab-pick-title">${escapeHtml(uiT('book.fantlab.pickTitle'))}</div>
+        <div class="book-fantlab-pick-title">${escapeHtml(uiT(canLink ? 'book.fantlab.pickTitle' : 'book.fantlab.pickTitleReadOnly'))}</div>
         <div class="book-fantlab-candidates">${rows}</div>
       </div>`;
     } else if (st.status === 'linked') {
@@ -1004,7 +1018,7 @@ function initBookFantlab() {
               <button type="button" class="book-fantlab-sort-btn${st.sort === 'date' ? ' is-active' : ''}" data-fantlab-sort="date">${escapeHtml(uiT('book.fantlab.sortDate'))}</button>
             </div>
             <button type="button" class="book-fantlab-action-btn" data-fantlab-refresh title="${escapeHtml(uiT('book.fantlab.refresh'))}">${escapeHtml(uiT('book.fantlab.refresh'))}</button>
-            <button type="button" class="book-fantlab-action-btn" data-fantlab-unlink title="${escapeHtml(uiT('book.fantlab.changeWork'))}">${escapeHtml(uiT('book.fantlab.changeWork'))}</button>
+            ${canLink ? `<button type="button" class="book-fantlab-action-btn" data-fantlab-unlink title="${escapeHtml(uiT('book.fantlab.changeWork'))}">${escapeHtml(uiT('book.fantlab.changeWork'))}</button>` : ''}
           </div>
         </div>
         <div class="book-fantlab-list" data-fantlab-list>${listHtml}</div>
@@ -1020,6 +1034,12 @@ function initBookFantlab() {
     if (!data || data.status === 'not_found') {
       st.status = 'not_found';
       st.loaded = true;
+      st.work = null;
+      st.items = [];
+      st.candidates = [];
+      st.hasMore = false;
+      st.totalCount = null;
+      st.errorMsg = '';
       if (src === activeSource) renderActiveSource();
       return;
     }
@@ -1027,6 +1047,11 @@ function initBookFantlab() {
       st.status = 'candidates';
       st.candidates = data.candidates || [];
       st.loaded = true;
+      st.work = null;
+      st.items = [];
+      st.hasMore = false;
+      st.totalCount = null;
+      st.errorMsg = '';
       if (src === activeSource) renderActiveSource();
       return;
     }
@@ -1038,6 +1063,8 @@ function initBookFantlab() {
       st.page = Number(rev.page) || 1;
       st.hasMore = Boolean(rev.hasMore);
       st.totalCount = rev.totalCount == null ? null : Number(rev.totalCount);
+      if (rev.sort === 'rating' || rev.sort === 'date') st.sort = rev.sort;
+      st.errorMsg = '';
       const incoming = Array.isArray(rev.items) ? rev.items : [];
       if (append) {
         st.items = st.items.concat(incoming);
@@ -1064,82 +1091,85 @@ function initBookFantlab() {
       return;
     }
     st.status = 'error';
-    st.errorMsg = '';
+    st.errorMsg = uiT('book.fantlab.error');
     if (src === activeSource) renderActiveSource();
   }
 
-  async function fetchSource(src, { page = 1, sort = sourceStates[src].sort, refresh = 0, append = false } = {}) {
+  async function fetchSource(src, { page = 1, sort = sourceStates[src].sort, refresh = 0, append = false, auto = true } = {}) {
     const st = sourceStates[src];
     if (st.loading) return;
     st.loading = true;
+    st.errorMsg = '';
+    let appendFailed = false;
     if (!append) {
       st.status = 'loading';
+      st.retryRefresh = Boolean(refresh);
+      st.retryAuto = auto !== false;
       if (src === activeSource) renderActiveSource();
     }
     try {
       const qs = new URLSearchParams({ page: String(page), sort, refresh: refresh ? '1' : '0' });
+      if (auto === false) qs.set('auto', '0');
       const r = await fetch(`${apiBookPath(bookId, src)}?${qs.toString()}`, { credentials: 'same-origin' });
       if (!r.ok) {
-        let msg = uiT('book.fantlab.error');
-        try {
-          const err = await r.json();
-          if (err && typeof err.error === 'string' && err.error) msg = err.error;
-        } catch {}
-        if (!append) {
-          st.status = 'error';
-          st.errorMsg = msg;
-          if (src === activeSource) renderActiveSource();
-        }
+        st.errorMsg = await readReviewError(r);
+        if (append) appendFailed = true;
+        else st.status = 'error';
         return;
       }
       const data = await r.json();
       applyPayload(src, data, append);
     } catch {
-      if (!append) {
-        st.status = 'error';
-        st.errorMsg = '';
-        if (src === activeSource) renderActiveSource();
-      }
+      st.errorMsg = uiT('book.fantlab.error');
+      if (append) appendFailed = true;
+      else st.status = 'error';
     } finally {
       st.loading = false;
+      if (src === activeSource && (append ? appendFailed : true)) renderActiveSource();
     }
   }
 
   async function linkWork(src, workId) {
     const st = sourceStates[src];
-    if (st.loading) return;
+    if (st.loading || !canLink) return;
     st.loading = true;
     st.status = 'loading';
+    st.errorMsg = '';
+    st.retryRefresh = false;
+    st.retryAuto = false;
     if (src === activeSource) renderActiveSource();
     try {
       const r = await fetch(apiBookPath(bookId, `${src}/link`), {
         method: 'POST',
         credentials: 'same-origin',
         headers: csrfHeaders(true),
-        body: JSON.stringify({ workId: Number(workId) })
+        body: JSON.stringify({ workId: Number(workId), sort: st.sort })
       });
       if (!r.ok) {
         st.status = 'error';
-        st.errorMsg = '';
-        if (src === activeSource) renderActiveSource();
+        st.errorMsg = await readReviewError(r);
         return;
       }
       const data = await r.json();
       applyPayload(src, data, false);
     } catch {
       st.status = 'error';
-      st.errorMsg = '';
-      if (src === activeSource) renderActiveSource();
+      st.errorMsg = uiT('book.fantlab.error');
     } finally {
       st.loading = false;
+      if (src === activeSource) renderActiveSource();
     }
   }
 
   async function unlinkWork(src) {
     const st = sourceStates[src];
-    if (st.loading) return;
+    if (st.loading || !canLink) return;
     st.loading = true;
     st.status = 'loading';
+    st.errorMsg = '';
+    st.retryRefresh = false;
+    st.retryAuto = false;
+    let deleted = false;
     if (src === activeSource) renderActiveSource();
     try {
       const r = await fetch(apiBookPath(bookId, `${src}/link`), {
@@ -1149,24 +1179,28 @@ function initBookFantlab() {
       });
       if (!r.ok) {
         st.status = 'error';
-        st.errorMsg = '';
-        if (src === activeSource) renderActiveSource();
+        st.errorMsg = await readReviewError(r);
         return;
       }
+      st.status = 'idle';
       st.work = null;
       st.items = [];
       st.page = 1;
       st.hasMore = false;
+      st.totalCount = null;
+      st.candidates = [];
       st.loaded = false;
+      deleted = true;
     } catch {
       st.status = 'error';
-      st.errorMsg = '';
-      if (src === activeSource) renderActiveSource();
+      st.errorMsg = uiT('book.fantlab.error');
+    } finally {
       st.loading = false;
-      return;
+      if (src === activeSource && !deleted) renderActiveSource();
     }
-    st.loading = false;
-    await fetchSource(src, { page: 1, sort: st.sort, refresh: 0, append: false });
+    if (deleted) {
+      await fetchSource(src, { page: 1, sort: st.sort, refresh: 0, append: false, auto: false });
+    }
   }
 
   root.addEventListener('click', (e) => {
@@ -1195,13 +1229,20 @@ function initBookFantlab() {
     if (!activeSource) return;
     const src = activeSource;
     const st = sourceStates[src];
+    if (st.loading) return;
     const pickBtn = e.target.closest('[data-fantlab-pick]');
     if (pickBtn) {
-      linkWork(src, pickBtn.dataset.fantlabPick);
+      if (canLink) linkWork(src, pickBtn.dataset.fantlabPick);
       return;
     }
     if (e.target.closest('[data-fantlab-retry]')) {
-      fetchSource(src, { page: 1, sort: st.sort, refresh: 0, append: false });
+      fetchSource(src, {
+        page: 1,
+        sort: st.sort,
+        refresh: st.retryRefresh ? 1 : 0,
+        append: false,
+        auto: st.retryAuto !== false
+      });
       return;
     }
     if (e.target.closest('[data-fantlab-refresh]')) {
@@ -1209,15 +1250,14 @@ function initBookFantlab() {
       return;
     }
     if (e.target.closest('[data-fantlab-unlink]')) {
-      unlinkWork(src);
+      if (canLink) unlinkWork(src);
       return;
     }
     const sortBtn = e.target.closest('[data-fantlab-sort]');
     if (sortBtn) {
       const nextSort = sortBtn.dataset.fantlabSort === 'date' ? 'date' : 'rating';
       if (nextSort !== st.sort) {
-        st.sort = nextSort;
-        fetchSource(src, { page: 1, sort: st.sort, refresh: 0, append: false });
+        fetchSource(src, { page: 1, sort: nextSort, refresh: 0, append: false });
       }
       return;
     }

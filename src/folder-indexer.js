@@ -38,7 +38,7 @@ import {
   bumpIndexNewBooks,
   repairBookJunctionLinks
 } from './inpx.js';
-import { getOrExtractBookDetails, detectDjvuMetadataTool, readDjvuMetadata } from './fb2.js';
+import { getOrExtractBookDetails, detectDjvuMetadataTool, readDjvuMetadata, readFbzFb2Buffer } from './fb2.js';
 import { prepareBookCatalogWriter } from './index-book-writer.js';
 import { DOCUMENT_FORMATS } from './utils/book-format.js';
 import {
@@ -159,6 +159,7 @@ const SUPPORTED_EXTENSIONS = new Set(['fb2', 'fbz', 'epub', 'mobi', 'azw3']);
 const LOOSE_ONLY_EXTENSIONS = new Set([...DOCUMENT_FORMATS, 'cb7']);
 
 const MAX_ATTENTION_ITEMS = 100;
+const normalizeAttentionPath = (value) => String(value || '').replace(/\\/g, '/');
 
 function createAttentionCollector() {
   const items = [];
@@ -167,7 +168,7 @@ function createAttentionCollector() {
     add(relPath, reason) {
       total += 1;
       if (items.length < MAX_ATTENTION_ITEMS) {
-        items.push({ path: String(relPath || '').replace(/\\/g, '/'), reason });
+        items.push({ path: normalizeAttentionPath(relPath), reason });
       }
     },
     snapshot() {
@@ -201,6 +202,7 @@ async function scanDirectory(rootPath, onScanTick = null, control = null, attent
   };
   const results = [];
   const containerArchives = [];
+  const readableDirs = [];
   const MAX_WALK_DEPTH = 100;
   const visitedInodes = new Set();
   const stack = [{ path: rootPath, depth: 0 }];
@@ -230,10 +232,11 @@ async function scanDirectory(rootPath, onScanTick = null, control = null, attent
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch (err) {
       hadReadErrors = true;
-      attention?.add(path.relative(rootPath, dir) || '.', 'read_error');
+      attention?.add(normalizeAttentionPath(path.relative(rootPath, dir)) || '.', 'read_error');
       console.warn(`[folder-indexer] Cannot read directory ${dir}: ${err.message}`);
       continue;
     }
+    readableDirs.push(normalizeAttentionPath(path.relative(rootPath, dir)) || '.');
     // OPF рядом с книгами берём из того же списка папки — без лишнего stat на каждую книгу.
     const fileNames = [];
     const bookFiles = [];
@@ -281,7 +284,7 @@ async function scanDirectory(rootPath, onScanTick = null, control = null, attent
       done: true
     });
   }
-  return { files: results, containerArchives, hadReadErrors };
+  return { files: results, containerArchives, hadReadErrors, readableDirs };
 }
 
 const LIST_ARCHIVES_LOG_EVERY = 200;
@@ -290,7 +293,7 @@ const ARCHIVE_SCAN_CONCURRENCY = Math.max(
   Math.min(6, Number.parseInt(String(process.env.ARCHIVE_SCAN_CONCURRENCY || ''), 10) || 3)
 );
 
-async function scanContainerArchives(rootPath, archives, onArchiveTick = null, control = null, attention = null) {
+export async function scanContainerArchives(rootPath, archives, onArchiveTick = null, control = null, attention = null) {
   const waitIfPaused = async () => {
     if (typeof control?.waitIfPaused === 'function') {
       await control.waitIfPaused();
@@ -302,6 +305,7 @@ async function scanContainerArchives(rootPath, archives, onArchiveTick = null, c
     }
   };
   const results = [];
+  const readableArchives = [];
   let hadListErrors = false;
   let listedCount = 0;
   let index = 0;
@@ -314,6 +318,7 @@ async function scanContainerArchives(rootPath, archives, onArchiveTick = null, c
         throwIfCancelled();
         await waitIfPaused();
         const listed = await listArchiveFiles(arch.fullPath);
+        readableArchives.push(normalizeAttentionPath(arch.relativePath));
         await yieldEventLoop();
         // Lightweight central-directory OPF matching for .zip containers only (never full-extract solid 7z).
         const zipDirMap = arch.ext === 'zip' ? new Map() : null;
@@ -326,13 +331,19 @@ async function scanContainerArchives(rootPath, archives, onArchiveTick = null, c
             const base = path.posix.basename(norm);
             let bucket = zipDirMap.get(dir);
             if (!bucket) {
-              bucket = { all: [], books: [], hasOpf: false };
+              bucket = { all: [], books: [], hasOpf: false, opfByName: new Map(), workNames: new Set() };
               zipDirMap.set(dir, bucket);
             }
             bucket.all.push(base);
-            if (base.toLowerCase().endsWith('.opf')) bucket.hasOpf = true;
+            if (base.toLowerCase().endsWith('.opf')) {
+              bucket.hasOpf = true;
+              bucket.opfByName.set(base.toLowerCase(), base);
+            }
             const ext = path.extname(base).slice(1).toLowerCase();
-            if (SUPPORTED_EXTENSIONS.has(ext)) bucket.books.push(base);
+            if (SUPPORTED_EXTENSIONS.has(ext)) {
+              bucket.books.push(base);
+              bucket.workNames.add(path.parse(base).name.toLowerCase());
+            }
           }
         }
         for (const entry of listed) {
@@ -346,7 +357,9 @@ async function scanContainerArchives(rootPath, archives, onArchiveTick = null, c
             const base = path.posix.basename(norm);
             const bucket = zipDirMap.get(dir);
             if (bucket?.hasOpf) {
-              const opfName = pickSidecarOpfName(bucket.all, base, bucket.books);
+              const ownKey = `${path.parse(base).name.toLowerCase()}.opf`;
+              const sharedOpf = bucket.workNames.size === 1 ? bucket.opfByName.get('metadata.opf') : null;
+              const opfName = bucket.opfByName.get(ownKey) || sharedOpf;
               if (opfName) {
                 const candidate = dir === '.' ? opfName : `${dir}/${opfName}`;
                 sidecarOpfEntry = normToRaw.get(candidate) || null;
@@ -386,12 +399,17 @@ async function scanContainerArchives(rootPath, archives, onArchiveTick = null, c
   });
   await Promise.all(workers);
   onArchiveTick?.({ listed: archives.length, totalArchives: archives.length, virtualFiles: results.length });
-  return { entries: results, hadListErrors };
+  return { entries: results, hadListErrors, readableArchives };
 }
 
 const TRAILING_FORMAT_TAG_RE = /(?:\s*(?:[-–—]\s*)?(?:[\[(](?:eBook|FB2|EPUB|PDF|DJVU|DJV)[\])]|(?<![\p{L}\d])(?:eBook|FB2|EPUB|PDF|DJVU|DJV)(?![\p{L}\d])))+\s*$/iu;
-const YEAR_TOKEN_RE = /(?<!\d)((?:19|20)\d{2})(?!\d)/;
-const MAGAZINE_ISSUE_RE = /^(.+?)\s*[-–—]\s*(?:№\s*)?(\d{1,3}(?:\s*[-–—]\s*\d{1,3})?)$/;
+const YEAR_TOKEN = '(?:19|20)\\d{2}';
+const SAFE_TRAILING_YEAR_RE = new RegExp(`\\s*[\\[(]\\s*(${YEAR_TOKEN})\\s*[\\])]\\s*$`);
+// Magazines: a year immediately before an issue number, or an issue number before a
+// parenthesized year. Requiring the left side to be a single dash-free phrase prevents
+// an ordinary "Author - Title - 02 (2010)" from being mistaken for a magazine.
+const MAGAZINE_YEAR_BEFORE_ISSUE_RE = new RegExp(`^([^-–—]+?)\\s+(${YEAR_TOKEN})\\s*[-–—]\\s*(?:№\\s*|#\\s*|No\\.?\\s*)?(\\d{1,3}(?:\\s*[-–—]\\s*\\d{1,3})?)$`, 'iu');
+const MAGAZINE_ISSUE_BEFORE_YEAR_RE = new RegExp(`^([^-–—]+?)\\s*[-–—]\\s*(?:№\\s*|#\\s*|No\\.?\\s*)?(\\d{1,3}(?:\\s*[-–—]\\s*\\d{1,3})?)\\s*[\\[(]\\s*(${YEAR_TOKEN})\\s*[\\])]\\s*$`, 'iu');
 
 const DOWNLOAD_SUFFIX = /_(?:rulit_me_\d+|litmir\.net_bid\d+(?:_original)?(?:_[a-f0-9]+)?)$/i;
 
@@ -412,49 +430,53 @@ export function parseFilenameMetadata(relativePath) {
   cleaned = cleaned.replace(TRAILING_FORMAT_TAG_RE, '').trim();
   if (!cleaned) cleaned = rawBaseName.trim();
 
-  // 2. Extract 4-digit year (1900-2099) as fallback publishYear and strip it when safe
-  // (never strip when the year is the entire title, e.g. "George Orwell - 1984" or "1984").
+  const asMagazineResult = (magTitle, issueRaw, yearRaw) => {
+    const year = Number.parseInt(yearRaw, 10);
+    const issue = issueRaw.replace(/\s*[-–—]\s*/g, '-').trim();
+    return {
+      title: `${magTitle.trim()} - №${issue} (${year})`,
+      authors: '',
+      series: '',
+      publishYear: year,
+      date: String(year),
+      unparseableName: false
+    };
+  };
+  const magYearFirst = cleaned.match(MAGAZINE_YEAR_BEFORE_ISSUE_RE);
+  if (magYearFirst) return asMagazineResult(magYearFirst[1], magYearFirst[3], magYearFirst[2]);
+  const magIssueFirst = cleaned.match(MAGAZINE_ISSUE_BEFORE_YEAR_RE);
+  if (magIssueFirst) return asMagazineResult(magIssueFirst[1], magIssueFirst[2], magIssueFirst[3]);
+
+  // 2. Only explicit trailing bracketed years are safe to strip. A bare year inside
+  // a title ("Moscow 2042", "2001 A Space Odyssey") stays part of the title.
   let publishYear = null;
-  const yearMatch = cleaned.match(YEAR_TOKEN_RE);
-  if (yearMatch) {
-    publishYear = Number.parseInt(yearMatch[1], 10);
-    const isWholeDashTitle = new RegExp(`[-–—]\\s*${yearMatch[1]}\\s*$`).test(cleaned);
-    if (!isWholeDashTitle) {
-      const stripped = cleaned
-        .replace(new RegExp(`\\s*[\\[\\(]\\s*${yearMatch[1]}\\s*[\\]\\)]\\s*`), ' ')
-        .replace(new RegExp(`(?:^|\\s*[-–—]\\s*|\\s+)${yearMatch[1]}(?=$|\\s*[-–—]\\s*|\\s+)`), ' ')
-        .replace(/\s+/g, ' ')
-        .replace(/^[-–—\s]+|[-–—\s]+$/g, '')
-        .trim();
-      if (stripped && /\p{L}{2,}/u.test(stripped)) {
-        cleaned = stripped;
-      }
-    }
+  const trailingYear = cleaned.match(SAFE_TRAILING_YEAR_RE);
+  if (trailingYear) {
+    publishYear = Number.parseInt(trailingYear[1], 10);
+    const stripped = cleaned.slice(0, trailingYear.index).trim();
+    cleaned = stripped || String(publishYear);
   }
 
   let author = '';
   let title = cleaned;
   let series = '';
 
-  // 3. Magazine heuristic: year present + "<title> - <num>" or "<title> - <num>-<num>".
-  const magMatch = publishYear ? cleaned.match(MAGAZINE_ISSUE_RE) : null;
-  if (magMatch) {
-    const magTitle = magMatch[1].trim();
-    const issueNum = magMatch[2].replace(/\s*[-–—]\s*/g, '-').trim();
-    title = `${magTitle} - №${issueNum} (${publishYear})`;
-  } else {
-    const dashMatch = cleaned.match(/^(.+?)(?:\s+-\s+|\s*[–—]\s*)(.+)$/);
-    if (dashMatch) {
-      author = dashMatch[1].trim();
-      title = dashMatch[2].trim();
-    }
+  // 3. Split "Author - Title". A year at the end is allowed only when it is the
+  // whole title ("George Orwell - 1984"), never an arbitrary token in the middle.
+  const dashMatch = cleaned.match(/^(.+?)(?:\s+-\s+|\s*[–—]\s*)(.+)$/);
+  if (dashMatch) {
+    author = dashMatch[1].trim();
+    title = dashMatch[2].trim();
+  }
 
-    if (!author && dirParts.length >= 1) {
-      author = dirParts[0];
-    }
-    if (!series && dirParts.length >= 2) {
-      series = dirParts[1];
-    }
+  if (!author && dirParts.length >= 1) {
+    author = dirParts[0];
+  }
+  if (!series && dirParts.length >= 2) {
+    series = dirParts[1];
+  }
+  if (!publishYear && new RegExp(`^${YEAR_TOKEN}$`).test(title)) {
+    publishYear = Number.parseInt(title, 10);
   }
 
   const unparseableName = !cleaned || cleaned.length < 3 || !/\p{L}{2,}/u.test(cleaned);
@@ -729,10 +751,7 @@ async function parseFbzMetadata(filePath, zipEntry) {
   } else {
     buf = await fs.promises.readFile(filePath);
   }
-  const directory = await unzipper.Open.buffer(buf);
-  const fb2Entry = directory.files.find((f) => f.type !== 'Directory' && f.path.toLowerCase().endsWith('.fb2'));
-  if (!fb2Entry) return null;
-  const raw = await fb2Entry.buffer();
+  const raw = await readFbzFb2Buffer(buf);
   return parseFb2FromBuffer(raw);
 }
 
@@ -849,7 +868,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   const scanLogEvery = SCAN_YIELD_EVERY_DIRS * 25;
   const scanProgressEvery = SCAN_YIELD_EVERY_DIRS * 10;
   const attention = createAttentionCollector();
-  const { files: looseFiles, containerArchives, hadReadErrors } = await scanDirectory(rootPath, (tick) => {
+  const { files: looseFiles, containerArchives, hadReadErrors, readableDirs = [] } = await scanDirectory(rootPath, (tick) => {
     if (tick.done) {
       console.log(
         `[folder-index] scan done: ${tick.dirs} dirs, ${tick.looseFiles} loose books, ${tick.containerArchives} zip/7z containers`
@@ -884,7 +903,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     }
   }, control, attention);
 
-  const { entries: zipEntries, hadListErrors } = await scanContainerArchives(rootPath, containerArchives, (tick) => {
+  const { entries: zipEntries, hadListErrors, readableArchives = [] } = await scanContainerArchives(rootPath, containerArchives, (tick) => {
     onProgress?.({
       processed: tick.listed,
       total: Math.max(1, tick.totalArchives),
@@ -1077,6 +1096,8 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   const writer = prepareBookCatalogWriter();
   const suppressedIds = getSuppressedBookIds();
   const deleteDetailsCache = db.prepare('DELETE FROM book_details_cache WHERE book_id = ?');
+  const deleteFantlabLink = db.prepare('DELETE FROM fantlab_book_links WHERE book_id = ?');
+  const deleteLitresLink = db.prepare('DELETE FROM litres_book_links WHERE book_id = ?');
 
   const existingBookIds = new Set();
   if (incremental) {
@@ -1174,6 +1195,8 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         // Перечитанная книга (сменился файл или OPF рядом): аннотация / обложка в кэше устарели.
         if (incremental && existingBookIds.has(row.id)) {
           deleteDetailsCache.run(row.id);
+          deleteFantlabLink.run(row.id);
+          deleteLitresLink.run(row.id);
           rereadIds.push(row.id);
         }
         writer.upsertBook(row);
@@ -1285,29 +1308,47 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   let attentionReport = attention.snapshot();
   if (incremental) {
     let prevItems = [];
+    let prevTotal = 0;
     try {
       const parsed = JSON.parse(getMeta(attentionKey) || 'null');
       if (Array.isArray(parsed?.items)) prevItems = parsed.items;
+      prevTotal = Math.max(prevItems.length, Number(parsed?.total) || 0);
     } catch { /* ignore malformed meta */ }
     if (prevItems.length > 0) {
       const stalePaths = new Set();
-      for (const f of filesToProcess) stalePaths.add(String(f.relativePath || '').replace(/\\/g, '/'));
-      for (const k of deletedKeys) stalePaths.add(String(k || '').replace(/\\/g, '/'));
-      const kept = prevItems.filter((item) => item?.path && !stalePaths.has(String(item.path).replace(/\\/g, '/')));
-      const mergedItems = [];
-      const seen = new Set();
-      for (const item of [...kept, ...attentionReport.items]) {
-        const sig = `${item.path}\0${item.reason}`;
+      for (const f of filesToProcess) stalePaths.add(normalizeAttentionPath(f.relativePath));
+      for (const k of deletedKeys) stalePaths.add(normalizeAttentionPath(k));
+      // A directory/archive that is readable on this pass recovers its own read_error.
+      // Book paths inside it are not the same as its diagnostic path, so clear it explicitly.
+      const recoveredReadPaths = new Set(
+        [...readableDirs, ...readableArchives].map(normalizeAttentionPath)
+      );
+      const kept = prevItems.filter((item) => {
+        if (!item?.path) return false;
+        const itemPath = normalizeAttentionPath(item.path);
+        if (stalePaths.has(itemPath)) return false;
+        if (item.reason === 'read_error' && recoveredReadPaths.has(itemPath)) return false;
+        return true;
+      });
+      const seen = new Set(kept.map((item) => `${normalizeAttentionPath(item.path)}\0${item.reason || ''}`));
+      const incomingUnique = [];
+      for (const item of attentionReport.items) {
+        if (!item?.path) continue;
+        const sig = `${normalizeAttentionPath(item.path)}\0${item.reason || ''}`;
         if (seen.has(sig)) continue;
         seen.add(sig);
-        mergedItems.push(item);
+        incomingUnique.push(item);
       }
-      const total = Math.max(mergedItems.length, kept.length + attentionReport.total);
+      const mergedItems = [...kept, ...incomingUnique];
+      const prevHidden = Math.max(0, prevTotal - prevItems.length);
+      const incomingHidden = Math.max(0, attentionReport.total - attentionReport.items.length);
+      const total = kept.length + prevHidden + incomingUnique.length + incomingHidden;
+      const items = mergedItems.slice(0, MAX_ATTENTION_ITEMS);
       attentionReport = {
         updatedAt: attentionReport.updatedAt,
         total,
-        truncated: total > MAX_ATTENTION_ITEMS,
-        items: mergedItems.slice(0, MAX_ATTENTION_ITEMS)
+        truncated: total > items.length,
+        items
       };
     }
   }

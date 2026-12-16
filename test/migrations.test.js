@@ -5,7 +5,9 @@ import {
   MIGRATIONS,
   runMigrations,
   getCurrentSchemaVersion,
-  setSchemaVersion
+  setSchemaVersion,
+  clearReviewLinksForBook,
+  clearReviewLinksForBooks
 } from '../src/services/migrations.js';
 
 function makeDb() {
@@ -115,4 +117,88 @@ test('runMigrations with empty migration list is a no-op', () => {
   const result = runMigrations(db, []);
   assert.deepEqual(result.applied, []);
   assert.equal(result.current, 0);
+});
+
+test('migration v5 cleanly removes review links on delete and meaningful book metadata updates (FK off)', () => {
+  const db = makeDb();
+  try {
+    db.exec(`
+      CREATE TABLE books (
+        id TEXT PRIMARY KEY,
+        title TEXT,
+        authors TEXT,
+        lib_id TEXT,
+        file_name TEXT,
+        archive_name TEXT,
+        ext TEXT,
+        size INTEGER,
+        imported_at TEXT
+      );
+      INSERT INTO books (id, title, authors, lib_id, file_name, archive_name, ext, size, imported_at)
+      VALUES ('b1', 'Old title', 'Old author', 'lib-1', 'old', 'a.zip', 'fb2', 100, '2026-01-01');
+      INSERT INTO books (id, title, authors, lib_id, file_name, archive_name, ext, size, imported_at)
+      VALUES ('b2', 'Second title', 'Second author', 'lib-2', 'second', 'a.zip', 'fb2', 100, '2026-01-01');
+    `);
+    db.pragma('foreign_keys = OFF');
+    setSchemaVersion(db, 2);
+    const beforeLifecycle = runMigrations(db, MIGRATIONS.filter((m) => m.version <= 4));
+    assert.deepEqual(beforeLifecycle.applied, [3, 4]);
+
+    // Old orphan rows disappear during the v5 migration.
+    db.exec(`
+      INSERT INTO fantlab_book_links (book_id, work_id, fetched_at) VALUES ('ghost', 1, 'now');
+      INSERT INTO litres_book_links (book_id, art_id, fetched_at) VALUES ('ghost', 1, 'now');
+    `);
+    const result = runMigrations(db, MIGRATIONS);
+    assert.ok(result.applied.includes(5));
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM fantlab_book_links WHERE book_id = 'ghost'").get().n, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM litres_book_links WHERE book_id = 'ghost'").get().n, 0);
+    assert.equal(clearReviewLinksForBook(db, 'does-not-exist'), 0); // helper is harmless on a missing id
+
+    const insertLinks = () => db.exec(`
+        INSERT INTO fantlab_book_links (book_id, work_id, fetched_at) VALUES ('b1', 500, 'now');
+        INSERT INTO litres_book_links (book_id, art_id, fetched_at) VALUES ('b1', 700, 'now');
+      `);
+    const linkCount = () => ({
+      fantlab: db.prepare("SELECT COUNT(*) AS n FROM fantlab_book_links WHERE book_id = 'b1'").get().n,
+      litres: db.prepare("SELECT COUNT(*) AS n FROM litres_book_links WHERE book_id = 'b1'").get().n
+    });
+
+    insertLinks();
+    db.prepare("UPDATE books SET imported_at = '2026-02-02' WHERE id = 'b1'").run();
+    assert.deepEqual(linkCount(), { fantlab: 1, litres: 1 }, 'non-identity update keeps links');
+    db.prepare("UPDATE books SET title = title WHERE id = 'b1'").run();
+    assert.deepEqual(linkCount(), { fantlab: 1, litres: 1 }, 'setting the same title keeps links');
+
+    db.prepare("UPDATE books SET title = 'New title' WHERE id = 'b1'").run();
+    assert.deepEqual(linkCount(), { fantlab: 0, litres: 0 });
+
+    insertLinks();
+    db.prepare("UPDATE books SET authors = 'New author' WHERE id = 'b1'").run();
+    assert.deepEqual(linkCount(), { fantlab: 0, litres: 0 });
+
+    insertLinks();
+    db.prepare("UPDATE books SET file_name = 'renamed' WHERE id = 'b1'").run();
+    assert.deepEqual(linkCount(), { fantlab: 0, litres: 0 });
+
+    insertLinks();
+    db.prepare("UPDATE books SET size = 200 WHERE id = 'b1'").run();
+    assert.deepEqual(linkCount(), { fantlab: 0, litres: 0 });
+
+    insertLinks();
+    db.prepare("DELETE FROM books WHERE id = 'b1'").run();
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM fantlab_book_links WHERE book_id = 'b1'").get().n, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM litres_book_links WHERE book_id = 'b1'").get().n, 0);
+
+    // Explicit helper contract for reread paths where metadata columns did not change.
+    db.exec(`
+      INSERT INTO fantlab_book_links (book_id, work_id, fetched_at) VALUES ('b2', 501, 'now');
+      INSERT INTO litres_book_links (book_id, art_id, fetched_at) VALUES ('b2', 701, 'now');
+    `);
+    assert.equal(clearReviewLinksForBooks(db, ['b2']), 2);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM fantlab_book_links WHERE book_id = 'b2'").get().n, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM litres_book_links WHERE book_id = 'b2'").get().n, 0);
+  } finally {
+    db.close();
+  }
 });

@@ -257,13 +257,20 @@ function fireCoverInvalidation(id) {
 
 const MAX_PENDING_COVER_FILES = 500;
 
-function scheduleCoverInvalidation(id, files) {
+export function scheduleCoverInvalidation(id, files) {
   const state = watchers.get(id);
   if (!state || !options || !Array.isArray(files)) return;
   for (const f of files) {
     if (!f) continue;
-    if (state.coverFiles.size >= MAX_PENDING_COVER_FILES) break;
     state.coverFiles.add(f);
+    if (state.coverFiles.size >= MAX_PENDING_COVER_FILES) {
+      // Flush a full batch instead of dropping everything beyond the cap. The worker
+      // already discarded its pending paths, so dropped files would never be retried.
+      clearTimeout(state.coverTimer);
+      state.coverTimer = null;
+      fireCoverInvalidation(id);
+      if (!options || watchers.get(id) !== state) return;
+    }
   }
   if (!state.coverFiles.size) return;
   clearTimeout(state.coverTimer);

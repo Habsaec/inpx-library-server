@@ -130,21 +130,27 @@ test('background scheduling waits for an active request', async () => {
   await waitFor(() => isActiveBooksProjectionFresh() && !isBackgroundMaintenanceBusy());
 });
 
-test('source enable changes require a full pass; unchanged values do not', async () => {
+test('source enable changes update the projection incrementally; unchanged values do not', async () => {
   const sourceId = Number(db.prepare("INSERT INTO sources(name, type, path, enabled) VALUES('projection source', 'folder', 'projection-source', 1)").run().lastInsertRowid);
   db.prepare("UPDATE books SET source_id = ? WHERE id = 'projection-a'").run(sourceId);
   const generation = state().generation;
   db.prepare('UPDATE sources SET enabled = enabled WHERE id = ?').run(sourceId);
   assert.equal(isActiveBooksProjectionFresh(), true);
   db.prepare('UPDATE sources SET enabled = 0 WHERE id = ?').run(sourceId);
-  assert.equal(isActiveBooksProjectionFresh(), false);
+  assert.equal(isActiveBooksProjectionFresh(), true);
+  assert.equal(visible('projection-a'), false);
+  db.prepare('UPDATE sources SET enabled = 1 WHERE id = ?').run(sourceId);
+  assert.equal(isActiveBooksProjectionFresh(), true);
+  assert.equal(visible('projection-a'), true);
+  assert.equal(state().generation, generation, 'toggle does not require a full rebuild');
   try {
-    await ensureActiveBooksProjection();
-    assert.equal(state().generation, generation + 1);
+    db.prepare('UPDATE sources SET enabled = 0 WHERE id = ?').run(sourceId);
     assert.equal(visible('projection-a'), false);
+    await ensureActiveBooksProjection();
   } finally {
     db.prepare("UPDATE books SET source_id = NULL WHERE id = 'projection-a'").run();
     db.prepare('DELETE FROM sources WHERE id = ?').run(sourceId);
+    await ensureActiveBooksProjection();
   }
 });
 

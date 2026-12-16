@@ -26,7 +26,7 @@ import { asyncHandler } from '../../utils/async-handler.js';
 
 const CONTENT_LANG_GENRE_CACHE_TTL_MS = 60_000;
 
-export function registerAdminConversionContentRoutes(app, { getCachedStats, renderAdminContent }) {
+export function registerAdminConversionContentRoutes(app, { getCachedStats, renderAdminContent, broadcastSettingsChanged = null }) {
   app.get('/admin/languages', requireAdminWeb, (req, res) => res.redirect('/admin/content'));
 
   app.get('/admin/content', requireAdminWeb, (req, res) => {
@@ -272,6 +272,7 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
       invalidateDuplicatesCache();
       committed = true;
       clearPageDataCache();
+      try { broadcastSettingsChanged?.(); } catch { /* other workers refresh lazily on next request */ }
       logSystemEvent('info', 'admin', 'content filter updated', {
         admin: req.user.username,
         excludedLangs: excludedLang.join(','),
@@ -289,6 +290,7 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
           setSetting('litres_enabled', prevLitresEnabled);
           await rebuildActiveBooksView();
           invalidateDuplicatesCache();
+          try { broadcastSettingsChanged?.(); } catch { /* best-effort rollback sync */ }
         } catch (rollbackErr) {
           logSystemEvent('error', 'admin', 'content filter rollback failed', {
             admin: req.user.username, error: rollbackErr.message

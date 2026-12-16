@@ -1324,6 +1324,7 @@ export const en = {
   'book.fantlab.error': 'Failed to load reviews.',
   'book.fantlab.notFound': 'Work not found.',
   'book.fantlab.pickTitle': 'Multiple works found — choose one:',
+  'book.fantlab.pickTitleReadOnly': 'Multiple works found. Sign in to choose one.',
   'book.fantlab.ratingTitle': 'Reader rating',
   'book.fantlab.voters': '{{n}} votes',
   'book.fantlab.reviewsCount': '{{n}} reviews',

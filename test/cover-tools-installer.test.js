@@ -1,10 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { db, setMeta, deleteMeta, initDb } from '../src/db.js';
 import {
   getCoverToolsStatus,
   buildCoverToolsStatus,
-  installMissingCoverTools
+  installMissingCoverTools,
+  startInstallMissingCoverTools
 } from '../src/services/cover-tools-installer.js';
+
+initDb();
 
 test('getCoverToolsStatus returns the expected contract synchronously', () => {
   const status = getCoverToolsStatus();
@@ -138,4 +142,60 @@ test('installMissingCoverTools returns hint when automatic install is unavailabl
 
   release();
   await first;
+});
+
+test('background install publishes terminal progress and notifies completion callback', async () => {
+  let detectCalls = 0;
+  const completed = [];
+  const started = startInstallMissingCoverTools({
+    target: 'pdf',
+    onInstalled: (result) => completed.push(result),
+    _deps: {
+      detectCoverRenderTools: async () => {
+        detectCalls += 1;
+        return detectCalls === 1
+          ? { pdftoppm: null, gs: null, ddjvu: null }
+          : { pdftoppm: 'pdftoppm', gs: null, ddjvu: 'ddjvu' };
+      },
+      detectInstallerCapability: async () => ({ canInstall: true, installer: 'winget', installHint: 'winget ...' }),
+      resetCoverRenderToolsCache: () => {},
+      execFileAsync: async () => {}
+    }
+  });
+  assert.equal(started.started, true);
+  const deadline = Date.now() + 3000;
+  while (!completed.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(completed.length, 1);
+  assert.deepEqual(completed[0].installed, ['pdf']);
+  const status = getCoverToolsStatus();
+  assert.equal(status.installing, false);
+  assert.equal(status.progress.running, false);
+  assert.equal(status.progress.phase, 'done');
+  assert.equal(status.progress.ok, true);
+});
+
+test('background start detects an in-progress install shared with another cluster worker', () => {
+  const token = 'other-worker-test-token';
+  setMeta('cover_tools_install_lock', JSON.stringify({ token, expiresAt: Date.now() + 60_000 }));
+  setMeta('cover_tools_install_state', JSON.stringify({
+    running: true,
+    phase: 'installing',
+    currentTool: 'poppler-utils',
+    doneCount: 0,
+    total: 1,
+    message: '',
+    ok: null,
+    updatedAt: Date.now()
+  }));
+  try {
+    const status = getCoverToolsStatus();
+    assert.equal(status.installing, true, 'lease from another process is visible');
+    assert.equal(status.progress.phase, 'installing');
+    const attempt = startInstallMissingCoverTools({ target: 'all' });
+    assert.equal(attempt.started, false, 'second worker cannot start a parallel install');
+  } finally {
+    deleteMeta('cover_tools_install_lock');
+    deleteMeta('cover_tools_install_state');
+    assert.equal(Boolean(db.prepare("SELECT 1 FROM meta WHERE key = 'cover_tools_install_lock'").get()), false);
+  }
 });

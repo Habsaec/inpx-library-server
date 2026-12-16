@@ -48,6 +48,35 @@ test('a Libruks book packed as <libid>.zip inside a range archive is read from t
   }
 });
 
+test('range fallback ignores covers/images sidecar archives with the same range name', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nested-book-sidecars-'));
+  let source;
+  try {
+    fs.mkdirSync(path.join(dir, 'covers'));
+    fs.mkdirSync(path.join(dir, 'Архивы Либрусек'));
+    const nested = await buildZip([{ name: '65.fb2', data: FB2('Real book inside nested zip') }]);
+    fs.writeFileSync(
+      path.join(dir, 'covers', 'f.fb2-1-100.zip'),
+      await buildZip([{ name: '65.jpg', data: Buffer.from('cover sidecar, not a book') }])
+    );
+    fs.writeFileSync(
+      path.join(dir, 'Архивы Либрусек', 'f.fb2-1-100.zip'),
+      await buildZip([{ name: '65.zip', data: nested }])
+    );
+    source = addSource({ name: 'Libruks with covers', type: 'folder', path: dir, fastScan: true });
+    const buffer = await readBookBuffer({
+      sourceId: source.id,
+      archiveName: 'online.zip',
+      fileName: '65',
+      ext: 'fb2'
+    });
+    assert.match(buffer.toString('utf8'), /Real book inside nested zip/);
+  } finally {
+    if (source) db.prepare('DELETE FROM sources WHERE id = ?').run(source.id);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a flat range archive still serves its FB2 entries and an unknown libid stays a 404', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nested-book-flat-'));
   let source;

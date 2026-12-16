@@ -347,6 +347,15 @@ export function saveLitresLink(bookId, work, fetchedAt) {
   );
 }
 
+/** Drop cached review pages for an art (all sorts by default) after a fresh upstream fetch. */
+export function clearLitresReviewsCache(artId, sort = '') {
+  if (sort) {
+    return db.prepare('DELETE FROM litres_reviews_cache WHERE art_id = ? AND sort = ?')
+      .run(artId, sort).changes;
+  }
+  return db.prepare('DELETE FROM litres_reviews_cache WHERE art_id = ?').run(artId).changes;
+}
+
 export function deleteLitresLink(bookId) {
   return db.prepare('DELETE FROM litres_book_links WHERE book_id = ?').run(String(bookId)).changes > 0;
 }
@@ -421,8 +430,13 @@ export async function linkBookToLitresArt(bookId, artId, { page = 1, sort = 'rat
   ]);
 
   const now = new Date().toISOString();
-  saveLitresLink(bookId, work, now);
-  saveCachedLitresReviews(work.workId, safeSort, safePage, reviews.hasMore, reviews.items, now);
+  db.transaction(() => {
+    // Refresh only fetches page 1; invalidate every cached page for the work to avoid
+    // mixing freshly fetched page 1 with outdated later pages.
+    clearLitresReviewsCache(work.workId);
+    saveLitresLink(bookId, work, now);
+    saveCachedLitresReviews(work.workId, safeSort, safePage, reviews.hasMore, reviews.items, now);
+  })();
 
   const savedLink = getLitresLink(bookId);
   return formatLinkedPayload(savedLink, {
@@ -433,7 +447,7 @@ export async function linkBookToLitresArt(bookId, artId, { page = 1, sort = 'rat
   });
 }
 
-export async function getBookLitresData(book, { page = 1, sort = 'rating', refresh = false, fetchImpl } = {}) {
+export async function getBookLitresData(book, { page = 1, sort = 'rating', refresh = false, auto = true, fetchImpl } = {}) {
   const safePage = Math.max(1, Math.floor(Number(page) || 1));
   const safeSort = sort === 'date' ? 'date' : 'rating';
   const fetchOpts = fetchImpl ? { fetchImpl } : {};
@@ -502,6 +516,15 @@ export async function getBookLitresData(book, { page = 1, sort = 'rating', refre
   }
   if (!candidates.length) {
     return { status: 'not_found', candidates: [] };
+  }
+
+  // Explicit candidate-pick mode: never save a link from a GET. This is used after
+  // «Change work» so the deterministic auto-match cannot immediately bind the old work again.
+  if (auto === false) {
+    return {
+      status: 'candidates',
+      candidates: sortLitresCandidates(candidates, book).slice(0, 10)
+    };
   }
 
   const exact = pickExactLitresCandidate(candidates, book);

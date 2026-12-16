@@ -36,6 +36,7 @@ test('LitRes API routes: disabled 404, exact match auto-link, cache, pagination,
 
   insertBook('l1', 'Гиперион', 'Симмонс Дэн');
   insertBook('l2', 'Дюна', 'Герберт Фрэнк');
+  insertBook('l3', 'Гиперион', 'Симмонс Дэн');
 
   const fetchCalls = [];
   const originalFetch = globalThis.fetch;
@@ -261,6 +262,11 @@ test('LitRes API routes: disabled 404, exact match auto-link, cache, pagination,
   const refreshed = await reqJson('/api/books/l1/litres?page=1&refresh=1');
   assert.equal(refreshed.status, 200);
   assert.equal(fetchCalls.length, callsAfterFirst + 3);
+  // Refresh must invalidate the previously cached page 2 as well.
+  const page2AfterRefresh = await reqJson('/api/books/l1/litres?page=2');
+  assert.equal(page2AfterRefresh.status, 200);
+  assert.equal(page2AfterRefresh.body.reviews.page, 2);
+  assert.equal(fetchCalls.length, callsAfterFirst + 4);
 
   // 6. Multiple candidates -> returns candidates list
   const cand = await reqJson('/api/books/l2/litres');
@@ -281,11 +287,12 @@ test('LitRes API routes: disabled 404, exact match auto-link, cache, pagination,
   const linked = await reqJson('/api/books/l2/litres/link', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ artId: 2001 })
+    body: JSON.stringify({ artId: 2001, sort: 'date' })
   });
   assert.equal(linked.status, 200);
   assert.equal(linked.body.status, 'linked');
   assert.equal(linked.body.work.workId, 2001);
+  assert.equal(linked.body.reviews.sort, 'date');
   assert.equal(linked.body.reviews.items[0].textHtml, '<p>Классика!</p>');
 
   // 9. Unlink -> removes binding
@@ -294,6 +301,18 @@ test('LitRes API routes: disabled 404, exact match auto-link, cache, pagination,
   assert.equal(unlinked.body.ok, true);
   const row = db.prepare('SELECT 1 FROM litres_book_links WHERE book_id = ?').get('l2');
   assert.equal(row, undefined);
+
+  // 10. auto=0 returns candidates without saving a link; normal GET still auto-links.
+  const autoOff = await reqJson('/api/books/l3/litres?auto=0&sort=date');
+  assert.equal(autoOff.status, 200);
+  assert.equal(autoOff.body.status, 'candidates');
+  assert.equal(autoOff.body.candidates[0].workId, 125226);
+  assert.equal(db.prepare('SELECT 1 FROM litres_book_links WHERE book_id = ?').get('l3'), undefined);
+  const autoOn = await reqJson('/api/books/l3/litres');
+  assert.equal(autoOn.status, 200);
+  assert.equal(autoOn.body.status, 'linked');
+  assert.equal(autoOn.body.work.workId, 125226);
+  assert.ok(db.prepare('SELECT 1 FROM litres_book_links WHERE book_id = ?').get('l3'));
 });
 
 test('LitRes matching filters out unrelated authors and auto-links series-prefixed titles', async () => {

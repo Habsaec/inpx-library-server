@@ -140,6 +140,11 @@ export function getCachedCoverThumb(bookId) {
   return item;
 }
 
+/** Drop every in-process thumbnail; disk cache and DB rows are handled separately. */
+export function clearCoverThumbMemoryCache() {
+  coverThumbCache.clear();
+}
+
 export function setCachedCoverThumb(bookId, contentType, data) {
   const key = String(bookId || '').trim();
   if (!key || !data?.length) return;
