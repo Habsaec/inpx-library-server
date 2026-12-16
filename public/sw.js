@@ -3,7 +3,7 @@
  */
 // CACHE_NAME carries a content hash of the client bundles: `node scripts/build-assets.js`
 // rewrites this line on every build, so a deploy invalidates the old cache automatically.
-const CACHE_NAME = `inpx-v1-5c77a0a4`;
+const CACHE_NAME = `inpx-v1-9e1117a9`;
 const COVER_CACHE_NAME = 'inpx-covers-v1';
 const MAX_COVER_CACHE_ENTRIES = 500;
 
@@ -14,6 +14,7 @@ const STATIC_ASSETS = [
   '/decor.js',
   '/reader.css',
   '/reader.js',
+  '/reader-shortcuts.js',
   '/position-sync.js',
   '/reader-shared/position-revision.js',
   '/reader-shared/reader-position.js',

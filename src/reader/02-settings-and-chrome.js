@@ -503,12 +503,17 @@
     return lab === key ? action : lab;
   }
 
-  function runTapAction(action) {
+  function runTapAction(action, zone = '') {
     if (!action || action === 'none') return;
     void acquireReaderWakeLock();
     switch (action) {
-      case 'prevPage': goPrevPage(); break;
-      case 'nextPage': goNextPage(); break;
+      case 'prevPage':
+      case 'nextPage': {
+        // The actual zone column decides the spatial arrow, not the action assigned to it.
+        // Center/unknown zones have no spatial key and keep the action's logical direction.
+        goPageDirection(resolvePageTurnDirection(action, tapZoneSpatialKey(zone), view?.book?.dir === 'rtl'));
+        break;
+      }
       case 'toggleChrome': toggleChromeFromCenterTap(); break;
       case 'toc': openPanel('toc'); break;
       case 'search': openPanel('search'); break;

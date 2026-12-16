@@ -101,8 +101,10 @@ export function defaultShortcuts() {
 /**
  * Convert a KeyboardEvent (or plain event-like object) into a canonical shortcut string,
  * or '' if the key cannot be bound (e.g. bare modifier, Escape, Tab).
- * Uses `e.code` for physical Latin letter keys (KeyA–KeyZ) and non-ASCII punctuation
- * so shortcuts work identically on Russian and other non-Latin keyboard layouts.
+ * Prefers the character produced by the active layout (`e.key`) for ASCII Latin letters and
+ * punctuation, so Dvorak/Colemak/AZERTY bindings match what the user actually types. Falls
+ * back to physical `e.code` only for non-Latin/non-ASCII layouts (e.g. Russian), where
+ * `e.key` is not an ASCII Latin character.
  */
 export function eventToShortcut(e) {
   if (!e || typeof e.key !== 'string') return '';
@@ -117,18 +119,22 @@ export function eventToShortcut(e) {
   let base = '';
   let isNamed = false;
 
-  const keyLetterMatch = /^Key([A-Z])$/.exec(code);
-  if (keyLetterMatch) {
-    base = keyLetterMatch[1].toLowerCase();
-  } else if (NAMED_KEYS.has(rawKey)) {
+  if (NAMED_KEYS.has(rawKey)) {
     base = rawKey;
     isNamed = true;
   } else if (rawKey.length === 1) {
-    // Non-ASCII character on a non-Latin layout (e.g. Russian 'х' on BracketLeft)
-    if (rawKey.charCodeAt(0) > 127 && Object.prototype.hasOwnProperty.call(NON_LATIN_CODE_MAP, code)) {
-      base = NON_LATIN_CODE_MAP[code][hasShift ? 1 : 0];
-    } else if (/^[A-Za-z]$/.test(rawKey)) {
+    if (/^[A-Za-z]$/.test(rawKey)) {
+      // Respect the active layout: the printable letter wins over the physical key.
       base = rawKey.toLowerCase();
+    } else if (rawKey.charCodeAt(0) > 127) {
+      // Non-Latin layout (e.g. Russian): derive the binding from the physical key.
+      if (Object.prototype.hasOwnProperty.call(NON_LATIN_CODE_MAP, code)) {
+        base = NON_LATIN_CODE_MAP[code][hasShift ? 1 : 0];
+      } else if (/^Key([A-Z])$/.test(code)) {
+        base = code.slice(3).toLowerCase();
+      } else {
+        base = rawKey;
+      }
     } else {
       base = rawKey;
     }
@@ -142,6 +148,33 @@ export function eventToShortcut(e) {
   if (hasShift && (isNamed || hasCtrl || hasAlt)) mods.push('Shift');
 
   return mods.length ? `${mods.join('+')}+${base}` : base;
+}
+
+/**
+ * Resolve a page-turn action to a logical reading-order direction ('prev' | 'next', or '' for
+ * any other action).
+ *
+ * `prevPage`/`nextPage` are logical actions for arbitrary keys and Space. Physical arrow keys
+ * are spatial: ArrowLeft is previous in LTR but next in RTL; ArrowRight is the opposite.
+ * Tap zones are spatial too: `tapZoneSpatialKey(zone)` returns the arrow matching the zone's
+ * actual column (left column → ArrowLeft, right column → ArrowRight), independent of the
+ * action assigned to that zone. Center/unknown zones pass '' so the action stays logical.
+ * Legacy h/l bindings are mapped to ArrowLeft/ArrowRight by the caller.
+ */
+export function resolvePageTurnDirection(action, key = '', rtl = false) {
+  if (action !== 'prevPage' && action !== 'nextPage') return '';
+  const logical = action === 'nextPage' ? 'next' : 'prev';
+  if (!rtl) return logical;
+  if (key === 'ArrowLeft') return 'next';
+  if (key === 'ArrowRight') return 'prev';
+  return logical;
+}
+
+/** Physical arrow mirrored by a 3×3 tap zone column; center/unknown zones are non-spatial. */
+export function tapZoneSpatialKey(zone) {
+  if (zone === 'tl' || zone === 'ml' || zone === 'bl') return 'ArrowLeft';
+  if (zone === 'tr' || zone === 'mr' || zone === 'br') return 'ArrowRight';
+  return '';
 }
 
 /** Format a canonical shortcut string into a human-readable badge label. */

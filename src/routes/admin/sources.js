@@ -9,7 +9,12 @@ import { invalidateAllRecommendations } from '../../services/recommendations.js'
 import { logSystemEvent } from '../../services/system-events.js';
 import { getSchedulerIntervalHours, getScheduleConfig, getNextRunAt } from '../../services/scheduler.js';
 import { getFolderWatchConfig, readFolderWatchStatus, reconcileFolderWatchers } from '../../services/folder-watcher.js';
-import { refreshCoverToolsStatus, installMissingCoverTools, startInstallMissingCoverTools } from '../../services/cover-tools-installer.js';
+import {
+  refreshCoverToolsStatus,
+  installMissingCoverTools,
+  startInstallMissingCoverTools,
+  notifyCoverToolsInstalled
+} from '../../services/cover-tools-installer.js';
 import {
   getSetting, getSources, getSourceById, addSource, updateSource,
   deleteSourceProgressive, forceDetachSourceRowUnsafe, convertFolderSourceToCalibre,
@@ -324,13 +329,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
         return res.status(202).json({ ok: true, status: started.status });
       }
       const result = await installMissingCoverTools({ target });
-      if (result.ok && result.installed?.length) {
-        try {
-          onCoverToolsInstalled?.(result);
-        } catch {
-          /* cache invalidation / IPC is best-effort */
-        }
-      }
+      notifyCoverToolsInstalled(result, onCoverToolsInstalled);
       logSystemEvent(result.ok ? 'info' : 'warn', 'settings', 'cover tools install', {
         actor: req.user.username,
         target,

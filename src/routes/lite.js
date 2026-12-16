@@ -24,7 +24,8 @@ import {
   getShelfById,
   getShelfBooks
 } from '../db.js';
-import { effectiveContentLangs, contentLangCacheKey } from '../user-content-langs.js';
+import { effectiveContentLangs, resolveContentLangFilter, contentLangCacheKey } from '../user-content-langs.js';
+import { catalogBooks, authorEditions } from './catalog-editions.js';
 import {
   getBookById,
   getAuthorBooksGroupedCoalesced,
@@ -149,11 +150,12 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     const page = safePage(req.query.page);
     const pageSize = 24;
     const langs = effectiveContentLangs(req.user?.username);
-    const cacheKey = `lite:catalog:${contentLangCacheKey(langs)}:${field}:${sort}:${letter}:${query}:p${page}`;
-    const result = getCachedPageData(cacheKey, () => searchCatalog({ query, field, page, pageSize, sort, order: '', genre: '', letter, lang: '', format: '', year: 0, langs }));
+    const cacheKey = `lite:catalog:v2:${contentLangCacheKey(langs)}:${field}:${sort}:${letter}:${query}:p${page}`;
+    const result = getCachedPageData(cacheKey, () => searchCatalog({ query, field, page, pageSize, sort, order: '', genre: '', letter, lang: '', format: '', year: 0, langs, groupEditions: true }));
     const user = req.user || null;
     const readBookIds = user ? getReadBookIdSet(user.username) : null;
-    res.send(renderLiteCatalog({ ...result, page, pageSize, query, field, sort, letter, user, readBookIds, csrfToken: csrf(req) }));
+    const items = isBookField ? catalogBooks(req, result.items, { langs, query, field }) : result.items;
+    res.send(renderLiteCatalog({ ...result, items, page, pageSize, query, field, sort, letter, user, readBookIds, csrfToken: csrf(req) }));
   });
 
   app.get('/lite/library/recent', requireLiteBrowseAuth, (req, res) => {
@@ -162,11 +164,25 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     const requestedSort = String(req.query.sort || '');
     const sort = ['recent', 'title', 'author', 'series', 'rating'].includes(requestedSort) ? requestedSort : 'recent';
     const user = req.user || null;
-    const result = getStaleOrSchedule(`library:recent:v4:sort:${sort}:page:${page}:size:${pageSize}`, () => getLibraryView('recent', { page, pageSize, sort, order: '' }), PAGE_CACHE_TTL_MS, { total: 0, items: [] });
+    const username = user?.username || '';
+    const contentLangs = effectiveContentLangs(username);
+    const langFilter = resolveContentLangFilter(username, '');
+    const libraryOpts = {
+      groupEditions: true, page, pageSize, sort, order: '',
+      genre: '', genreMode: 'or', lang: langFilter.lang, langs: langFilter.langs,
+      format: '', year: 0, minRate: 0, hasSeries: null, hideReadUser: ''
+    };
+    const result = getStaleOrSchedule(
+      `lite:library:recent:v5:sort:${sort}:page:${page}:size:${pageSize}:l:${langFilter.lang}:langs:${contentLangCacheKey(contentLangs)}`,
+      () => getLibraryView('recent', libraryOpts),
+      PAGE_CACHE_TTL_MS,
+      { total: 0, items: [] }
+    );
+    const items = catalogBooks(req, result.items, { ...libraryOpts, cutoff: result.cutoff, cutoffStamp: result.cutoffStamp });
     const readBookIds = user ? getReadBookIdSet(user.username) : null;
     res.send(renderLiteBookListPage({
       title: t('library.title.recent'),
-      items: result.items,
+      items,
       total: result.total,
       page,
       pageSize,
@@ -290,9 +306,11 @@ export function registerLiteRoutes(app, { getCachedStats }) {
         if (resolvedAuthor) value = resolvedAuthor;
         const p = safePage(req.query.page, 1);
         const authorPageSize = 48;
-        const grouped = await getAuthorBooksGroupedCoalesced(value, sort, '', {
-          page: p, pageSize: authorPageSize, langs: effectiveContentLangs(req.user?.username)
+        const langs = effectiveContentLangs(req.user?.username);
+        const cachedAuthor = await getAuthorBooksGroupedCoalesced(value, sort, '', {
+          page: p, pageSize: authorPageSize, langs
         });
+        const grouped = authorEditions(req, cachedAuthor, { langs }, true);
         const displayValue = formatAuthorLabel(value);
         res.send(renderLiteAuthorFacetPage({
           title: displayValue,
@@ -313,16 +331,18 @@ export function registerLiteRoutes(app, { getCachedStats }) {
         const canonical = resolveAuthorName(authorFilter);
         authorFilter = canonical ?? authorFilter.toLowerCase();
       }
+      const langs = effectiveContentLangs(req.user?.username);
       const result = await getBooksByFacetCoalesced({
-        facet, value, page, pageSize, sort, order: '', author: authorFilter,
-        langs: effectiveContentLangs(req.user?.username)
+        groupEditions: true, facet, value, page, pageSize, sort, order: '', author: authorFilter,
+        langs
       });
+      const items = catalogBooks(req, result.items, { facet, value, author: authorFilter, langs });
       const facetPath = `${LITE_BASE}/facet/${facet}/${encodeURIComponent(value)}`;
       const user = req.user || null;
       const readBookIds = user ? getReadBookIdSet(user.username) : null;
       res.send(renderLiteBookListPage({
         title: tp('facet.titleWithValue', { label: facet === 'genres' ? t('facet.facetGenres') : t('facet.facetSeries'), value: displayValue }),
-        items: result.items,
+        items,
         total: result.total,
         page,
         pageSize,

@@ -217,14 +217,13 @@ export function invalidateFolderBookCovers(sourceId, relFiles) {
   }
 
   if (!bookIds.size) return 0;
-  const clearCoverStmt = db.prepare(`
-    UPDATE book_details_cache
-    SET cover_content_type = NULL, cover_data = NULL, updated_at = CURRENT_TIMESTAMP
-    WHERE book_id = ?
-  `);
+  // Drop the whole details row, not only its cover columns: a cached row with
+  // annotation_resolved = 1 is treated as final and would never re-read an embedded
+  // FB2/FBZ cover. Re-extraction restores the annotation, metadata and cover together.
+  const clearDetailsStmt = db.prepare('DELETE FROM book_details_cache WHERE book_id = ?');
   try {
     const clearBatch = db.transaction((ids) => {
-      for (const bookId of ids) clearCoverStmt.run(bookId);
+      for (const bookId of ids) clearDetailsStmt.run(bookId);
     });
     clearBatch(bookIds);
   } catch {

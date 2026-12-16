@@ -221,7 +221,7 @@ Behind HTTPS / a reverse proxy (nginx, Caddy, Traefik), set `TRUST_PROXY=1` and 
   ```bash
   docker exec -it -w /app inpx-library node scripts/reset-admin.js admin
   ```
-- **Updating in Docker:** In-app ZIP / self-update is disabled inside Docker containers. Pull the latest image and recreate the container instead:
+- **Updating in Docker:** In-app ZIP updates are available inside Docker containers. Prefer pulling the latest image and recreating the container, especially when dependencies change:
   ```bash
   docker compose pull && docker compose up -d
   ```

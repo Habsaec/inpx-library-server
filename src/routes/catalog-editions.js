@@ -1,9 +1,9 @@
 import { queryAsync } from '../services/query-pool.js';
-import { ISO_DATE_PRED } from '../inpx-following.js';
+import { ADDED_AT_PRED } from '../inpx-following.js';
 import { db, getUserDownloadFormat } from '../db.js';
 import { getLocale } from '../i18n.js';
 import { editionKey } from '../editions.js';
-import { attachCachedAnnotationsToBooks, getBooksByIds } from '../inpx.js';
+import { attachCachedAnnotationsToBooks, getBooksByIds, searchBooks } from '../inpx.js';
 import { buildCatalogExtraFilters, buildGenreFilterSql } from '../inpx-filters.js';
 import { authorAliasMatchSql } from '../inpx-authors-match.js';
 import { effectiveContentLangs } from '../user-content-langs.js';
@@ -37,7 +37,11 @@ export function catalogBooks(req, items, options = {}) {
   const langs = options.langs || effectiveContentLangs(username);
   const preferred = langs.length && !langs.includes(getLocale()) ? langs[0] : getLocale();
   const format = getUserDownloadFormat(username).replace(/^(?:k?epub)[23]?$/, 'epub').replace(/^fb2zip$/, 'fb2');
-  const { facet, value, cutoff } = options;
+  const { facet, value, cutoff, cutoffStamp } = options;
+  const query = String(options.query || '').trim();
+  const textField = ['all', 'title', 'authors', 'series', 'genres', 'keywords'].includes(options.field)
+    ? options.field
+    : 'all';
   const filters = buildCatalogExtraFilters({ ...options, langs });
   for (const genre of [buildGenreFilterSql(options.genre, options.genreMode), facet === 'genres' && buildGenreFilterSql(value)]) {
     if (genre) filters.push(genre);
@@ -56,7 +60,8 @@ export function catalogBooks(req, items, options = {}) {
       OR EXISTS (SELECT 1 FROM book_series bs JOIN series_catalog sc ON sc.id=bs.series_id
         WHERE bs.book_id=d.id AND sc.name=(j.value ->> 1)))`, params: []
   });
-  if (cutoff) filters.push({ where: `${ISO_DATE_PRED('d')} AND substr(d.date,1,10) >= ?`, params: [cutoff] });
+  const recentCutoffStamp = cutoffStamp || (cutoff ? `${cutoff} 00:00:00` : '');
+  if (recentCutoffStamp) filters.push({ where: `${ADDED_AT_PRED('d')} AND substr(d.created_at,1,19) >= ?`, params: [recentCutoffStamp] });
   const allowed = filters.map(f => f.where.replaceAll('active_books.', 'd.')).join(' AND ') || '1';
   const sql = `SELECT j.key AS pos, b.id AS original, d.id, d.ext, d.lang, (${allowed}) AS allowed,
       ${username ? 'EXISTS (SELECT 1 FROM ereader_sends es WHERE es.book_id=d.id AND es.username=?)' : '0'} AS sent
@@ -65,12 +70,25 @@ export function catalogBooks(req, items, options = {}) {
   const states = new Map();
   const ids = items.map(item => item.id);
   const keys = items.map((item, i) => [item.id, options.authorGroups?.[i] ?? null]);
-  for (const row of db.prepare(sql).iterate(...filters.flatMap(f => f.params), ...(username ? [username] : []), JSON.stringify(keys))) {
+  const rows = db.prepare(sql).all(...filters.flatMap(f => f.params), ...(username ? [username] : []), JSON.stringify(keys));
+  /* A non-empty text query is also a membership filter: an edition that does not
+     match it must never replace the representative chosen by the search. */
+  const candidateIds = [...new Set(rows.filter(row => row.allowed && row.id !== row.original).map(row => row.id))];
+  let matchedIds = null;
+  if (query && candidateIds.length) {
+    const matched = searchBooks({
+      query, field: textField, page: 1, pageSize: candidateIds.length,
+      sort: 'title', order: '', totalMode: 'omit', allowTypoRetry: false, groupEditions: false, onlyIds: candidateIds
+    });
+    matchedIds = new Set((matched.items || []).map(book => book.id));
+  }
+  for (const row of rows) {
     const state = states.get(row.pos) || { count: 0, score: -1 };
     states.set(row.pos, state);
     state.count++;
     if (row.sent) state.sent = true;
     if (!row.allowed) continue;
+    if (row.id !== row.original && query && !matchedIds?.has(row.id)) continue;
     const score = (row.lang?.toLowerCase() === preferred ? 4 : 0)
       + (format && row.ext?.toLowerCase() === format ? 2 : 0) + (row.id === row.original ? 1 : 0);
     if (score > state.score) {

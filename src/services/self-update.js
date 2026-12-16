@@ -57,19 +57,32 @@ function resetUpdateLog() {
   fs.writeFileSync(UPDATE_LOG_PATH, '', 'utf8');
 }
 
+/** Canonical path inside the update root, or '' when the entry is not a safe relative path. */
+function normalizeArchiveRelativePath(relativePath) {
+  const raw = String(relativePath || '').replace(/\\/g, '/');
+  if (!raw || raw.includes('\0') || raw.startsWith('/') || /^[a-z]:/i.test(raw)) return '';
+  const normalized = path.posix.normalize(raw).replace(/^\.\//, '');
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) return '';
+  for (const part of normalized.split('/')) {
+    if (!part || part === '.' || part === '..') return '';
+    // Windows strips these suffixes or treats them as alternate data streams/device names,
+    // which could otherwise turn a non-protected archive entry into data/.env/converter on disk.
+    if (/[:*?"<>|]/.test(part) || /[ .]$/.test(part)) return '';
+    if (/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)) return '';
+  }
+  return normalized;
+}
+
 function isProtectedPath(relativePath) {
-  const top = relativePath.split(/[/\\]/)[0];
-  if (UPDATE_PROTECTED_DIRS.has(top) || UPDATE_PROTECTED_DIRS.has(relativePath)) return true;
-  const normalized = relativePath.replace(/\\/g, '/');
-  return UPDATE_PROTECTED_FILES.has(normalized);
+  const normalized = normalizeArchiveRelativePath(relativePath);
+  if (!normalized) return true;
+  const top = normalized.split('/')[0].toLowerCase();
+  if (UPDATE_PROTECTED_DIRS.has(top) || UPDATE_PROTECTED_DIRS.has(normalized.toLowerCase())) return true;
+  return UPDATE_PROTECTED_FILES.has(normalized.toLowerCase());
 }
 
 function isSafePath(relativePath) {
-  if (/\0/.test(relativePath)) return false;
-  const normalized = path.normalize(relativePath);
-  if (normalized.startsWith('..') || path.isAbsolute(normalized)) return false;
-  if (/\.\.[/\\]/.test(relativePath)) return false;
-  return true;
+  return Boolean(normalizeArchiveRelativePath(relativePath));
 }
 
 function copyRecursive(srcDir, destDir) {
@@ -238,16 +251,17 @@ export async function runUpdateFromZip(zipBuffer, opts) {
         relativePath = relativePath.slice(rootPrefix.length);
       }
       if (!relativePath) continue;
-      if (!isSafePath(relativePath)) {
+      const normalizedRelativePath = normalizeArchiveRelativePath(relativePath);
+      if (!isSafePath(normalizedRelativePath)) {
         log('unsafePath', { path: relativePath });
         blocked += 1;
         continue;
       }
-      if (isProtectedPath(relativePath)) {
+      if (isProtectedPath(normalizedRelativePath)) {
         skipped += 1;
         continue;
       }
-      const targetPath = path.join(tmpDir, relativePath);
+      const targetPath = path.join(tmpDir, normalizedRelativePath);
       const resolvedTarget = path.resolve(targetPath);
       const resolvedTmp = path.resolve(tmpDir);
       const relToTmp = path.relative(resolvedTmp, resolvedTarget);

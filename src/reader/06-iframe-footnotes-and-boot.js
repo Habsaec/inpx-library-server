@@ -296,7 +296,7 @@
         const zone = coords?.zone || 'mm';
         const action = S.tapZonesLong?.[zone] || 'none';
         screenTapTrack = null;
-        runTapAction(action);
+        runTapAction(action, zone);
       }, TAP_LONG_MS);
     }
 
@@ -390,7 +390,7 @@
       const action = S.tapZonesShort?.[zone] || 'toggleChrome';
       screenTapTrack = null;
       e.preventDefault();
-      runTapAction(action);
+      runTapAction(action, zone);
     }, { capture: true, passive: false });
 
     doc.addEventListener('touchcancel', () => {
@@ -466,7 +466,7 @@
         const zone = tapCoordsInHost(pointerLongTrack.x, pointerLongTrack.y, doc_)?.zone || 'mm';
         const action = S.tapZonesLong?.[zone] || 'none';
         clearPointerLongPress();
-        runTapAction(action);
+        runTapAction(action, zone);
       }, TAP_LONG_MS);
     }
 
@@ -565,7 +565,7 @@
       if (fromLink) return;
 
       const zone = tapCoordsInHost(e.clientX, e.clientY, doc)?.zone || 'mm';
-      runTapAction(S.tapZonesShort?.[zone] || 'toggleChrome');
+      runTapAction(S.tapZonesShort?.[zone] || 'toggleChrome', zone);
     });
 
     /* Клик по полям foliate-view вне iframe (фон колонок) — тоже зоны 3×3. */
@@ -580,7 +580,7 @@
       const fx = (e.clientX - host.left) / host.width;
       const fy = (e.clientY - host.top) / host.height;
       const zone = resolveTapZone9(fx, fy);
-      runTapAction(S.tapZonesShort?.[zone] || 'toggleChrome');
+      runTapAction(S.tapZonesShort?.[zone] || 'toggleChrome', zone);
     });
 
     const WHEEL_FLIP_PX = 28;

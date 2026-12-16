@@ -521,9 +521,12 @@ export function createUserPrefsStatsStore({
       `),
       sentCount: db.prepare("SELECT COUNT(DISTINCT book_id) AS n FROM ereader_sends WHERE username = ? AND (? = '' OR year = ?)"),
       sent: db.prepare(`
-        SELECT book_id AS id, title, authors, series, format, MAX(sent_at) AS sentAt
-        FROM ereader_sends WHERE username = ? AND (? = '' OR year = ?)
-        GROUP BY book_id ORDER BY sentAt DESC, title, book_id LIMIT 30 OFFSET ?
+        SELECT es.book_id AS id, es.title AS title, es.authors AS authors, es.series AS series,
+               es.format AS format, MAX(es.sent_at) AS sentAt,
+               (SELECT b.ext FROM active_books b WHERE b.id = es.book_id LIMIT 1) AS ext,
+               CASE WHEN EXISTS (SELECT 1 FROM active_books b WHERE b.id = es.book_id) THEN 1 ELSE 0 END AS available
+        FROM ereader_sends es WHERE es.username = ? AND (? = '' OR es.year = ?)
+        GROUP BY es.book_id ORDER BY sentAt DESC, title, es.book_id LIMIT 30 OFFSET ?
       `),
       downloadedCount: db.prepare(`
         SELECT COUNT(*) AS n FROM user_downloads ud
@@ -532,7 +535,7 @@ export function createUserPrefsStatsStore({
       `),
       downloaded: db.prepare(`
         SELECT b.id AS id, b.title AS title, b.authors AS authors, b.series AS series,
-               b.ext AS format, ud.downloaded_at AS downloadedAt
+               b.ext AS format, b.ext AS ext, ud.downloaded_at AS downloadedAt
         FROM user_downloads ud
         JOIN active_books b ON b.id = ud.book_id
         WHERE ud.username = ? AND (? = '' OR substr(ud.downloaded_at, 1, 4) = ?)

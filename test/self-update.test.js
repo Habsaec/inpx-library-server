@@ -63,6 +63,9 @@ test('runUpdateFromZip rejects invalid archives and installs valid archives in i
     );
     fs.writeFileSync(path.join(fakeRoot, 'src', 'server.js'), '// old\n');
     fs.writeFileSync(path.join(fakeRoot, 'public', 'stale.txt'), 'remove me');
+    fs.writeFileSync(path.join(fakeRoot, '.env'), 'KEEP=1\n');
+    fs.mkdirSync(path.join(fakeRoot, 'converter'), { recursive: true });
+    fs.writeFileSync(path.join(fakeRoot, 'converter', 'fbc'), 'KEEP_BINARY');
     config.rootDir = fakeRoot;
 
     const events = [];
@@ -107,6 +110,13 @@ test('runUpdateFromZip rejects invalid archives and installs valid archives in i
       'inpx-library-server-2.20.0/src/server.js': '// updated server\n',
       'inpx-library-server-2.20.0/public/fresh.txt': 'fresh asset',
       'inpx-library-server-2.20.0/data/secret.db': 'should-skip',
+      'inpx-library-server-2.20.0/./data/dot-segment.db': 'should-skip',
+      'inpx-library-server-2.20.0/DATA/upper-case.db': 'should-skip',
+      'inpx-library-server-2.20.0/Node_Modules/evil.js': 'should-skip',
+      'inpx-library-server-2.20.0/./.env': 'SHOULD_NOT_OVERWRITE',
+      'inpx-library-server-2.20.0/.env::$DATA': 'SHOULD_NOT_OVERWRITE',
+      'inpx-library-server-2.20.0/converter/fbc::$DATA': 'SHOULD_NOT_OVERWRITE',
+      'inpx-library-server-2.20.0/./data./bypass.db': 'should-skip',
       'inpx-library-server-2.20.0/../escape.txt': 'blocked-traversal'
     });
     const res = await runUpdateFromZip(okZip, {
@@ -119,6 +129,11 @@ test('runUpdateFromZip rejects invalid archives and installs valid archives in i
     assert.equal(fs.readFileSync(path.join(fakeRoot, 'public', 'fresh.txt'), 'utf8'), 'fresh asset');
     assert.equal(fs.existsSync(path.join(fakeRoot, 'public', 'stale.txt')), false);
     assert.equal(fs.existsSync(path.join(fakeRoot, 'data', 'secret.db')), false);
+    assert.equal(fs.existsSync(path.join(fakeRoot, 'data', 'dot-segment.db')), false);
+    assert.equal(fs.existsSync(path.join(fakeRoot, 'DATA', 'upper-case.db')), false);
+    assert.equal(fs.existsSync(path.join(fakeRoot, 'node_modules', 'evil.js')), false);
+    assert.equal(fs.readFileSync(path.join(fakeRoot, '.env'), 'utf8'), 'KEEP=1\n');
+    assert.equal(fs.readFileSync(path.join(fakeRoot, 'converter', 'fbc'), 'utf8'), 'KEEP_BINARY');
     assert.ok(events.some((e) => e.key === 'depsUnchanged'));
     assert.ok(fs.existsSync(path.join(backupDir, 'src', 'server.js')));
 

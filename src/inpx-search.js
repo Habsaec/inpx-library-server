@@ -1004,6 +1004,8 @@ export function createInpxSearchStore({
     genreMode = 'or',
     /** exact = full COUNT(*); capped = COUNT up to 10001 (hub); omit = skip COUNT (suggest) */
     totalMode = 'exact', groupEditions = false,
+    /** Internal: restrict candidates to these book ids (edition membership of a current page). */
+    onlyIds = null,
     /** Internal: prevent recursive typo-correction loops */
     allowTypoRetry = true
   } = {}) {
@@ -1012,6 +1014,12 @@ export function createInpxSearchStore({
     const orderBy = resolveSort(sort, order);
     const genreFilter = buildGenreFilterSql(genre, genreMode);
     const extraFilters = buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser });
+    if (Array.isArray(onlyIds)) {
+      extraFilters.push({
+        where: 'active_books.id IN (SELECT value FROM json_each(?))',
+        params: [JSON.stringify(onlyIds)]
+      });
+    }
     const parsedQuery = parseSearchOperator(query);
     const letterNorm = String(letter || '').trim().toLowerCase();
     const countCap = 10_001;
@@ -1308,9 +1316,15 @@ export function createInpxSearchStore({
 
       /* Bounded candidates instead of COUNT + ORDER BY over every active book: a rare `*needle`
          (Android retried a miss as «*Tolkien») scanned 700k rows twice and stalled the loop 21 s. */
-      const candidates = collectLikeFallbackBookIds({
-        sqlSearch, authorMatch, operator: parsedQuery.operator, cap: countCap
-      });
+      const candidates = Array.isArray(onlyIds)
+        ? {
+            ids: [...new Set(onlyIds.map((id) => String(id || '')).filter(Boolean))],
+            capped: false,
+            partial: false
+          }
+        : collectLikeFallbackBookIds({
+          sqlSearch, authorMatch, operator: parsedQuery.operator, cap: countCap
+        });
       const partialFlag = candidates.partial ? { partial: true } : {};
       if (!candidates.ids.length) return { total: 0, items: [], ...partialFlag };
 

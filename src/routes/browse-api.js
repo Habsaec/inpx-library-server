@@ -70,7 +70,7 @@ export function registerBrowseApiRoutes(app) {
       () => countSuggestedWorks(getSuggestions(q, 5, field, langs), langs),
       PAGE_CACHE_TTL_MS
     );
-    res.json({ ...suggestions, books: catalogBooks(req, suggestions.books, { langs }) });
+    res.json({ ...suggestions, books: catalogBooks(req, suggestions.books, { langs, query: q, field: 'books' }) });
   }));
 
   /** Search section totals (books / authors / series). `routeField` is always null. */
@@ -168,7 +168,7 @@ export function registerBrowseApiRoutes(app) {
             { total: 0, items: [] }
           )
           : getLibraryView(view, { ...libraryOpts, username, type });
-    const items = canUseSharedCache ? catalogBooks(req, result.items, { ...libraryOpts, cutoff: result.cutoff }) : result.items;
+    const items = canUseSharedCache ? catalogBooks(req, result.items, { ...libraryOpts, cutoff: result.cutoff, cutoffStamp: result.cutoffStamp }) : result.items;
     const json = { items, total: result.total, page, pageSize };
     if (result.computing) json.computing = true;
     res.json(json);
@@ -210,7 +210,7 @@ export function registerBrowseApiRoutes(app) {
       }),
       PAGE_CACHE_TTL_MS
     );
-    const items = isBookField ? catalogBooks(req, result.items, { ...langFilter, genre, genreMode, format, year, minRate, hasSeries, hideReadUser }) : result.items;
+    const items = isBookField ? catalogBooks(req, result.items, { ...langFilter, genre, genreMode, format, year, minRate, hasSeries, hideReadUser, query, field }) : result.items;
     const payload = { items, total: result.total, page, pageSize, field: result.field };
     if (result.searchHints) payload.searchHints = result.searchHints;
     res.json(payload);

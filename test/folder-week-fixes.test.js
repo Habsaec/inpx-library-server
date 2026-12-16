@@ -243,6 +243,40 @@ test('rereading a CBZ after cover invalidation rehydrates the first-page cover',
   }
 });
 
+test('rereading a loose FB2 after cover invalidation restores its embedded cover and metadata', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb2-cover-rehydrate-'));
+  let source;
+  try {
+    fs.writeFileSync(path.join(dir, 'Author - FB2 Book.fb2'), FBZ_XML);
+    source = addSource({ name: 'FB2 invalidation', type: 'folder', path: dir });
+    await indexFolder(getSourceById(source.id), { incremental: false });
+    const row = db.prepare('SELECT id FROM books WHERE source_id = ?').get(source.id);
+    db.prepare('DELETE FROM book_details_cache WHERE book_id = ?').run(row.id);
+    const before = await getOrExtractBookDetails(getBookById(row.id));
+    assert.match(before.annotation, /FBZ annotation body/);
+    assert.equal(before.publishYear, 2003);
+    assert.equal(before.cover?.data?.length, TINY_JPEG.length);
+
+    assert.equal(invalidateFolderBookCovers(source.id, ['unrelated.jpg']), 1);
+    assert.equal(db.prepare('SELECT 1 FROM book_details_cache WHERE book_id = ?').get(row.id), undefined);
+
+    const after = await getOrExtractBookDetails(getBookById(row.id));
+    assert.equal(after.annotationResolved, true);
+    assert.match(after.annotation, /FBZ annotation body/);
+    assert.equal(after.publishYear, 2003);
+    assert.equal(after.cover?.data?.length, TINY_JPEG.length);
+    const saved = db.prepare(`
+      SELECT annotation, publish_year AS publishYear, cover_data AS coverData
+      FROM book_details_cache WHERE book_id = ?
+    `).get(row.id);
+    assert.match(saved?.annotation || '', /FBZ annotation body/);
+    assert.equal(saved?.publishYear, 2003);
+    assert.equal(saved?.coverData?.length, TINY_JPEG.length);
+  } finally {
+    removeSource(source?.id, dir);
+  }
+});
+
 test('cover invalidation flushes full batches instead of dropping files over 500', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cover-batch-cap-'));
   let source;

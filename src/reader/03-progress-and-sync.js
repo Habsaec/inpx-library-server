@@ -617,20 +617,20 @@
     view?.prev?.();
   }
 
+  /** Execute a page turn in reading order ('prev' | 'next'). */
+  function goPageDirection(direction) {
+    if (direction === 'next') goNextPage();
+    else if (direction === 'prev') goPrevPage();
+  }
+
   /**
    * Visual horizontal swipe (mouse/stylus): dragging left pulls the next page from the right in
    * LTR books, and from the left in RTL books. Page turns themselves stay in reading order.
    */
   function goSwipePage(dx) {
     const rtl = view?.book?.dir === 'rtl';
-    if (dx < 0) {
-      if (rtl) goPrevPage();
-      else goNextPage();
-    } else if (rtl) {
-      goNextPage();
-    } else {
-      goPrevPage();
-    }
+    if (dx < 0) goPageDirection(rtl ? 'prev' : 'next');
+    else goPageDirection(rtl ? 'next' : 'prev');
   }
 
   function wireFinishDialogOnce() {

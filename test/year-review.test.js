@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, initDb, getUserYearReview } from '../src/db.js';
+import { renderYearReviewBody } from '../src/templates/library/profile.js';
 
 function insertBook(id, title, authors) {
   db.prepare(`
@@ -53,4 +54,29 @@ test('year review: totals, months, first / last, favourite, other years', () => 
   assert.equal(empty.total, 0);
   assert.equal(empty.first, null);
   assert.equal(empty.busiestMonth, null);
+});
+
+test('sent history keeps unavailable books as text instead of a dead book link', () => {
+  initDb();
+  db.prepare("INSERT OR IGNORE INTO sources (id, name, type, path, enabled) VALUES (77, 'year-src', 'folder', '/year', 1)").run();
+  insertBook('yr-sent-book', 'Sent Away', 'Author');
+  db.prepare("INSERT OR IGNORE INTO users (username, password_hash) VALUES ('yr-sent-user', 'x')").run();
+  db.prepare(`
+    INSERT OR REPLACE INTO ereader_sends (username, book_id, year, title, authors, series, format, sent_at)
+    VALUES ('yr-sent-user', 'yr-sent-book', '2025', 'Sent Away', 'Author', '', 'epub2', '2025-05-01T10:00:00Z')
+  `).run();
+
+  const present = getUserYearReview('yr-sent-user', 'all');
+  assert.equal(present.sent.items[0].available, 1);
+  assert.equal(present.sent.items[0].format, 'epub2', 'delivery format stays separate from the source extension');
+  assert.equal(present.sent.items[0].ext, 'fb2');
+  assert.match(renderYearReviewBody(present), /href="\/book\/yr-sent-book"/);
+
+  db.prepare("DELETE FROM books WHERE id = 'yr-sent-book'").run();
+  const gone = getUserYearReview('yr-sent-user', 'all');
+  assert.equal(gone.sent.count, 1);
+  assert.equal(gone.sent.items[0].available, 0);
+  const html = renderYearReviewBody(gone);
+  assert.match(html, /<span>Sent Away<\/span>/);
+  assert.doesNotMatch(html, /href="\/book\/yr-sent-book"/);
 });

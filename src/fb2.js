@@ -394,7 +394,10 @@ export async function renderDocumentFirstPageCover(filePath, ext, { toolsOverrid
         await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
       }
     });
-  } catch {
+  } catch (error) {
+    // Queue saturation / timeout is transient: the caller must not turn it into a
+    // 10-minute negative cache entry for this book.
+    if (isServerBusyError(error)) throw error;
     return null;
   }
 }
@@ -402,13 +405,13 @@ export async function renderDocumentFirstPageCover(filePath, ext, { toolsOverrid
 const failedCoverRenderCache = new Map();
 const FAILED_COVER_RENDER_MAX = 512;
 
-async function tryRenderLooseDocumentCover(book, loosePath, bookExt) {
+export async function tryRenderLooseDocumentCover(book, loosePath, bookExt, { toolsOverride } = {}) {
   if (!loosePath || (bookExt !== 'pdf' && bookExt !== 'djvu' && bookExt !== 'djv')) return null;
   const failTs = failedCoverRenderCache.get(book.id);
   if (failTs && Date.now() - failTs < FAILED_EXTRACT_TTL_MS) return null;
   let rendered;
   try {
-    rendered = await renderDocumentFirstPageCover(loosePath, bookExt);
+    rendered = await renderDocumentFirstPageCover(loosePath, bookExt, { toolsOverride });
   } catch (error) {
     // Queue saturation / timeout is transient — do not poison the negative cache for 10 minutes.
     if (isServerBusyError(error)) return null;

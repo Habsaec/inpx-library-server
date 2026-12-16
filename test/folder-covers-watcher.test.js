@@ -12,8 +12,13 @@ import {
   invalidateFolderBookCovers
 } from '../src/services/folder-watcher.js';
 import { getCachedCoverThumb, setCachedCoverThumb } from '../src/services/cover.js';
-import { coverRenderLimiter } from '../src/services/heavy-task-limiter.js';
-import { detectCoverRenderTools, renderDocumentFirstPageCover } from '../src/fb2.js';
+import { coverRenderLimiter, serverBusyError } from '../src/services/heavy-task-limiter.js';
+import {
+  detectCoverRenderTools,
+  renderDocumentFirstPageCover,
+  tryRenderLooseDocumentCover
+} from '../src/fb2.js';
+import { TINY_JPEG } from './calibre-fixture.js';
 
 initDb();
 
@@ -26,6 +31,40 @@ test('failed PDF rendering cleans up its server-owned temp folder', async t => {
   const dir = await mkdir.mock.calls[0].result;
   assert.equal(path.dirname(dir), config.conversionTempDir);
   assert.equal(fs.existsSync(dir), false);
+});
+
+test('SERVER_BUSY from the cover render limiter is rethrown and does not poison the failed-render cache', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cover-busy-'));
+  const pdfPath = path.join(dir, 'busy.pdf');
+  fs.writeFileSync(pdfPath, '%PDF-1.4\n%%EOF\n');
+  const book = { id: `cover-busy-${process.pid}-${Date.now()}` };
+  const toolsOverride = { pdftoppm: 'pdftoppm', gs: null, ddjvu: null };
+  let calls = 0;
+  const mock = t.mock.method(coverRenderLimiter, 'run', () => {
+    calls += 1;
+    if (calls === 1) return Promise.reject(serverBusyError('cover-render: queue is full'));
+    if (calls === 2) return Promise.resolve({ contentType: 'image/jpeg', data: TINY_JPEG });
+    return Promise.reject(serverBusyError('cover-render: queue is full'));
+  });
+  try {
+    const first = await tryRenderLooseDocumentCover(book, pdfPath, 'pdf', { toolsOverride });
+    assert.equal(first, null);
+    assert.equal(calls, 1);
+
+    const retry = await tryRenderLooseDocumentCover(book, pdfPath, 'pdf', { toolsOverride });
+    assert.equal(retry?.contentType, 'image/jpeg');
+    assert.equal(retry?.data?.length, TINY_JPEG.length);
+    assert.equal(calls, 2, 'retry reached the limiter instead of returning a negative-cache miss');
+
+    await assert.rejects(
+      () => renderDocumentFirstPageCover(pdfPath, 'pdf', { toolsOverride }),
+      (err) => err?.code === 'SERVER_BUSY'
+    );
+    assert.equal(calls, 3);
+  } finally {
+    mock.mock.restore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 async function waitFor(predicate, timeoutMs) {
@@ -87,17 +126,17 @@ test('invalidateFolderBookCovers clears cover cache only for loose books in affe
 
     const countSub = invalidateFolderBookCovers(sourceId, ['Author/cover.jpg']);
     assert.equal(countSub, 1);
-    assert.equal(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(subBook).cover_data, null);
+    assert.equal(db.prepare('SELECT 1 FROM book_details_cache WHERE book_id = ?').get(subBook), undefined);
     assert.equal(getCachedCoverThumb(subBook), null);
-    assert.ok(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(rootBook).cover_data);
-    assert.ok(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(otherSubBook).cover_data);
-    assert.ok(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(archivedBook).cover_data);
+    assert.ok(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(rootBook)?.cover_data);
+    assert.ok(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(otherSubBook)?.cover_data);
+    assert.ok(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(archivedBook)?.cover_data);
 
     const countRoot = invalidateFolderBookCovers(sourceId, ['folder.png']);
     assert.equal(countRoot, 1);
-    assert.equal(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(rootBook).cover_data, null);
+    assert.equal(db.prepare('SELECT 1 FROM book_details_cache WHERE book_id = ?').get(rootBook), undefined);
     assert.equal(getCachedCoverThumb(rootBook), null);
-    assert.ok(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(archivedBook).cover_data);
+    assert.ok(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(archivedBook)?.cover_data);
   } finally {
     for (const id of ids) {
       db.prepare('DELETE FROM book_details_cache WHERE book_id = ?').run(id);
@@ -141,7 +180,7 @@ test('folder watcher reacts to cover.jpg with lightweight invalidation and no fu
     assert.ok(await waitFor(() => coverEvents.length > 0, 8000), 'cover invalidation fires');
     assert.equal(coverEvents[0].id, sourceId);
     assert.equal(coverEvents[0].count, 1);
-    assert.equal(db.prepare('SELECT cover_data FROM book_details_cache WHERE book_id = ?').get(bookId).cover_data, null);
+    assert.equal(db.prepare('SELECT 1 FROM book_details_cache WHERE book_id = ?').get(bookId), undefined);
     assert.deepEqual(reindexCalls, [], 'cover change must not trigger full reindex');
   } finally {
     stopFolderWatcher();

@@ -1,6 +1,6 @@
 import { t } from '../i18n.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
-import { requireApiAuth, requireBrowseAuth } from '../middleware/auth.js';
+import { requireApiAuth, requireBrowseAuth, canMutateReviewOnGet } from '../middleware/auth.js';
 import { getBookById } from '../inpx.js';
 import {
   isLitresEnabled,
@@ -21,14 +21,21 @@ export function registerLitresRoutes(app) {
       }
       const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
       const sort = req.query.sort === 'date' ? 'date' : 'rating';
-      const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
-      const auto = req.query.auto !== '0' && req.query.auto !== 'false';
+      const canMutate = canMutateReviewOnGet(req);
+      const refresh = canMutate && (req.query.refresh === '1' || req.query.refresh === 'true');
+      const auto = canMutate && req.query.auto !== '0' && req.query.auto !== 'false';
 
       const payload = await getBookLitresData(book, { page, sort, refresh, auto });
       res.json(payload);
     } catch (error) {
       if (error?.code === 'LITRES_UPSTREAM') {
         return apiFail(res, 502, 'LITRES_UPSTREAM', error.message || 'LitRes request failed');
+      }
+      if (error?.code === 'REVIEW_LINK_CONFLICT') {
+        return apiFail(res, 409, ApiErrorCode.CONFLICT, error.message || 'Review link changed concurrently');
+      }
+      if (error?.code === 'REVIEW_BOOK_NOT_FOUND') {
+        return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
       }
       next(error);
     }
@@ -54,6 +61,12 @@ export function registerLitresRoutes(app) {
     } catch (error) {
       if (error?.code === 'LITRES_UPSTREAM') {
         return apiFail(res, 502, 'LITRES_UPSTREAM', error.message || 'LitRes request failed');
+      }
+      if (error?.code === 'REVIEW_LINK_CONFLICT') {
+        return apiFail(res, 409, ApiErrorCode.CONFLICT, error.message || 'Review link changed concurrently');
+      }
+      if (error?.code === 'REVIEW_BOOK_NOT_FOUND') {
+        return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
       }
       next(error);
     }

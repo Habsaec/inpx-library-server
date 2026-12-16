@@ -137,7 +137,6 @@ function mergeCandidatesByWorkId(primary, secondary) {
 
 export function pickExactCandidate(candidates, book) {
   if (!Array.isArray(candidates) || !candidates.length) return null;
-  if (candidates.length === 1) return candidates[0];
 
   const normTitle = normalizeMatchText(book?.title || '');
   if (!normTitle) return null;
@@ -159,9 +158,6 @@ export function pickExactCandidate(candidates, book) {
       return top;
     }
   }
-
-  const containedMatches = candidates.filter((c) => titleMatchScore(c, normTitle) >= 1);
-  if (containedMatches.length === 1) return containedMatches[0];
 
   return null;
 }
@@ -346,8 +342,25 @@ export function saveFantlabLink(bookId, work, totalResponses, fetchedAt) {
   );
 }
 
+function fantlabCacheGenerationKey(workId) {
+  return `review_cache_gen:fantlab:${String(workId)}`;
+}
+
+function getFantlabCacheGeneration(workId) {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(fantlabCacheGenerationKey(workId));
+  return Number(row?.value) || 0;
+}
+
+function bumpFantlabCacheGeneration(workId) {
+  db.prepare(`
+    INSERT INTO meta(key, value) VALUES(?, '1')
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1
+  `).run(fantlabCacheGenerationKey(workId));
+}
+
 /** Drop cached pages for a work (all sorts by default) after a fresh upstream fetch. */
 export function clearFantlabResponsesCache(workId, sort = '') {
+  bumpFantlabCacheGeneration(workId);
   if (sort) {
     return db.prepare('DELETE FROM fantlab_responses_cache WHERE work_id = ? AND sort = ?')
       .run(workId, sort).changes;
@@ -390,6 +403,41 @@ export function saveCachedFantlabResponses(workId, sort, page, totalCount, items
   `).run(workId, sort, page, totalCount, JSON.stringify(items), fetchedAt);
 }
 
+function reviewBookMissingError() {
+  const err = new Error('Book no longer exists');
+  err.code = 'REVIEW_BOOK_NOT_FOUND';
+  return err;
+}
+
+function reviewLinkConflictError() {
+  const err = new Error('Review link changed concurrently; retry the request');
+  err.code = 'REVIEW_LINK_CONFLICT';
+  return err;
+}
+
+function bookExists(bookId) {
+  return Boolean(db.prepare('SELECT 1 FROM books WHERE id = ?').get(String(bookId)));
+}
+
+const BOOK_IDENTITY_COLUMNS = ['title', 'authors', 'lib_id', 'file_name', 'archive_name', 'ext', 'size'];
+
+function getBookIdentity(bookId) {
+  return db.prepare(
+    `SELECT ${BOOK_IDENTITY_COLUMNS.join(', ')} FROM books WHERE id = ?`
+  ).get(String(bookId)) || null;
+}
+
+function isSameBookIdentity(snapshot, current) {
+  if (!snapshot || !current) return false;
+  return BOOK_IDENTITY_COLUMNS.every((column) => snapshot[column] === current[column]);
+}
+
+function isSameFantlabLink(link, expectedWorkId, expectedFetchedAt) {
+  return Boolean(link) &&
+    Number(link.work_id) === Number(expectedWorkId) &&
+    String(link.fetched_at) === String(expectedFetchedAt);
+}
+
 function formatLinkedPayload(linkRow, { page, sort, totalCount, items }) {
   const workId = Number(linkRow.work_id);
   const effectiveTotal = Math.max(totalCount, items.length);
@@ -418,7 +466,14 @@ function formatLinkedPayload(linkRow, { page, sort, totalCount, items }) {
   };
 }
 
-export async function linkBookToFantlabWork(bookId, workId, { page = 1, sort = 'rating', fetchImpl } = {}) {
+export async function linkBookToFantlabWork(bookId, workId, {
+  page = 1,
+  sort = 'rating',
+  fetchImpl,
+  expectedLink = null,
+  onlyIfUnlinked = false,
+  expectedBook = undefined
+} = {}) {
   const safePage = Math.max(1, Math.floor(Number(page) || 1));
   const safeSort = sort === 'date' ? 'date' : 'rating';
   const fetchOpts = fetchImpl ? { fetchImpl } : {};
@@ -429,15 +484,31 @@ export async function linkBookToFantlabWork(bookId, workId, { page = 1, sort = '
   ]);
 
   const now = new Date().toISOString();
+  let savedLink = null;
   db.transaction(() => {
+    if (!bookExists(bookId)) throw reviewBookMissingError();
+    if (expectedBook !== undefined) {
+      const currentBook = getBookIdentity(bookId);
+      if (!currentBook || !isSameBookIdentity(expectedBook, currentBook)) {
+        throw reviewLinkConflictError();
+      }
+    }
+    const currentLink = getFantlabLink(bookId);
+    if (expectedLink) {
+      if (!isSameFantlabLink(currentLink, expectedLink.workId, expectedLink.fetchedAt)) {
+        throw reviewLinkConflictError();
+      }
+    } else if (onlyIfUnlinked && currentLink) {
+      throw reviewLinkConflictError();
+    }
     // A refresh only re-fetches one page. Drop every cached page for the work first so
     // previously cached later pages cannot survive with older text/counts.
     clearFantlabResponsesCache(work.workId);
     saveFantlabLink(bookId, work, responses.totalCount, now);
     saveCachedFantlabResponses(work.workId, safeSort, safePage, responses.totalCount, responses.items, now);
-  })();
+    savedLink = getFantlabLink(bookId);
+  }).immediate();
 
-  const savedLink = getFantlabLink(bookId);
   return formatLinkedPayload(savedLink, {
     page: safePage,
     sort: safeSort,
@@ -457,7 +528,11 @@ export async function getBookFantlabData(book, { page = 1, sort = 'rating', refr
       return linkBookToFantlabWork(book.id, Number(existingLink.work_id), {
         page: safePage,
         sort: safeSort,
-        fetchImpl
+        fetchImpl,
+        expectedLink: {
+          workId: Number(existingLink.work_id),
+          fetchedAt: existingLink.fetched_at
+        }
       });
     }
     const cached = getCachedFantlabResponses(Number(existingLink.work_id), safeSort, safePage);
@@ -469,17 +544,23 @@ export async function getBookFantlabData(book, { page = 1, sort = 'rating', refr
         items: cached.items
       });
     }
+    const cacheGeneration = getFantlabCacheGeneration(existingLink.work_id);
     const responses = await fetchFantlabResponses(
       Number(existingLink.work_id),
       { page: safePage, sort: safeSort },
       fetchOpts
     );
     const now = new Date().toISOString();
-    saveCachedFantlabResponses(Number(existingLink.work_id), safeSort, safePage, responses.totalCount, responses.items, now);
-    if (responses.totalCount !== Number(existingLink.total_responses)) {
-      db.prepare('UPDATE fantlab_book_links SET total_responses = ? WHERE book_id = ?')
-        .run(responses.totalCount, String(book.id));
-    }
+    db.transaction(() => {
+      const currentLink = getFantlabLink(book.id);
+      if (!isSameFantlabLink(currentLink, existingLink.work_id, existingLink.fetched_at)) return;
+      if (getFantlabCacheGeneration(existingLink.work_id) !== cacheGeneration) return;
+      saveCachedFantlabResponses(Number(existingLink.work_id), safeSort, safePage, responses.totalCount, responses.items, now);
+      if (responses.totalCount !== Number(existingLink.total_responses)) {
+        db.prepare('UPDATE fantlab_book_links SET total_responses = ? WHERE book_id = ? AND work_id = ? AND fetched_at = ?')
+          .run(responses.totalCount, String(book.id), existingLink.work_id, existingLink.fetched_at);
+      }
+    }).immediate();
     return formatLinkedPayload(existingLink, {
       page: safePage,
       sort: safeSort,
@@ -487,6 +568,8 @@ export async function getBookFantlabData(book, { page = 1, sort = 'rating', refr
       items: responses.items
     });
   }
+
+  const expectedBook = getBookIdentity(book.id);
 
   // Not linked yet: search FantLab by title + primary author (dropping patronymic if >= 3 words),
   // then title + surname; if results are weak (empty, max voters < 100, only excerpts, or co-authored),
@@ -538,7 +621,9 @@ export async function getBookFantlabData(book, { page = 1, sort = 'rating', refr
     return linkBookToFantlabWork(book.id, exact.workId, {
       page: safePage,
       sort: safeSort,
-      fetchImpl
+      fetchImpl,
+      onlyIfUnlinked: true,
+      expectedBook
     });
   }
 

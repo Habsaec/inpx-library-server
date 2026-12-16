@@ -849,6 +849,7 @@ function initBookFantlab() {
     status: 'idle', // 'idle' | 'loading' | 'error' | 'not_found' | 'candidates' | 'linked'
     errorMsg: '',
     sort: 'rating',
+    requestedSort: 'rating',
     page: 1,
     hasMore: false,
     work: null,
@@ -1022,6 +1023,7 @@ function initBookFantlab() {
           </div>
         </div>
         <div class="book-fantlab-list" data-fantlab-list>${listHtml}</div>
+        ${st.errorMsg ? `<div class="book-fantlab-status book-fantlab-error" role="alert" data-fantlab-more-error><span>${escapeHtml(st.errorMsg)}</span></div>` : ''}
         ${loadMoreHtml}
       </div>`;
     }
@@ -1073,6 +1075,8 @@ function initBookFantlab() {
           const moreWrap = body.querySelector('.book-fantlab-more-wrap');
           if (listEl) {
             listEl.insertAdjacentHTML('beforeend', incoming.map(renderReviewItem).join(''));
+            const errEl = body.querySelector('[data-fantlab-more-error]');
+            if (errEl) errEl.remove();
             if (moreWrap) {
               if (!st.hasMore) moreWrap.remove();
               else {
@@ -1100,17 +1104,22 @@ function initBookFantlab() {
     if (st.loading) return;
     st.loading = true;
     st.errorMsg = '';
+    const requestedSort = sort === 'date' ? 'date' : 'rating';
     let appendFailed = false;
     if (!append) {
+      st.requestedSort = requestedSort;
       st.status = 'loading';
       st.retryRefresh = Boolean(refresh);
       st.retryAuto = auto !== false;
       if (src === activeSource) renderActiveSource();
     }
     try {
-      const qs = new URLSearchParams({ page: String(page), sort, refresh: refresh ? '1' : '0' });
+      const qs = new URLSearchParams({ page: String(page), sort: requestedSort, refresh: refresh ? '1' : '0' });
       if (auto === false) qs.set('auto', '0');
-      const r = await fetch(`${apiBookPath(bookId, src)}?${qs.toString()}`, { credentials: 'same-origin' });
+      const r = await fetch(`${apiBookPath(bookId, src)}?${qs.toString()}`, {
+        credentials: 'same-origin',
+        headers: csrfHeaders(false)
+      });
       if (!r.ok) {
         st.errorMsg = await readReviewError(r);
         if (append) appendFailed = true;
@@ -1238,7 +1247,7 @@ function initBookFantlab() {
     if (e.target.closest('[data-fantlab-retry]')) {
       fetchSource(src, {
         page: 1,
-        sort: st.sort,
+        sort: st.requestedSort || st.sort,
         refresh: st.retryRefresh ? 1 : 0,
         append: false,
         auto: st.retryAuto !== false

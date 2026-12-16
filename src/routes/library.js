@@ -222,12 +222,17 @@ export function registerLibraryRoutes(app, deps) {
     const user = req.user || null;
     const username = user?.username || '';
     const indexStatus = getIndexStatus();
-    const sections = getStaleOrSchedule('home:sections', () => getLibrarySections(), HOME_SECTIONS_CACHE_TTL_MS, { newest: [], titles: [], authors: [], series: [], genres: [], languages: [] });
+    const contentLangs = effectiveContentLangs(username);
+    const sections = getStaleOrSchedule(
+      `home:sections:langs:${contentLangCacheKey(contentLangs)}`,
+      () => getLibrarySections({ langs: contentLangs }),
+      HOME_SECTIONS_CACHE_TTL_MS,
+      { newest: [], titles: [], authors: [], series: [], genres: [], languages: [] }
+    );
     // Случайная выборка из пула — каждый рендер показывает разные книги
     const DISPLAY_COUNT = getHomeNewestDisplayCount();
     let displayNewest = sections.newest;
     // Profile languages first: filtering after the random pick left such users with fewer books than the shelf holds.
-    const contentLangs = effectiveContentLangs(username);
     if (contentLangs.length) {
       const allowed = new Set(contentLangs);
       displayNewest = displayNewest.filter((book) => allowed.has(String(book?.lang || '').trim().toLowerCase()));
@@ -242,7 +247,7 @@ export function registerLibraryRoutes(app, deps) {
       }
       displayNewest = shuffled.slice(0, DISPLAY_COUNT);
     }
-    const displaySections = { ...sections, newest: catalogBooks(req, displayNewest, { cutoff: sections.cutoff }) };
+    const displaySections = { ...sections, newest: catalogBooks(req, displayNewest, { cutoff: sections.cutoff, cutoffStamp: sections.cutoffStamp, langs: contentLangs }) };
     const hasContinueData = username ? hasContinueBooks(username) : false;
     const readBookIds = username ? getReadBookIdSet(username) : null;
     const listView = isListBrowseView({ username, queryView: req.query.view, scope: 'home' });
@@ -335,7 +340,7 @@ export function registerLibraryRoutes(app, deps) {
       query, field, page, pageSize, sort, order, genre, genreMode, letter,
       lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
     }));
-    const result = isBookField ? { ...cachedCatalog, items: catalogBooks(req, cachedCatalog.items, { ...langFilter, genre, genreMode, format, year, minRate, hasSeries, hideReadUser }) } : cachedCatalog;
+    const result = isBookField ? { ...cachedCatalog, items: catalogBooks(req, cachedCatalog.items, { ...langFilter, genre, genreMode, format, year, minRate, hasSeries, hideReadUser, query, field }) } : cachedCatalog;
     const allLangs = listEnabledContentLangs();
     const langs = contentLangs.length
       ? allLangs.filter((code) => contentLangs.includes(String(code).toLowerCase()))
@@ -523,7 +528,7 @@ export function registerLibraryRoutes(app, deps) {
     // «Мои оценки»: the cover stars show the user's own rating, not the catalog one (clone to avoid mutating shared cache).
     const result = view === 'rated' && Array.isArray(rawResult.items)
       ? { ...rawResult, items: rawResult.items.map((item) => ({ ...item, libRate: item.myRating || item.libRate })) }
-      : canUseSharedCache ? { ...rawResult, items: catalogBooks(req, rawResult.items, { ...libraryOpts, cutoff: rawResult.cutoff }) } : rawResult;
+      : canUseSharedCache ? { ...rawResult, items: catalogBooks(req, rawResult.items, { ...libraryOpts, cutoff: rawResult.cutoff, cutoffStamp: rawResult.cutoffStamp }) } : rawResult;
     // Opening «Новое у любимых» clears its sidebar badge (before the sidebar is rendered below).
     if (view === 'following' && user && page === 1) markFollowingSeen(user.username);
     const isReadSeriesList = view === 'read' && result.itemType === 'series';

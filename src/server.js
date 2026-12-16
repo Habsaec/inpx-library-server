@@ -256,7 +256,7 @@ function warmSharedPageCaches() {
   }, 1_500);
   const sectionsTimer = setTimeout(
     () => warm(
-      () => getCachedPageData('home:sections', () => getLibrarySections(), HOME_SECTIONS_CACHE_TTL_MS),
+      () => getCachedPageData('home:sections:langs:', () => getLibrarySections(), HOME_SECTIONS_CACHE_TTL_MS),
       'sections'
     ),
     2_500

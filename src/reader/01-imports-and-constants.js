@@ -58,6 +58,8 @@ import {
   findActionForShortcut,
   isShortcutsCustomized,
   isEditableShortcutTarget,
+  resolvePageTurnDirection,
+  tapZoneSpatialKey,
 } from '/reader-shortcuts.js';
 
   /* Anonymous readers may open the book; position/bookmarks/annotations need an account. */

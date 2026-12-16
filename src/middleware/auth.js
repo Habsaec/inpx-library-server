@@ -207,6 +207,26 @@ export function attachSessionUser(req, res, next) {
   next();
 }
 
+/* Браузер сам подставляет запомненный Basic и в чужие формы/навигацию — для межсайтового
+   запроса нужен CSRF-токен. KOReader/приложение заголовок Sec-Fetch-Site не шлют. */
+function isBasicFetchSiteAllowed(req) {
+  const fetchSite = String(req.get('sec-fetch-site') || '');
+  return !fetchSite || fetchSite === 'same-origin' || fetchSite === 'none';
+}
+
+/**
+ * Review GETs can auto-link or refresh (shared cache/link mutations) only when the caller is
+ * allowed to mutate: device bearer always, Basic outside a cross-site browser request, or a
+ * session with a valid CSRF token for its username + sessionGen. Anonymous and tokenless
+ * sessions stay read-only.
+ */
+export function canMutateReviewOnGet(req) {
+  if (!req?.user) return false;
+  if (req.authMethod === 'device') return true;
+  if (req.authMethod === 'basic') return isBasicFetchSiteAllowed(req);
+  return verifyCsrfToken(req.user.username, req.user.sessionGen || 0, req.get('x-csrf-token'));
+}
+
 /** CSRF guard for mutating requests. */
 export function csrfGuard(req, res, next) {
   const method = req.method;
@@ -225,12 +245,7 @@ export function csrfGuard(req, res, next) {
   const token = headerToken || bodyToken;
 
   if (req.authMethod === 'device') return next();
-  /* Браузер сам подставляет запомненный Basic и в чужие формы — для межсайтового запроса
-     нужен CSRF-токен. KOReader/приложение заголовок Sec-Fetch-Site не шлют. */
-  if (req.authMethod === 'basic') {
-    const fetchSite = String(req.get('sec-fetch-site') || '');
-    if (!fetchSite || fetchSite === 'same-origin' || fetchSite === 'none') return next();
-  }
+  if (req.authMethod === 'basic' && isBasicFetchSiteAllowed(req)) return next();
 
   if (!verifyCsrfToken(req.user.username, req.user.sessionGen || 0, token)) {
     const wantsJson = reqPath.startsWith('/api/') || String(req.get('accept') || '').includes('application/json');

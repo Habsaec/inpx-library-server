@@ -186,9 +186,9 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
   const installing = Boolean(coverToolsStatus.installing);
   const installHint = String(coverToolsStatus.installHint || '');
 
-  const renderBadge = (entry) => entry.available
-    ? `<span class="admin-chip admin-compact-btn">${escapeHtml(tp('admin.sources.coverTools.available', { tool: entry.tool || '' }))}</span>`
-    : `<span class="admin-chip admin-compact-btn">${escapeHtml(t('admin.sources.coverTools.missing'))}</span>`;
+  const renderBadge = (entry, key) => entry.available
+    ? `<span class="admin-chip admin-compact-btn" data-cover-tools-badge="${key}">${escapeHtml(tp('admin.sources.coverTools.available', { tool: entry.tool || '' }))}</span>`
+    : `<span class="admin-chip admin-compact-btn" data-cover-tools-badge="${key}">${escapeHtml(t('admin.sources.coverTools.missing'))}</span>`;
 
   return `
     <div class="admin-action-item admin-action-item--stack" data-cover-tools-section>
@@ -196,8 +196,8 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
         <strong>${escapeHtml(t('admin.sources.coverTools.title'))}</strong>
         <span class="muted">${escapeHtml(t('admin.sources.coverTools.hint'))}</span>
         <div class="admin-inline-row" style="gap:12px;flex-wrap:wrap;margin-top:8px">
-          <span>${escapeHtml(t('admin.sources.coverTools.pdfLabel'))}: ${renderBadge(pdf)}</span>
-          <span>${escapeHtml(t('admin.sources.coverTools.djvuLabel'))}: ${renderBadge(djvu)}</span>
+          <span>${escapeHtml(t('admin.sources.coverTools.pdfLabel'))}: ${renderBadge(pdf, 'pdf')}</span>
+          <span>${escapeHtml(t('admin.sources.coverTools.djvuLabel'))}: ${renderBadge(djvu, 'djvu')}</span>
         </div>
         <div class="muted" data-cover-tools-progress style="margin-top:6px;${installing ? '' : 'display:none'}"></div>
         ${!allAvailable && !canInstall && installHint ? `
@@ -225,6 +225,21 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
       var timer = null;
       var labelInstall = ${JSON.stringify(t('admin.sources.coverTools.installBtn'))};
       var labelInstalling = ${JSON.stringify(t('admin.sources.coverTools.installing'))};
+      var labelAvailable = ${JSON.stringify(t('admin.sources.coverTools.available'))};
+      var labelMissing = ${JSON.stringify(t('admin.sources.coverTools.missing'))};
+
+      function applyCoverStatus(s) {
+        if (!s) return;
+        ['pdf', 'djvu'].forEach(function (key) {
+          var badge = section.querySelector('[data-cover-tools-badge="' + key + '"]');
+          if (!badge) return;
+          var entry = s[key] || {};
+          badge.textContent = entry.available
+            ? labelAvailable.replace('{{tool}}', entry.tool || '')
+            : labelMissing;
+        });
+        if (s.allAvailable && form) form.style.display = 'none';
+      }
 
       function renderProgress(p) {
         if (!progressEl || !p) return;
@@ -257,8 +272,9 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
               timer = setTimeout(poll, 2000);
               return;
             }
+            applyCoverStatus(data);
             renderProgress(data.progress);
-            if (data.installing || (data.progress && data.progress.running)) {
+            if (data.installing) {
               timer = setTimeout(poll, 1500);
             } else if (data.progress && data.progress.phase === 'done' && data.progress.ok !== false) {
               window.location.reload();
@@ -279,7 +295,10 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
           })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (data) {
-              if (data && data.status) renderProgress(data.status.progress);
+              if (data && data.status) {
+                applyCoverStatus(data.status);
+                renderProgress(data.status.progress);
+              }
               if (timer) clearTimeout(timer);
               timer = setTimeout(poll, 1000);
             })

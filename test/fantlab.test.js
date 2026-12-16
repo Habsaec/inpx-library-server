@@ -4,7 +4,18 @@ import http from 'node:http';
 import express from 'express';
 import { initDb, db, setSetting } from '../src/db.js';
 import { registerFantlabRoutes } from '../src/routes/fantlab.js';
-import { formatFantlabReviewHtml, getBookFantlabData } from '../src/services/fantlab.js';
+import {
+  formatFantlabReviewHtml,
+  getBookFantlabData,
+  linkBookToFantlabWork,
+  getFantlabLink,
+  saveFantlabLink,
+  deleteFantlabLink,
+  clearFantlabResponsesCache,
+  saveCachedFantlabResponses,
+  getCachedFantlabResponses
+} from '../src/services/fantlab.js';
+import { csrfTokenForSession } from '../src/services/session.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 
 function insertBook(id, title, authors) {
@@ -16,6 +27,86 @@ function insertBook(id, title, authors) {
       ext, date, lang, keywords, lib_rate, source_id
     ) VALUES (?, ?, ?, 'sf', '', '', ?, '', '', 0, ?, '', '', '', '', ?, 'a.zip', 1000, ?, 0, 'fb2', '2026-11-01', 'ru', '', 0, 1)
   `).run(id, title, authors, title.toLowerCase(), title.toLowerCase(), `${id}.fb2`, id);
+}
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  });
+}
+
+const TEST_WORK = {
+  workId: 500,
+  name: 'Тихий Дон',
+  nameOrig: 'Тихий Дон',
+  type: 'роман',
+  year: 1940,
+  author: 'Михаил Шолохов',
+  rating: 9,
+  voters: 500
+};
+
+function fantlabTestFetch(url) {
+  const u = String(url);
+  if (u.includes('/search-works.json')) {
+    return jsonResponse({
+      matches: [{
+        work_id: TEST_WORK.workId,
+        rusname: TEST_WORK.name,
+        name: TEST_WORK.nameOrig,
+        all_autor_rusname: TEST_WORK.author,
+        name_show_im: TEST_WORK.type,
+        year: TEST_WORK.year,
+        rating: [TEST_WORK.rating],
+        markcount: TEST_WORK.voters
+      }]
+    });
+  }
+  if (u.endsWith(`/work/${TEST_WORK.workId}`)) {
+    return jsonResponse({
+      work_id: TEST_WORK.workId,
+      work_name: TEST_WORK.name,
+      work_name_orig: TEST_WORK.nameOrig,
+      work_type: TEST_WORK.type,
+      work_year: TEST_WORK.year,
+      rating: { rating: String(TEST_WORK.rating), voters: TEST_WORK.voters },
+      authors: [{ id: 1, name: TEST_WORK.author }]
+    });
+  }
+  if (u.includes(`/work/${TEST_WORK.workId}/responses`)) {
+    const page = Number((u.match(/[?&]page=(\d+)/) || [])[1] || 1);
+    return jsonResponse({
+      total_count: 30,
+      items: [{
+        response_id: page,
+        user_name: 'reader',
+        response_date: '01.01.2025',
+        response_date_iso: '2025-01-01T10:00:00Z',
+        mark: 10,
+        response_votes: 1,
+        response_text: `Отзыв ${page}`
+      }]
+    });
+  }
+  return new Response('Not found', { status: 404 });
+}
+
+function makeUpstreamGate() {
+  let release;
+  let markStarted;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  let announced = false;
+  const fetchImpl = async (url) => {
+    if (!announced) {
+      announced = true;
+      markStarted();
+    }
+    await gate;
+    return fantlabTestFetch(url);
+  };
+  return { gate, started, fetchImpl, release: () => release() };
 }
 
 test('formatFantlabReviewHtml renders plain newlines, BB-code and collapsible spoilers safely', () => {
@@ -175,7 +266,11 @@ test('FantLab API routes: disabled 404, exact match auto-link, cache, pagination
 
   const app = express();
   app.use(express.json());
-  app.use((req, res, next) => { req.user = { username: 'admin', role: 'admin' }; next(); });
+  app.use((req, res, next) => {
+    req.user = { username: 'admin', role: 'admin', sessionGen: 0 };
+    req.authMethod = 'session';
+    next();
+  });
   registerFantlabRoutes(app);
 
   const server = await new Promise((resolve) => {
@@ -188,8 +283,12 @@ test('FantLab API routes: disabled 404, exact match auto-link, cache, pagination
   });
 
   const base = `http://127.0.0.1:${server.address().port}`;
+  const csrfToken = csrfTokenForSession('admin', 0);
   const reqJson = async (path, options = {}) => {
-    const res = await originalFetch(`${base}${path}`, options);
+    const res = await originalFetch(`${base}${path}`, {
+      ...options,
+      headers: { ...(options.headers || {}), 'X-CSRF-Token': csrfToken }
+    });
     const body = await res.json();
     return { status: res.status, body };
   };
@@ -287,11 +386,13 @@ test('FantLab API routes: disabled 404, exact match auto-link, cache, pagination
   assert.ok(db.prepare('SELECT 1 FROM fantlab_book_links WHERE book_id = ?').get('b3'));
 });
 
-test('FantLab matching filters out unrelated authors and auto-links series-prefixed titles', async () => {
+test('FantLab matching filters unrelated authors; contained/sole fuzzy candidates are never auto-linked', async () => {
   initDb();
   for (const table of ['fantlab_responses_cache', 'fantlab_book_links']) {
     db.exec(`DELETE FROM ${table}`);
   }
+  insertBook('f_series', 'Угроза возвращения', 'Имп Алексей');
+  insertBook('f_grad', 'Град обреченный', 'Стругацкий Аркадий, Стругацкий Борис');
 
   // 1. Unrelated authors on title-only fallback -> not_found
   const unrelatedFetch = async (url) => {
@@ -314,7 +415,8 @@ test('FantLab matching filters out unrelated authors and auto-links series-prefi
   assert.equal(notFoundRes.status, 'not_found');
   assert.deepEqual(notFoundRes.candidates, []);
 
-  // 2. Series-prefixed title with matching author + unrelated authors -> auto-links the matching one
+  // 2. Series-prefixed title with matching author + unrelated authors -> the sole contained-title
+  //    candidate is offered, not auto-linked (only an exact normalized title may bind).
   const seriesFetch = async (url) => {
     const u = String(url);
     if (u.includes('/search-works.json')) {
@@ -341,12 +443,13 @@ test('FantLab matching filters out unrelated authors and auto-links series-prefi
     return new Response('Not found', { status: 404 });
   };
 
-  const linkedRes = await getBookFantlabData(
+  const candidatesRes = await getBookFantlabData(
     { id: 'f_series', title: 'Угроза возвращения', authorsList: [{ name: 'имп,алексей', displayName: 'Имп Алексей' }] },
     { fetchImpl: seriesFetch }
   );
-  assert.equal(linkedRes.status, 'linked');
-  assert.equal(linkedRes.work.workId, 801);
+  assert.equal(candidatesRes.status, 'candidates');
+  assert.equal(candidatesRes.candidates[0].workId, 801);
+  assert.equal(getFantlabLink('f_series'), null);
 
   // 3. Query 1 ("Град обреченный Стругацкий Аркадий") returns ONLY excerpt work943843 (36 voters),
   //    title-only Query 2 ("Град обреченный") returns main novel work564 (6669 voters, "Аркадий и Борис Стругацкие")
@@ -391,4 +494,329 @@ test('FantLab matching filters out unrelated authors and auto-links series-prefi
   );
   assert.equal(strugatskyRes.status, 'linked');
   assert.equal(strugatskyRes.work.workId, 564);
+});
+
+test('FantLab single wrong-title candidate stays a candidate and never auto-links', async () => {
+  initDb();
+  for (const table of ['fantlab_responses_cache', 'fantlab_book_links']) {
+    db.exec(`DELETE FROM ${table}`);
+  }
+  insertBook('f_wrong_title', 'Угроза возвращения', 'Имп Алексей');
+
+  let searches = 0;
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.includes('/search-works.json')) {
+      searches += 1;
+      return jsonResponse({
+        matches: [{
+          work_id: 777,
+          rusname: 'Совершенно другое название',
+          all_autor_rusname: 'Алексей Имп',
+          name_show_im: 'роман',
+          year: 2024,
+          rating: [8.1],
+          markcount: 300
+        }]
+      });
+    }
+    return new Response('Not found', { status: 404 });
+  };
+
+  const result = await getBookFantlabData(
+    { id: 'f_wrong_title', title: 'Угроза возвращения', authors: 'Имп Алексей' },
+    { fetchImpl }
+  );
+  assert.equal(result.status, 'candidates');
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].workId, 777);
+  assert.equal(searches, 1);
+  assert.equal(getFantlabLink('f_wrong_title'), null);
+  assert.equal(getCachedFantlabResponses(777, 'rating', 1), null);
+});
+
+test('FantLab refresh conflict: unlink during delayed upstream fetch is not resurrected', async () => {
+  initDb();
+  for (const table of ['fantlab_responses_cache', 'fantlab_book_links']) {
+    db.exec(`DELETE FROM ${table}`);
+  }
+  insertBook('f_race_unlink', 'Тихий Дон', 'Шолохов Михаил');
+  saveFantlabLink('f_race_unlink', TEST_WORK, 30, '2026-01-01T00:00:00.000Z');
+
+  const gate = makeUpstreamGate();
+  const request = getBookFantlabData(
+    { id: 'f_race_unlink', title: 'Тихий Дон', authors: 'Шолохов Михаил' },
+    { refresh: true, fetchImpl: gate.fetchImpl }
+  );
+  const rejected = assert.rejects(request, (err) => err?.code === 'REVIEW_LINK_CONFLICT');
+  await gate.started;
+  assert.equal(deleteFantlabLink('f_race_unlink'), true);
+  gate.release();
+  await rejected;
+
+  assert.equal(getFantlabLink('f_race_unlink'), null);
+  assert.equal(getCachedFantlabResponses(TEST_WORK.workId, 'rating', 1), null);
+});
+
+test('FantLab old refresh cannot overwrite a newer binding', async () => {
+  initDb();
+  for (const table of ['fantlab_responses_cache', 'fantlab_book_links']) {
+    db.exec(`DELETE FROM ${table}`);
+  }
+  insertBook('f_race_newer', 'Тихий Дон', 'Шолохов Михаил');
+  saveFantlabLink('f_race_newer', TEST_WORK, 30, '2026-01-01T00:00:00.000Z');
+  saveCachedFantlabResponses(
+    TEST_WORK.workId,
+    'rating',
+    2,
+    30,
+    [{ id: 2, userName: 'old', date: '', dateIso: '', mark: 9, votes: 0, textHtml: 'Старый кэш' }],
+    '2026-01-01T00:00:00.000Z'
+  );
+
+  const gate = makeUpstreamGate();
+  const request = getBookFantlabData(
+    { id: 'f_race_newer', title: 'Тихий Дон', authors: 'Шолохов Михаил' },
+    { refresh: true, fetchImpl: gate.fetchImpl }
+  );
+  const rejected = assert.rejects(request, (err) => err?.code === 'REVIEW_LINK_CONFLICT');
+  await gate.started;
+  saveFantlabLink(
+    'f_race_newer',
+    { ...TEST_WORK, workId: 900, name: 'Новая работа', nameOrig: 'Новая работа' },
+    5,
+    '2026-02-02T00:00:00.000Z'
+  );
+  gate.release();
+  await rejected;
+
+  const link = getFantlabLink('f_race_newer');
+  assert.equal(Number(link.work_id), 900);
+  assert.equal(link.work_name, 'Новая работа');
+  assert.equal(link.fetched_at, '2026-02-02T00:00:00.000Z');
+  assert.equal(Number(link.total_responses), 5);
+  assert.ok(getCachedFantlabResponses(TEST_WORK.workId, 'rating', 2));
+});
+
+test('FantLab auto-link does not overwrite a binding created while lookup was in flight', async () => {
+  initDb();
+  for (const table of ['fantlab_responses_cache', 'fantlab_book_links']) {
+    db.exec(`DELETE FROM ${table}`);
+  }
+  insertBook('f_race_autolink', 'Тихий Дон', 'Шолохов Михаил');
+
+  const gate = makeUpstreamGate();
+  const request = getBookFantlabData(
+    { id: 'f_race_autolink', title: 'Тихий Дон', authors: 'Шолохов Михаил' },
+    { fetchImpl: gate.fetchImpl }
+  );
+  const rejected = assert.rejects(request, (err) => err?.code === 'REVIEW_LINK_CONFLICT');
+  await gate.started;
+  saveFantlabLink(
+    'f_race_autolink',
+    { ...TEST_WORK, workId: 900, name: 'Другая работа', nameOrig: 'Другая работа' },
+    2,
+    '2026-02-02T00:00:00.000Z'
+  );
+  gate.release();
+  await rejected;
+
+  const link = getFantlabLink('f_race_autolink');
+  assert.equal(Number(link.work_id), 900);
+  assert.equal(link.fetched_at, '2026-02-02T00:00:00.000Z');
+  assert.equal(getCachedFantlabResponses(TEST_WORK.workId, 'rating', 1), null);
+});
+
+test('FantLab manual link creates no orphan when the book is deleted during upstream fetch', async () => {
+  initDb();
+  for (const table of ['fantlab_responses_cache', 'fantlab_book_links']) {
+    db.exec(`DELETE FROM ${table}`);
+  }
+  insertBook('f_race_deleted', 'Тихий Дон', 'Шолохов Михаил');
+
+  const gate = makeUpstreamGate();
+  const request = linkBookToFantlabWork('f_race_deleted', TEST_WORK.workId, { fetchImpl: gate.fetchImpl });
+  const rejected = assert.rejects(request, (err) => err?.code === 'REVIEW_BOOK_NOT_FOUND');
+  await gate.started;
+  db.prepare('DELETE FROM books WHERE id = ?').run('f_race_deleted');
+  gate.release();
+  await rejected;
+
+  assert.equal(getFantlabLink('f_race_deleted'), null);
+  assert.equal(getCachedFantlabResponses(TEST_WORK.workId, 'rating', 1), null);
+});
+
+test('FantLab delayed page-cache fill is skipped when the captured link snapshot is stale', async () => {
+  initDb();
+  for (const table of ['fantlab_responses_cache', 'fantlab_book_links']) {
+    db.exec(`DELETE FROM ${table}`);
+  }
+  insertBook('f_cache_race', 'Тихий Дон', 'Шолохов Михаил');
+  saveFantlabLink('f_cache_race', TEST_WORK, 30, '2026-01-01T00:00:00.000Z');
+
+  let markStarted;
+  let release;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  let gated = false;
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.includes(`/work/${TEST_WORK.workId}/responses`) && /[?&]page=2(?:&|$)/.test(u)) {
+      if (!gated) {
+        gated = true;
+        markStarted();
+      }
+      await gate;
+      return jsonResponse({
+        total_count: 300,
+        items: [{
+          response_id: 777,
+          user_name: 'stale',
+          response_date: '01.01.2025',
+          response_date_iso: '',
+          mark: 1,
+          response_votes: 0,
+          response_text: 'Старая страница'
+        }]
+      });
+    }
+    return fantlabTestFetch(url);
+  };
+
+  const request = getBookFantlabData(
+    { id: 'f_cache_race', title: 'Тихий Дон', authors: 'Шолохов Михаил' },
+    { page: 2, fetchImpl }
+  );
+  await started;
+  saveFantlabLink('f_cache_race', TEST_WORK, 31, '2026-02-02T00:00:00.000Z');
+  clearFantlabResponsesCache(TEST_WORK.workId);
+  saveCachedFantlabResponses(TEST_WORK.workId, 'rating', 1, 31, [], '2026-02-02T00:00:00.000Z');
+  release();
+  const result = await request;
+
+  assert.equal(result.status, 'linked');
+  assert.equal(result.reviews.page, 2);
+  assert.equal(getCachedFantlabResponses(TEST_WORK.workId, 'rating', 2), null);
+  assert.ok(getCachedFantlabResponses(TEST_WORK.workId, 'rating', 1));
+  const link = getFantlabLink('f_cache_race');
+  assert.equal(Number(link.total_responses), 31);
+  assert.equal(link.fetched_at, '2026-02-02T00:00:00.000Z');
+});
+
+test('FantLab shared-work refresh invalidates another linked book stale page fill', async () => {
+  initDb();
+  for (const table of ['fantlab_responses_cache', 'fantlab_book_links']) {
+    db.exec(`DELETE FROM ${table}`);
+  }
+  insertBook('f_shared_a', 'Тихий Дон', 'Шолохов Михаил');
+  insertBook('f_shared_b', 'Тихий Дон', 'Шолохов Михаил');
+  saveFantlabLink('f_shared_a', TEST_WORK, 30, '2026-01-01T00:00:00.000Z');
+  saveFantlabLink('f_shared_b', TEST_WORK, 30, '2026-01-01T00:00:00.000Z');
+
+  let markStarted;
+  let release;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  let gated = false;
+  const staleFetch = async (url) => {
+    const u = String(url);
+    if (u.includes(`/work/${TEST_WORK.workId}/responses`) && /[?&]page=2(?:&|$)/.test(u)) {
+      if (!gated) {
+        gated = true;
+        markStarted();
+      }
+      await gate;
+      return jsonResponse({
+        total_count: 300,
+        items: [{
+          response_id: 888,
+          user_name: 'stale',
+          response_date: '01.01.2025',
+          response_date_iso: '',
+          mark: 1,
+          response_votes: 0,
+          response_text: 'Старая страница B'
+        }]
+      });
+    }
+    return fantlabTestFetch(url);
+  };
+  const staleRequest = getBookFantlabData(
+    { id: 'f_shared_b', title: 'Тихий Дон', authors: 'Шолохов Михаил' },
+    { page: 2, fetchImpl: staleFetch }
+  );
+  await started;
+
+  const freshFetch = async (url) => {
+    const u = String(url);
+    if (u.includes(`/work/${TEST_WORK.workId}/responses`)) {
+      return jsonResponse({
+        total_count: 31,
+        items: [{
+          response_id: 999,
+          user_name: 'fresh',
+          response_date: '02.02.2026',
+          response_date_iso: '2026-02-02T00:00:00Z',
+          mark: 10,
+          response_votes: 2,
+          response_text: 'Свежая страница A'
+        }]
+      });
+    }
+    return fantlabTestFetch(url);
+  };
+  const refreshResult = await getBookFantlabData(
+    { id: 'f_shared_a', title: 'Тихий Дон', authors: 'Шолохов Михаил' },
+    { refresh: true, page: 1, fetchImpl: freshFetch }
+  );
+  assert.equal(refreshResult.status, 'linked');
+  release();
+  const staleResult = await staleRequest;
+  assert.equal(staleResult.status, 'linked');
+
+  const freshPage1 = getCachedFantlabResponses(TEST_WORK.workId, 'rating', 1);
+  assert.ok(freshPage1);
+  assert.equal(freshPage1.totalCount, 31);
+  assert.equal(freshPage1.items[0].userName, 'fresh');
+  assert.equal(getCachedFantlabResponses(TEST_WORK.workId, 'rating', 2), null);
+  const linkB = getFantlabLink('f_shared_b');
+  assert.equal(Number(linkB.total_responses), 30);
+  assert.equal(linkB.fetched_at, '2026-01-01T00:00:00.000Z');
+  assert.equal(Number(getFantlabLink('f_shared_a').total_responses), 31);
+});
+
+test('FantLab auto-link refuses when book identity changes during gated lookup', async () => {
+  initDb();
+  for (const table of ['fantlab_responses_cache', 'fantlab_book_links']) {
+    db.exec(`DELETE FROM ${table}`);
+  }
+  insertBook('f_meta_race', 'Тихий Дон', 'Шолохов Михаил');
+
+  const gate = makeUpstreamGate();
+  const request = getBookFantlabData(
+    { id: 'f_meta_race', title: 'Тихий Дон', authors: 'Шолохов Михаил' },
+    { fetchImpl: gate.fetchImpl }
+  );
+  const rejected = assert.rejects(request, (err) => err?.code === 'REVIEW_LINK_CONFLICT');
+  await gate.started;
+  db.prepare('UPDATE books SET title = ? WHERE id = ?').run('Совершенно другое название', 'f_meta_race');
+  gate.release();
+  await rejected;
+  assert.equal(getFantlabLink('f_meta_race'), null);
+  assert.equal(getCachedFantlabResponses(TEST_WORK.workId, 'rating', 1), null);
+
+  insertBook('f_meta_recreate', 'Тихий Дон', 'Шолохов Михаил');
+  const recreateGate = makeUpstreamGate();
+  const recreateRequest = getBookFantlabData(
+    { id: 'f_meta_recreate', title: 'Тихий Дон', authors: 'Шолохов Михаил' },
+    { fetchImpl: recreateGate.fetchImpl }
+  );
+  const recreateRejected = assert.rejects(recreateRequest, (err) => err?.code === 'REVIEW_LINK_CONFLICT');
+  await recreateGate.started;
+  db.prepare('DELETE FROM books WHERE id = ?').run('f_meta_recreate');
+  insertBook('f_meta_recreate', 'Другое название', 'Шолохов Михаил');
+  recreateGate.release();
+  await recreateRejected;
+  assert.equal(getFantlabLink('f_meta_recreate'), null);
+  assert.equal(getCachedFantlabResponses(TEST_WORK.workId, 'rating', 1), null);
 });

@@ -124,6 +124,7 @@ function isSwFresh() {
     path.join(publicDir, 'styles.css'),
     path.join(publicDir, 'reader.js'),
     path.join(publicDir, 'reader.css'),
+    path.join(publicDir, 'reader-shortcuts.js'),
     path.join(publicDir, 'position-sync.js'),
     ...getReaderSharedFiles()
   ];
@@ -219,7 +220,7 @@ async function main() {
   // и reader.js (последний обслуживается как отдельный файл, не входит в
   // app.min.js), чтобы Service Worker гарантированно инвалидировал кэш при
   // любых изменениях клиентского кода. Также миксуем hash styles.min.css,
-  // position-sync.js и reader-shared/*.
+  // reader-shortcuts.js, position-sync.js и reader-shared/*.
   const readerSharedInputs = readdirSync(publicDir, { withFileTypes: true })
     .flatMap((entry) => {
       if (entry.isDirectory() && entry.name === 'reader-shared') {
@@ -235,6 +236,7 @@ async function main() {
     readFileSync(path.join(publicDir, 'styles.min.css'), 'utf8'),
     readFileSync(path.join(publicDir, 'reader.js'), 'utf8'),
     readFileSync(path.join(publicDir, 'reader.css'), 'utf8'),
+    readFileSync(path.join(publicDir, 'reader-shortcuts.js'), 'utf8'),
     readFileSync(path.join(publicDir, 'position-sync.js'), 'utf8'),
     ...readerSharedInputs
   ].join('\n');

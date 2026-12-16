@@ -117,7 +117,6 @@ function mergeCandidatesByWorkId(primary, secondary) {
 
 export function pickExactLitresCandidate(candidates, book) {
   if (!Array.isArray(candidates) || !candidates.length) return null;
-  if (candidates.length === 1) return candidates[0];
 
   const normTitle = normalizeMatchText(book?.title || '');
   if (!normTitle) return null;
@@ -139,9 +138,6 @@ export function pickExactLitresCandidate(candidates, book) {
       return top;
     }
   }
-
-  const containedMatches = candidates.filter((c) => titleMatchScore(c, normTitle) >= 1);
-  if (containedMatches.length === 1) return containedMatches[0];
 
   return null;
 }
@@ -347,8 +343,25 @@ export function saveLitresLink(bookId, work, fetchedAt) {
   );
 }
 
+function litresCacheGenerationKey(artId) {
+  return `review_cache_gen:litres:${String(artId)}`;
+}
+
+function getLitresCacheGeneration(artId) {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(litresCacheGenerationKey(artId));
+  return Number(row?.value) || 0;
+}
+
+function bumpLitresCacheGeneration(artId) {
+  db.prepare(`
+    INSERT INTO meta(key, value) VALUES(?, '1')
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1
+  `).run(litresCacheGenerationKey(artId));
+}
+
 /** Drop cached review pages for an art (all sorts by default) after a fresh upstream fetch. */
 export function clearLitresReviewsCache(artId, sort = '') {
+  bumpLitresCacheGeneration(artId);
   if (sort) {
     return db.prepare('DELETE FROM litres_reviews_cache WHERE art_id = ? AND sort = ?')
       .run(artId, sort).changes;
@@ -391,6 +404,41 @@ export function saveCachedLitresReviews(artId, sort, page, hasMore, items, fetch
   `).run(artId, sort, page, hasMore ? 1 : 0, JSON.stringify(items), fetchedAt);
 }
 
+function reviewBookMissingError() {
+  const err = new Error('Book no longer exists');
+  err.code = 'REVIEW_BOOK_NOT_FOUND';
+  return err;
+}
+
+function reviewLinkConflictError() {
+  const err = new Error('Review link changed concurrently; retry the request');
+  err.code = 'REVIEW_LINK_CONFLICT';
+  return err;
+}
+
+function bookExists(bookId) {
+  return Boolean(db.prepare('SELECT 1 FROM books WHERE id = ?').get(String(bookId)));
+}
+
+const BOOK_IDENTITY_COLUMNS = ['title', 'authors', 'lib_id', 'file_name', 'archive_name', 'ext', 'size'];
+
+function getBookIdentity(bookId) {
+  return db.prepare(
+    `SELECT ${BOOK_IDENTITY_COLUMNS.join(', ')} FROM books WHERE id = ?`
+  ).get(String(bookId)) || null;
+}
+
+function isSameBookIdentity(snapshot, current) {
+  if (!snapshot || !current) return false;
+  return BOOK_IDENTITY_COLUMNS.every((column) => snapshot[column] === current[column]);
+}
+
+function isSameLitresLink(link, expectedArtId, expectedFetchedAt) {
+  return Boolean(link) &&
+    Number(link.art_id) === Number(expectedArtId) &&
+    String(link.fetched_at) === String(expectedFetchedAt);
+}
+
 function formatLinkedPayload(linkRow, { page, sort, hasMore, items }) {
   const workId = Number(linkRow.art_id);
   return {
@@ -419,7 +467,14 @@ function formatLinkedPayload(linkRow, { page, sort, hasMore, items }) {
   };
 }
 
-export async function linkBookToLitresArt(bookId, artId, { page = 1, sort = 'rating', fetchImpl } = {}) {
+export async function linkBookToLitresArt(bookId, artId, {
+  page = 1,
+  sort = 'rating',
+  fetchImpl,
+  expectedLink = null,
+  onlyIfUnlinked = false,
+  expectedBook = undefined
+} = {}) {
   const safePage = Math.max(1, Math.floor(Number(page) || 1));
   const safeSort = sort === 'date' ? 'date' : 'rating';
   const fetchOpts = fetchImpl ? { fetchImpl } : {};
@@ -430,15 +485,31 @@ export async function linkBookToLitresArt(bookId, artId, { page = 1, sort = 'rat
   ]);
 
   const now = new Date().toISOString();
+  let savedLink = null;
   db.transaction(() => {
+    if (!bookExists(bookId)) throw reviewBookMissingError();
+    if (expectedBook !== undefined) {
+      const currentBook = getBookIdentity(bookId);
+      if (!currentBook || !isSameBookIdentity(expectedBook, currentBook)) {
+        throw reviewLinkConflictError();
+      }
+    }
+    const currentLink = getLitresLink(bookId);
+    if (expectedLink) {
+      if (!isSameLitresLink(currentLink, expectedLink.artId, expectedLink.fetchedAt)) {
+        throw reviewLinkConflictError();
+      }
+    } else if (onlyIfUnlinked && currentLink) {
+      throw reviewLinkConflictError();
+    }
     // Refresh only fetches page 1; invalidate every cached page for the work to avoid
     // mixing freshly fetched page 1 with outdated later pages.
     clearLitresReviewsCache(work.workId);
     saveLitresLink(bookId, work, now);
     saveCachedLitresReviews(work.workId, safeSort, safePage, reviews.hasMore, reviews.items, now);
-  })();
+    savedLink = getLitresLink(bookId);
+  }).immediate();
 
-  const savedLink = getLitresLink(bookId);
   return formatLinkedPayload(savedLink, {
     page: safePage,
     sort: safeSort,
@@ -458,7 +529,11 @@ export async function getBookLitresData(book, { page = 1, sort = 'rating', refre
       return linkBookToLitresArt(book.id, Number(existingLink.art_id), {
         page: safePage,
         sort: safeSort,
-        fetchImpl
+        fetchImpl,
+        expectedLink: {
+          artId: Number(existingLink.art_id),
+          fetchedAt: existingLink.fetched_at
+        }
       });
     }
     const cached = getCachedLitresReviews(Number(existingLink.art_id), safeSort, safePage);
@@ -470,13 +545,19 @@ export async function getBookLitresData(book, { page = 1, sort = 'rating', refre
         items: cached.items
       });
     }
+    const cacheGeneration = getLitresCacheGeneration(existingLink.art_id);
     const reviews = await fetchLitresReviews(
       Number(existingLink.art_id),
       { page: safePage, sort: safeSort },
       fetchOpts
     );
     const now = new Date().toISOString();
-    saveCachedLitresReviews(Number(existingLink.art_id), safeSort, safePage, reviews.hasMore, reviews.items, now);
+    db.transaction(() => {
+      const currentLink = getLitresLink(book.id);
+      if (!isSameLitresLink(currentLink, existingLink.art_id, existingLink.fetched_at)) return;
+      if (getLitresCacheGeneration(existingLink.art_id) !== cacheGeneration) return;
+      saveCachedLitresReviews(Number(existingLink.art_id), safeSort, safePage, reviews.hasMore, reviews.items, now);
+    }).immediate();
     return formatLinkedPayload(existingLink, {
       page: safePage,
       sort: safeSort,
@@ -484,6 +565,8 @@ export async function getBookLitresData(book, { page = 1, sort = 'rating', refre
       items: reviews.items
     });
   }
+
+  const expectedBook = getBookIdentity(book.id);
 
   const title = String(book?.title || '').trim();
   const bookAuthors = extractBookAuthors(book);
@@ -532,7 +615,9 @@ export async function getBookLitresData(book, { page = 1, sort = 'rating', refre
     return linkBookToLitresArt(book.id, exact.workId, {
       page: safePage,
       sort: safeSort,
-      fetchImpl
+      fetchImpl,
+      onlyIfUnlinked: true,
+      expectedBook
     });
   }
 

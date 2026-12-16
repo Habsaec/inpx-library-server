@@ -649,15 +649,12 @@
 
   /* ===== Keyboard ===== */
   function dispatchShortcutAction(action, e, key) {
+    if (action === 'prevPage' || action === 'nextPage') {
+      e.preventDefault();
+      goPageDirection(resolvePageTurnDirection(action, key, view?.book?.dir === 'rtl'));
+      return;
+    }
     switch (action) {
-      case 'prevPage':
-        e.preventDefault();
-        if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage();
-        return;
-      case 'nextPage':
-        e.preventDefault();
-        if (key !== ' ' && view?.book?.dir === 'rtl') goPrevPage(); else goNextPage();
-        return;
       case 'prevChapter':
       case 'nextChapter':
       case 'toggleChrome':
@@ -800,12 +797,12 @@
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (key === 'h' && Array.isArray(S.shortcuts?.prevPage) && S.shortcuts.prevPage.includes('ArrowLeft')) {
       e.preventDefault();
-      if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage();
+      goPageDirection(resolvePageTurnDirection('prevPage', 'ArrowLeft', view?.book?.dir === 'rtl'));
       return;
     }
     if (key === 'l' && Array.isArray(S.shortcuts?.nextPage) && S.shortcuts.nextPage.includes('ArrowRight')) {
       e.preventDefault();
-      if (view?.book?.dir === 'rtl') goPrevPage(); else goNextPage();
+      goPageDirection(resolvePageTurnDirection('nextPage', 'ArrowRight', view?.book?.dir === 'rtl'));
     }
   }
   document.addEventListener('keydown', handleKeydown);

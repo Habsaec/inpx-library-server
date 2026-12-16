@@ -131,8 +131,14 @@ function writeSharedInstallState(state) {
   }
 }
 
-function applyCompletedInstallIfNew(state) {
-  if (!state || state.phase !== 'done' || !state.ok) return false;
+export function applyCompletedInstallIfNew(state) {
+  if (!state || state.running) return false;
+  // A partial install (some packages failed, some were installed) still produces a
+  // revision. Its terminal phase stays 'error' with ok:false for the UI, but other
+  // workers must invalidate their probe/capability caches just like a full success.
+  const completed = (state.phase === 'done' && state.ok) ||
+    (state.revision && (state.phase === 'done' || state.phase === 'error'));
+  if (!completed) return false;
   const marker = String(state.revision || state.updatedAt || '');
   if (!marker || marker === _lastAppliedInstallMarker) return false;
   _lastAppliedInstallMarker = marker;
@@ -152,7 +158,7 @@ function setProgress(patch) {
     owner: _activeLeaseToken || null
   };
   writeSharedInstallState(state);
-  if (state.phase === 'done' && state.ok && state.revision) {
+  if (state.revision && !state.running && (state.phase === 'done' || state.phase === 'error')) {
     _lastAppliedInstallMarker = String(state.revision);
   }
   return _installProgress;
@@ -231,6 +237,18 @@ export function buildCoverToolsStatus(tools, cap, installing = _installing) {
   const progress = localActive || !shared ? { ..._installProgress } : { ...shared };
   delete progress.owner;
   delete progress.updatedAt;
+  // A process can die mid-install. After its SQLite lease expires nobody owns the
+  // work, so stale starting/installing progress must not keep the admin page polling
+  // forever or leave its retry button disabled.
+  if (!effectiveInstalling &&
+      (progress.running || progress.phase === 'starting' || progress.phase === 'installing')) {
+    progress.running = false;
+    progress.phase = 'error';
+    progress.ok = false;
+    progress.currentTool = null;
+    progress.revision = null;
+    progress.message = progress.message || 'Installation was interrupted';
+  }
   return {
     pdf: { available: pdfAvailable, tool: shortToolName(pdfTool) },
     djvu: { available: djvuAvailable, tool: shortToolName(djvuTool) },
@@ -440,7 +458,7 @@ export async function installMissingCoverTools({ target = 'all', _deps, _leaseTo
     }
 
     resetCacheFn();
-    if (errors.length === 0 && installed.length > 0) {
+    if (installed.length > 0) {
       const exts = [];
       if (installed.includes('pdf')) exts.push('pdf');
       if (installed.includes('djvu')) exts.push('djvu', 'djv');
@@ -463,7 +481,7 @@ export async function installMissingCoverTools({ target = 'all', _deps, _leaseTo
       ? errors.join('; ')
       : (installed.length ? `Installed: ${installed.join(', ')}` : 'Done');
     const ok = errors.length === 0;
-    const revision = ok && installed.length ? `${Date.now()}:${randomUUID()}` : null;
+    const revision = installed.length ? `${Date.now()}:${randomUUID()}` : null;
     setProgress({
       running: false,
       phase: ok ? 'done' : 'error',
@@ -500,6 +518,21 @@ export async function installMissingCoverTools({ target = 'all', _deps, _leaseTo
 }
 
 /**
+ * Best-effort completion notification for both the sync and background install paths.
+ * A partial install still changed the machine, so callers must invalidate caches and
+ * broadcast even when the overall result is ok:false.
+ */
+export function notifyCoverToolsInstalled(result, onInstalled) {
+  if (!result?.installed?.length) return false;
+  try {
+    onInstalled?.(result);
+  } catch {
+    /* cache invalidation / IPC is best-effort */
+  }
+  return true;
+}
+
+/**
  * Start installing missing cover tools in the background (single-flight).
  * Returns immediately with `{ started, status }` so UI can poll progress.
  */
@@ -524,13 +557,7 @@ export function startInstallMissingCoverTools({ target = 'all', _deps, onInstall
   });
   const job = installMissingCoverTools({ target, _deps, _leaseToken: leaseToken })
     .then((result) => {
-      if (result?.ok && result.installed?.length) {
-        try {
-          onInstalled?.(result);
-        } catch {
-          /* cache invalidation / IPC is best-effort */
-        }
-      }
+      notifyCoverToolsInstalled(result, onInstalled);
       return result;
     })
     .catch((err) => {

@@ -313,7 +313,7 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
   const history = sent?.count ? `
     <details class="year-panel" id="sent-books" ${sent.pages > 1 ? 'open' : ''}>
       <summary><strong>${escapeHtml(t('yearReview.sent'))} · ${formatLocaleInt(sent.count)}</strong></summary>
-      ${sent.items.map(b => `<p><a href="${bookPagePath(b.id)}">${escapeHtml(b.title)}</a><br>
+      ${sent.items.map(b => `<p>${b.available === 0 || b.available === false ? `<span>${escapeHtml(b.title)}</span>` : `<a href="${bookPagePath(b.id)}">${escapeHtml(b.title)}</a>`}<br>
         <span class="muted">${escapeHtml([formatAuthorLabel(b.authors), b.series, b.format.toUpperCase(), new Date(b.sentAt).toLocaleDateString(getLocale())].filter(Boolean).join(' · '))}</span></p>`).join('')}
       ${sent.pages > 1 ? `<nav class="year-switch">${sentLink(sent.page - 1, 'pagination.prev')} ${sent.page} / ${sent.pages} ${sentLink(sent.page + 1, 'pagination.next')}</nav>` : ''}
     </details>` : '';

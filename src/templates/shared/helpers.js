@@ -60,6 +60,7 @@ const APP_SRC_PATH = path.join(config.publicDir, 'app.js');
 const CSS_SRC_PATH = path.join(config.publicDir, 'styles.css');
 const LITE_CSS_PATH = path.join(config.publicDir, 'lite.css');
 const READER_JS_PATH = path.join(config.publicDir, 'reader.js');
+const READER_SHORTCUTS_PATH = path.join(config.publicDir, 'reader-shortcuts.js');
 const READER_CSS_PATH = path.join(config.publicDir, 'reader.css');
 const TAP_ZONES_PATH = path.join(config.publicDir, 'tap-zones.js');
 const BOOK_REF_PATH = path.join(config.publicDir, 'book-ref.js');
@@ -129,9 +130,9 @@ function listReaderSharedAssetPaths() {
 function computeStaticAssetVersion() {
   const readerShared = listReaderSharedAssetPaths();
   const files = USE_MINIFIED_ASSETS
-    ? [APP_MIN_PATH, CSS_MIN_PATH, LITE_CSS_PATH, READER_JS_PATH, READER_CSS_PATH, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, DECOR_PATH,
+    ? [APP_MIN_PATH, CSS_MIN_PATH, LITE_CSS_PATH, READER_JS_PATH, READER_SHORTCUTS_PATH, READER_CSS_PATH, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, DECOR_PATH,
       ...readerShared, FOLIATE_PROGRESS_PATH, FOLIATE_VIEW_PATH, FOLIATE_FB2_PATH, FOLIATE_FB2_SECTIONS_PATH]
-    : [APP_SRC_PATH, CSS_SRC_PATH, LITE_CSS_PATH, READER_JS_PATH, READER_CSS_PATH, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, DECOR_PATH,
+    : [APP_SRC_PATH, CSS_SRC_PATH, LITE_CSS_PATH, READER_JS_PATH, READER_SHORTCUTS_PATH, READER_CSS_PATH, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, DECOR_PATH,
       ...readerShared, FOLIATE_PROGRESS_PATH, FOLIATE_VIEW_PATH, FOLIATE_FB2_PATH, FOLIATE_FB2_SECTIONS_PATH];
   const hash = crypto.createHash('md5');
   for (const p of files) {

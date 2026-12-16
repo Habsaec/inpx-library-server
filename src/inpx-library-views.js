@@ -5,6 +5,7 @@ import { normalizeCachedAnnotation } from './html-sanitize.js';
 import { withGenreNameEn } from './genre-map.js';
 import { buildGenreFilterSql, buildCatalogExtraFilters } from './inpx-filters.js';
 import { ADDED_AT_PRED } from './inpx-following.js';
+import { languageFilterClause } from './user-content-langs.js';
 
 export function createInpxLibraryViewsStore({
   applyOrder,
@@ -18,6 +19,7 @@ export function createInpxLibraryViewsStore({
   function resetStatements() {
     _recentCutoffMemo = null;
     _stmtLibSections = null;
+    _stmtLibSectionsLang.clear();
     _stmtHasContinue = null;
     _stmtContinueCount = null;
     _stmtReadSeriesCount = null;
@@ -28,8 +30,8 @@ export function createInpxLibraryViewsStore({
   }
 
   /**
-   * Novinki window in days, relative to the newest INPX catalog `date` in the DB
-   * (not wall-clock — offline dumps stay meaningful after import).
+   * Novinki window in days, relative to the newest first-added `books.created_at`
+   * in the DB (not wall-clock — offline dumps stay meaningful after import).
    */
   const RECENT_ARRIVAL_WINDOW_DAYS = 30;
 
@@ -55,7 +57,7 @@ export function createInpxLibraryViewsStore({
   }
 
   /**
-   * Books newly added to the catalog (INPX `date`), not the full library / reindex stamp.
+   * Books newly added to the catalog (`books.created_at`), not the full library / reindex stamp.
    * Additive catalog filters: genre (OR), lang, format, year, minRate, hasSeries.
    */
   function getRecentArrivals({
@@ -78,7 +80,7 @@ export function createInpxLibraryViewsStore({
     const offset = (Math.max(1, Math.floor(Number(page) || 1)) - 1) * limit;
     const bounds = resolveRecentCatalogCutoff();
     if (!bounds) {
-      return { total: 0, items: [] };
+      return { total: 0, items: [], cutoff: null, cutoffStamp: null };
     }
 
     const whereParts = [`${ADDED_AT_PRED('b')}`, 'SUBSTR(b.created_at, 1, 19) >= ?'];
@@ -100,7 +102,7 @@ export function createInpxLibraryViewsStore({
     `).get(...whereParams).count) || 0;
 
     if (total === 0 || offset >= total) {
-      return { total, items: [] };
+      return { total, items: [], cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp };
     }
 
     const listOrderBy = sort === 'recent' || !sort
@@ -122,9 +124,8 @@ export function createInpxLibraryViewsStore({
     attachCachedAnnotationsToBooks(items);
     if (groupEditions) {
       for (const book of items) delete book.newestKey;
-      return { total, items, cutoff: bounds.cutoff };
     }
-    return { total, items };
+    return { total, items, cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp };
   }
 
   /** Genres that actually appear in the novinki window, with counts from that window. */
@@ -193,22 +194,48 @@ export function createInpxLibraryViewsStore({
   }
 
   let _stmtLibSections = null;
-  function getLibrarySections() {
+  let _stmtLibSectionsLang = new Map();
+  function getLibrarySections({ langs = null } = {}) {
     const POOL_SIZE = 200;
     const bounds = resolveRecentCatalogCutoff();
     if (!bounds) {
-      return { newest: [], titles: [], authors: [], series: [], genres: [], languages: [] };
+      return { newest: [], titles: [], authors: [], series: [], genres: [], languages: [], cutoff: null, cutoffStamp: null };
     }
-    _stmtLibSections ??= db.prepare(`
-      SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang, lib_rate AS libRate, archive_name AS archiveName, ${editionKey('active_books')} AS workKey
-      FROM active_books
-      WHERE ${ADDED_AT_PRED()} AND SUBSTR(created_at, 1, 19) >= ?
-      ORDER BY SUBSTR(created_at, 1, 19) DESC, id DESC
-      LIMIT ?
-    `);
-    const pool = _stmtLibSections.all(bounds.cutoffStamp, POOL_SIZE).map(mapBookListRow);
+    const languageClause = languageFilterClause('active_books.lang', '', langs);
+    let stmt;
+    if (languageClause) {
+      stmt = _stmtLibSectionsLang.get(languageClause.where);
+      if (!stmt) {
+        stmt = db.prepare(`
+          SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang, lib_rate AS libRate, archive_name AS archiveName,
+                 ${editionKey('active_books')} AS workKey, MAX(SUBSTR(created_at, 1, 19) || id) AS newestKey
+          FROM active_books
+          WHERE ${ADDED_AT_PRED()} AND SUBSTR(created_at, 1, 19) >= ? AND ${languageClause.where}
+          GROUP BY ${editionKey('active_books')}
+          ORDER BY newestKey DESC
+          LIMIT ?
+        `);
+        _stmtLibSectionsLang.set(languageClause.where, stmt);
+      }
+    } else {
+      _stmtLibSections ??= db.prepare(`
+        SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang, lib_rate AS libRate, archive_name AS archiveName,
+               ${editionKey('active_books')} AS workKey, MAX(SUBSTR(created_at, 1, 19) || id) AS newestKey
+        FROM active_books
+        WHERE ${ADDED_AT_PRED()} AND SUBSTR(created_at, 1, 19) >= ?
+        GROUP BY ${editionKey('active_books')}
+        ORDER BY newestKey DESC
+        LIMIT ?
+      `);
+      stmt = _stmtLibSections;
+    }
+    const pool = stmt.all(bounds.cutoffStamp, ...(languageClause?.params || []), POOL_SIZE).map((row) => {
+      const book = mapBookListRow(row);
+      delete book.newestKey;
+      return book;
+    });
     return {
-      newest: pool, cutoff: bounds.cutoff,
+      newest: pool, cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp,
       titles: [],
       authors: [],
       series: [],
@@ -485,7 +512,7 @@ export function createInpxLibraryViewsStore({
       return { total, items };
     }
 
-    // Новинки: окно по INPX date + те же additive-фильтры, что у /api/catalog.
+    // Новинки: окно по created_at + те же additive-фильтры, что у /api/catalog.
     return getRecentArrivals({ groupEditions, page, pageSize, sort, order, genre, genreMode, lang, langs, format, year, minRate, hasSeries, hideReadUser });
   }
 

@@ -58,6 +58,8 @@ import {
   findActionForShortcut,
   isShortcutsCustomized,
   isEditableShortcutTarget,
+  resolvePageTurnDirection,
+  tapZoneSpatialKey,
 } from '/reader-shortcuts.js';
 
   /* Anonymous readers may open the book; position/bookmarks/annotations need an account. */
@@ -967,12 +969,17 @@ import {
     return lab === key ? action : lab;
   }
 
-  function runTapAction(action) {
+  function runTapAction(action, zone = '') {
     if (!action || action === 'none') return;
     void acquireReaderWakeLock();
     switch (action) {
-      case 'prevPage': goPrevPage(); break;
-      case 'nextPage': goNextPage(); break;
+      case 'prevPage':
+      case 'nextPage': {
+        // The actual zone column decides the spatial arrow, not the action assigned to it.
+        // Center/unknown zones have no spatial key and keep the action's logical direction.
+        goPageDirection(resolvePageTurnDirection(action, tapZoneSpatialKey(zone), view?.book?.dir === 'rtl'));
+        break;
+      }
       case 'toggleChrome': toggleChromeFromCenterTap(); break;
       case 'toc': openPanel('toc'); break;
       case 'search': openPanel('search'); break;
@@ -1903,20 +1910,20 @@ import {
     view?.prev?.();
   }
 
+  /** Execute a page turn in reading order ('prev' | 'next'). */
+  function goPageDirection(direction) {
+    if (direction === 'next') goNextPage();
+    else if (direction === 'prev') goPrevPage();
+  }
+
   /**
    * Visual horizontal swipe (mouse/stylus): dragging left pulls the next page from the right in
    * LTR books, and from the left in RTL books. Page turns themselves stay in reading order.
    */
   function goSwipePage(dx) {
     const rtl = view?.book?.dir === 'rtl';
-    if (dx < 0) {
-      if (rtl) goPrevPage();
-      else goNextPage();
-    } else if (rtl) {
-      goNextPage();
-    } else {
-      goPrevPage();
-    }
+    if (dx < 0) goPageDirection(rtl ? 'prev' : 'next');
+    else goPageDirection(rtl ? 'next' : 'prev');
   }
 
   function wireFinishDialogOnce() {
@@ -3387,15 +3394,12 @@ import {
 
   /* ===== Keyboard ===== */
   function dispatchShortcutAction(action, e, key) {
+    if (action === 'prevPage' || action === 'nextPage') {
+      e.preventDefault();
+      goPageDirection(resolvePageTurnDirection(action, key, view?.book?.dir === 'rtl'));
+      return;
+    }
     switch (action) {
-      case 'prevPage':
-        e.preventDefault();
-        if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage();
-        return;
-      case 'nextPage':
-        e.preventDefault();
-        if (key !== ' ' && view?.book?.dir === 'rtl') goPrevPage(); else goNextPage();
-        return;
       case 'prevChapter':
       case 'nextChapter':
       case 'toggleChrome':
@@ -3538,12 +3542,12 @@ import {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (key === 'h' && Array.isArray(S.shortcuts?.prevPage) && S.shortcuts.prevPage.includes('ArrowLeft')) {
       e.preventDefault();
-      if (view?.book?.dir === 'rtl') goNextPage(); else goPrevPage();
+      goPageDirection(resolvePageTurnDirection('prevPage', 'ArrowLeft', view?.book?.dir === 'rtl'));
       return;
     }
     if (key === 'l' && Array.isArray(S.shortcuts?.nextPage) && S.shortcuts.nextPage.includes('ArrowRight')) {
       e.preventDefault();
-      if (view?.book?.dir === 'rtl') goPrevPage(); else goNextPage();
+      goPageDirection(resolvePageTurnDirection('nextPage', 'ArrowRight', view?.book?.dir === 'rtl'));
     }
   }
   document.addEventListener('keydown', handleKeydown);
@@ -3846,7 +3850,7 @@ import {
         const zone = coords?.zone || 'mm';
         const action = S.tapZonesLong?.[zone] || 'none';
         screenTapTrack = null;
-        runTapAction(action);
+        runTapAction(action, zone);
       }, TAP_LONG_MS);
     }
 
@@ -3940,7 +3944,7 @@ import {
       const action = S.tapZonesShort?.[zone] || 'toggleChrome';
       screenTapTrack = null;
       e.preventDefault();
-      runTapAction(action);
+      runTapAction(action, zone);
     }, { capture: true, passive: false });
 
     doc.addEventListener('touchcancel', () => {
@@ -4016,7 +4020,7 @@ import {
         const zone = tapCoordsInHost(pointerLongTrack.x, pointerLongTrack.y, doc_)?.zone || 'mm';
         const action = S.tapZonesLong?.[zone] || 'none';
         clearPointerLongPress();
-        runTapAction(action);
+        runTapAction(action, zone);
       }, TAP_LONG_MS);
     }
 
@@ -4115,7 +4119,7 @@ import {
       if (fromLink) return;
 
       const zone = tapCoordsInHost(e.clientX, e.clientY, doc)?.zone || 'mm';
-      runTapAction(S.tapZonesShort?.[zone] || 'toggleChrome');
+      runTapAction(S.tapZonesShort?.[zone] || 'toggleChrome', zone);
     });
 
     /* Клик по полям foliate-view вне iframe (фон колонок) — тоже зоны 3×3. */
@@ -4130,7 +4134,7 @@ import {
       const fx = (e.clientX - host.left) / host.width;
       const fy = (e.clientY - host.top) / host.height;
       const zone = resolveTapZone9(fx, fy);
-      runTapAction(S.tapZonesShort?.[zone] || 'toggleChrome');
+      runTapAction(S.tapZonesShort?.[zone] || 'toggleChrome', zone);
     });
 
     const WHEEL_FLIP_PX = 28;
