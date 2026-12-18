@@ -44,7 +44,7 @@ import { setFb2WebpMode } from './fb2-webp-images.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerLiveLogsRoutes } from './routes/live-logs.js';
 import { registerLibraryRoutes, detailsCache, getDetailsFull, bookFlibustaSidecarEffective } from './routes/library.js';
-import { clearCoverThumbMemoryCache } from './services/cover.js';
+import { clearCoverThumbMemoryCache, resetCoverThumbDiskDirState } from './services/cover.js';
 import { registerLiteRoutes } from './routes/lite.js';
 // --- Extracted modules ---
 import { securityHeaders } from './middleware/security-headers.js';
@@ -934,6 +934,8 @@ if (cluster.isWorker) {
       restartScanScheduler();
       clearPageDataCache();
       clearCardHtmlCache();
+      clearCoverThumbMemoryCache();
+      resetCoverThumbDiskDirState();
       return;
     }
     if (message?.type === 'portable-restore') {

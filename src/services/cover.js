@@ -272,8 +272,14 @@ export function invalidateCoverThumbCaches(bookId) {
 
 /** Drop every persisted cover thumbnail (used after changing cover size/quality settings). */
 export async function clearCoverThumbDiskCache() {
+  _createdThumbDirs.clear();
   try {
     await fs.promises.rm(COVER_THUMB_DISK_DIR, { recursive: true, force: true });
   } catch { /* ignore */ }
   coverThumbDiskReady = false;
+}
+
+/** Peer workers did not delete the directory themselves; forget cached mkdir state on settings broadcast. */
+export function resetCoverThumbDiskDirState() {
+  _createdThumbDirs.clear();
 }

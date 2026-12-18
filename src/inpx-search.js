@@ -1913,7 +1913,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     /* Old language-filtered overview passed up to 1000 series rows to the hint heuristic. If the
        top 3 by count are not a prefix match but books exist, make the same wider sample call only
        for this ambiguous hint case (never when authors already force preferredField=null). */
-    if (!preferredField && langFilterActive && seriesTotal > 0 && authorsTotal === 0 && bookTotal > 0) {
+    if (!preferredField && langFilterActive && seriesTotal > (series.items?.length || 0) && authorsTotal === 0 && bookTotal > 0) {
       series = listSeries({ query: q, page: 1, pageSize: 1000, sort: 'count', nameOnly: true, langs: entityLangs });
       seriesTotal = Math.max(0, Math.floor(Number(series.total) || 0));
       preferredField = detectPreferred();

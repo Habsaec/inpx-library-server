@@ -11,7 +11,8 @@ import * as templates from '../src/templates.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 import { getSharp } from '../src/services/sharp-loader.js';
 import {
-  coverThumbCacheKey, clearCoverThumbMemoryCache, invalidateCoverThumbCaches
+  coverThumbCacheKey, clearCoverThumbMemoryCache, invalidateCoverThumbCaches,
+  clearCoverThumbDiskCache, setDiskCachedCoverThumb, getDiskCachedCoverThumb
 } from '../src/services/cover.js';
 
 const BOOK_ID = 'cover-settings-book-1';
@@ -118,4 +119,24 @@ test('cover thumbnails honor COVER_MAX_WIDTH/HEIGHT/QUALITY and cached settings 
     clearCoverThumbMemoryCache();
     invalidateCoverThumbCaches(BOOK_ID);
   }
+});
+
+test('clearCoverThumbDiskCache forgets created directory memo so later disk writes still cache', async () => {
+  initDb();
+  const key = 'cover-dir-memo-test-key';
+  const poll = async (want) => {
+    for (let i = 0; i < 100; i += 1) {
+      const hit = await getDiskCachedCoverThumb(key);
+      if (Boolean(hit) === want) return hit;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return null;
+  };
+  await clearCoverThumbDiskCache();
+  setDiskCachedCoverThumb(key, 'image/webp', Buffer.from('first-write'));
+  assert.ok(await poll(true), 'first disk write creates the cached directory');
+  await clearCoverThumbDiskCache();
+  setDiskCachedCoverThumb(key, 'image/webp', Buffer.from('second-write'));
+  assert.ok(await poll(true), 'a write after clearing the whole disk cache still works');
+  await clearCoverThumbDiskCache();
 });

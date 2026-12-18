@@ -116,6 +116,20 @@ test('single and batch download routes stream files and handle validation errors
   const batchDownloaded = db.prepare('SELECT book_id FROM user_downloads WHERE username = ? ORDER BY book_id').all('admin').map((r) => r.book_id);
   assert.deepEqual(batchDownloaded, ['s1:1'], 'batch ZIP records only successfully included books in download history');
 
+  // One failing history row rolls back the whole batch history (no partial signal) and still delivers the ZIP.
+  db.exec("CREATE TEMP TRIGGER fail_batch_history BEFORE INSERT ON user_downloads WHEN NEW.book_id = 's1:2' BEGIN SELECT RAISE(ABORT, 'forced history failure'); END");
+  try {
+    db.prepare('DELETE FROM user_downloads WHERE username = ?').run('admin');
+    const batchPartialHistory = await fetch(`${base}/download/batch?ids=s1:1,s1:2&format=fb2`);
+    assert.equal(batchPartialHistory.status, 200);
+    await batchPartialHistory.arrayBuffer();
+    const afterFailure = db.prepare('SELECT COUNT(*) AS n FROM user_downloads WHERE username = ?').get('admin').n;
+    assert.equal(afterFailure, 0, 'a failed second insert must roll back the first batch history row');
+  } finally {
+    db.exec('DROP TRIGGER IF EXISTS fail_batch_history');
+    db.prepare('DELETE FROM user_downloads WHERE username = ?').run('admin');
+  }
+
   // Batch GET by shelf with perBookZip=1
   const batchShelfRes = await fetch(`${base}/download/batch?shelf=${shelfId}&format=fb2&perBookZip=1`);
   assert.equal(batchShelfRes.status, 200);

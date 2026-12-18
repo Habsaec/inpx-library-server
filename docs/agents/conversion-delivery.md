@@ -33,3 +33,5 @@ Scope: turning a catalog book into a downloadable or mailed file
 - Batch ZIP and e-mail attachment filename dedupe reserves the actual generated suffix candidate (`uniqueNameInFolder` / `uniqueAttachmentName`), so natural names like `Book (1).fb2` cannot collide with a previously generated `Book (1).fb2`; regression: `test/batch-filename-dedupe.test.js`.
 
 - Batch ZIP downloads record each successfully appended book via `recordUserDownload` and invalidate recommendations once after the archive finalizes; missing/skipped books are not recorded. Regression: `test/download-routes-smoke.test.js`.
+
+- Batch history is derived from actual archiver `entry` events (book id mapped by entry name), so lazily skipped/missing files are never recorded; the per-batch inserts run in one SQLite transaction and recommendation invalidation still runs if that transaction fails.

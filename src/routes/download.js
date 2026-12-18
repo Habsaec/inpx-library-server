@@ -9,7 +9,7 @@ import { t, tp } from '../i18n.js';
 import { ApiErrorCode } from '../api-errors.js';
 import { requireDownloadAuth } from '../middleware/auth.js';
 import { BATCH_ZIP_MAX } from '../constants.js';
-import { getVisibleShelfById, getVisibleShelfBooks, recordUserDownload } from '../db.js';
+import { db, getVisibleShelfById, getVisibleShelfBooks, recordUserDownload } from '../db.js';
 import { invalidateRecommendationsCache } from '../services/recommendations.js';
 import { getBookById, getBooksByIds, getAllBookIdsByFacet } from '../inpx.js';
 import { logSystemEvent } from '../services/system-events.js';
@@ -186,7 +186,8 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     const usedNames = new Map();
     const usedOuterZipBase = new Map();
     let includedCount = 0;
-    const downloadedIds = [];
+    const entryBookIds = new Map();
+    const actualDownloadedIds = new Set();
     let skippedMissing = 0;
     let skippedFailed = 0;
     const skippedDetails = [];
@@ -235,7 +236,11 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
       queuedEntries = Math.max(0, queuedEntries - 1);
       wakeSlotWaiters();
     };
-    archive.on('entry', releaseSlot);
+    archive.on('entry', (entry) => {
+      const id = entryBookIds.get(entry?.name);
+      if (id !== undefined) actualDownloadedIds.add(id);
+      releaseSlot();
+    });
     // a file that vanished between resolve and read: archiver warns and never emits 'entry' for it
     archive.on('warning', releaseSlot);
     archive.on('error', () => {
@@ -313,15 +318,18 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
               folder,
               sanitizeZipEntryName(`${stem}.zip`, `book-${bookId}.zip`)
             );
-            archive.append(innerBuf, { name: `${folder}/${outerName}` });
+            const outerEntryName = `${folder}/${outerName}`;
+            entryBookIds.set(outerEntryName, bookId);
+            archive.append(innerBuf, { name: outerEntryName });
           } else if (download.filePath) {
+            entryBookIds.set(entryName, bookId);
             archive.file(download.filePath, { name: entryName });
           } else {
+            entryBookIds.set(entryName, bookId);
             archive.append(download.content, { name: entryName });
           }
           appended = true;
           includedCount++;
-          downloadedIds.push(bookId);
         } catch (error) {
           if (!appended) releaseSlot();
           if (error?.code === 'FB2CNG_NOT_CONFIGURED') {
@@ -361,11 +369,14 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
 
     await archive.finalize();
     archiveFinalized = true;
-    if (req.user?.username && downloadedIds.length) {
+    if (req.user?.username && actualDownloadedIds.size) {
+      const username = req.user.username;
       try {
-        for (const id of downloadedIds) recordUserDownload(req.user.username, id);
-        invalidateRecommendationsCache(req.user.username);
+        db.transaction(() => {
+          for (const id of actualDownloadedIds) recordUserDownload(username, id);
+        })();
       } catch { /* история скачиваний не должна ломать уже отправленный ZIP */ }
+      try { invalidateRecommendationsCache(username); } catch { /* cache invalidation must not break response */ }
     }
     const elapsedMs = Date.now() - startedAt;
     if (String(process.env.DEBUG_BATCH || '') === '1') {
