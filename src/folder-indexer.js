@@ -1246,9 +1246,9 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
           rereadIds.push(row.id);
         }
         writer.upsertBook(row);
-        if (isNewBook && newBookIds) {
+        if (isNewBook) {
           if (incremental) bumpIndexNewBooks();
-          newBookIds.push(row.id);
+          if (newBookIds) newBookIds.push(row.id);
         }
         if (incremental) existingBookIds.add(row.id);
 

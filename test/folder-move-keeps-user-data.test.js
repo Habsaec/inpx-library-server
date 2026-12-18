@@ -7,6 +7,7 @@ import {
   initDb, db, addSource, getSourceById, reattachMovedFolderUserData, stashUserDataRefsForSource
 } from '../src/db.js';
 import { indexFolder } from '../src/folder-indexer.js';
+import { getIndexStatus } from '../src/inpx.js';
 
 initDb();
 
@@ -232,4 +233,15 @@ test('full folder deletion then source delete + re-add recovers the waiting user
   }
   assert.equal(db.prepare('SELECT created_at FROM books WHERE id = ?').get(alphaNew).created_at, '2016-03-04 05:06:07');
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM detached_book_refs').get().c, 0, 'waiting ref consumed');
+}));
+
+test('incremental folder pass counts new books even when no moved refs are pending', () => withFolder('folder-new-count-', async (folder) => {
+  fs.writeFileSync(path.join(folder, 'First.fb2'), 'x'.repeat(100));
+  const source = addSource({ name: 'Count', type: 'folder', path: folder, fastScan: true });
+  await indexFolder(source, { incremental: false });
+  const before = Number(getIndexStatus().newBooksCount || 0);
+  fs.writeFileSync(path.join(folder, 'Second.fb2'), 'y'.repeat(120));
+  await indexFolder(source, { incremental: true });
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM books WHERE source_id = ?').get(source.id).c, 2);
+  assert.equal(Number(getIndexStatus().newBooksCount || 0) - before, 1, 'new folder book must be counted for scan report/Telegram');
 }));
