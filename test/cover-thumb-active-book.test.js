@@ -6,7 +6,7 @@ import { registerBookMediaRoutes } from '../src/routes/library/book-media.js';
 import {
   coverThumbCacheKey, setCachedCoverThumb, getCachedCoverThumb,
   setDiskCachedCoverThumb, getDiskCachedCoverThumb,
-  clearCoverThumbMemoryCache, clearCoverThumbDiskCache, invalidateCoverThumbCaches
+  clearCoverThumbMemoryCache, clearCoverThumbDiskCache, invalidateCoverThumbCaches, invalidateCoverThumbCachesMany
 } from '../src/services/cover.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -108,4 +108,25 @@ test('cover-thumb checks canonical active book before serving cached memory/disk
   } finally {
     for (const id of BOOKS) invalidateCoverThumbCaches(id);
   }
+});
+
+test('large non-global cover invalidation removes only supplied ids from disk cache', async (t) => {
+  initDb();
+  t.after(async () => {
+    clearCoverThumbMemoryCache();
+    await clearCoverThumbDiskCache();
+  });
+  const keepKey = coverThumbCacheKey('cover86-keep');
+  const dropKey = coverThumbCacheKey('cover86-drop-0');
+  setDiskCachedCoverThumb(keepKey, 'image/webp', Buffer.from('keep-thumb'));
+  setDiskCachedCoverThumb(dropKey, 'image/webp', Buffer.from('drop-thumb'));
+  for (let i = 0; i < 100; i += 1) {
+    if ((await getDiskCachedCoverThumb(keepKey))?.data?.length && (await getDiskCachedCoverThumb(dropKey))?.data?.length) break;
+    await sleep(10);
+  }
+  assert.equal((await getDiskCachedCoverThumb(keepKey))?.data?.toString(), 'keep-thumb');
+  const ids = Array.from({ length: 1001 }, (_, i) => `cover86-drop-${i}`);
+  invalidateCoverThumbCachesMany(ids, { clearGlobalDiskDir: false });
+  assert.equal(await getDiskCachedCoverThumb(dropKey), null, 'supplied id disk thumb removed');
+  assert.equal((await getDiskCachedCoverThumb(keepKey))?.data?.toString(), 'keep-thumb', 'unrelated source thumb survives');
 });

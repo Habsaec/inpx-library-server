@@ -2082,7 +2082,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     await yieldEventLoop();
     await checkIndexControlPoint();
     if (incrementalRereadBookIds.size) {
-      invalidateCoverThumbCachesMany([...incrementalRereadBookIds]);
+      invalidateCoverThumbCachesMany([...incrementalRereadBookIds], { clearGlobalDiskDir: false });
       incrementalRereadBookIds.clear();
     }
 

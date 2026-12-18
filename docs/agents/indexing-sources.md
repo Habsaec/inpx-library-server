@@ -81,3 +81,5 @@ Hardening: filename metadata takes a year only from an explicit trailing `[YYYY]
 - Folder→Calibre conversion does not create moved refs for every old folder book: only exact user-data refs from `stashUserDataRefsForSource` drive `moveConvertedFolderUserData`, so zero-data old books trigger no per-table `moveUserBookRows` UPDATEs (their first-added timestamps are still copied by file name). Regression: `test/calibre-formats.test.js`.
 
 - Incremental folder indexing always calls `bumpIndexNewBooks()` for newly inserted rows, independent of whether a moved-ref candidate list exists (so scan reports/Telegram announcements count new folder books); only the candidate-id push is gated by `newBookIds`.
+
+- Incremental INPX re-read of a changed archive calls `invalidateCoverThumbCachesMany(ids, { clearGlobalDiskDir: false })`: for >1000 ids it removes only those ids' disk thumbnails (existing disk paths checked synchronously) instead of wiping the shared disk cache used by other sources.

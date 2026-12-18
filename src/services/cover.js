@@ -273,7 +273,7 @@ export function invalidateCoverThumbCaches(bookId) {
 }
 
 /** Bulk version for full-source reindex: one tone DELETE batch, one memory sweep, cached settings once. */
-export function invalidateCoverThumbCachesMany(bookIds) {
+export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = true } = {}) {
   const ids = [...new Set((bookIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
   if (!ids.length) return;
   deleteCoverTones(ids);
@@ -281,7 +281,7 @@ export function invalidateCoverThumbCachesMany(bookIds) {
   /* A full source reindex can pass 100k+ ids. Per-key unlink promises would create 5*N fs
      operations and hundreds of MB of pending promises; wipe the derived disk cache once and
      sweep memory by id instead. */
-  if (ids.length > 1000) {
+  if (ids.length > 1000 && clearGlobalDiskDir) {
     for (const k of [...coverThumbCache.keys()]) {
       if (!coverThumbKeyBelongsTo(k, idSet)) continue;
       const cached = coverThumbCache.get(k);
@@ -290,6 +290,41 @@ export function invalidateCoverThumbCachesMany(bookIds) {
     }
     try { fs.rmSync(COVER_THUMB_DISK_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
     resetCoverThumbDiskDirState();
+    return;
+  }
+  if (ids.length > 1000) {
+    /* Incremental INPX re-read of a large .inp: remove only this archive's thumbnails instead of
+       wiping the shared disk cache for other sources. A memory sweep plus synchronous existence
+       checks avoid hundreds of thousands of pending unlink promises. */
+    const variant = coverThumbVariant();
+    const oldVariantKeys = [];
+    for (const k of [...coverThumbCache.keys()]) {
+      if (!coverThumbKeyBelongsTo(k, idSet)) continue;
+      oldVariantKeys.push(k);
+      const cached = coverThumbCache.get(k);
+      if (cached) coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (cached.bytes || 0));
+      coverThumbCache.delete(k);
+    }
+    let diskDirReady = false;
+    const unlinkIfPresent = (key) => {
+      try {
+        if (!diskDirReady) {
+          ensureCoverThumbDiskDir();
+          diskDirReady = true;
+        }
+        const diskPath = coverThumbDiskPath(key);
+        if (fs.existsSync(diskPath)) fs.unlinkSync(diskPath);
+      } catch { /* ignore */ }
+    };
+    for (const key of oldVariantKeys) unlinkIfPresent(key);
+    for (const id of ids) {
+      unlinkIfPresent(id);
+      unlinkIfPresent(`${id}#hd`);
+      unlinkIfPresent(`${id}#${variant}`);
+      unlinkIfPresent(`${id}#hd#${variant}`);
+      const telegramKey = coverTelegramCacheKey(id);
+      if (telegramKey) unlinkIfPresent(telegramKey);
+    }
     return;
   }
   const variant = coverThumbVariant();
