@@ -91,4 +91,10 @@ test('language-filtered author/series pages filter before LIMIT/OFFSET and repor
   assert.equal(overview.books.total, 40);
   assert.equal(overview.authors.total, 40, 'overview author total must be filtered above the 1000-row workaround');
   assert.equal(overview.series.total, 40, 'overview series total must be filtered above the 1000-row workaround');
+  const authorOverview = listAuthors({ query: 'pagetoken', langs: ['ru'], sort: 'count', page: 1, pageSize: 1000, overview: true });
+  assert.equal(authorOverview.total, 40, 'overview totals stay exact when fetching only one author sample');
+  assert.equal(authorOverview.items.length, 1);
+  const seriesOverview = listSeries({ query: 'pagetoken', langs: ['ru'], sort: 'count', nameOnly: true, page: 1, pageSize: 1000, overview: true });
+  assert.equal(seriesOverview.total, 40, 'overview totals stay exact when fetching only three series samples');
+  assert.equal(seriesOverview.items.length, 3);
 });

@@ -213,7 +213,7 @@ export function createInpxListsStore({
       .filter((item) => item.bookCount > 0);
   }
 
-  function listAuthors({ page = 1, pageSize = 50, query = '', sort = 'name', order = '', startsWith = false, letter = '', skipTotal = false, langs = null }) {
+  function listAuthors({ page = 1, pageSize = 50, query = '', sort = 'name', order = '', startsWith = false, letter = '', skipTotal = false, langs = null, overview = false }) {
     const offset = (page - 1) * pageSize;
     const parsed = parseSearchOperator(query);
     const needleKey = createSortKey(parsed.value || query);
@@ -382,7 +382,7 @@ export function createInpxListsStore({
       WHERE (${whereSQL}) AND a.book_count > 0 AND ${preferredAuthorRowSql('a')} ${authorLangSql}
       ORDER BY ${orderBy}
       LIMIT ? OFFSET ?
-    `).all(...whereParamsWithLang, ...rankParams, pageSize, offset);
+    `).all(...whereParamsWithLang, ...rankParams, overview ? 1 : pageSize, overview ? 0 : offset);
 
     const namedItems = countLinkedBooksInLangs(withAuthorDisplayNames(items), langClause, { link: 'book_authors', key: 'author_id', langs });
     if (skipTotal) return { total: offset + namedItems.length, items: namedItems };
@@ -491,7 +491,7 @@ export function createInpxListsStore({
     return { total, items };
   }
 
-  function listSeries({ page = 1, pageSize = 50, query = '', sort = 'name', order = '', letter = '', nameOnly = false, skipTotal = false, langs = null } = {}) {
+  function listSeries({ page = 1, pageSize = 50, query = '', sort = 'name', order = '', letter = '', nameOnly = false, skipTotal = false, langs = null, overview = false } = {}) {
     const offset = (page - 1) * pageSize;
     const parsed = parseSearchOperator(query);
     const needleKey = createSortKey(parsed.value || query);
@@ -664,7 +664,7 @@ export function createInpxListsStore({
       WHERE (${combinedWhere}) AND s.book_count > 0 ${seriesLangSql}
       ORDER BY ${orderBy}
       LIMIT ? OFFSET ?
-    `).all(...mainWhereParamsWithLang, ...allRankParams, pageSize, offset);
+    `).all(...mainWhereParamsWithLang, ...allRankParams, overview ? 3 : pageSize, overview ? 0 : offset);
 
     const countedItems = countLinkedBooksInLangs(items, langClause, { link: 'book_series', key: 'series_id', langs });
     if (skipTotal) return { total: offset + countedItems.length, items: countedItems };

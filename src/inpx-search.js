@@ -1897,9 +1897,9 @@ function invalidateBrowseTotalMemoForUser(username) {
       booksCapped = Boolean(books.capped);
     }
     const tBooks = Date.now();
-    const authors = listAuthors({ query: q, page: 1, pageSize: entityPageSize, sort: 'count', langs: entityLangs });
+    const authors = listAuthors({ query: q, page: 1, pageSize: entityPageSize, sort: 'count', langs: entityLangs, overview: true });
     const tAuthors = Date.now();
-    const series = listSeries({ query: q, page: 1, pageSize: langFilterActive ? 1000 : 3, sort: 'count', nameOnly: true, langs: entityLangs });
+    const series = listSeries({ query: q, page: 1, pageSize: langFilterActive ? 1000 : 3, sort: 'count', nameOnly: true, langs: entityLangs, overview: true });
     logSlowSearchSteps('overview', q, [['books', tBooks - tOverview], ['authors', tAuthors - tBooks], ['series', Date.now() - tAuthors]]);
     const authorsTotal = Math.max(0, Math.floor(Number(authors.total) || 0));
     const seriesTotal = Math.max(0, Math.floor(Number(series.total) || 0));
