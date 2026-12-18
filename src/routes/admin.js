@@ -667,7 +667,7 @@ export function registerAdminRoutes(app, deps) {
     broadcastSettingsChanged: deps.broadcastSettingsChanged,
     broadcastPortableRestore: deps.broadcastPortableRestore
   });
-  registerAdminDuplicatesRoutes(app, { operationsState, getCachedStats, renderAdminDuplicates });
+  registerAdminDuplicatesRoutes(app, { operationsState, getCachedStats, renderAdminDuplicates, broadcastSettingsChanged: deps.broadcastSettingsChanged });
   registerAdminConversionContentRoutes(app, {
     getCachedStats,
     renderAdminContent,

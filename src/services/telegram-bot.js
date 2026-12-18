@@ -42,6 +42,7 @@ import {
   setCachedCoverThumb,
   getDiskCachedCoverThumb,
   setDiskCachedCoverThumb,
+  coverThumbCacheKey,
   normalizeBookImageForClient,
 } from './cover.js';
 import { logSystemEvent } from './system-events.js';
@@ -823,9 +824,10 @@ function withPresentationLimit(fn) {
 }
 
 async function loadBookPresentation(book) {
-  let cover = getCachedCoverThumb(book.id);
+  const thumbKey = coverThumbCacheKey(book.id);
+  let cover = getCachedCoverThumb(thumbKey);
   if (!cover?.data?.length) {
-    cover = await getDiskCachedCoverThumb(book.id);
+    cover = await getDiskCachedCoverThumb(thumbKey);
   }
 
   let details = null;
@@ -853,8 +855,8 @@ async function loadBookPresentation(book) {
         const normalized = await normalizeBookImageForClient(src);
         if (normalized?.data?.length) {
           if (normalized.contentType === 'image/webp') {
-            setCachedCoverThumb(book.id, normalized.contentType, normalized.data);
-            setDiskCachedCoverThumb(book.id, normalized.contentType, normalized.data);
+            setCachedCoverThumb(thumbKey, normalized.contentType, normalized.data);
+            setDiskCachedCoverThumb(thumbKey, normalized.contentType, normalized.data);
           }
           cover = normalized;
         }

@@ -208,6 +208,7 @@ export { detailsCache, getDetails, getDetailsFull, clearBookDetailsCache, bookFl
 export function registerLibraryRoutes(app, deps) {
   const {
     getCachedStats,
+    broadcastSettingsChanged = null,
     templates: {
       renderHome, renderCatalog, renderLibraryView, renderBrowsePage,
       renderFacetBooks, renderAuthorFacetPage, renderAuthorOutsideSeriesPage,
@@ -956,6 +957,6 @@ export function registerLibraryRoutes(app, deps) {
   });
 
   // --- Book detail ---
-  registerLibraryPersonalRoutes(app, { getCachedStats, templates: deps.templates, listShelfRefs });
+  registerLibraryPersonalRoutes(app, { getCachedStats, templates: deps.templates, listShelfRefs, broadcastSettingsChanged });
   registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLoose });
 }

@@ -27,7 +27,7 @@ import { clearCardHtmlCache } from '../../templates/shared.js';
 import { getUserHomeLayout, setUserHomeLayout, orderShelves, homeShelfKey, reorderShelfGroup } from '../../home-layout.js';
 import { detailsCache, getDetails, getDetailsFull, bookFlibustaSidecarEffective, clearBookDetailsCache } from './book-media.js';
 
-export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, listShelfRefs }) {
+export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, listShelfRefs, broadcastSettingsChanged = null }) {
   const { renderBook, renderFavorites, renderShelves, renderShelfDetail, renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage } = templates;
 
   app.get('/book/:id', requireBrowseAuth, async (req, res, next) => {
@@ -91,6 +91,9 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
       detailsCache.delete(bookId);
       clearPageDataCache();
       clearCardHtmlCache();
+      if (ok) {
+        try { broadcastSettingsChanged?.(); } catch { /* peers refresh lazily */ }
+      }
       logSystemEvent('info', 'operations', 'book metadata edited', { actor: req.user.username, bookId });
       const msg = ok ? t('book.edit.saved') : t('book.edit.notFound');
       res.redirect(`${bookPagePath(bookId)}?flash=` + encodeURIComponent(msg));

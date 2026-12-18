@@ -13,7 +13,8 @@ import {
 import { asyncHandler } from '../../utils/async-handler.js';
 import { safePage } from '../../utils/safe-int.js';
 
-export function registerAdminDuplicatesRoutes(app, { operationsState, getCachedStats, renderAdminDuplicates }) {
+export function registerAdminDuplicatesRoutes(app, { operationsState, getCachedStats, renderAdminDuplicates, broadcastSettingsChanged = null }) {
+  const broadcastInvalidation = () => { try { broadcastSettingsChanged?.(); } catch { /* peers refresh lazily */ } };
   function serializeDupCleanProgress() {
     const running = Boolean(operationsState.dupCleanRunning);
     const p = operationsState.dupCleanProgress || {};
@@ -110,6 +111,7 @@ export function registerAdminDuplicatesRoutes(app, { operationsState, getCachedS
       if (changes) {
         invalidateDuplicatesCache();
         clearPageDataCache();
+        broadcastInvalidation();
         logSystemEvent('info', 'operations', 'duplicate book soft-deleted', { actor: req.user.username, bookId });
       }
       res.json({ ok: true, message: changes ? t('admin.duplicates.flashDeleted') : t('admin.duplicates.flashNotFound') });
@@ -153,6 +155,7 @@ export function registerAdminDuplicatesRoutes(app, { operationsState, getCachedS
       };
       invalidateDuplicatesCache();
       clearPageDataCache();
+      broadcastInvalidation();
       logSystemEvent('info', 'operations', 'auto-clean duplicates', {
         actor: req.user.username, groupsCleaned: result.groupsCleaned, totalDeleted: result.totalDeleted
       });
@@ -193,6 +196,7 @@ export function registerAdminDuplicatesRoutes(app, { operationsState, getCachedS
       if (restored) {
         invalidateDuplicatesCache();
         if (isBookInActiveView(bookId)) adjustCatalogCountsForBook(bookId, 1);
+        broadcastInvalidation();
       }
       clearPageDataCache();
       logSystemEvent('info', 'operations', 'book unsuppressed', { actor: req.user.username, bookId });
@@ -239,6 +243,7 @@ export function registerAdminDuplicatesRoutes(app, { operationsState, getCachedS
       };
       invalidateDuplicatesCache();
       clearPageDataCache();
+      broadcastInvalidation();
       logSystemEvent('info', 'operations', 'all books unsuppressed', { actor: req.user.username, count });
     } catch (error) {
       operationsState.dupCleanProgress = {

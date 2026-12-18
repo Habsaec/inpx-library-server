@@ -309,6 +309,7 @@ export function invalidateDuplicatesCache() {
   _duplicatesStore.clearCache();
   _searchStore.clearBrowseTotalMemo();
   _listsStore.clearAuthorsTotalMemo();
+  invalidateAllRecommendations();
 }
 
 /**
@@ -2598,6 +2599,7 @@ export function updateBookMetadata(bookId, { title, authors, series, seriesNo, g
      в route-обработчике сбрасывает только pageDataCache из services/cache.js,
      а runtime-кеши в этом модуле он не трогает. */
   clearRuntimeQueryCaches();
+  invalidateAllRecommendations();
   refreshCatalogBookCounts().catch(err => console.error('[refreshCatalogBookCounts] after updateBookMetadata:', err));
   return true;
 }

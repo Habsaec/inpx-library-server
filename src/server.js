@@ -849,6 +849,7 @@ registerLiveLogsRoutes(app, { requireAdminWeb });
 
 registerLibraryRoutes(app, {
   getCachedStats,
+  broadcastSettingsChanged: () => broadcastWorkerMessage('settings-changed'),
   templates: {
     renderHome, renderCatalog, renderSearchOverview, renderLibraryView, renderBrowsePage,
     renderFacetBooks, renderAuthorFacetPage, renderAuthorOutsideSeriesPage,

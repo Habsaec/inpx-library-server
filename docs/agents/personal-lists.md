@@ -76,3 +76,5 @@ A SQLite write lock when saving a reading goal or creating or editing a shelf pr
 - Year-review downloaded dates: SQLite UTC `YYYY-MM-DD HH:MM:SS` is parsed explicitly as UTC before local date formatting, fixing off-by-one-day labels in non-UTC timezones. Regression: `test/year-review.test.js`.
 
 - SQLite UTC timestamps (`YYYY-MM-DD HH:MM:SS`) are normalized to ISO UTC before `formatLocaleDate*`; profile member-since, Telegram-linked dates, admin-created dates, note dates (local `formatLocaleDateShort` instead of raw slice), and scan-schedule `ranAt` (normalized in `getScheduleLog`) now render in local time correctly. Regression: `test/sqlite-utc-dates.test.js`.
+
+- Recommendation pools are invalidated when admin duplicate operations hide/restore books (`invalidateDuplicatesCache`) and when `updateBookMetadata` edits a book; admin duplicate mutations and book-edit route broadcast `settings-changed` so peer workers drop their pools too. Regression: `test/recommendations-admin-invalidation.test.js`.

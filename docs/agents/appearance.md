@@ -63,3 +63,5 @@ Catalog edition counts and the sent flag are part of the HTML card cache key. Fu
 - Cover-thumbnail cache keys include configured width x height x quality (`coverThumbCacheKey`), so changing `COVER_MAX_WIDTH/HEIGHT/QUALITY` or `/admin/settings/covers` never serves an old-size thumbnail; the route uses `getCoverQuality()` for `.webp()` and the admin save clears memory/disk thumbnail caches. Regression: `test/cover-thumb-settings.test.js`.
 
 - `clearCoverThumbDiskCache()` also clears the `_createdThumbDirs` memo; peer workers reset thumbnail memory and directory memo on `settings-changed`, so later disk writes recreate directories instead of silently failing after an admin cover-settings save.
+
+- Telegram `loadBookPresentation` reads/writes cover thumbnails through `coverThumbCacheKey(book.id)` like the web route and tone loader, so the settings-versioned memory/disk cache stays shared.
