@@ -159,10 +159,12 @@ function renderLiteEntityRow(href, name, trailing = '', { badge = true } = {}) {
       ? `<span class="lite-entity-badge">${trailing}</span>`
       : `<span class="lite-entity-sub">${trailing}</span>`;
   }
-  return `<a class="lite-entity-row" href="${href}">
-    <span class="lite-entity-name">${escapeHtml(name)}</span>
-    ${trailingHtml}
-  </a>`;
+  const tag = href ? 'a' : 'span';
+  const hrefAttr = href ? ` href="${href}"` : '';
+  return `<${tag} class="lite-entity-row"${hrefAttr}>
+  <span class="lite-entity-name">${escapeHtml(name)}</span>
+  ${trailingHtml}
+  </${tag}>`;
 }
 
 function renderLiteEntityCountRow(href, name, count) {
@@ -470,8 +472,9 @@ export function renderLiteProfileActivity({ user, recentBooks = [], readerBookma
   const bmList = readerBookmarks.length
     ? `<div class="lite-entity-list">${readerBookmarks.map((bm) => {
         const sub = bm.bookTitle && bm.label && bm.bookTitle !== bm.label ? bm.bookTitle : '';
+        const local = /^local:[a-f0-9]{64}$/.test(String(bm.bookId || ''));
         return renderLiteEntityRow(
-          `${liteReadPagePath(bm.bookId)}?pos=${encodeURIComponent(bm.position)}`,
+          local ? null : `${liteReadPagePath(bm.bookId)}?pos=${encodeURIComponent(bm.position)}`,
           bm.label || bm.bookTitle || '',
           sub ? escapeHtml(sub) : '',
           { badge: false }

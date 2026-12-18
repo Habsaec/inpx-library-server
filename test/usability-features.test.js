@@ -177,6 +177,15 @@ test('CSV import understands LiveLib-style «;» files with Russian headers', ()
   assert.deepEqual(rows[1], ['Фрэнк Герберт', 'Дюна', 'Прочитано', '5']);
 });
 
+test('CSV import reports the true row total when the 5000-row cap truncates the file', async () => {
+  const csv = 'Title,Author\n' + Array.from({ length: 5001 }, () => ',ignored').join('\n');
+  const report = await importReadingCsv(USER, csv);
+  assert.equal(report.rows, 5000);
+  assert.equal(report.processed, 5000);
+  assert.equal(report.totalRows, 5001);
+  assert.equal(report.truncated, true, 'silent truncation is surfaced to the UI');
+});
+
 test('Telegram digest: sends new favorite books once a week, nothing when empty', async () => {
   const digestUser = 'usability_digest';
   db.prepare("INSERT OR IGNORE INTO users(username, password_hash, role, telegram_id) VALUES (?, 'x', 'user', '777')").run(digestUser);

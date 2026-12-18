@@ -535,7 +535,8 @@ export function registerLibraryRoutes(app, deps) {
     if (view === 'following' && user && page === 1) markFollowingSeen(user.username);
     const isReadSeriesList = view === 'read' && result.itemType === 'series';
     const readBookIds = user && !isReadSeriesList ? getReadBookIdSet(user.username) : null;
-    const readSeriesNames = user && isReadSeriesList ? getFullyReadSeriesNames(user.username) : null;
+    const readScopeLangs = langFilter.lang ? [langFilter.lang] : langFilter.langs;
+    const readSeriesNames = user && isReadSeriesList ? getFullyReadSeriesNames(user.username, readScopeLangs) : null;
     const showFilters = view === 'recent' || view === 'recommended';
     const allLangs = showFilters ? listEnabledContentLangs() : [];
     const langs = contentLangs.length
@@ -632,7 +633,7 @@ export function registerLibraryRoutes(app, deps) {
       ...result, page, pageSize, user: req.user || null, stats, query, letter,
       path: '/series', facetBasePath: '/facet/series', alphaRoot, alphaIndex,
       indexStatus: getIndexStatus(), sort, order, csrfToken: req.csrfToken || '',
-      readSeriesNames: username && !alphaIndex ? getFullyReadSeriesNames(username) : null
+      readSeriesNames: username && !alphaIndex ? getFullyReadSeriesNames(username, seriesLangs) : null
     }));
   }));
 
@@ -845,7 +846,7 @@ export function registerLibraryRoutes(app, deps) {
             notRecommended: username ? isNotRecommendedAuthor(username, value) : false,
             csrfToken: req.csrfToken || '',
             page: p, pageSize, hasMore: grouped.standaloneBooks.length >= pageSize,
-            readSeriesNames: username ? getFullyReadSeriesNames(username) : null,
+            readSeriesNames: username ? getFullyReadSeriesNames(username, langState.list) : null,
             seriesReadCounts: username ? getSeriesReadCounts(username) : null,
             lang: langState.lang, langs: langState.options
           })

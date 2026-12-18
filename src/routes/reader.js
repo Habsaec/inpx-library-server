@@ -121,8 +121,20 @@ export function registerReaderRoutes(app) {
     } else if (raw != null) {
       ids = String(raw).split(',');
     }
-    ids = ids.map((id) => canonicalReaderBookId(id));
-    res.json(getReaderSyncIndex(req.user.username, ids));
+    const legacyToRequested = new Map();
+    ids = ids.map((id) => {
+      if (!id.includes('\uFFFD')) return id;
+      const canonical = canonicalReaderBookId(id);
+      if (canonical !== id) legacyToRequested.set(canonical, id);
+      return canonical;
+    });
+    const index = getReaderSyncIndex(req.user.username, ids);
+    if (legacyToRequested.size) {
+      const echoId = (id) => legacyToRequested.get(id) || id;
+      index.books = index.books.map((book) => ({ ...book, bookId: echoId(book.bookId) }));
+      index.unknownIds = index.unknownIds.map(echoId);
+    }
+    res.json(index);
   }));
 
   /**

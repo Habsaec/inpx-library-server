@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   initDb, db, createUser, createOidcUser, getUserByUsername, changePassword, updateUser,
-  createPasswordResetToken, validatePasswordResetToken, upsertUser
+  createPasswordResetToken, validatePasswordResetToken, upsertUser,
+  revokeOtherPasswordResetTokens, deletePasswordResetToken
 } from '../src/db.js';
 import { verifyPassword } from '../src/auth.js';
 
@@ -48,4 +49,19 @@ test('upsertUser password reset bumps session generation, enables local password
   assert.equal(verifyPassword('NewUpsertPass1!', after.passwordHash), true);
   assert.equal(Number(after.hasLocalPassword), 1);
   assert.equal(validatePasswordResetToken(reset.token), null, 'old reset links must be revoked');
+});
+
+test('a replacement reset link revokes the old one only after confirmed delivery', () => {
+  initDb();
+  const username = 'reset_link_delivery_user';
+  createUser({ username, password: 'ResetLinkPass1!' });
+  const first = createPasswordResetToken(username, 'reset-link-delivery@example.com');
+  const second = createPasswordResetToken(username, 'reset-link-delivery@example.com');
+  assert.ok(validatePasswordResetToken(first.token), 'undelivered replacement must not destroy the old link');
+  assert.ok(validatePasswordResetToken(second.token));
+  revokeOtherPasswordResetTokens(username, second.token);
+  assert.equal(validatePasswordResetToken(first.token), null, 'confirmed delivery revokes older links');
+  assert.ok(validatePasswordResetToken(second.token));
+  deletePasswordResetToken(second.token);
+  assert.equal(validatePasswordResetToken(second.token), null);
 });

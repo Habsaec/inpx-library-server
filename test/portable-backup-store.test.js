@@ -81,3 +81,26 @@ test('portable backup password, schedule, creation, rotation and deletion', asyn
     fs.rmSync(portableBackupDir(), { recursive: true, force: true });
   }
 });
+
+test('a stored but unreadable backup key fails closed instead of writing plaintext', async () => {
+  initDb();
+  try {
+    clearBackupPassword();
+    setBackupPassword('correct horse battery staple');
+    setSetting('backup_key', 'not-an-encrypted-backup-key');
+    assert.equal(hasBackupPassword(), true);
+    assert.throws(() => getBackupEncryption(), (err) => err?.code === 'BACKUP_KEY_UNAVAILABLE');
+    await assert.rejects(() => createPortableBackupNow({ reason: 'broken-key-test' }),
+      (err) => err?.code === 'BACKUP_KEY_UNAVAILABLE');
+    assert.deepEqual(await listPortableBackups(), [], 'no plaintext backup file is created');
+
+    clearBackupPassword();
+    assert.equal(getBackupEncryption(), null);
+    const plain = await createPortableBackupNow({ reason: 'after-clear-test' });
+    assert.match(plain.name, /\.jsonl\.gz$/, 'plain backups still work after clearing the password');
+    await deletePortableBackup(plain.name);
+  } finally {
+    clearBackupPassword();
+    fs.rmSync(portableBackupDir(), { recursive: true, force: true });
+  }
+});

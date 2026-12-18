@@ -255,7 +255,6 @@ export function createUsersStore({
       || normalizePasswordResetEmail(getEreaderEmail(normalizedUsername));
     if (!recipient) throw new Error('E-reader email is not set');
 
-    db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(normalizedUsername);
     pruneExpiredPasswordResetTokens();
 
     const token = crypto.randomBytes(24).toString('hex');
@@ -265,6 +264,21 @@ export function createUsersStore({
       VALUES(?, ?, ?)
     `).run(token, normalizedUsername, expiresAt);
     return { token, expiresAt, email: recipient, ereaderEmail: recipient };
+  }
+
+  /** A replacement link invalidates older links only after its e-mail was actually delivered. */
+  function revokeOtherPasswordResetTokens(username, keepToken) {
+    const u = String(username || '').trim();
+    const token = String(keepToken || '');
+    if (!u) return;
+    if (token) db.prepare('DELETE FROM password_reset_tokens WHERE username = ? AND token <> ?').run(u, token);
+    else db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(u);
+  }
+
+  function deletePasswordResetToken(token) {
+    const normalized = String(token || '').trim();
+    if (!normalized) return;
+    db.prepare('DELETE FROM password_reset_tokens WHERE token = ?').run(normalized);
   }
 
   function validatePasswordResetToken(token) {
@@ -604,6 +618,8 @@ export function createUsersStore({
     getUserByResetEmail,
     createPasswordResetToken,
     validatePasswordResetToken,
+    revokeOtherPasswordResetTokens,
+    deletePasswordResetToken,
     completePasswordReset,
     completeTelegramLink,
     unlinkTelegram,

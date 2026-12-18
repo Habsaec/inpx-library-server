@@ -211,6 +211,33 @@ export const MIGRATIONS = [
       }
     }
   },
+  {
+    version: 7,
+    name: 'reader_book_ids_nul_normalization',
+    up(db) {
+      /* Legacy U+FFFD URLs were persisted raw by older reader endpoints even though the catalog
+         lookup maps U+FFFD back to NUL. Normalise those stored keys once so old positions,
+         bookmarks, annotations, history, read state and reading time remain reachable after
+         the endpoints switched to canonical ids. */
+      const hasTable = (name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+      const hasBookId = (name) => hasTable(name)
+        && db.prepare(`PRAGMA table_info(${name})`).all().some((column) => column.name === 'book_id');
+      const tables = [
+        'read_books', 'reading_history', 'reading_positions', 'reader_bookmarks',
+        'reader_annotations', 'reader_book_revisions', 'reading_time_daily'
+      ];
+      for (const table of tables) {
+        if (!hasBookId(table)) continue;
+        db.prepare(`
+          UPDATE OR IGNORE ${table}
+          SET book_id = replace(book_id, char(65533), char(0))
+          WHERE instr(book_id, char(65533)) > 0
+        `).run();
+        /* A canonical row already existed: keep it and drop the unmergeable legacy duplicate. */
+        db.prepare(`DELETE FROM ${table} WHERE instr(book_id, char(65533)) > 0`).run();
+      }
+    }
+  },
 ];
 
 /**

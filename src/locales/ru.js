@@ -2250,6 +2250,7 @@ export const ru = {
   'import.reading.button': 'Импортировать',
   'import.reading.running': 'Импорт… На большом списке это может занять минуту.',
   'import.reading.done': 'Строк: {{rows}}, найдено книг: {{matched}}. Отмечено прочитанными: {{read}}, отложено: {{want}}, оценок: {{rated}}.',
+  'import.reading.truncated': 'Обработаны только первые {{processed}} из {{total}} строк — разбейте файл на части.',
   'import.reading.unmatched': 'Не нашлись в библиотеке ({{n}}):',
   'import.reading.toast': 'Импорт завершён',
   'import.reading.empty': 'Файл пустой',

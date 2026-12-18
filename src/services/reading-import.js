@@ -120,7 +120,9 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
  */
 export async function importReadingCsv(username, csvText) {
   const table = parseCsv(csvText);
-  if (!table.length) return { rows: 0, matched: 0, read: 0, want: 0, rated: 0, unmatched: [], unmatchedTotal: 0 };
+  if (!table.length) {
+    return { rows: 0, processed: 0, totalRows: 0, truncated: false, matched: 0, read: 0, want: 0, rated: 0, unmatched: [], unmatchedTotal: 0 };
+  }
   const [headers, ...body] = table;
   const col = {
     title: findColumn(headers, 'title'),
@@ -133,8 +135,13 @@ export async function importReadingCsv(username, csvText) {
     err.code = 'IMPORT_NO_COLUMNS';
     throw err;
   }
+  const totalRows = body.length;
   const rows = body.slice(0, READING_IMPORT_MAX_ROWS);
-  const report = { rows: rows.length, matched: 0, read: 0, want: 0, rated: 0, unmatched: [], unmatchedTotal: 0 };
+  const truncated = totalRows > rows.length;
+  const report = {
+    rows: rows.length, processed: rows.length, totalRows, truncated,
+    matched: 0, read: 0, want: 0, rated: 0, unmatched: [], unmatchedTotal: 0
+  };
   const readIds = [];
   for (let i = 0; i < rows.length; i += 1) {
     if (i && i % CHUNK === 0) await tick();

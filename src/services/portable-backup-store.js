@@ -39,12 +39,25 @@ export function clearBackupPassword() {
   setSetting('backup_key_salt', '');
 }
 
-/** { key, salt } for writePortableBackup, or null when no password is set (plain file, no secrets). */
+function backupKeyUnavailableError() {
+  const err = new Error('Backup key is unavailable: restore the install secret or set the backup password again');
+  err.code = 'BACKUP_KEY_UNAVAILABLE';
+  return err;
+}
+
+/** { key, salt } for writePortableBackup, or null when no password is set (plain file, no secrets).
+ *  If password material exists but cannot be decrypted, fail closed instead of silently writing plaintext. */
 export function getBackupEncryption() {
-  const saltHex = getSetting('backup_key_salt');
-  const keyHex = decryptValue(getSetting('backup_key'));
-  if (!saltHex || !keyHex) return null;
-  return { key: Buffer.from(keyHex, 'hex'), salt: Buffer.from(saltHex, 'hex') };
+  const saltHex = String(getSetting('backup_key_salt') || '').trim();
+  const storedKey = getSetting('backup_key');
+  if (!saltHex && !storedKey) return null;
+  if (!saltHex || !storedKey) throw backupKeyUnavailableError();
+  const keyHex = String(decryptValue(storedKey) || '').trim();
+  if (!keyHex) throw backupKeyUnavailableError();
+  const key = Buffer.from(keyHex, 'hex');
+  const salt = Buffer.from(saltHex, 'hex');
+  if (key.length !== 32 || salt.length !== 16) throw backupKeyUnavailableError();
+  return { key, salt };
 }
 
 export function portableBackupDir() {

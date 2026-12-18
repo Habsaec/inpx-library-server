@@ -35,6 +35,7 @@ export function createUserPrefsStatsStore({
   let _stmtReadBooksCount = null;
   let _stmtReadIds = null;
   let _stmtReadSeries = null;
+  let _stmtReadSeriesByLang = new Map();
   let _stmtUserStats = null;
   let _stmtReadByYear = null;
   let _stmtReadTopAuthors = null;
@@ -264,16 +265,8 @@ export function createUserPrefsStatsStore({
     return row?.cnt || 0;
   }
 
-  function _ensureReadStmts() {
-    if (!_stmtReadIds) {
-      _stmtReadIds = db.prepare(`
-        SELECT rb.book_id FROM read_books rb
-        WHERE rb.username = ?
-          AND (rb.book_id LIKE 'local:%' OR EXISTS (SELECT 1 FROM active_books b WHERE b.id = rb.book_id))
-      `);
-    }
-    if (!_stmtReadSeries) {
-      _stmtReadSeries = db.prepare(`
+  function _readSeriesSql(langWhere = '') {
+    return `
         WITH candidate_series AS (
           SELECT DISTINCT sc.id AS series_id, sc.name AS series_name
           FROM read_books rb
@@ -289,7 +282,7 @@ export function createUserPrefsStatsStore({
           FROM book_series bs
           JOIN active_books b ON b.id = bs.book_id
           LEFT JOIN read_books rb ON rb.username = ? AND rb.book_id = b.id
-          WHERE bs.series_id IN (SELECT series_id FROM candidate_series)
+          WHERE bs.series_id IN (SELECT series_id FROM candidate_series) ${langWhere}
           GROUP BY bs.series_id, COALESCE(NULLIF(bs.series_no, ''), COALESCE(b.series_no, '')),
                    COALESCE(NULLIF(b.title_sort, ''), LOWER(COALESCE(b.title, '')))
         )
@@ -298,8 +291,18 @@ export function createUserPrefsStatsStore({
         WHERE NOT EXISTS (
           SELECT 1 FROM volumes v WHERE v.series_id = cs.series_id AND v.is_read = 0
         )
+      `;
+  }
+
+  function _ensureReadStmts() {
+    if (!_stmtReadIds) {
+      _stmtReadIds = db.prepare(`
+        SELECT rb.book_id FROM read_books rb
+        WHERE rb.username = ?
+          AND (rb.book_id LIKE 'local:%' OR EXISTS (SELECT 1 FROM active_books b WHERE b.id = rb.book_id))
       `);
     }
+    if (!_stmtReadSeries) _stmtReadSeries = db.prepare(_readSeriesSql(''));
   }
 
   function _getCachedRead(username) {
@@ -322,13 +325,33 @@ export function createUserPrefsStatsStore({
     return entry;
   }
 
-  function _readSeriesOf(entry, username) {
-    if (!entry.series) {
-      _ensureReadStmts();
-      const sRows = _stmtReadSeries.all(username, username);
-      entry.series = new Set(sRows.map((r) => String(r.series_name || '')).filter(Boolean));
+  function _readSeriesOf(entry, username, langs = null) {
+    const rawLangs = Array.isArray(langs) ? langs : [];
+    const codes = [...new Set(rawLangs.map((l) => String(l || '').trim().toLowerCase()).filter(Boolean))].sort();
+    const key = codes.join(',');
+    if (!entry.seriesByLang) entry.seriesByLang = new Map();
+    if (!entry.seriesByLang.has(key)) {
+      let rows;
+      if (!key) {
+        _ensureReadStmts();
+        rows = _stmtReadSeries.all(username, username);
+      } else {
+        const valid = codes.filter((code) => /^[a-z]{2,8}$/.test(code));
+        let stmt = _stmtReadSeriesByLang.get(key);
+        if (!stmt) {
+          const langWhere = valid.length
+            ? ` AND lower(trim(b.lang)) IN (${valid.map(() => '?').join(',')})`
+            : ' AND 0';
+          stmt = db.prepare(_readSeriesSql(langWhere));
+          _stmtReadSeriesByLang.set(key, stmt);
+        }
+        rows = stmt.all(username, username, ...valid);
+      }
+      const names = new Set(rows.map((r) => String(r.series_name || '')).filter(Boolean));
+      entry.seriesByLang.set(key, names);
+      if (!key) entry.series = names;
     }
-    return entry.series;
+    return entry.seriesByLang.get(key);
   }
 
   function invalidateReadCache(username) {
@@ -342,10 +365,10 @@ export function createUserPrefsStatsStore({
     return c ? c.ids : _buildReadCache(username).ids;
   }
 
-  function getFullyReadSeriesNames(username) {
+  function getFullyReadSeriesNames(username, langs = null) {
     if (!username) return new Set();
     const c = _getCachedRead(username);
-    return _readSeriesOf(c || _buildReadCache(username), username);
+    return _readSeriesOf(c || _buildReadCache(username), username, langs);
   }
 
   function _ensureUserStatsStmt() {
@@ -366,8 +389,8 @@ export function createUserPrefsStatsStore({
           (SELECT COUNT(*) FROM favorite_series WHERE username = ?) AS favoriteSeriesCount,
           (SELECT COUNT(*) FROM shelves WHERE username = ?) AS shelvesCount,
           (SELECT COUNT(*) FROM smart_shelves WHERE username = ?) AS smartShelvesCount,
-          (SELECT COUNT(*) FROM reader_bookmarks rbm LEFT JOIN active_books ab3 ON ab3.id = rbm.book_id WHERE rbm.username = ? AND (ab3.id IS NOT NULL OR rbm.book_id LIKE 'local:%')) AS readerBookmarksCount,
-          (SELECT COUNT(*) FROM reader_annotations ra LEFT JOIN active_books ab4 ON ab4.id = ra.book_id WHERE ra.username = ? AND (ab4.id IS NOT NULL OR ra.book_id LIKE 'local:%')) AS readerAnnotationsCount,
+          (SELECT COUNT(*) FROM reader_bookmarks rbm WHERE rbm.username = ? AND (rbm.book_id LIKE 'local:%' OR EXISTS (SELECT 1 FROM active_books ab3 WHERE ab3.id = rbm.book_id))) AS readerBookmarksCount,
+          (SELECT COUNT(*) FROM reader_annotations ra WHERE ra.username = ? AND (ra.book_id LIKE 'local:%' OR EXISTS (SELECT 1 FROM active_books ab4 WHERE ab4.id = ra.book_id))) AS readerAnnotationsCount,
           (SELECT created_at FROM users WHERE username = ?) AS createdAt,
           (SELECT COUNT(*) FROM want_to_read w JOIN active_books ab5 ON ab5.id = w.book_id
             WHERE w.username = ?
@@ -628,6 +651,7 @@ export function createUserPrefsStatsStore({
     _stmtReadBooksCount = null;
     _stmtReadIds = null;
     _stmtReadSeries = null;
+    _stmtReadSeriesByLang.clear();
     _stmtUserStats = null;
     _stmtReadByYear = null;
     _stmtReadTopAuthors = null;

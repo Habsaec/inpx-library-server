@@ -326,7 +326,7 @@ export async function scanContainerArchives(rootPath, archives, onArchiveTick = 
         const normToRaw = arch.ext === 'zip' ? new Map() : null;
         if (zipDirMap) {
           for (const entry of listed) {
-            const norm = String(entry.path || '').replace(/\\/g, '/');
+            const norm = path.posix.normalize(String(entry.path || '').replace(/\\/g, '/'));
             normToRaw.set(norm, entry.path);
             const dir = path.posix.dirname(norm);
             const base = path.posix.basename(norm);
@@ -353,7 +353,7 @@ export async function scanContainerArchives(rootPath, archives, onArchiveTick = 
           const virtualRelPath = arch.relativePath + '/' + entry.path;
           let sidecarOpfEntry = null;
           if (zipDirMap) {
-            const norm = String(entry.path || '').replace(/\\/g, '/');
+            const norm = path.posix.normalize(String(entry.path || '').replace(/\\/g, '/'));
             const dir = path.posix.dirname(norm);
             const base = path.posix.basename(norm);
             const bucket = zipDirMap.get(dir);

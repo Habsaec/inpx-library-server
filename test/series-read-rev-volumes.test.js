@@ -59,16 +59,20 @@ test('language-scoped series toggle targets and removes only volumes in the disp
     INSERT INTO books (id, title, authors, genres, series, series_no, title_sort, author_sort,
       series_sort, series_index, title_search, authors_search, series_search, genres_search, keywords_search,
       file_name, archive_name, size, lib_id, deleted, ext, date, lang, keywords, lib_rate, source_id)
-    VALUES (?, ?, 'Author', '', 'Lang Series', '1', ?, '', 'lang series', 1, '', '', '', '', '', ?, 'a.zip', 100, ?, 0, 'fb2', '2026-01-01', ?, '', 4, 9911)
+    VALUES (?, ?, 'Author', '', 'Lang Series', ?, ?, '', 'lang series', 1, '', '', '', '', '', ?, 'a.zip', 100, ?, 0, 'fb2', '2026-01-01', ?, '', 4, 9911)
   `);
-  insertBook.run('series-lang-ru', 'Lang Volume', 'lang volume', 'series-lang-ru.fb2', 'series-lang-ru', 'ru');
-  insertBook.run('series-lang-en', 'Lang Volume', 'lang volume', 'series-lang-en.fb2', 'series-lang-en', 'en');
-  for (const id of ['series-lang-ru', 'series-lang-en']) {
-    db.prepare('INSERT INTO book_series (book_id, series_id, series_no) VALUES (?, ?, ?)').run(id, seriesId, '1');
+  insertBook.run('series-lang-ru', 'Lang Volume One', '1', 'lang volume one', 'series-lang-ru.fb2', 'series-lang-ru', 'ru');
+  insertBook.run('series-lang-en', 'Lang Volume Two', '2', 'lang volume two', 'series-lang-en.fb2', 'series-lang-en', 'en');
+  for (const [id, no] of [['series-lang-ru', '1'], ['series-lang-en', '2']]) {
+    db.prepare('INSERT INTO book_series (book_id, series_id, series_no) VALUES (?, ?, ?)').run(id, seriesId, no);
   }
   db.prepare('INSERT INTO read_books(username, book_id) VALUES(?, ?)').run(user, 'series-lang-ru');
 
   assert.equal(isSeriesFullyRead(user, 'langseries', ['ru']), true);
+  assert.equal(getFullyReadSeriesNames(user).has('langseries'), false,
+    'unscoped badges still see the unread en volume');
+  assert.equal(getFullyReadSeriesNames(user, ['ru']).has('langseries'), true,
+    'language-scoped badges agree with the filtered series page');
   assert.deepEqual(getAllBookIdsByFacet('series', 'langseries', { langs: ['ru'] }), ['series-lang-ru']);
   const result = removeReadBooksForSeries(user, 'langseries', { langs: ['ru'] });
   assert.equal(result.removed, 1);

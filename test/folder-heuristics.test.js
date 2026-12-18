@@ -180,6 +180,12 @@ test('indexFolder: fbz, cb7, zip-inner OPF, archive basename fallback, and folde
     { name: '01.fb2', data: '<FictionBook><description><title-info></title-info></description></FictionBook>' }
   ]);
   fs.writeFileSync(path.join(root, 'My Anthology.zip'), zipBuf);
+  // ZIP built from a directory: entries are prefixed with "./" (zip -r archive.zip .).
+  const dotZipBuf = buildZip([
+    { name: './dotbook.fb2', data: '<FictionBook><description><title-info><book-title>Embedded Dot Title</book-title></title-info></description></FictionBook>' },
+    { name: './dotbook.opf', data: '<package><metadata><dc:title>Dot OPF Title</dc:title><dc:creator>Dot OPF Author</dc:creator></metadata></package>' }
+  ]);
+  fs.writeFileSync(path.join(root, 'Dot Prefix.zip'), dotZipBuf);
 
   const source = addSource({ name: 'Heuristics Test', path: root, type: 'folder' });
   await indexFolder(source, { incremental: false });
@@ -195,6 +201,8 @@ test('indexFolder: fbz, cb7, zip-inner OPF, archive basename fallback, and folde
 
   assert.ok(byTitle.has('Real Title'), 'garbage OPF title should fall back to filename');
   assert.ok(byTitle.has('Inner OPF Title'), 'OPF inside .zip container should be read');
+  assert.ok(byTitle.has('Dot OPF Title'), 'OPF beside a ./ prefixed ZIP entry should be read');
+  assert.equal(byTitle.get('Dot OPF Title').authors, 'Dot OPF Author');
   assert.ok(byTitle.has('My Anthology - 01'), 'generic inner zip book should prepend archive basename');
 
   const rawAttention = getMeta(`folder_attention_${source.id}`);

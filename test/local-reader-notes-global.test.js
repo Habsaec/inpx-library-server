@@ -1,9 +1,11 @@
 import { after, before, it } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { initDb, createUser, db, getUserStats } from '../src/db.js';
+import { initDb, createUser, db, getUserStats, getReaderAnnotationFacets } from '../src/db.js';
 import { registerReaderRoutes } from '../src/routes/reader.js';
 import { registerNotesRoutes } from '../src/routes/notes.js';
+import { renderReaderBookmarksPage, renderReaderNotesPage } from '../src/templates/library.js';
+import { renderLiteProfileActivity } from '../src/templates/lite.js';
 
 const USER = 'local_notes_global_user';
 const PASSWORD = 'LocalNotes1!';
@@ -87,4 +89,29 @@ it('local reader bookmarks and annotations appear in global lists, notes and exp
   assert.equal(exported.status, 200, 'notes export no longer answers 404 for local-id notes');
   assert.match(exported.text, /local note text/);
   assert.match(exported.text, /local quote/);
+
+  const user = { username: USER, role: 'user' };
+  const bookmarkPage = renderReaderBookmarksPage({
+    items: bookmarks.body.items, total: bookmarks.body.total, page: 1, pageSize: 100,
+    user, stats: {}, indexStatus: {}
+  });
+  assert.match(bookmarkPage, /local bookmark/);
+  assert.doesNotMatch(bookmarkPage, /href="[^"]*local/i, 'local bookmark row is not a dead /read link');
+  assert.ok(!bookmarkPage.includes('cover-thumb'), 'local bookmark row has no dead cover-thumb img');
+  assert.ok(bookmarkPage.includes('<a class="profile-litem-link">'),
+    'delete confirmation can still find the bookmark row anchor/label');
+
+  const notesPage = renderReaderNotesPage({
+    items: notes.body.items, total: notes.body.total, page: 1, pageSize: 100,
+    filter: {}, facets: getReaderAnnotationFacets(USER), user, stats: {}, indexStatus: {}
+  });
+  assert.match(notesPage, /local note text/);
+  assert.doesNotMatch(notesPage, /href="[^"]*local/i, 'local notes group is not a dead /book link');
+  assert.ok(!notesPage.includes('cover-thumb'), 'local notes group has no dead cover-thumb img');
+
+  const liteActivity = renderLiteProfileActivity({
+    user, recentBooks: [], readerBookmarks: bookmarks.body.items, csrfToken: ''
+  });
+  assert.match(liteActivity, /local bookmark/);
+  assert.doesNotMatch(liteActivity, /href="[^"]*local/i, 'lite activity has no dead /lite/read link for local bookmarks');
 });

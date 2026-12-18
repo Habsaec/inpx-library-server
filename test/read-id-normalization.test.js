@@ -86,4 +86,10 @@ test('legacy U+FFFD reader endpoints store the canonical NUL book id', async (t)
   const list = await fetch(`${base}/api/reader-bookmarks?pageSize=100`, { headers: { authorization: auth } });
   assert.equal(list.status, 200);
   assert.ok((await list.json()).items.some((row) => row.bookId === canonicalId), 'legal id bookmark is in the global list');
+
+  const syncIndex = await fetch(`${base}/api/reader-sync-index?ids=${legacyUrl}`, { headers: { authorization: auth } });
+  assert.equal(syncIndex.status, 200);
+  const index = await syncIndex.json();
+  assert.equal(index.books[0]?.bookId, 'nul\uFFFDreader-id', 'sync-index echoes the requested legacy id');
+  assert.ok(index.books[0]?.positionProgress > 0, 'sync-index reads the canonical position row');
 });

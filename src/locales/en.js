@@ -2247,6 +2247,7 @@ export const en = {
   'import.reading.button': 'Import',
   'import.reading.running': 'Importing… A long list can take a minute.',
   'import.reading.done': 'Rows: {{rows}}, books found: {{matched}}. Marked read: {{read}}, saved: {{want}}, ratings: {{rated}}.',
+  'import.reading.truncated': 'Only the first {{processed}} of {{total}} rows were processed — split the file into parts.',
   'import.reading.unmatched': 'Not found in the library ({{n}}):',
   'import.reading.toast': 'Import finished',
   'import.reading.empty': 'The file is empty',

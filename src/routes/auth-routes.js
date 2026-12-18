@@ -24,6 +24,8 @@ import {
   normalizePasswordResetEmail,
   createPasswordResetToken,
   validatePasswordResetToken,
+  revokeOtherPasswordResetTokens,
+  deletePasswordResetToken,
   completePasswordReset,
   getOidcSettings, isOidcRegistrationBlocked,
   getUserHideRead, setUserHideRead, getUserDownloadFormat, setUserDownloadFormat,
@@ -292,14 +294,18 @@ export function registerAuthRoutes(app, deps) {
 
     const user = getUserByResetEmail(email);
     if (user) {
+      let issuedToken = '';
       try {
         const { token, email: recipient } = createPasswordResetToken(user.username, email);
+        issuedToken = token;
         const baseUrl = resolveConfiguredPublicBaseUrl();
         if (!baseUrl) throw new Error('public_base_url is not configured');
         const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(token)}`;
         await sendPasswordResetEmail({ to: recipient, resetUrl, username: user.username });
+        revokeOtherPasswordResetTokens(user.username, token);
         logSystemEvent('info', 'auth', 'password reset email sent', { username: user.username, client: getClientKey(req) });
       } catch (error) {
+        if (issuedToken) deletePasswordResetToken(issuedToken);
         logSystemEvent('error', 'auth', 'password reset email failed', {
           username: user.username,
           client: getClientKey(req),

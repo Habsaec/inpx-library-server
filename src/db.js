@@ -840,6 +840,8 @@ export const {
   getUserByResetEmail,
   createPasswordResetToken,
   validatePasswordResetToken,
+  revokeOtherPasswordResetTokens,
+  deletePasswordResetToken,
   completePasswordReset,
   completeTelegramLink,
   unlinkTelegram,

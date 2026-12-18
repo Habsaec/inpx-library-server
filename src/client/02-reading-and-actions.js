@@ -580,6 +580,13 @@ function attachReadingImport() {
           .replace('{{want}}', String(data.want))
           .replace('{{rated}}', String(data.rated));
         report.append(summary);
+        if (data.truncated) {
+          const warning = document.createElement('p');
+          warning.textContent = uiT('import.reading.truncated')
+            .replace('{{processed}}', String(data.processed ?? data.rows))
+            .replace('{{total}}', String(data.totalRows ?? ''));
+          report.append(warning);
+        }
         if (data.unmatchedTotal) {
           const head = document.createElement('p');
           head.textContent = uiT('import.reading.unmatched').replace('{{n}}', String(data.unmatchedTotal));

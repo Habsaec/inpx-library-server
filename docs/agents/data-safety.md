@@ -42,3 +42,6 @@ Portable restore runs in a worker with its own module state; after a non-dry res
 - Portable restore local post-processing clears the same details/card/cover caches as the peer handler (`clearBookDetailsCache`, `clearCardHtmlCache`, `clearCoverThumbMemoryCache`) in addition to page/read/session/recommendation caches.
 
 - `settings-changed` peers now also invalidate `_readCache`, mark the active-books projection stale, clear archive read caches and `booksPageWarmCache` (plus existing rec/page/card clears), so source enable/disable/delete visibility updates reach every worker. The restoring worker additionally calls `clearWarmSearchBooksPages()` after portable restore.
+
+- Portable backup encryption now fails closed: if `backup_key`/`backup_key_salt` exist but cannot be decrypted (SESSION_SECRET rotated, corrupt key), `getBackupEncryption()` throws `BACKUP_KEY_UNAVAILABLE`; manual/export/scheduled backups never silently downgrade to plaintext. Clearing the password restores plain backups. Regression: `test/portable-backup-store.test.js`.
+- Migration v7 (`reader_book_ids_nul_normalization`) rewrites legacy U+FFFD book_id values to canonical NUL ids in read_books/reading_history/reading_positions/reader_bookmarks/reader_annotations/reader_book_revisions/reading_time_daily; canonical duplicates win. Regression: `test/migrations-v7-reader-nul.test.js`.

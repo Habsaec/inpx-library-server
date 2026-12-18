@@ -12,23 +12,34 @@ import {
 import { encodeBookRef } from '../../utils/book-ref.js';
 import { normalizeHomeLayout, isHomeSectionVisible, WEB_HOME_SECTION_IDS } from '../../home-layout.js';
 
+const LOCAL_READER_BOOK_ID_RE = /^local:[a-f0-9]{64}$/;
+const isLocalReaderBook = (bookId) => LOCAL_READER_BOOK_ID_RE.test(String(bookId || ''));
+
 function profileCoverThumb(bookId) {
+  if (isLocalReaderBook(bookId)) return '<span class="profile-cover profile-cover-local" aria-hidden="true"></span>';
   return `<span class="profile-cover"><img class="profile-cover-img" src="${apiBookPath(bookId, 'cover-thumb')}" alt="" loading="lazy" data-img-error="remove"></span>`;
 }
 
 function renderReaderBookmarkRows(readerBookmarks = []) {
   return readerBookmarks.length
-    ? readerBookmarks.map((bm) => `
+    ? readerBookmarks.map((bm) => {
+        const local = isLocalReaderBook(bm.bookId);
+        const open = local
+          ? '<a class="profile-litem-link">'
+          : `<a class="profile-litem-link" href="${readPagePath(bm.bookId)}?pos=${encodeURIComponent(bm.position)}" title="${escapeHtml(bm.bookTitle)}" target="_blank" rel="noopener noreferrer">`;
+        const close = '</a>';
+        return `
         <div class="profile-list-item profile-litem" data-profile-bookmark="${escapeHtml(String(bm.id))}" data-reader-bm-book-id="${escapeHtml(String(bm.bookId))}" data-reader-bm-position="${escapeHtml(String(bm.position ?? ''))}" data-reader-bm-title="${escapeHtml(String(bm.label || ''))}">
-          <a class="profile-litem-link" href="${readPagePath(bm.bookId)}?pos=${encodeURIComponent(bm.position)}" title="${escapeHtml(bm.bookTitle)}" target="_blank" rel="noopener noreferrer">
+          ${open}
             ${profileCoverThumb(bm.bookId)}
             <span class="profile-litem-text">
               <span class="profile-litem-title">${escapeHtml(bm.label || bm.bookTitle)}</span>
               <span class="profile-litem-sub">${escapeHtml(bm.bookTitle !== bm.label && bm.label ? bm.bookTitle : '')}</span>
             </span>
-          </a>
+          ${close}
           ${renderListRemoveBtn({ extraAttrs: `data-remove-bookmark="${escapeHtml(String(bm.id))}"` })}
-        </div>`).join('')
+        </div>`;
+      }).join('')
     : `<div class="profile-empty">${escapeHtml(t('profile.noBookmarks'))}</div>`;
 }
 
@@ -57,8 +68,11 @@ function renderNoteCard(an, group) {
   const color = NOTE_COLORS.includes(an.color) ? an.color : 'yellow';
   const quote = String(an.text || '').trim();
   const note = String(an.note || '').trim();
+  const local = isLocalReaderBook(an.bookId);
   const bookLink = group === 'color'
-    ? `<a class="note-meta-book" href="${bookPagePath(an.bookId)}">${escapeHtml(an.bookTitle || '')}</a>`
+    ? (local
+      ? `<span class="note-meta-book">${escapeHtml(an.bookTitle || '')}</span>`
+      : `<a class="note-meta-book" href="${bookPagePath(an.bookId)}">${escapeHtml(an.bookTitle || '')}</a>`)
     : '';
   const colorPicks = NOTE_COLORS.map((c) => `
         <label class="note-color-pick" title="${escapeHtml(noteColorLabel(c))}">
@@ -69,7 +83,9 @@ function renderNoteCard(an, group) {
     <article class="note-card note-card-${color}" data-note-id="${escapeHtml(String(an.id))}" data-note-color="${color}" data-note-url="${escapeHtml(apiBookPath(an.bookId, `annotations/${an.id}`))}" data-note-book="${escapeHtml(an.bookTitle || '')}">
       <label class="note-check"><input type="checkbox" data-note-select aria-label="${escapeHtml(t('notes.select.one'))}"></label>
       <div class="note-main">
-        ${quote ? `<a class="note-quote" href="${readPagePath(an.bookId)}?pos=${encodeURIComponent(an.cfi)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t('notes.openInReader'))}">${escapeHtml(quote)}</a>` : ''}
+        ${quote ? (local
+          ? `<span class="note-quote">${escapeHtml(quote)}</span>`
+          : `<a class="note-quote" href="${readPagePath(an.bookId)}?pos=${encodeURIComponent(an.cfi)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t('notes.openInReader'))}">${escapeHtml(quote)}</a>`) : ''}
         <p class="note-comment"${note ? '' : ' hidden'}>${escapeHtml(note)}</p>
         <div class="note-meta">
           ${bookLink}
@@ -103,12 +119,20 @@ function renderNoteGroups(items, group) {
     if (key !== currentKey) {
       if (currentKey !== null) parts.push('</div></section>');
       currentKey = key;
-      const head = group === 'color'
-        ? `<div class="notes-group-head">${noteSwatch(an.color)}<strong>${escapeHtml(noteColorLabel(an.color))}</strong></div>`
-        : `<a class="notes-group-head notes-group-book" href="${bookPagePath(an.bookId)}">
+      let head;
+      if (group === 'color') {
+        head = `<div class="notes-group-head">${noteSwatch(an.color)}<strong>${escapeHtml(noteColorLabel(an.color))}</strong></div>`;
+      } else if (isLocalReaderBook(an.bookId)) {
+        head = `<div class="notes-group-head notes-group-book">
+            ${profileCoverThumb(an.bookId)}
+            <span class="notes-group-text"><strong>${escapeHtml(an.bookTitle || '')}</strong><span class="muted">${escapeHtml(formatAuthorLabel(an.authors))}</span></span>
+          </div>`;
+      } else {
+        head = `<a class="notes-group-head notes-group-book" href="${bookPagePath(an.bookId)}">
             ${profileCoverThumb(an.bookId)}
             <span class="notes-group-text"><strong>${escapeHtml(an.bookTitle || '')}</strong><span class="muted">${escapeHtml(formatAuthorLabel(an.authors))}</span></span>
           </a>`;
+      }
       parts.push(`<section class="notes-group">${head}<div class="notes-group-list">`);
     }
     parts.push(renderNoteCard(an, group));
