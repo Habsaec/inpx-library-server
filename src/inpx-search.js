@@ -1898,17 +1898,26 @@ function invalidateBrowseTotalMemoForUser(username) {
     const tBooks = Date.now();
     const authors = listAuthors({ query: q, page: 1, pageSize: 1, sort: 'count', langs: entityLangs, overview: true });
     const tAuthors = Date.now();
-    const series = listSeries({ query: q, page: 1, pageSize: 3, sort: 'count', nameOnly: true, langs: entityLangs, overview: true });
-    logSlowSearchSteps('overview', q, [['books', tBooks - tOverview], ['authors', tAuthors - tBooks], ['series', Date.now() - tAuthors]]);
     const authorsTotal = Math.max(0, Math.floor(Number(authors.total) || 0));
-    const seriesTotal = Math.max(0, Math.floor(Number(series.total) || 0));
-    const preferredField = detectPreferredSearchField({
+    let series = listSeries({ query: q, page: 1, pageSize: 3, sort: 'count', nameOnly: true, langs: entityLangs, overview: true });
+    logSlowSearchSteps('overview', q, [['books', tBooks - tOverview], ['authors', tAuthors - tBooks], ['series', Date.now() - tAuthors]]);
+    let seriesTotal = Math.max(0, Math.floor(Number(series.total) || 0));
+    const detectPreferred = () => detectPreferredSearchField({
       query: q,
       booksTotal: bookTotal,
       authorsTotal,
       seriesTotal,
       seriesSamples: series.items || []
     });
+    let preferredField = detectPreferred();
+    /* Old language-filtered overview passed up to 1000 series rows to the hint heuristic. If the
+       top 3 by count are not a prefix match but books exist, make the same wider sample call only
+       for this ambiguous hint case (never when authors already force preferredField=null). */
+    if (!preferredField && langFilterActive && seriesTotal > 0 && authorsTotal === 0 && bookTotal > 0) {
+      series = listSeries({ query: q, page: 1, pageSize: 1000, sort: 'count', nameOnly: true, langs: entityLangs });
+      seriesTotal = Math.max(0, Math.floor(Number(series.total) || 0));
+      preferredField = detectPreferred();
+    }
     /* Прогрев первой страницы нужен только для /api/search (клиент потом откроет каталог).
        Когда книги уже посчитаны вызывающим (/catalog), это был бы повтор той же выдачи
        и второй блокирующий проход по FTS сразу после ответа. */

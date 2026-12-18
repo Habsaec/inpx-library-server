@@ -131,3 +131,31 @@ test('language-filtered overview counts early initials and token-subset author b
   assert.equal(subset.items.length, 1);
   assert.equal(subset.items[0].bookCount, 1);
 });
+
+test('language-filtered overview keeps the series preferredField hint when the prefix match is beyond the top 3', () => {
+  initDb();
+  db.prepare("INSERT INTO sources (id, name, type, path, enabled) VALUES (9604, 'overview-hint', 'folder', '/tmp/overview-hint', 1)").run();
+  const names = [
+    ['the star wars saga', 5], ['the star wars chronicles', 4], ['the star wars encyclopedia', 3],
+    ['star wars', 2], ['star wars legends', 2]
+  ];
+  const insertSeries = db.prepare(`INSERT INTO series_catalog (name, display_name, sort_name, search_name, book_count) VALUES (?, ?, ?, ?, ?)`);
+  const insertBook = db.prepare(`INSERT INTO books (id, title, authors, genres, series, series_no, title_sort, author_sort,
+    series_sort, series_index, title_search, authors_search, series_search, genres_search, keywords_search,
+    file_name, archive_name, size, lib_id, deleted, ext, date, lang, keywords, lib_rate, source_id)
+    VALUES (?, ?, '', '', ?, '1', ?, '', ?, 1, ?, '', ?, '', '', ?, 'a.zip', 100, ?, 0, 'fb2', '2026-01-01', 'ru', '', 4, 9604)`);
+  let n = 0;
+  for (const [name, count] of names) {
+    const seriesId = Number(insertSeries.run(name, name, name, name, count).lastInsertRowid);
+    for (let i = 0; i < count; i += 1) {
+      const id = `overview-hint-${n++}`;
+      insertBook.run(id, `Hint Book ${n}`, name, name, name, name, name, `${id}.fb2`, id);
+      db.prepare('INSERT INTO book_series (book_id, series_id, series_no) VALUES (?, ?, ?)').run(id, seriesId, '1');
+    }
+  }
+  const overview = searchOverview({ query: 'star wars', langs: ['ru'] });
+  assert.equal(overview.books.total, 16);
+  assert.equal(overview.authors.total, 0);
+  assert.equal(overview.series.total, 5);
+  assert.equal(overview.preferredField, 'series', 'the wider hint sample still finds the exact series at rank 4');
+});

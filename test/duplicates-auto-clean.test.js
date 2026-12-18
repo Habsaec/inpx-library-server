@@ -241,8 +241,6 @@ test('autoCleanDuplicates keeps newer source when format matches even if smaller
   assert.equal(preview.totalBooks, preview.willDelete + preview.totalGroups);
   assert.ok(result.totalDeleted >= 4);
   assert.ok(result.groupsCleaned >= 4);
-  assert.deepEqual(previewAutoClean(), { totalGroups: 0, totalBooks: 0, willDelete: 0 },
-    'post-clean scan meta is zero without rerunning the exact summary UNION scans');
   assert.ok(stages.includes('rank'));
   assert.ok(stages.includes('hide'));
   assert.ok(stages.includes('done'));
@@ -293,4 +291,34 @@ test('unsuppressAll restores hidden duplicates with progress stages', async () =
   assert.ok(stages.includes('done'));
   assert.equal(db.prepare('SELECT deleted FROM books WHERE id = ?').get('dup-ac-old-fb2').deleted, 0);
   assert.equal(db.prepare('SELECT 1 AS x FROM suppressed_books WHERE book_id = ?').get('dup-ac-old-fb2'), undefined);
+});
+
+test('auto-clean recomputes summary because hiding losers can expose a title-only duplicate pair', async () => {
+  initDb();
+  const sourceA = 9301;
+  const sourceB = 9302;
+  db.prepare('DELETE FROM books WHERE id LIKE ?').run('dup-cascade-%');
+  db.prepare('DELETE FROM suppressed_books WHERE book_id LIKE ?').run('dup-cascade-%');
+  db.prepare('DELETE FROM sources WHERE id IN (?, ?)').run(sourceA, sourceB);
+  db.prepare("INSERT INTO sources (id, name, type, path, enabled) VALUES (?, 'dup-cascade-a', 'folder', '/dup-cascade-a', 1)").run(sourceA);
+  db.prepare("INSERT INTO sources (id, name, type, path, enabled) VALUES (?, 'dup-cascade-b', 'folder', '/dup-cascade-b', 1)").run(sourceB);
+  const otherBookStates = db.prepare("SELECT id, deleted FROM books WHERE id NOT LIKE 'dup-cascade-%'").all();
+  db.prepare("UPDATE books SET deleted = 1 WHERE id NOT LIKE 'dup-cascade-%'").run();
+  insertDupBook({ id: 'dup-cascade-a1', title: 'Dup Zero Cascade Story', authors: 'Cascadeov Anna', size: 900, sourceId: sourceA, libId: 'casc1' });
+  insertDupBook({ id: 'dup-cascade-a2', title: 'Dup Zero Cascade Story', authors: 'Cascadeov Anna', size: 1000, sourceId: sourceB, libId: 'casc2' });
+  insertDupBook({ id: 'dup-cascade-a3', title: 'Dup Zero Cascade Story', authors: 'Cascadeov Boris', ext: 'epub', size: 1100, sourceId: sourceA, libId: 'casc3' });
+  try {
+    const before = runDuplicateScan();
+    assert.equal(before.willDelete, 1);
+    await autoCleanDuplicates();
+    const after = previewAutoClean();
+    assert.deepEqual(after, { totalGroups: 1, totalBooks: 2, willDelete: 1 },
+      'a2 and a3 remain a title-only pair after a1 is hidden; post-clean summary must reflect it');
+  } finally {
+    db.prepare('DELETE FROM books WHERE id LIKE ?').run('dup-cascade-%');
+    db.prepare('DELETE FROM suppressed_books WHERE book_id LIKE ?').run('dup-cascade-%');
+    db.prepare('DELETE FROM sources WHERE id IN (?, ?)').run(sourceA, sourceB);
+    const restoreBook = db.prepare('UPDATE books SET deleted = ? WHERE id = ?');
+    for (const row of otherBookStates) restoreBook.run(row.deleted, row.id);
+  }
 });
