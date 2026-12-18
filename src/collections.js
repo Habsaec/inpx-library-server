@@ -384,9 +384,10 @@ const TITLE_PREFIX_FALLBACK_CAP = 300;
 const TITLE_PREFIX_PAGE = 300;
 let _titleStmts = new Map();
 
-function authorFilterSql(keys) {
+function authorFilterSql(keys, prefix = '') {
+  const authors = `${prefix}authors`;
   return keys.length
-    ? ` AND (${keys.map(() => "instr(REPLACE(REPLACE(lower_unicode(authors), 'ё', 'е'), 'х', 'г'), ?) > 0").join(' OR ')})`
+    ? ` AND (${keys.map(() => `instr(REPLACE(REPLACE(lower_unicode(${authors}), 'ё', 'е'), 'х', 'г'), ?) > 0`).join(' OR ')})`
     : '';
 }
 
@@ -418,18 +419,19 @@ function findExactTitleCandidates(cleanedTitle, keys) {
   return stmt.all(key, ...keys);
 }
 
-/** Exact by cleanTitle(book title), e.g. list "Дюна" vs book "Дюна: роман"; bounded auxiliary lookup. */
+/** Exact by cleanTitle(book title), e.g. list "Дюна" vs book "Дюна: роман". */
 function findCleanTitleCandidates(cleanedTitle, keys) {
   const key = createSortKey(cleanedTitle);
   if (!key) return [];
-  const authorFilter = authorFilterSql(keys);
+  const authorFilter = authorFilterSql(keys, 'b.');
   const stmt = cachedTitleStmt(
     `clean:${keys.length}`,
-    `SELECT id, title, authors, lang, lib_rate AS libRate, ext
-     FROM active_books
-     WHERE title_sort >= ? AND title_sort < ?
-       AND (instr(title, ':') > 0 OR instr(title, '(') > 0 OR instr(title, '[') > 0)${authorFilter}
-     LIMIT ${TITLE_PREFIX_FALLBACK_CAP}`,
+    `SELECT b.id, b.title, b.authors, b.lang, b.lib_rate AS libRate, b.ext
+     FROM books b
+     LEFT JOIN sources s ON s.id = b.source_id
+     WHERE b.title_sort >= ? AND b.title_sort < ? AND b.deleted = 0
+       AND (b.source_id IS NULL OR s.enabled = 1)
+       AND (instr(b.title, ':') > 0 OR instr(b.title, '(') > 0 OR instr(b.title, '[') > 0)${authorFilter}`,
   );
   return stmt.all(`${key} `, `${key} \uFFFF`, ...keys);
 }
@@ -487,7 +489,7 @@ export function matchCollectionItem(author, title) {
   };
   try {
     collect(findExactTitleCandidates(cleaned, keys), false);
-    if (!exactMatches.length) collect(findCleanTitleCandidates(cleaned, keys), false);
+    collect(findCleanTitleCandidates(cleaned, keys), false);
     if (exactMatches.length) return best(exactMatches);
     collect(findPrefixCandidatePage(cleaned, keys), true);
     return exactMatches.length ? best(exactMatches) : (prefixFallback.length ? best(prefixFallback) : null);
