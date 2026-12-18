@@ -164,20 +164,24 @@ const normalizeAttentionPath = (value) => String(value || '').replace(/\\/g, '/'
 
 function createAttentionCollector() {
   const items = [];
+  const allItems = [];
   let total = 0;
   return {
     add(relPath, reason) {
       total += 1;
-      if (items.length < MAX_ATTENTION_ITEMS) {
-        items.push({ path: normalizeAttentionPath(relPath), reason });
-      }
+      const item = { path: normalizeAttentionPath(relPath), reason };
+      items.push(item);
+      allItems.push(item);
     },
     snapshot() {
+      const shown = allItems.slice(0, MAX_ATTENTION_ITEMS);
+      const hidden = allItems.slice(MAX_ATTENTION_ITEMS);
       return {
         updatedAt: new Date().toISOString(),
         total,
-        truncated: total > items.length,
-        items
+        truncated: total > shown.length,
+        items: shown,
+        ...(hidden.length ? { hiddenItems: hidden } : {})
       };
     }
   };
@@ -1325,13 +1329,16 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   let attentionReport = attention.snapshot();
   if (incremental) {
     let prevItems = [];
+    let prevHiddenItems = [];
     let prevTotal = 0;
     try {
       const parsed = JSON.parse(getMeta(attentionKey) || 'null');
       if (Array.isArray(parsed?.items)) prevItems = parsed.items;
+      if (Array.isArray(parsed?.hiddenItems)) prevHiddenItems = parsed.hiddenItems;
       prevTotal = Math.max(prevItems.length, Number(parsed?.total) || 0);
     } catch { /* ignore malformed meta */ }
-    if (prevItems.length > 0) {
+    const prevAll = [...prevItems, ...prevHiddenItems];
+    if (prevAll.length > 0) {
       const stalePaths = new Set();
       for (const f of filesToProcess) stalePaths.add(normalizeAttentionPath(f.relativePath));
       for (const k of deletedKeys) stalePaths.add(normalizeAttentionPath(k));
@@ -1340,7 +1347,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       const recoveredReadPaths = new Set(
         [...readableDirs, ...readableArchives].map(normalizeAttentionPath)
       );
-      const kept = prevItems.filter((item) => {
+      const kept = prevAll.filter((item) => {
         if (!item?.path) return false;
         const itemPath = normalizeAttentionPath(item.path);
         if (stalePaths.has(itemPath)) return false;
@@ -1349,7 +1356,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       });
       const seen = new Set(kept.map((item) => `${normalizeAttentionPath(item.path)}\0${item.reason || ''}`));
       const incomingUnique = [];
-      for (const item of attentionReport.items) {
+      for (const item of [...attentionReport.items, ...(attentionReport.hiddenItems || [])]) {
         if (!item?.path) continue;
         const sig = `${normalizeAttentionPath(item.path)}\0${item.reason || ''}`;
         if (seen.has(sig)) continue;
@@ -1357,15 +1364,19 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         incomingUnique.push(item);
       }
       const mergedItems = [...kept, ...incomingUnique];
-      const prevHidden = Math.max(0, prevTotal - prevItems.length);
-      const incomingHidden = Math.max(0, attentionReport.total - attentionReport.items.length);
+      /* Old reports only stored the displayed 100 items, so their hidden count stays opaque.
+         New reports persist hiddenItems too, letting recovered hidden paths be removed. */
+      const prevHidden = Math.max(0, prevTotal - prevAll.length);
+      const incomingHidden = Math.max(0, attentionReport.total - attentionReport.items.length - (attentionReport.hiddenItems?.length || 0));
       const total = kept.length + prevHidden + incomingUnique.length + incomingHidden;
       const items = mergedItems.slice(0, MAX_ATTENTION_ITEMS);
+      const hiddenItems = mergedItems.slice(MAX_ATTENTION_ITEMS);
       attentionReport = {
         updatedAt: attentionReport.updatedAt,
         total,
         truncated: total > items.length,
-        items
+        items,
+        ...(hiddenItems.length ? { hiddenItems } : {})
       };
     }
   }

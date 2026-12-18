@@ -53,3 +53,5 @@ Hardening: filename metadata takes a year only from an explicit trailing `[YYYY]
 - ZIP directory and 7z listing caches store a `${mtimeMs}:${ctimeMs}:${size}` fingerprint of the archive path and revalidate it on every hit; replacing an archive in place within the 120 s TTL now re-lists/re-reads the new bytes instead of mixing stale entries with new contents. Regression: `test/archive-cache-revalidates-replaced-file.test.js`.
 
 - ZIP sidecar OPF matching normalizes entry paths with `path.posix.normalize` before building dir/bucket maps; archives created from a directory (`./book.fb2` + `./book.opf`) now find their OPF and read title/author from it. Regression: `test/folder-heuristics.test.js`.
+
+- `folder_attention_<id>` persists error paths hidden beyond the 100-item display cap in `hiddenItems` and incremental scans reconcile them against changed/deleted files, so fixed hidden errors no longer leave a stale total/truncated count. Old reports with only `total > items.length` still preserve their opaque hidden count. Regression: `test/folder-week-fixes.test.js`.
