@@ -7,9 +7,10 @@ import {
   renderProfileNav, renderAppPairWidget, renderListRemoveBtn,
   canSendToEmailInUi, bookPagePath, readPagePath, apiBookPath,
   t, tp, getLocale, plural, countLabel, formatLocaleInt,
-  formatLocaleDateLong, formatAuthorLabel, localizeGenreLabel
+  formatLocaleDateLong, formatLocaleDateShort, formatAuthorLabel, localizeGenreLabel
 } from '../shared.js';
 import { encodeBookRef } from '../../utils/book-ref.js';
+import { sqliteUtcToIso } from '../../utils/sqlite-date.js';
 import { normalizeHomeLayout, isHomeSectionVisible, WEB_HOME_SECTION_IDS } from '../../home-layout.js';
 
 const LOCAL_READER_BOOK_ID_RE = /^local:[a-f0-9]{64}$/;
@@ -90,7 +91,7 @@ function renderNoteCard(an, group) {
         <div class="note-meta">
           ${bookLink}
           <span class="note-meta-color">${noteSwatch(color)}<span data-note-color-label>${escapeHtml(noteColorLabel(color))}</span></span>
-          <time>${escapeHtml(String(an.createdAt || '').slice(0, 10))}</time>
+        <time>${escapeHtml(an.createdAt ? formatLocaleDateShort(an.createdAt) : '')}</time>
         </div>
       </div>
       <div class="note-actions">
@@ -173,8 +174,7 @@ const YEAR_TONE_RE = /^#[0-9a-f]{6}$/;
 function formatSqliteUtcDate(value) {
   const raw = String(value || '').trim();
   if (!raw) return '';
-  const iso = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw) ? `${raw.replace(' ', 'T')}Z` : raw;
-  const date = new Date(iso);
+  const date = new Date(sqliteUtcToIso(raw));
   return Number.isFinite(date.getTime()) ? date.toLocaleDateString(getLocale()) : '';
 }
 

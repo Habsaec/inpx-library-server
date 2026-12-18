@@ -49,6 +49,7 @@ import {
   parseSidecarOpf,
   pickSidecarOpfName,
   readComicInfo,
+  decodeXmlBuffer,
   readPdfMetadata,
   readSidecarOpf
 } from './folder-sidecar-meta.js';
@@ -543,14 +544,14 @@ function parseEpubMetadata(filePath) {
       const containerEntry = directory.files.find((f) => f.path === 'META-INF/container.xml');
       if (!containerEntry) return null;
       return containerEntry.buffer().then((buf) => {
-        const containerXml = buf.toString('utf8');
+        const containerXml = decodeXmlBuffer(buf);
         const rootFileMatch = containerXml.match(/rootfile[^>]+full-path=["']([^"']+)["']/i);
         if (!rootFileMatch) return null;
         const opfPath = rootFileMatch[1];
         const opfEntry = directory.files.find((f) => f.path === opfPath);
         if (!opfEntry) return null;
         return opfEntry.buffer().then((opfBuf) => {
-          const opf = opfBuf.toString('utf8');
+          const opf = decodeXmlBuffer(opfBuf);
           return parseOpfMetadata(opf);
         });
       });
@@ -702,7 +703,7 @@ async function extractMetadata(filePath, relativePath, ext, { zipEntry = null, z
   } else if (zipEntry && sidecarOpfEntry && String(filePath || '').toLowerCase().endsWith('.zip')) {
     try {
       const opfBuf = await readArchiveEntryForIndexer(filePath, sidecarOpfEntry);
-      opf = parseSidecarOpf(opfBuf.toString('utf8'));
+        opf = parseSidecarOpf(decodeXmlBuffer(opfBuf));
       if (opf.brokenOpf) attention?.add(relativePath, 'broken_opf');
       else if (opf.garbageTitle) attention?.add(relativePath, 'garbage_title');
     } catch {

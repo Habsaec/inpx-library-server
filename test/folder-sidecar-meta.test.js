@@ -17,7 +17,10 @@ import {
   parseComicInfo,
   parseSidecarOpf,
   pickSidecarOpfName,
+  readComicInfo,
   readPdfMetadata,
+  readSidecarOpf,
+  decodeXmlBuffer,
   splitPdfAuthors,
   volumeNumberFromName
 } from '../src/folder-sidecar-meta.js';
@@ -336,5 +339,42 @@ test('CBR: a ZIP renamed to .cbr is read like a CBZ, a real RAR is left alone', 
     assert.equal((await getOrExtractBookDetails(getBookById(rar.id))).cover, null);
   } finally {
     cleanup(folder);
+  }
+});
+
+test('OPF and ComicInfo XML honor CP1251 and UTF-16LE declarations/BOM', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidecar-xml-enc-'));
+  try {
+    const opfXml = `<?xml version="1.0" encoding="windows-1251"?>
+<package version="2.0" xmlns:opf="http://www.idpf.org/2007/opf">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Война и мир</dc:title>
+    <dc:creator opf:file-as="Толстой,Лев" opf:role="aut">Лев Толстой</dc:creator>
+  </metadata>
+</package>`;
+    const cpPath = path.join(dir, 'cp1251.opf');
+    fs.writeFileSync(cpPath, iconv.encode(opfXml, 'win1251'));
+    const cp = await readSidecarOpf(cpPath);
+    assert.equal(cp?.title, 'Война и мир', 'CP1251 OPF title decodes');
+    assert.match(cp?.authors || '', /Толстой/);
+
+    const utf16Path = path.join(dir, 'utf16.opf');
+    fs.writeFileSync(utf16Path, Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from(opfXml.replace('windows-1251', 'utf-16'), 'utf16le')
+    ]));
+    const utf16 = await readSidecarOpf(utf16Path);
+    assert.equal(utf16?.title, 'Война и мир', 'UTF-16LE BOM OPF title decodes');
+
+    const comicXml = `<?xml version="1.0" encoding="windows-1251"?>
+<ComicInfo><Series>Война и мир</Series><Number>2</Number><Title></Title><Writer>Лев Толстой</Writer></ComicInfo>`;
+    const cbz = path.join(dir, 'cp1251.cbz');
+    await writeZip(cbz, [['ComicInfo.xml', iconv.encode(comicXml, 'win1251')], ['001.jpg', TINY_JPEG]]);
+    const comic = await readComicInfo(cbz);
+    assert.match(comic?.title || '', /Война и мир/);
+    assert.match(comic?.authors || '', /Толстой/);
+    assert.equal(decodeXmlBuffer(iconv.encode('<x/>', 'win1251')), '<x/>');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

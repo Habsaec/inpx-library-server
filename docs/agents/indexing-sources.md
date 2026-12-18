@@ -61,3 +61,5 @@ Hardening: filename metadata takes a year only from an explicit trailing `[YYYY]
 - Folder attention merge treats the opaque remainder (errors beyond the 1000 stored paths) as `max(prevHidden,incomingHidden)` once instead of summing both, so touching >1000 broken files no longer increments total every pass.
 
 - Folder-attention incremental total counts previously known opaque remainder plus newly discovered opaque errors, but avoids double counting when old stored paths are re-observed in a fuller scan; merged stored paths are capped at 1000 again for incremental merges.
+
+- Sidecar XML decoding (`decodeXmlBuffer`) honors UTF-8/UTF-16 BOM and XML declaration encodings (CP1251 etc.) for loose/zip OPF, EPUB container/OPF, and CBZ ComicInfo; plain UTF-8 used to corrupt Russian metadata. Regression: `test/folder-sidecar-meta.test.js`.

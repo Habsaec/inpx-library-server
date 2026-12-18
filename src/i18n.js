@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { LOCALE_BUNDLES } from './locale-bundles.js';
+import { sqliteUtcToIso } from './utils/sqlite-date.js';
 
 const localeStore = new AsyncLocalStorage();
 
@@ -120,7 +121,7 @@ export function formatLocaleDateShort(d) {
   if (!d) return t('common.dash');
   try {
     const loc = getLocale() === 'en' ? 'en-US' : 'ru-RU';
-    return new Date(d).toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' });
+    return new Date(sqliteUtcToIso(d)).toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' });
   } catch {
     return String(d);
   }
@@ -130,7 +131,7 @@ export function formatLocaleDateTimeShort(d) {
   if (!d) return t('common.dash');
   try {
     const loc = getLocale() === 'en' ? 'en-US' : 'ru-RU';
-    return new Date(d).toLocaleString(loc, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return new Date(sqliteUtcToIso(d)).toLocaleString(loc, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   } catch {
     return String(d);
   }
@@ -140,7 +141,7 @@ export function formatLocaleDateLong(d) {
   if (!d) return t('common.dash');
   try {
     const loc = getLocale() === 'en' ? 'en-US' : 'ru-RU';
-    return new Date(d).toLocaleDateString(loc, { day: 'numeric', month: 'long', year: 'numeric' });
+    return new Date(sqliteUtcToIso(d)).toLocaleDateString(loc, { day: 'numeric', month: 'long', year: 'numeric' });
   } catch {
     return String(d);
   }

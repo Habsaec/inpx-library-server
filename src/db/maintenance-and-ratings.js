@@ -1,3 +1,5 @@
+import { sqliteUtcToIso } from '../utils/sqlite-date.js';
+
 const DB_TABLE_TO_CATEGORY = {
   books: 'books', books_fts: 'books', books_fts_data: 'books', books_fts_idx: 'books',
   books_fts_docsize: 'books', books_fts_config: 'books',
@@ -254,7 +256,7 @@ export function createMaintenanceAndRatingsStore({ db, refreshCatalogBookCounts 
     _stmtScheduleLogList ??= db.prepare(
       'SELECT id, ran_at AS ranAt, mode, full, status, message FROM scan_schedule_log ORDER BY id DESC LIMIT ?'
     );
-    return _stmtScheduleLogList.all(n);
+    return _stmtScheduleLogList.all(n).map((row) => ({ ...row, ranAt: sqliteUtcToIso(row.ranAt) }));
   }
 
   function getSuppressedBookIds() {

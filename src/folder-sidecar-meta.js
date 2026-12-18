@@ -22,6 +22,29 @@ import {
 import { detectImageMimeFromBuffer } from './services/cover.js';
 import { DOCUMENT_FORMATS } from './utils/book-format.js';
 
+/**
+ * Decode an XML buffer using its BOM or XML declaration encoding (CP1251 / UTF-16 uploads
+ * are common in hand-made OPF/ComicInfo files; plain utf8 turned their titles into mojibake).
+ */
+export function decodeXmlBuffer(raw) {
+  let buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw ?? '');
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return buf.subarray(3).toString('utf8');
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return iconv.decode(buf.subarray(2), 'utf16le');
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) return iconv.decode(buf.subarray(2), 'utf16-be');
+  const head = buf.slice(0, 300).toString('latin1');
+  const match = head.match(/encoding\s*=\s*["']\s*([^"'\s]+)/i);
+  const declared = (match?.[1] || 'utf-8').toLowerCase().replace(/[_\s]/g, '');
+  const aliases = {
+    'windows1251': 'win1251', 'cp1251': 'win1251', 'win1251': 'win1251',
+    'utf16': 'utf16le', 'utf16le': 'utf16le', 'utf16be': 'utf16-be'
+  };
+  const encoding = aliases[declared] || declared;
+  if (encoding && iconv.encodingExists(encoding)) {
+    try { return iconv.decode(buf, encoding); } catch { /* fall through */ }
+  }
+  return buf.toString('utf8');
+}
+
 const MAX_OPF_BYTES = 2 * 1024 * 1024;
 const MAX_COMIC_INFO_BYTES = 1024 * 1024;
 const MAX_COVER_BYTES = 15 * 1024 * 1024;
@@ -261,7 +284,7 @@ export async function readSidecarOpf(opfPath) {
   try {
     const stat = await fs.promises.stat(opfPath);
     if (!stat.isFile() || stat.size === 0 || stat.size > MAX_OPF_BYTES) return null;
-    return parseSidecarOpf(await fs.promises.readFile(opfPath, 'utf8'));
+    return parseSidecarOpf(decodeXmlBuffer(await fs.promises.readFile(opfPath)));
   } catch {
     return null;
   }
@@ -361,7 +384,7 @@ export async function readComicInfo(filePath) {
       .filter((f) => f.type !== 'Directory' && path.posix.basename(f.path).toLowerCase() === 'comicinfo.xml' && !isJunkZipEntry(f.path))
       .sort((a, b) => a.path.split('/').length - b.path.split('/').length)[0];
     if (!entry || Number(entry.uncompressedSize) > MAX_COMIC_INFO_BYTES) return null;
-    return parseComicInfo((await entry.buffer()).toString('utf8'));
+    return parseComicInfo(decodeXmlBuffer(await entry.buffer()));
   } catch {
     return null;
   }
