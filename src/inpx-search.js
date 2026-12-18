@@ -101,10 +101,22 @@ export function createInpxSearchStore({
   getRuntimeQueryCacheGeneration,
   warmFollowingWindow
 }) {
-  function clearBrowseTotalMemo() {
-    _browseTotalMemo.clear();
-    _browseTotalInflight.clear();
+function clearBrowseTotalMemo() {
+  _browseTotalMemo.clear();
+  _browseTotalInflight.clear();
+}
+
+/** Drop only memo entries whose filter params mention this username (the hide-read filter). */
+function invalidateBrowseTotalMemoForUser(username) {
+  const u = String(username || '').trim();
+  if (!u) return;
+  const quoted = JSON.stringify(u);
+  for (const key of [..._browseTotalMemo.keys()]) {
+    if (!key.includes(quoted)) continue;
+    _browseTotalMemo.delete(key);
+    _browseTotalInflight.delete(key);
   }
+}
 
   function clearRuntimeCaches() {
     clearBrowseTotalMemo();
@@ -1844,7 +1856,9 @@ export function createInpxSearchStore({
   function searchOverview({
     query = '',
     booksTotal: booksTotalIn = null,
-    booksCapped: booksCappedIn = null
+    booksCapped: booksCappedIn = null,
+    lang = '',
+    langs = null
   } = {}) {
     const q = String(query || '').trim();
     if (!q) {
@@ -1860,6 +1874,10 @@ export function createInpxSearchStore({
     let bookTotal;
     let booksCapped;
     const booksPrecomputed = booksTotalIn != null && Number.isFinite(Number(booksTotalIn));
+    const langFilterActive = Boolean(String(lang || '').trim()) || (Array.isArray(langs) && langs.length > 0);
+    /* listAuthors/listSeries take language sets; a single explicit/saved language arrives as `lang`. */
+    const entityLangs = Array.isArray(langs) && langs.length ? langs : (lang ? [String(lang).trim()] : langs);
+    const entityPageSize = langFilterActive ? 1000 : 1;
     const tOverview = Date.now();
     if (booksPrecomputed) {
       bookTotal = Math.max(0, Math.floor(Number(booksTotalIn) || 0));
@@ -1867,7 +1885,7 @@ export function createInpxSearchStore({
     } else {
       /* Counts only — do not materialize/rank a books page here. */
       const books = searchBooks({
-        query: q, groupEditions: true,
+        query: q, groupEditions: true, lang, langs,
         page: 1,
         pageSize: 0,
         field: 'all',
@@ -1879,9 +1897,9 @@ export function createInpxSearchStore({
       booksCapped = Boolean(books.capped);
     }
     const tBooks = Date.now();
-    const authors = listAuthors({ query: q, page: 1, pageSize: 1, sort: 'count' });
+    const authors = listAuthors({ query: q, page: 1, pageSize: entityPageSize, sort: 'count', langs: entityLangs });
     const tAuthors = Date.now();
-    const series = listSeries({ query: q, page: 1, pageSize: 3, sort: 'count', nameOnly: true });
+    const series = listSeries({ query: q, page: 1, pageSize: langFilterActive ? 1000 : 3, sort: 'count', nameOnly: true, langs: entityLangs });
     logSlowSearchSteps('overview', q, [['books', tBooks - tOverview], ['authors', tAuthors - tBooks], ['series', Date.now() - tAuthors]]);
     const authorsTotal = Math.max(0, Math.floor(Number(authors.total) || 0));
     const seriesTotal = Math.max(0, Math.floor(Number(series.total) || 0));
@@ -1895,7 +1913,7 @@ export function createInpxSearchStore({
     /* Прогрев первой страницы нужен только для /api/search (клиент потом откроет каталог).
        Когда книги уже посчитаны вызывающим (/catalog), это был бы повтор той же выдачи
        и второй блокирующий проход по FTS сразу после ответа. */
-    if (!booksPrecomputed) {
+    if (!booksPrecomputed && !langFilterActive) {
       const warmQuery = q;
       setImmediate(() => {
         try {
@@ -2222,11 +2240,13 @@ export function createInpxSearchStore({
     const tCatalog = Date.now();
     let result;
     if (normalizedField === 'authors') {
-      result = { ...listAuthors({ page, pageSize, query, sort: sort === 'name' ? 'name' : 'count', order, letter, langs }), field: normalizedField };
+      const entityLangs = Array.isArray(langs) && langs.length ? langs : (lang ? [String(lang).trim()] : langs);
+      result = { ...listAuthors({ page, pageSize, query, sort: sort === 'name' ? 'name' : 'count', order, letter, langs: entityLangs }), field: normalizedField };
     } else if (normalizedField === 'series') {
       /* nameOnly прокидывается дальше — для OPDS (искал по сериям, не по авторам)
          это критично для производительности на больших библиотеках. */
-      result = { ...listSeries({ page, pageSize, query, sort: sort === 'name' ? 'name' : 'count', order, letter, nameOnly, langs }), field: normalizedField };
+      const entityLangs = Array.isArray(langs) && langs.length ? langs : (lang ? [String(lang).trim()] : langs);
+      result = { ...listSeries({ page, pageSize, query, sort: sort === 'name' ? 'name' : 'count', order, letter, nameOnly, langs: entityLangs }), field: normalizedField };
     } else {
       const bookFieldMap = {
         books: 'all',
@@ -2241,7 +2261,7 @@ export function createInpxSearchStore({
         : (String(query || '').trim() ? 'capped' : 'exact');
       const bookField = bookFields.has(normalizedField) ? bookFieldMap[normalizedField] : 'all';
       const langList = Array.isArray(langs) ? langs : [];
-      const warmed = (!groupEditions && !langList.length && !hideReadUser && normalizedField === 'books' && bookField === 'all'
+      const warmed = (!groupEditions && !langList.length && !String(lang || '').trim() && !hideReadUser && normalizedField === 'books' && bookField === 'all'
         && (!order || order === 'asc') && bookTotalMode !== 'exact')
         ? takeWarmSearchBooksPage(query, {
           sort, page, pageSize, genre, letter, lang, format, year, minRate, hasSeries: seriesFlag
@@ -2316,6 +2336,7 @@ export function createInpxSearchStore({
 
   return {
     clearBrowseTotalMemo,
+    invalidateBrowseTotalMemoForUser,
     clearRuntimeCaches,
     buildCatalogSearchSql,
     buildBooksFtsMatchQuery,

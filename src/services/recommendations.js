@@ -387,6 +387,9 @@ export function invalidateRecommendationsCache(username) {
 export function invalidateAllRecommendations() {
   _globalGen += 1;
   recommendedViewCache.clear();
+  /* The pool is built from these shared facet picks; without dropping them a rebuilt pool
+     still contains books of a source just disabled/deleted. */
+  facetBooksCache.clear();
   _buildPromises.clear();
   scheduleRecommendationPrewarm(30_000);
 }
@@ -595,24 +598,53 @@ function filterRecommendedPool(books, { genre = '', genreMode = 'or', lang = '',
   return list;
 }
 
-function sortRecommendedBooks(books, sort = 'relevance') {
-  const mode = String(sort || 'relevance');
-  if (mode === 'title') {
-    return [...books].sort((a, b) =>
-      String(a?.title || '').localeCompare(String(b?.title || ''), 'ru', { sensitivity: 'base' })
-    );
-  }
-  if (mode === 'rating') {
-    return [...books].sort((a, b) => {
-      const rd = (Number(b?.libRate) || 0) - (Number(a?.libRate) || 0);
-      if (rd !== 0) return rd;
-      return String(a?.title || '').localeCompare(String(b?.title || ''), 'ru', { sensitivity: 'base' });
-    });
-  }
-  // relevance — keep recommendation score order from the builder
-  return books;
+function localeCompareRecommended(a, b) {
+  return String(a ?? '').localeCompare(String(b ?? ''), 'ru', { sensitivity: 'base' });
 }
 
+function seriesNumber(value) {
+  const n = Number(String(value ?? '').replace(',', '.'));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function sortRecommendedBooks(books, sort = 'relevance', order = '') {
+  const mode = String(sort || 'relevance');
+  const direction = order === 'asc' ? 'asc' : order === 'desc' ? 'desc' : '';
+  const list = [...books];
+  if (mode === 'relevance') {
+    // relevance keeps recommendation score order from the builder; only an explicit asc reverses it
+    return direction === 'asc' ? list.reverse() : list;
+  }
+  const textKey = mode === 'title' ? (book) => book?.title
+    : mode === 'author' ? (book) => book?.authors
+      : mode === 'series' ? (book) => book?.series : null;
+  if (textKey) {
+    list.sort((a, b) => {
+      let d = localeCompareRecommended(textKey(a), textKey(b));
+      if (!d && mode === 'series') d = seriesNumber(a?.seriesNo) - seriesNumber(b?.seriesNo);
+      if (!d) d = localeCompareRecommended(a?.title, b?.title);
+      if (!d) d = localeCompareRecommended(a?.id, b?.id);
+      return direction === 'desc' ? -d : d;
+    });
+    return list;
+  }
+  if (mode === 'rating' || mode === 'recent') {
+    list.sort((a, b) => {
+      let d;
+      if (mode === 'rating') {
+        d = (Number(b?.libRate) || 0) - (Number(a?.libRate) || 0);
+      } else {
+        d = String(b?.date || b?.importedAt || '').localeCompare(String(a?.date || a?.importedAt || ''));
+        if (!d) d = String(b?.importedAt || '').localeCompare(String(a?.importedAt || ''));
+      }
+      if (!d) d = localeCompareRecommended(a?.title, b?.title);
+      if (!d) d = localeCompareRecommended(a?.id, b?.id);
+      return direction === 'asc' ? -d : d;
+    });
+    return list;
+  }
+  return list;
+}
 export function getRecommendedLibraryView({
   username = '',
   page = 1,
@@ -625,7 +657,8 @@ export function getRecommendedLibraryView({
   year = 0,
   minRate = 0,
   hasSeries = null,
-  sort = 'relevance'
+  sort = 'relevance',
+  order = ''
 } = {}) {
   const normalizedUsername = String(username || '').trim();
   if (!normalizedUsername) return { total: 0, items: [], computing: false };
@@ -636,7 +669,7 @@ export function getRecommendedLibraryView({
     return { total: 0, items: [], computing: true };
   }
   const filtered = filterRecommendedPool(recommended, { genre, genreMode, lang, langs, format, year, minRate, hasSeries });
-  const sorted = sortRecommendedBooks(filtered, sort);
+  const sorted = sortRecommendedBooks(filtered, sort, order);
   const offset = (page - 1) * pageSize;
   return { total: sorted.length, items: sorted.slice(offset, offset + pageSize), computing: false };
 }
@@ -644,6 +677,7 @@ export function getRecommendedLibraryView({
 export function listRecommendedSectionGenres({
   username = '',
   lang = '',
+  langs = null,
   format = '',
   year = 0,
   minRate = 0,
@@ -653,7 +687,7 @@ export function listRecommendedSectionGenres({
   if (!normalizedUsername) return [];
   const recommended = readRecommendedPool(normalizedUsername);
   if (!recommended) return [];
-  const filtered = filterRecommendedPool(recommended, { lang, format, year, minRate, hasSeries });
+  const filtered = filterRecommendedPool(recommended, { lang, langs, format, year, minRate, hasSeries });
   return listGenresForBookIds(filtered.map((book) => book.id));
 }
 

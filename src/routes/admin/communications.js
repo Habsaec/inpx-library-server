@@ -6,7 +6,7 @@ import { requireAdminWeb } from '../../middleware/auth.js';
 import { verifySmtpConnection, formatSmtpErrorMeta } from '../../services/email.js';
 import { logSystemEvent } from '../../services/system-events.js';
 import {
-  setSmtpSettings, getTelegramSettings, setTelegramSettings,
+  getSmtpSettings, setSmtpSettings, getTelegramSettings, setTelegramSettings,
   resolveTelegramTokenForAdmin, resolveTelegramApiBase, syncTelegramChatsFromLinkedUsers
 } from '../../db.js';
 import { getIndexStatus } from '../../inpx.js';
@@ -27,14 +27,20 @@ export function registerAdminCommunicationRoutes(app, {
   testAnnounceNewBooksInTelegram
 }) {
   app.post('/admin/smtp', requireAdminWeb, asyncHandler(async (req, res) => {
-    const { host, port, secure, user, pass, from, test } = req.body;
-    const settings = { host, port: Number(port) || 587, secure: secure === '1', user, pass, from };
+    const { host, port, secure, user, pass, from, test, clearPass } = req.body;
+    const previousSmtp = getSmtpSettings();
+    /* The page never receives the stored password. A blank field means "keep it"; an explicit
+       non-empty value replaces it. */
+    const clearRequested = [true, 1, '1', 'true', 'on'].includes(clearPass);
+    const nextPass = clearRequested ? '' : (typeof pass === 'string' && pass !== '' ? pass : String(getSmtpSettings().pass || ''));
+    const settings = { host, port: Number(port) || 587, secure: secure === '1', user, pass: nextPass, from };
     if (test) {
       setSmtpSettings(settings);
       try {
         await verifySmtpConnection();
         return res.redirect('/admin/smtp?flash=' + encodeURIComponent(t('admin.smtp.flashOk')));
       } catch (err) {
+        setSmtpSettings(previousSmtp);
         logSystemEvent('warn', 'smtp', 'smtp connection check failed', {
           actor: req.user?.username || '',
           host: String(host || ''),

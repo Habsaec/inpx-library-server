@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { Worker } from 'node:worker_threads';
 import { once } from 'node:events';
@@ -109,8 +110,18 @@ function tableExists(name) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
 }
 
+/* Restore applies many rows of the same handful of tables. Caching the column list and the
+   prepared INSERT per generated SQL avoids PRAGMA + prepare on every restored row. */
+const _tableColumnsCache = new Map();
+const _insertStatementCache = new Map();
+
 function tableColumns(name) {
-  return db.prepare(`PRAGMA table_info(${name})`).all().map((c) => c.name);
+  let cols = _tableColumnsCache.get(name);
+  if (!cols) {
+    cols = db.prepare(`PRAGMA table_info(${name})`).all().map((c) => c.name);
+    _tableColumnsCache.set(name, cols);
+  }
+  return cols;
 }
 
 /* ───────────────────────────── export ───────────────────────────── */
@@ -288,7 +299,12 @@ function insertByColumns(table, row, { orIgnore = true, drop = [] } = {}) {
   const keys = Object.keys(row).filter((k) => cols.includes(k) && !drop.includes(k));
   if (!keys.length) return 0;
   const sql = `INSERT ${orIgnore ? 'OR IGNORE ' : ''}INTO ${table}(${keys.join(',')}) VALUES(${keys.map(() => '?').join(',')})`;
-  return db.prepare(sql).run(...keys.map((k) => row[k])).changes;
+  let stmt = _insertStatementCache.get(sql);
+  if (!stmt) {
+    stmt = db.prepare(sql);
+    _insertStatementCache.set(sql, stmt);
+  }
+  return stmt.run(...keys.map((k) => row[k])).changes;
 }
 
 function rewriteHomeLayout(raw, maps) {
@@ -365,14 +381,18 @@ export async function importPortableBackup(filePath, {
     const exists = hasUser(username);
     if (exists && !replaceUsers) { summary.users.kept += 1; return; }
     if (dryRun) { summary.users[exists ? 'replaced' : 'created'] += 1; userExists.set(username, true); return; }
-    const keys = Object.keys(r).filter((k) => userCols.includes(k) && k !== 'username');
+    /* session_gen is never taken from the backup (it is dropped on export): a restored or
+       replaced account gets a fresh nonzero generation, so an old session cookie cannot
+       authenticate after delete + re-import and replaceUsers ends previous sessions. */
+    const keys = Object.keys(r).filter((k) => userCols.includes(k) && k !== 'username' && k !== 'session_gen');
+    const nextSessionGen = crypto.randomInt(1, 0x7fffffff);
     const attempt = (cols) => {
       if (exists) {
-        if (!cols.length) return;
-        db.prepare(`UPDATE users SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE username = ?`).run(...cols.map((k) => r[k]), username);
+        db.prepare(`UPDATE users SET ${[...cols.map((k) => `${k} = ?`), 'session_gen = ?'].join(', ')} WHERE username = ?`)
+          .run(...cols.map((k) => r[k]), nextSessionGen, username);
       } else {
-        db.prepare(`INSERT INTO users(username${cols.map((k) => `, ${k}`).join('')}) VALUES(?${cols.map(() => ', ?').join('')})`)
-          .run(username, ...cols.map((k) => r[k]));
+        db.prepare(`INSERT INTO users(username${cols.map((k) => `, ${k}`).join('')}, session_gen) VALUES(?${cols.map(() => ', ?').join('')}, ?)`)
+          .run(username, ...cols.map((k) => r[k]), nextSessionGen);
       }
     };
     try {

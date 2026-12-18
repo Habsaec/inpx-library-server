@@ -52,7 +52,7 @@ export function createInpxLibraryViewsStore({
       ? db.prepare(`SELECT date(?, ?) AS d`).get(maxDate, `-${RECENT_ARRIVAL_WINDOW_DAYS} days`)?.d
       : null;
     const bounds = maxDate && cutoff ? { maxDate, maxStamp, cutoff, cutoffStamp: `${cutoff} 00:00:00` } : null;
-    _recentCutoffMemo = { bounds, at: Date.now() };
+    _recentCutoffMemo = { bounds, at: Date.now(), totals: new Map() };
     return bounds;
   }
 
@@ -97,9 +97,28 @@ export function createInpxLibraryViewsStore({
     }
     const whereSql = whereParts.join(' AND ');
 
-    const total = Number(db.prepare(`
-      SELECT COUNT(${groupEditions ? 'DISTINCT ' + editionKey('b') : '*'}) AS count FROM active_books b WHERE ${whereSql}
-    `).get(...whereParams).count) || 0;
+    const totals = _recentCutoffMemo?.totals;
+    const totalKey = `${groupEditions ? 'g' : 'p'}|${whereSql}|${JSON.stringify(whereParams)}`;
+    const cachedTotal = totals?.get(totalKey);
+    let total;
+    if (cachedTotal && (Date.now() - cachedTotal.at) < PAGE_CACHE_TTL_MS) {
+      total = cachedTotal.total;
+      totals.delete(totalKey);
+      totals.set(totalKey, cachedTotal);
+    } else {
+      total = Number(db.prepare(`
+        SELECT COUNT(${groupEditions ? 'DISTINCT ' + editionKey('b') : '*'}) AS count FROM active_books b WHERE ${whereSql}
+      `).get(...whereParams).count) || 0;
+      if (totals) {
+        totals.delete(totalKey);
+        totals.set(totalKey, { total, at: Date.now() });
+        while (totals.size > 200) {
+          const oldest = totals.keys().next().value;
+          if (oldest === undefined) break;
+          totals.delete(oldest);
+        }
+      }
+    }
 
     if (total === 0 || offset >= total) {
       return { total, items: [], cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp };
@@ -109,20 +128,49 @@ export function createInpxLibraryViewsStore({
       ? applyOrder('SUBSTR(b.created_at, 1, 19) DESC, b.id DESC', order)
       : resolveBookAliasSort(sort, 'b', order);
 
-    const items = db.prepare(`
-      SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
-             b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
-             ${groupEditions ? ', MAX(substr(b.created_at,1,19) || b.id) AS newestKey' : ''}
-      FROM active_books b
-      WHERE ${whereSql}
-      ${groupEditions ? 'GROUP BY ' + editionKey('b') : ''}
-      ORDER BY ${listOrderBy}
-      LIMIT ? OFFSET ?
-    `).all(...whereParams, limit, offset).map(mapBookListRow);
+    const streamRecent = groupEditions
+      && (sort === 'recent' || !sort)
+      && listOrderBy === 'SUBSTR(b.created_at, 1, 19) DESC, b.id DESC';
+    let items;
+    if (streamRecent) {
+      /* Do not GROUP BY the 30-day window (after an import it is the whole catalog) just to
+         show one page: walk idx_books_created_at19 in display order, keep the first (newest)
+         edition per work and stop once the requested page is full. */
+      const rows = db.prepare(`
+        SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
+               b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
+               ${editionKey('b')} AS __workKey
+        FROM active_books b
+        WHERE ${whereSql}
+        ORDER BY ${listOrderBy}
+      `).iterate(...whereParams);
+      const seen = new Set();
+      let skipped = 0;
+      items = [];
+      for (const row of rows) {
+        if (seen.has(row.__workKey)) continue;
+        seen.add(row.__workKey);
+        if (skipped < offset) { skipped += 1; continue; }
+        const { __workKey, ...bookRow } = row;
+        items.push(mapBookListRow(bookRow));
+        if (items.length >= limit) break;
+      }
+    } else {
+      items = db.prepare(`
+        SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
+               b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
+               ${groupEditions ? ', MAX(substr(b.created_at,1,19) || b.id) AS newestKey' : ''}
+        FROM active_books b
+        WHERE ${whereSql}
+        ${groupEditions ? 'GROUP BY ' + editionKey('b') : ''}
+        ORDER BY ${listOrderBy}
+        LIMIT ? OFFSET ?
+      `).all(...whereParams, limit, offset).map(mapBookListRow);
+    }
 
     attachSeriesListsToBooks(items);
     attachCachedAnnotationsToBooks(items);
-    if (groupEditions) {
+    if (groupEditions && !streamRecent) {
       for (const book of items) delete book.newestKey;
     }
     return { total, items, cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp };
@@ -202,38 +250,37 @@ export function createInpxLibraryViewsStore({
       return { newest: [], titles: [], authors: [], series: [], genres: [], languages: [], cutoff: null, cutoffStamp: null };
     }
     const languageClause = languageFilterClause('active_books.lang', '', langs);
+    const sectionsSql = (languageWhere) => `
+      SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang, lib_rate AS libRate, archive_name AS archiveName,
+             ${editionKey('active_books')} AS workKey
+      FROM active_books
+      WHERE ${ADDED_AT_PRED()} AND SUBSTR(created_at, 1, 19) >= ?
+        ${languageWhere ? `AND ${languageWhere}` : ''}
+      ORDER BY SUBSTR(created_at, 1, 19) DESC, id DESC
+    `;
     let stmt;
     if (languageClause) {
       stmt = _stmtLibSectionsLang.get(languageClause.where);
       if (!stmt) {
-        stmt = db.prepare(`
-          SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang, lib_rate AS libRate, archive_name AS archiveName,
-                 ${editionKey('active_books')} AS workKey, MAX(SUBSTR(created_at, 1, 19) || id) AS newestKey
-          FROM active_books
-          WHERE ${ADDED_AT_PRED()} AND SUBSTR(created_at, 1, 19) >= ? AND ${languageClause.where}
-          GROUP BY ${editionKey('active_books')}
-          ORDER BY newestKey DESC
-          LIMIT ?
-        `);
+        stmt = db.prepare(sectionsSql(languageClause.where));
         _stmtLibSectionsLang.set(languageClause.where, stmt);
       }
     } else {
-      _stmtLibSections ??= db.prepare(`
-        SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang, lib_rate AS libRate, archive_name AS archiveName,
-               ${editionKey('active_books')} AS workKey, MAX(SUBSTR(created_at, 1, 19) || id) AS newestKey
-        FROM active_books
-        WHERE ${ADDED_AT_PRED()} AND SUBSTR(created_at, 1, 19) >= ?
-        GROUP BY ${editionKey('active_books')}
-        ORDER BY newestKey DESC
-        LIMIT ?
-      `);
+      _stmtLibSections ??= db.prepare(sectionsSql(''));
       stmt = _stmtLibSections;
     }
-    const pool = stmt.all(bounds.cutoffStamp, ...(languageClause?.params || []), POOL_SIZE).map((row) => {
-      const book = mapBookListRow(row);
-      delete book.newestKey;
-      return book;
-    });
+    /* Walk the created_at index in newest-first order and keep the first edition of every work.
+       A full GROUP BY over the whole 30-day window (the whole catalog right after an import)
+       sorted hundreds of thousands of rows in a TEMP B-TREE (~3.5 s of blocked event loop);
+       this walk stops as soon as the 200-work pool is full (a few ms on the same catalog). */
+    const seen = new Set();
+    const pool = [];
+    for (const row of stmt.iterate(bounds.cutoffStamp, ...(languageClause?.params || []))) {
+      if (seen.has(row.workKey)) continue;
+      seen.add(row.workKey);
+      pool.push(mapBookListRow(row));
+      if (pool.length >= POOL_SIZE) break;
+    }
     return {
       newest: pool, cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp,
       titles: [],
@@ -336,8 +383,8 @@ export function createInpxLibraryViewsStore({
       `);
       const total = _stmtContinueCount.get(normalizedUsername).count;
 
-      const orderBy = sort === 'rating'
-        ? applyOrder('b.lib_rate DESC, b.title_sort ASC, b.id DESC', order)
+      const orderBy = ['title', 'author', 'series', 'rating'].includes(sort)
+        ? resolveBookAliasSort(sort, 'b', order)
         : applyOrder('rh.last_opened_at DESC, rh.open_count DESC, b.id DESC', order);
       const items = db.prepare(`
         SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
@@ -392,6 +439,8 @@ export function createInpxLibraryViewsStore({
           ? applyOrder('b.title_sort ASC, b.id ASC', order)
           : sort === 'author'
             ? applyOrder('b.author_sort ASC, b.title_sort ASC, b.id ASC', order)
+            : sort === 'series'
+              ? resolveBookAliasSort('series', 'b', order)
             : applyOrder('w.created_at DESC, b.id DESC', order);
       const items = db.prepare(`
         SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
@@ -423,6 +472,8 @@ export function createInpxLibraryViewsStore({
         ? applyOrder('b.title_sort ASC, b.id ASC', order)
         : sort === 'author'
           ? applyOrder('b.author_sort ASC, b.title_sort ASC, b.id ASC', order)
+          : sort === 'series'
+            ? resolveBookAliasSort('series', 'b', order)
           : sort === 'recent'
             ? applyOrder('r.created_at DESC, b.id DESC', order)
             : applyOrder('r.rating DESC, r.created_at DESC, b.id DESC', order);
@@ -497,8 +548,8 @@ export function createInpxLibraryViewsStore({
       `);
       const total = _stmtReadViewCount.get(normalizedUsername).count;
 
-      const orderBy = sort === 'rating'
-        ? applyOrder('b.lib_rate DESC, b.title_sort ASC, b.id DESC', order)
+      const orderBy = ['title', 'author', 'series', 'rating'].includes(sort)
+        ? resolveBookAliasSort(sort, 'b', order)
         : applyOrder('rb.created_at DESC', order);
       const items = db.prepare(`
         SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted

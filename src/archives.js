@@ -187,11 +187,14 @@ function normalizeEntryKey(p) {
 }
 
 function findEntryInZipFiles(files, normalizedFileName) {
-  const n = normalizedFileName.toLowerCase();
+  const n = normalizeEntryKey(normalizedFileName).toLowerCase();
   return files.find(
-    (item) =>
-      item.type !== 'Directory' &&
-      (item.path.toLowerCase() === n || item.path.toLowerCase().endsWith(`/${n}`))
+    (item) => {
+      if (item?.type === 'Directory') return false;
+      // ZIP spec requires '/', but archives made on Windows often carry '\' names.
+      const entryPath = normalizeEntryKey(item?.path).toLowerCase();
+      return entryPath === n || entryPath.endsWith(`/${n}`);
+    }
   );
 }
 
@@ -216,11 +219,21 @@ function evictZipDirectoryCacheIfNeeded() {
   }
 }
 
+function archiveFileFingerprint(archivePath) {
+  try {
+    const st = fs.statSync(archivePath);
+    return `${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
+  } catch {
+    return '';
+  }
+}
+
 async function getZipDirectoryCached(archivePath) {
   const key = path.resolve(String(archivePath || ''));
   const now = Date.now();
   const cached = zipDirectoryCache.get(key);
-  if (cached && cached.expiresAt > now) {
+  const fingerprint = archiveFileFingerprint(archivePath);
+  if (cached && cached.expiresAt > now && cached.fingerprint === fingerprint) {
     // lightweight LRU bump
     zipDirectoryCache.delete(key);
     zipDirectoryCache.set(key, cached);
@@ -240,7 +253,8 @@ async function getZipDirectoryCached(archivePath) {
     const payload = {
       directory,
       entryLookup: buildZipEntryLookup(directory.files),
-      expiresAt: Date.now() + ZIP_DIRECTORY_CACHE_TTL_MS
+      expiresAt: Date.now() + ZIP_DIRECTORY_CACHE_TTL_MS,
+      fingerprint
     };
     zipDirectoryCache.set(key, payload);
     evictZipDirectoryCacheIfNeeded();
@@ -278,7 +292,8 @@ async function getSevenZipEntriesCached(archivePath) {
   const key = path.resolve(String(archivePath || ''));
   const now = Date.now();
   const cached = sevenZipListCache.get(key);
-  if (cached && cached.expiresAt > now) {
+  const fingerprint = archiveFileFingerprint(archivePath);
+  if (cached && cached.expiresAt > now && cached.fingerprint === fingerprint) {
     sevenZipListCache.delete(key);
     sevenZipListCache.set(key, cached);
     return cached.entries;
@@ -295,7 +310,8 @@ async function getSevenZipEntriesCached(archivePath) {
     }
     sevenZipListCache.set(key, {
       entries,
-      expiresAt: Date.now() + SEVEN_ZIP_LIST_CACHE_TTL_MS
+      expiresAt: Date.now() + SEVEN_ZIP_LIST_CACHE_TTL_MS,
+      fingerprint
     });
     evictSevenZipListCacheIfNeeded();
     return entries;

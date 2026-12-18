@@ -125,6 +125,37 @@ test('Calibre: metadata.db changed since the last index is picked up by polling,
   }
 });
 
+test('Calibre: a failed index attempt is retried by the next poll while the stored fingerprint still differs', async () => {
+  const library = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-calibre-retry-'));
+  const dbFile = path.join(library, 'metadata.db');
+  const calls = [];
+  let sourceId = 0;
+  try {
+    fs.writeFileSync(dbFile, 'calibre');
+    const source = addSource({ name: 'Calibre retry', type: 'calibre', path: library });
+    sourceId = source.id;
+    updateSourceIndexedAt(source.id);
+    setMeta(`calibre_db_fp_${source.id}`, 'stale');
+
+    startFolderWatcher({ trigger: (id) => { calls.push(id); return true; }, quietMs: 250, reconcileMs: 60_000 });
+    assert.ok(await waitFor(() => calls.includes(source.id), 5000), 'the first poll schedules an index attempt');
+
+    // The trigger was accepted but the index failed before storing the new fingerprint.
+    // The next reconcile/poll must see live !== stored and arm a new attempt.
+    calls.length = 0;
+    reconcileFolderWatchers();
+    assert.ok(
+      await waitFor(() => calls.includes(source.id), 5000),
+      'a failed pass must not leave the changed metadata.db permanently unseen'
+    );
+  } finally {
+    stopFolderWatcher();
+    db.prepare('DELETE FROM sources WHERE path = ?').run(library);
+    if (sourceId) db.prepare('DELETE FROM meta WHERE key = ?').run(`calibre_db_fp_${sourceId}`);
+    fs.rmSync(library, { recursive: true, force: true });
+  }
+});
+
 test('busy indexer: no timer retries; re-trigger only after a successful index completion', async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-busy-'));
   let attempts = 0;

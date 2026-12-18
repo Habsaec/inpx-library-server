@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import cluster from 'node:cluster';
 import { spawn } from 'node:child_process';
 import { brotliCompress, constants as zlibConstants } from 'node:zlib';
-import { precompressedStatic, warmPrecompressedStatic } from './services/static-precompress.js';
+import { precompressedStatic, warmPrecompressedStatic, pickAcceptedEncoding } from './services/static-precompress.js';
+import { reloadRuntimeSettingsFromDb } from './services/runtime-settings.js';
 import { isServerBusyError } from './services/heavy-task-limiter.js';
 import { isBookFileMissingError } from './fb2.js';
 import { STATIC_ASSET_VERSION, clearCardHtmlCache } from './templates/shared.js';
@@ -23,7 +24,7 @@ import { attachCoverTonesToBody } from './services/cover-tones.js';
 import { registerProfileApiRoutes } from './routes/profile-api.js';
 import { registerOpdsRoutes } from './routes/opds.js';
 import { registerOpdsV2Routes } from './routes/opds-v2.js';
-import { scheduleRecommendationPrewarm } from './services/recommendations.js';
+import { scheduleRecommendationPrewarm, invalidateAllRecommendations } from './services/recommendations.js';
 import { registerKosyncRoutes } from './routes/kosync.js';
 import { registerSmartShelfRoutes } from './routes/smart-shelves.js';
 import { registerCollectionRoutes } from './routes/collections.js';
@@ -52,7 +53,7 @@ import { sendClientRequestError } from './middleware/request-errors.js';
 import { drainAsyncStdout } from './utils/async-stdout.js';
 import {
   attachSessionUser, csrfGuard,
-  requireAdminWeb
+  requireAdminWeb, clearSessionUserCache
 } from './middleware/auth.js';
 
 import {
@@ -92,7 +93,8 @@ import { startTelegramBot, stopTelegramBot, restartTelegramBot, isTelegramBotRun
 import {
   STATS_CACHE_TTL_MS, HOME_SECTIONS_CACHE_TTL_MS
 } from './constants.js';
-import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, setSetting, invalidateSettingsCache, getSources, decryptValue, getMeta, setMeta, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
+import { clearArchiveReadCaches } from './archives.js';
+import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, setSetting, invalidateSettingsCache, invalidateReadCache, setSettingsChangedNotifier, getSources, decryptValue, getMeta, setMeta, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
 import { runDbMaintenance, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess, shouldRefreshDbBreakdown } from './services/db-maintenance.js';
 import {
   backfillCatalogSearchFields,
@@ -600,8 +602,7 @@ function brotliCompressible(ct) {
   return /text|json|xml|javascript|css|svg|html|atom|font/i.test(ct);
 }
 app.use(function brotli(req, res, next) {
-  const accept = req.headers['accept-encoding'] || '';
-  if (!accept.includes('br')) return next();
+  if (pickAcceptedEncoding(req.headers['accept-encoding'], ['br', 'gzip']) !== 'br') return next();
 
   const _end = res.end;
   res.end = function brotliEnd(chunk, encoding, cb) {
@@ -867,6 +868,7 @@ registerFantlabRoutes(app);
 registerLitresRoutes(app);
 function invalidateIndexedCatalog() {
   markLibraryDedupProjectionStale();
+  invalidateReadCache();
   clearWarmSearchBooksPages();
   clearPageDataCache();
   clearCardHtmlCache();
@@ -885,6 +887,19 @@ function broadcastWorkerMessage(type) {
   if (cluster.isWorker && process.connected) process.send({ type }, () => {});
 }
 
+let _settingsBroadcastScheduled = false;
+function scheduleSettingsChangedBroadcast() {
+  if (!cluster.isWorker || !process.connected || _settingsBroadcastScheduled) return;
+  _settingsBroadcastScheduled = true;
+  setImmediate(() => {
+    _settingsBroadcastScheduled = false;
+    broadcastWorkerMessage('settings-changed');
+  });
+}
+/* Every setSetting() (including SMTP/OIDC/password-reset/telegram helpers) ends up here;
+   coalesce the writes of one tick into one settings-changed message to the peer workers. */
+setSettingsChangedNotifier(scheduleSettingsChangedBroadcast);
+
 if (cluster.isWorker) {
   process.on('message', (message) => {
     if (message?.type === 'catalog-indexed') return invalidateIndexedCatalog();
@@ -893,8 +908,31 @@ if (cluster.isWorker) {
     }
     if (message?.type === 'settings-changed') {
       invalidateSettingsCache();
+      /* Process-global delivery settings do not call getSetting() per request, so a peer
+         must reload them from the just-changed DB values before handling the next download. */
+      reloadRuntimeSettingsFromDb();
+      invalidateAllRecommendations();
+      invalidateReadCache();
+      markLibraryDedupProjectionStale();
+      clearArchiveReadCaches();
+      clearWarmSearchBooksPages();
       clearPageDataCache();
       clearCardHtmlCache();
+      return;
+    }
+    if (message?.type === 'portable-restore') {
+      /* The restoring worker rebuilt the shared view/projection and wrote settings; peers must
+         reload process globals and drop username/read/paging caches too (not just getSetting). */
+      invalidateSettingsCache();
+      reloadRuntimeSettingsFromDb();
+      setSiteName(getSetting('site_name'));
+      setAllowAnonymousDownload(getSetting('allow_anonymous_download') === '1');
+      setDefaultLocale(getSetting('default_locale'));
+      invalidateUiCustomizationCache();
+      clearSessionUserCache();
+      invalidateReadCache();
+      invalidateAllRecommendations();
+      invalidateIndexedCatalog();
       return;
     }
     if (message?.type === 'appearance-changed') {
@@ -923,6 +961,7 @@ registerAdminRoutes(app, {
   syncTelegramBotProfilePhoto,
   broadcastAppearanceChange: () => broadcastWorkerMessage('appearance-changed'),
   broadcastSettingsChanged: () => broadcastWorkerMessage('settings-changed'),
+  broadcastPortableRestore: () => broadcastWorkerMessage('portable-restore'),
   onCoverToolsInstalled: () => {
     invalidateCoverDependentCaches();
     broadcastWorkerMessage('cover-tools-installed');

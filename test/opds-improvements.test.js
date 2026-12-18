@@ -32,6 +32,27 @@ test('OPDS acquisitions: a file served as is carries its size', () => {
   assert.equal(link.length, 123456);
 });
 
+test('OPDS acquisitions only advertise formats that are currently available for delivery', async () => {
+  setDisabledDownloadFormats(['pdf']);
+  try {
+    assert.deepEqual(opdsAcquisitions({ id: '2:9', ext: 'pdf' }, { size: 100 }), [],
+      'a disabled native PDF must not be advertised as an acquisition');
+  } finally {
+    setDisabledDownloadFormats([]);
+  }
+  const { config } = await import('../src/config.js');
+  const oldPath = config.fb2cngPath;
+  config.fb2cngPath = '';
+  try {
+    const links = opdsAcquisitions(fb2);
+    assert.ok(!links.some((l) => l.href.endsWith('&format=epub2')), 'no EPUB link when the converter is not configured');
+    assert.ok(!links.some((l) => l.href.endsWith('&format=kepub')));
+    assert.ok(links.some((l) => l.title === 'FB2+ZIP'));
+  } finally {
+    config.fb2cngPath = oldPath;
+  }
+});
+
 test('OPDS paging: first / previous / next / last and URL helpers', () => {
   const p = opdsPaging('/opds/series?series=%3Dx&page=2', 350, 2, 100);
   assert.equal(p.first, '/opds/series?series=%3Dx');

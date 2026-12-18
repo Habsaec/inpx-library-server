@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import path from 'node:path';
+import { config } from '../config.js';
 import { t, tp, translateKnownErrorMessage, countLabel } from '../i18n.js';
 import { requireApiAuth } from '../middleware/auth.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
@@ -42,6 +44,8 @@ import { normalizeBatchIdsParam, resolveAdhocBookIdsFromClientList, resolveBatch
 import { decodeBookRef } from '../utils/book-ref.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { attachCoverTones } from '../services/cover-tones.js';
+
+const LOCAL_READER_BOOK_ID = /^local:[a-f0-9]{64}$/;
 
 /**
  * User-facing API routes: bookmarks, shelves, favorites, e-reader, history.
@@ -132,7 +136,8 @@ export function registerUserApiRoutes(app, deps) {
       ? Math.floor(pageSizeRaw)
       : 24;
     const sort = ['date', 'title', 'author'].includes(String(req.query.sort || '')) ? String(req.query.sort) : 'date';
-    const result = getBookmarksPage(req.user.username, { sort, page, pageSize });
+    const order = ['asc', 'desc'].includes(String(req.query.order || '').toLowerCase()) ? String(req.query.order).toLowerCase() : '';
+    const result = getBookmarksPage(req.user.username, { sort, order, page, pageSize });
     res.json({
       items: result.items.map((b) => ({
         ...b,
@@ -391,10 +396,11 @@ export function registerUserApiRoutes(app, deps) {
 
   app.post('/api/read/:id', requireApiAuth, (req, res) => {
     const book = getBookById(req.params.id);
-    if (!book) {
+    const bookId = book ? book.id : String(req.params.id || '');
+    if (!book && !LOCAL_READER_BOOK_ID.test(bookId)) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    const read = toggleReadBook(req.user.username, book.id);
+    const read = toggleReadBook(req.user.username, bookId);
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ read });
@@ -402,10 +408,11 @@ export function registerUserApiRoutes(app, deps) {
 
   app.delete('/api/read/:id', requireApiAuth, (req, res) => {
     const book = getBookById(req.params.id);
-    if (!book) {
+    const bookId = book ? book.id : String(req.params.id || '');
+    if (!book && !LOCAL_READER_BOOK_ID.test(bookId)) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    removeReadBookIfPresent(req.user.username, book.id);
+    removeReadBookIfPresent(req.user.username, bookId);
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ read: false });
@@ -701,11 +708,13 @@ export function registerUserApiRoutes(app, deps) {
       }
       batchEmailLocks.add(lockKey);
 
+      let mailSpoolDir = null;
       try {
         const attachments = [];
         const attachedBooks = [];
         const usedNames = new Map();
         let busySkipped = false;
+        let disabledFormatSkipped = false;
         const kindle = isKindleEmailAddress(ereaderEmail);
         let kindleSkipped = 0;
         const requested = bookIds.length;
@@ -730,15 +739,33 @@ export function registerUserApiRoutes(app, deps) {
             }
             usedNames.set(download.fileName, count + 1);
 
-            attachedBooks.push({ book, format: download.format || format });
             if (download.filePath) {
               attachments.push({ filename: fileName, path: download.filePath, contentType: download.mimeType });
             } else {
-              attachments.push({ filename: fileName, content: download.content, contentType: download.mimeType });
+              /* Do not hold up to BATCH_ZIP_MAX book Buffers in RAM until sendMail: spool each
+                 in-memory attachment to a temp file and let nodemailer stream it from `path`.
+                 The directory is removed in finally after the transport has finished. */
+              try {
+                if (!mailSpoolDir) {
+                  const spoolRoot = path.join(config.dataDir, 'tmp');
+                  await fs.promises.mkdir(spoolRoot, { recursive: true });
+                  mailSpoolDir = await fs.promises.mkdtemp(path.join(spoolRoot, 'email-batch-'));
+                }
+                const spoolPath = path.join(mailSpoolDir, `${attachments.length}${path.extname(fileName) || ''}`);
+                await fs.promises.writeFile(spoolPath, download.content);
+                attachments.push({ filename: fileName, path: spoolPath, contentType: download.mimeType });
+              } catch (spoolError) {
+                spoolError.batchSpoolFailure = true;
+                throw spoolError;
+              }
             }
+            // Only record the book after its attachment was queued/spooled successfully.
+            attachedBooks.push({ book, format: download.format || format });
           } catch (err) {
             // skip books that fail to resolve
+            if (err?.batchSpoolFailure) throw err;
             if (isServerBusyError(err)) busySkipped = true;
+            else if (err?.code === 'DOWNLOAD_FORMAT_DISABLED') disabledFormatSkipped = true;
           }
         }
 
@@ -748,6 +775,9 @@ export function registerUserApiRoutes(app, deps) {
         if (!attachments.length && busySkipped) {
           res.setHeader('Retry-After', '15');
           return apiFail(res, 503, ApiErrorCode.SERVICE_UNAVAILABLE, t('errors.serverBusy'));
+        }
+        if (!attachments.length && disabledFormatSkipped) {
+          return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.download.formatDisabled'));
         }
         if (!attachments.length) {
           return apiFail(res, 404, ApiErrorCode.SEND_NO_ATTACHMENTS, t('api.send.noAttachments'));
@@ -793,6 +823,9 @@ export function registerUserApiRoutes(app, deps) {
         });
       } finally {
         batchEmailLocks.delete(lockKey);
+        if (mailSpoolDir) {
+          await fs.promises.rm(mailSpoolDir, { recursive: true, force: true }).catch(() => {});
+        }
       }
     } catch (error) {
       console.error('Batch send to ereader error:', error);
@@ -875,6 +908,9 @@ export function registerUserApiRoutes(app, deps) {
       }
       if (isBookFileMissingError(error)) {
         return apiFail(res, 404, ApiErrorCode.BOOK_FILE_MISSING, t('errors.bookFileMissing'));
+      }
+      if (error?.code === 'DOWNLOAD_FORMAT_DISABLED') {
+        return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.download.formatDisabled'));
       }
       console.error('Send to ereader error:', error);
       if (error?.code !== 'FB2CNG_NOT_CONFIGURED') {

@@ -67,11 +67,44 @@ function scheduleBuild(abs, stat) {
   building.set(abs, p);
 }
 
+/**
+ * Pick the preferred accepted coding from an `Accept-Encoding` header, honoring q-values.
+ * q=0 is a refusal; `*` is the fallback weight; a tie keeps the order of `supported` (br first).
+ */
+export function pickAcceptedEncoding(acceptEncoding, supported = ['br', 'gzip']) {
+  const raw = String(acceptEncoding || '').trim();
+  if (!raw) return '';
+  const weights = new Map();
+  let wildcard = null;
+  for (const part of raw.split(',')) {
+    const [namePart, ...params] = part.split(';');
+    const coding = String(namePart || '').trim().toLowerCase();
+    if (!coding) continue;
+    let q = 1;
+    for (const param of params) {
+      const match = /^\s*q\s*=\s*([0-9]*\.?[0-9]+)\s*$/i.exec(param);
+      if (match) q = Number(match[1]);
+    }
+    if (!Number.isFinite(q) || q < 0) q = 0;
+    if (q > 1) q = 1;
+    if (coding === '*') wildcard = q;
+    else weights.set(coding, q);
+  }
+  let best = '';
+  let bestQ = 0;
+  for (const coding of supported) {
+    const q = weights.has(coding) ? weights.get(coding) : (wildcard ?? 0);
+    if (q > bestQ) {
+      best = coding;
+      bestQ = q;
+    }
+  }
+  return best;
+}
+
 function pickEncoding(acceptEncoding) {
-  const ae = String(acceptEncoding || '');
-  if (/\bbr\b/.test(ae)) return 'br';
-  if (/\bgzip\b/.test(ae)) return 'gzip';
-  return '';
+  const picked = pickAcceptedEncoding(acceptEncoding, ['br', 'gzip']);
+  return picked === 'br' || picked === 'gzip' ? picked : '';
 }
 
 /** Start building compressed copies for files that every page loads (relative to publicDir). */

@@ -86,9 +86,11 @@ export function registerBrowseApiRoutes(app) {
         routeField: null
       });
     }
-    const cacheKey = `api:search:overview:${q}`;
-    const result = getCachedPageData(cacheKey, () => searchOverview({ query: q }), PAGE_CACHE_TTL_MS);
     const username = req.user?.username || '';
+    const lang = String(req.query.lang || '').trim();
+    const langFilter = resolveContentLangFilter(username, lang);
+    const cacheKey = `api:search:overview:${JSON.stringify([q, lang, langFilter.lang, contentLangCacheKey(effectiveContentLangs(username))])}`;
+    const result = getCachedPageData(cacheKey, () => searchOverview({ query: q, lang: langFilter.lang, langs: langFilter.langs }), PAGE_CACHE_TTL_MS);
     if (!username) return res.json(result);
     const notesTotal = queryReaderAnnotations(username, { q, limit: 1 }).total || 0;
     res.json({ ...result, notes: { total: notesTotal } });
@@ -125,7 +127,7 @@ export function registerBrowseApiRoutes(app) {
     const requestedSort = String(req.query.sort || '');
     const defaultSort = view === 'recent' ? 'recent' : view === 'recommended' ? 'relevance' : view === 'rated' ? 'rating' : 'title';
     const allowedSorts = view === 'recommended'
-      ? ['relevance', 'title', 'rating', 'author', 'recent']
+      ? ['relevance', 'title', 'rating', 'author', 'series', 'recent']
       : ['recent', 'title', 'author', 'series', 'rating'];
     const sort = allowedSorts.includes(requestedSort) ? requestedSort : defaultSort;
     const order = String(req.query.order || '');
@@ -158,7 +160,7 @@ export function registerBrowseApiRoutes(app) {
       : view === 'recommended'
         ? getRecommendedLibraryView({
           page, pageSize, username, genre, genreMode,
-          lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, sort
+          lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, sort, order
         })
         : view === 'continue' || view === 'read' || view === 'want' || view === 'following' || view === 'rated'
           ? getStaleOrSchedule(

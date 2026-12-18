@@ -10,7 +10,7 @@
  *      and was not written by this bridge, KOSync answers with the xpointer of that block (FB2 only).
  */
 import { getBookById } from '../inpx.js';
-import { readBookBuffer } from '../fb2.js';
+import { readBookBuffer, readFbzFb2Buffer } from '../fb2.js';
 import {
   getReadingPosition, setReadingPositionCas, releaseReadingPositionSession,
 } from '../db.js';
@@ -25,7 +25,7 @@ import { logSystemEvent } from './system-events.js';
 export const KOSYNC_SESSION_PREFIX = 'kosync:';
 export const KOSYNC_SERVER_DEVICE = 'INPX Library';
 export const KOSYNC_SERVER_DEVICE_ID = 'inpx-library-server';
-const REFLOWABLE_EXTS = new Set(['fb2', 'epub', 'mobi', 'azw3']);
+const REFLOWABLE_EXTS = new Set(['fb2', 'fbz', 'epub', 'mobi', 'azw3']);
 /** Same spot for formats without a text anchor: closer than this fraction. */
 const SAME_SPOT_FRACTION = 0.002;
 const XML_CACHE_MAX = 4;
@@ -46,7 +46,9 @@ async function loadFb2Body(book) {
   }
   if (xmlInflight.has(key)) return xmlInflight.get(key);
   const job = (async () => {
-    const xml = truncateFb2AfterFirstBody(decodeFb2LikeReader(await readBookBuffer(book)));
+    let buffer = await readBookBuffer(book);
+    if (String(book?.ext || '').toLowerCase() === 'fbz') buffer = await readFbzFb2Buffer(buffer);
+    const xml = truncateFb2AfterFirstBody(decodeFb2LikeReader(buffer));
     if (xml.length > XML_MAX_CHARS) return null;
     xmlCache.set(key, { xml, at: Date.now() });
     while (xmlCache.size > XML_CACHE_MAX) xmlCache.delete(xmlCache.keys().next().value);
@@ -62,8 +64,9 @@ export function clearKosyncXmlCache() {
 
 /** The KOReader file is the book's own FB2 (not a converted EPUB): xpointers follow its tree. */
 function isFb2Document(doc, book, xpointer = '') {
-  if (String(book?.ext || '').toLowerCase() !== 'fb2') return false;
-  if (doc.format) return doc.format === 'fb2' || doc.format === 'fb2zip';
+  const ext = String(book?.ext || '').toLowerCase();
+  if (ext !== 'fb2' && ext !== 'fbz') return false;
+  if (doc.format) return doc.format === 'fb2' || doc.format === 'fb2zip' || doc.format === 'fbz';
   // Remembered before formats were stored: trust the shape of what KOReader sent.
   return String(xpointer || '').startsWith('/FictionBook');
 }

@@ -12,6 +12,7 @@ import {
   listGenres, getBookById,
   opdsQuery,
   getAuthorSeriesBooksOpds,
+  countAuthorSeriesBooksOpds,
   getSeriesBooksOpds,
   opdsSearchAuthors,
   searchCatalog,
@@ -19,6 +20,7 @@ import {
   getFavoriteAuthorsLight,
   getFavoriteSeriesLight,
   warmOpdsTitleQuery,
+  warmOpdsQuery,
   getLibraryView,
   getFollowingNewBooks,
   getAuthorSeriesGroupsOpds,
@@ -34,7 +36,9 @@ import {
 function opdsAuthorKey(name) {
   return resolveAuthorName(name) || name;
 }
-import { getUserShelves, getShelfById, getShelfBooks } from '../db.js';
+import {
+  getUserShelves, getSharedShelves, getVisibleShelfById, getVisibleShelfBooks
+} from '../db.js';
 import { listSmartShelves, getSmartShelf, getSmartShelfBooks, warmSmartShelfTotals, warmSmartShelfPage } from '../smart-shelves.js';
 import { opdsPaging } from '../opds-common.js';
 import {
@@ -174,6 +178,14 @@ export function registerOpdsV2Routes(app, deps) {
       type: 'application/opds+json',
       count: Number(s.bookCount) || 0
     }));
+    for (const shelf of getSharedShelves(username)) {
+      entries.push({
+        href: `/opds/v2/user/shelves/${shelf.id}`,
+        title: `${shelf.name} (${shelf.owner})`,
+        type: 'application/opds+json',
+        count: Number(shelf.bookCount) || 0
+      });
+    }
     await warmSmartShelfTotals(username);
     for (const shelf of listSmartShelves(username, { withPreview: true })) {
       entries.push({
@@ -193,9 +205,9 @@ export function registerOpdsV2Routes(app, deps) {
     if (!username) return res.status(401).type(OPDS_JSON).send(JSON.stringify({ error: t('api.auth.unauthorized') }));
     const shelfId = Number(req.params.id);
     if (!Number.isFinite(shelfId) || shelfId < 1) return res.status(404).type(OPDS_JSON).send(JSON.stringify({ error: t('shelf.notFound') }));
-    const shelf = getShelfById(shelfId, username);
+    const shelf = getVisibleShelfById(shelfId, username);
     if (!shelf) return res.status(404).type(OPDS_JSON).send(JSON.stringify({ error: t('shelf.notFound') }));
-    const items = getShelfBooks(shelf.id, username);
+    const items = getVisibleShelfBooks(shelf.id, username);
     await attachFlibustaAnnotationsFromShards(items);
     res.type(OPDS_JSON);
     res.send(renderOpds2PublicationsFeed(baseUrl(req), {
@@ -227,8 +239,9 @@ export function registerOpdsV2Routes(app, deps) {
     const shelf = getSmartShelf(req.params.id, username);
     if (!shelf) return res.status(404).type(OPDS_JSON).send(JSON.stringify({ error: t('shelf.notFound') }));
     const page = safePage(req.query.page);
-    await warmSmartShelfPage(shelf, { page, pageSize: PAGE_SIZE });
-    const result = getSmartShelfBooks(shelf, { page, pageSize: PAGE_SIZE });
+    const langs = effectiveContentLangs(username);
+    await warmSmartShelfPage(shelf, { page, pageSize: PAGE_SIZE, langs });
+    const result = getSmartShelfBooks(shelf, { page, pageSize: PAGE_SIZE, langs });
     await attachFlibustaAnnotationsFromShards(result.items);
     res.type(OPDS_JSON);
     res.send(renderOpds2PublicationsFeed(baseUrl(req), {
@@ -307,14 +320,18 @@ export function registerOpdsV2Routes(app, deps) {
 
     if (series && prefix.startsWith('=')) {
       const authorName = opdsAuthorKey(prefix.slice(1));
-      const items = getAuthorSeriesBooksOpds(authorName, series, genre);
+      const page = safePage(req.query.page);
+      const limit = PAGE_SIZE;
+      const items = getAuthorSeriesBooksOpds(authorName, series, genre, { limit, offset: (page - 1) * limit });
+      const total = countAuthorSeriesBooksOpds(authorName, series, genre);
       await attachFlibustaAnnotationsFromShards(items);
       res.type(OPDS_JSON);
       return res.send(renderOpds2PublicationsFeed(base, {
         title: series,
         selfPath: req.originalUrl,
         items,
-        total: items.length,
+        total,
+        paging: opdsPaging(req.originalUrl, total, page, limit),
       }));
     }
 
@@ -340,6 +357,7 @@ export function registerOpdsV2Routes(app, deps) {
       }));
     }
 
+    await warmOpdsQuery('authors', prefix, genre); // genre branch groups catalog × links on the query worker
     const items = opdsQuery('authors', prefix, 0, genre);
     const entries = items.map(item => {
       if (item.isNav) {
@@ -373,6 +391,7 @@ export function registerOpdsV2Routes(app, deps) {
       }));
     }
 
+    await warmOpdsQuery('series', prefix, genre); // genre branch groups catalog × links on the query worker
     const items = opdsQuery('series', prefix, 0, genre);
     const entries = items.map(item => {
       if (item.isNav) {

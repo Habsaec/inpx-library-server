@@ -471,7 +471,7 @@ export function renderCatalog({
       foundCore = `<strong>${num}</strong>`;
     }
     const queryPart = query
-      ? tp('catalog.queryPhrase', { q: query, scope: fieldLabels[field] || t('catalog.inLibrary') })
+      ? tp('catalog.queryPhrase', { q: escapeHtml(query), scope: escapeHtml(fieldLabels[field] || t('catalog.inLibrary')) })
       : '';
     const genrePart = filterSummary
       ? ` · ${escapeHtml(filterSummary)}`

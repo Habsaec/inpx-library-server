@@ -8,7 +8,6 @@ import {
   FORMAT_LABELS,
   getAvailableDownloadFormats,
   getBookExtraAcquisitions,
-  isDownloadFormatEnabled,
 } from './download-formats.js';
 
 /** MIME of a book file served as is (the source format). */
@@ -51,14 +50,16 @@ export function opdsAcquisitions(book, meta = null) {
   const ext = String(book?.ext || 'fb2').toLowerCase();
   const dl = downloadBookPath(book.id, 'opds=1');
   const links = [];
+  const available = getAvailableDownloadFormats(book);
+  const availableSet = new Set(available);
   if (ext === 'fb2') {
     /* The old first link pointed at the default download, which is a plain FB2, not a ZIP:
        KOReader/FBReader trust the MIME and failed to open it. Keep the title, fix the payload. */
-    if (isDownloadFormatEnabled('fb2zip')) {
+    if (availableSet.has('fb2zip')) {
       links.push({ href: `${dl}&format=fb2zip`, type: 'application/fb2+zip', title: 'FB2+ZIP' });
     }
-    if (isDownloadFormatEnabled('epub2')) links.push({ href: `${dl}&format=epub2`, type: 'application/epub+zip', title: 'EPUB' });
-    for (const format of getAvailableDownloadFormats(book)) {
+    if (availableSet.has('epub2')) links.push({ href: `${dl}&format=epub2`, type: 'application/epub+zip', title: 'EPUB' });
+    for (const format of available) {
       if (format === 'fb2zip' || format === 'epub2') continue;
       const type = OPDS_MIME_FOR_CONVERSION[format];
       if (!type) continue;
@@ -66,12 +67,14 @@ export function opdsAcquisitions(book, meta = null) {
     }
   } else {
     const size = Number(meta?.size) || 0;
-    links.push({
-      href: dl,
-      type: OPDS_MIME_FOR_SOURCE[ext] || 'application/octet-stream',
-      title: FORMAT_LABELS[ext] || ext.toUpperCase(),
-      ...(size > 0 ? { length: size } : {}),
-    });
+    if (availableSet.has(ext)) {
+      links.push({
+        href: dl,
+        type: OPDS_MIME_FOR_SOURCE[ext] || 'application/octet-stream',
+        title: FORMAT_LABELS[ext] || ext.toUpperCase(),
+        ...(size > 0 ? { length: size } : {}),
+      });
+    }
   }
   for (const extra of getBookExtraAcquisitions(book)) {
     links.push({ href: `${dl}&format=${extra.format}`, type: extra.mime, title: extra.label });

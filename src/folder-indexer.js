@@ -53,6 +53,7 @@ import {
   readSidecarOpf
 } from './folder-sidecar-meta.js';
 import { invalidateCoverThumbCaches } from './services/cover.js';
+import { isServerBusyError } from './services/heavy-task-limiter.js';
 import { logSystemEvent } from './services/system-events.js';
 import { PERF_LOG_ENABLED, perfLog, readMemoryUsageMb } from './services/perf-log.js';
 
@@ -756,7 +757,7 @@ async function parseFbzMetadata(filePath, zipEntry) {
 }
 
 async function extractEmbeddedMetadata(filePath, relativePath, ext, zipEntry) {
-  if (ext === 'djvu' && !zipEntry) return readDjvuMetadata(filePath);
+  if (ext === 'djvu' && !zipEntry) return readDjvuMetadataForIndex(filePath, relativePath);
   if (ext === 'fb2') {
     try {
       const raw = zipEntry
@@ -805,6 +806,22 @@ async function extractEmbeddedMetadata(filePath, relativePath, ext, zipEntry) {
     }
   }
   return null;
+}
+
+/**
+ * Метаданные DjVu во время индексации: если limiter `djvused` переполнен (SERVER_BUSY),
+ * это временная ошибка, а не битый файл. Не роняем извлечение метаданных (иначе книга
+ * выпадает из прохода, а её mtime/size уже записаны в индекс файлов и больше не проверяются):
+ * возвращаем null и даём индексатору взять название/автора из имени файла.
+ */
+export async function readDjvuMetadataForIndex(filePath, relativePath, readMeta = readDjvuMetadata) {
+  try {
+    return await readMeta(filePath);
+  } catch (err) {
+    if (!isServerBusyError(err)) throw err;
+    console.warn(`[folder-indexer] DjVu metadata skipped (busy) for ${relativePath}: ${err.message}`);
+    return null;
+  }
 }
 
 const MAX_ZIP_ENTRY_SIZE = 100 * 1024 * 1024;

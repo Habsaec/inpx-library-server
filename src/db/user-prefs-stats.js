@@ -119,7 +119,10 @@ export function createUserPrefsStatsStore({
 
   function setUserHomeLayoutRaw(username, json) {
     _stmtSetHomeLayout ??= db.prepare('UPDATE users SET home_layout = ? WHERE username = ?');
-    _stmtSetHomeLayout.run(String(json || '').slice(0, 2000), String(username || ''));
+    /* Normalized layout is bounded by home-layout.js (100 section/shelf/collection ids each,
+       collection slugs up to 64 chars), so it can legitimately exceed 2000 chars. Slicing the
+       JSON mid-token made it unparsable and the next read silently fell back to defaults. */
+    _stmtSetHomeLayout.run(String(json || ''), String(username || ''));
   }
 
   function getUserTelegramDigest(username) {
@@ -263,7 +266,11 @@ export function createUserPrefsStatsStore({
 
   function _ensureReadStmts() {
     if (!_stmtReadIds) {
-      _stmtReadIds = db.prepare('SELECT rb.book_id FROM read_books rb JOIN active_books b ON b.id = rb.book_id WHERE rb.username = ?');
+      _stmtReadIds = db.prepare(`
+        SELECT rb.book_id FROM read_books rb
+        WHERE rb.username = ?
+          AND (rb.book_id LIKE 'local:%' OR EXISTS (SELECT 1 FROM active_books b WHERE b.id = rb.book_id))
+      `);
     }
     if (!_stmtReadSeries) {
       _stmtReadSeries = db.prepare(`
@@ -273,16 +280,23 @@ export function createUserPrefsStatsStore({
           JOIN book_series bs ON bs.book_id = rb.book_id
           JOIN series_catalog sc ON sc.id = bs.series_id
           WHERE rb.username = ?
+        ),
+        volumes AS (
+          SELECT bs.series_id AS series_id,
+                 COALESCE(NULLIF(bs.series_no, ''), COALESCE(b.series_no, '')) AS volume_no,
+                 COALESCE(NULLIF(b.title_sort, ''), LOWER(COALESCE(b.title, ''))) AS title_key,
+                 MAX(CASE WHEN rb.book_id IS NOT NULL THEN 1 ELSE 0 END) AS is_read
+          FROM book_series bs
+          JOIN active_books b ON b.id = bs.book_id
+          LEFT JOIN read_books rb ON rb.username = ? AND rb.book_id = b.id
+          WHERE bs.series_id IN (SELECT series_id FROM candidate_series)
+          GROUP BY bs.series_id, COALESCE(NULLIF(bs.series_no, ''), COALESCE(b.series_no, '')),
+                   COALESCE(NULLIF(b.title_sort, ''), LOWER(COALESCE(b.title, '')))
         )
         SELECT cs.series_name
         FROM candidate_series cs
         WHERE NOT EXISTS (
-          SELECT 1 FROM book_series bs2
-          JOIN active_books ab2 ON ab2.id = bs2.book_id
-          WHERE bs2.series_id = cs.series_id
-            AND NOT EXISTS (
-              SELECT 1 FROM read_books rb2 WHERE rb2.username = ? AND rb2.book_id = bs2.book_id
-            )
+          SELECT 1 FROM volumes v WHERE v.series_id = cs.series_id AND v.is_read = 0
         )
       `);
     }
@@ -319,6 +333,7 @@ export function createUserPrefsStatsStore({
 
   function invalidateReadCache(username) {
     if (username) _readCache.delete(username);
+    else _readCache.clear();
   }
 
   function getReadBookIdSet(username) {

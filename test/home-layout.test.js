@@ -142,3 +142,21 @@ test('collectionOrder: normalized, kept when a client does not send it, orders c
   setUserHomeLayout(user, { collectionOrder: [] });
   assert.deepEqual(getUserHomeLayout(user).collectionOrder, []);
 });
+
+test('a maximal valid home layout round-trips instead of being cut at 2000 characters', async () => {
+  const { setUserHomeLayout, getUserHomeLayout } = await import('../src/home-layout.js');
+  const { initDb, db, createUser } = await import('../src/db.js');
+  initDb();
+  const user = 'large_home_layout_user';
+  if (!db.prepare('SELECT 1 FROM users WHERE username = ?').get(user)) createUser({ username: user, password: 'Layout12345!' });
+  const shelfOrder = Array.from({ length: 100 }, (_, i) => `shelf:${i + 1}`);
+  const collectionOrder = Array.from({ length: 100 }, (_, i) => `c${String(i).padStart(3, '0')}${'x'.repeat(55)}`);
+  setUserHomeLayout(user, { order: ['novinki'], hidden: ['recommended'], shelfOrder, collectionOrder });
+
+  const raw = db.prepare('SELECT home_layout AS raw FROM users WHERE username = ?').get(user).raw;
+  assert.ok(raw.length > 2000, 'the valid layout JSON is longer than the old truncation limit');
+  const restored = getUserHomeLayout(user);
+  assert.deepEqual(restored.shelfOrder, shelfOrder, 'all 100 shelf keys survive the round trip');
+  assert.deepEqual(restored.collectionOrder, collectionOrder, 'all 100 collection slugs survive the round trip');
+  assert.deepEqual(restored.hidden, ['recommended']);
+});

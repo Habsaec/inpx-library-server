@@ -3,7 +3,7 @@
  */
 import { PAGE_CACHE_MAX, PAGE_CACHE_TTL_MS } from '../constants.js';
 import { invalidateRecommendationsCache } from './recommendations.js';
-import { invalidateFollowingBadge } from '../inpx.js';
+import { invalidateFollowingBadge, clearRecentCutoffMemo, invalidateBrowseTotalMemoForUser } from '../inpx.js';
 
 const pageDataCache = new Map();
 const refreshing = new Set();
@@ -168,11 +168,18 @@ export function invalidateFavoritesPage(username) {
 export function invalidateUserLibraryViewCaches(username) {
   const u = String(username || '').trim();
   if (!u) return;
+  const hideReadTag = `:r:${u}`;
   for (const key of pageDataCache.keys()) {
-    if (key.startsWith(`library:continue:${u}:`) || key.startsWith(`library:read:${u}:`) || key.startsWith(`library:want:${u}:`) || key.startsWith(`library:following:${u}:`) || key.startsWith(`library:rated:${u}:`)) {
+    const hideReadKey = (key.startsWith('library:recent:') || key.startsWith('catalog:v5:') || key.startsWith('api:catalog:v4:'))
+      && (key.endsWith(hideReadTag) || key.includes(`${hideReadTag}:`));
+    if (hideReadKey || key.startsWith(`library:continue:${u}:`) || key.startsWith(`library:read:${u}:`) || key.startsWith(`library:want:${u}:`) || key.startsWith(`library:following:${u}:`) || key.startsWith(`library:rated:${u}:`)) {
       pageDataCache.delete(key);
     }
   }
+  /* Recent totals are memoized inside _recentCutoffMemo; hide_read totals depend on the user's
+     read state, so a read toggle must drop them together with the page cache. */
+  clearRecentCutoffMemo();
+  invalidateBrowseTotalMemoForUser(u);
 }
 
 /**

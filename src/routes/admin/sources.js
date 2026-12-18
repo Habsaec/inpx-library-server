@@ -18,7 +18,7 @@ import {
 import {
   getSetting, getSources, getSourceById, addSource, updateSource,
   deleteSourceProgressive, forceDetachSourceRowUnsafe, convertFolderSourceToCalibre,
-  refreshCatalogBookCounts, getScheduleLog, getMeta
+  refreshCatalogBookCounts, getScheduleLog, getMeta, invalidateReadCache
 } from '../../db.js';
 import {
   getIndexStatus, startSourceIndexing, markLibraryDedupProjectionStale,
@@ -46,7 +46,7 @@ function readFolderAttention(sourceId) {
   }
 }
 
-export function registerAdminSourcesRoutes(app, { operationsState, getCachedStats, renderAdminSources, onCoverToolsInstalled = null }) {
+export function registerAdminSourcesRoutes(app, { operationsState, getCachedStats, renderAdminSources, onCoverToolsInstalled = null, broadcastSettingsChanged = null }) {
   app.get('/admin/sources', requireAdminWeb, asyncHandler(async (req, res) => {
     const stats = getCachedStats();
     const sources = getSources().map((s) => ({
@@ -110,7 +110,13 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
       }
       clearArchiveReadCaches();
       clearPageDataCache();
+      invalidateReadCache();
       markLibraryDedupProjectionStale();
+      /* Recommendation pools are a separate cache (10 min fresh + stale-while-revalidate) and the
+         catalog counts refresh above does not touch them when the active-books projection is fresh.
+         A disabled source's books must disappear from home/Android/OPDS recommendations at once. */
+      invalidateAllRecommendations();
+      try { broadcastSettingsChanged?.(); } catch { /* peers also drop their pools on settings-changed */ }
       logSystemEvent('info', 'settings', 'source updated', { actor: req.user.username, sourceId: id, calibreTags, folderSeries });
       const flashKey = calibreTags !== undefined
         ? 'admin.sources.calibreTagsSaved'
@@ -227,8 +233,10 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
       } finally {
         operationsState.sourceDeleteRunning = false;
         clearArchiveReadCaches();
+        invalidateReadCache();
         invalidateDuplicatesCache();
         invalidateAllRecommendations();
+        try { broadcastSettingsChanged?.(); } catch { /* peers also drop their pools on settings-changed */ }
         clearPageDataCache();
         markLibraryDedupProjectionStale();
       }

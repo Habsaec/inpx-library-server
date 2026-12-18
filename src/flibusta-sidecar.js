@@ -29,9 +29,76 @@ import { readSevenZipEntry } from './seven-zip.js';
 import { balanceHtmlFragment, stripFlibustaMediaPlaceholders, unwrapEscapedMarkup } from './html-sanitize.js';
 
 const ANNOTATIONS_REL = path.join('etc', 'annotations.7z');
-const _authorPortraitCache = new Map();
-const _authorBioCache = new Map();
 const AUTHOR_EXTRAS_TTL_MS = 300_000; // 5 минут: портрет/био из sidecar-архивов не меняются часто.
+const AUTHOR_EXTRAS_CACHE_MAX_ENTRIES = Math.max(
+  1,
+  Number.parseInt(String(process.env.FLIBUSTA_AUTHOR_EXTRAS_CACHE_MAX_ENTRIES || ''), 10) || 800
+);
+const AUTHOR_EXTRAS_CACHE_MAX_BYTES = Math.max(
+  1024,
+  Number.parseInt(String(process.env.FLIBUSTA_AUTHOR_EXTRAS_CACHE_MAX_BYTES || ''), 10) || 64 * 1024 * 1024
+);
+
+/**
+ * Ограниченный TTL/LRU-кэш результатов по авторам (портреты и биографии).
+ * Раньше это были неограниченные Map: обход тысяч авторов навсегда оставлял в памяти
+ * буферы портретов и HTML биографий (включая отрицательные ответы), а после
+ * переиндексации старые записи ещё и не сбрасывались.
+ */
+function createAuthorExtrasCache({ sizeOf }) {
+  const map = new Map();
+  let bytes = 0;
+  const drop = (key) => {
+    const prev = map.get(key);
+    if (!prev) return;
+    map.delete(key);
+    bytes = Math.max(0, bytes - (prev.bytes || 0));
+  };
+  return {
+    get(key) {
+      const item = map.get(key);
+      if (!item) return undefined;
+      if (Date.now() - item.ts >= AUTHOR_EXTRAS_TTL_MS) {
+        drop(key);
+        return undefined;
+      }
+      // LRU: accessed entry moves to the end of the Map.
+      map.delete(key);
+      map.set(key, item);
+      return item.value;
+    },
+    set(key, value) {
+      drop(key);
+      const size = Math.max(0, Number(sizeOf(value)) || 0);
+      map.set(key, { ts: Date.now(), value, bytes: size });
+      bytes += size;
+      while (map.size > AUTHOR_EXTRAS_CACHE_MAX_ENTRIES || bytes > AUTHOR_EXTRAS_CACHE_MAX_BYTES) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+        drop(oldest);
+      }
+    },
+    clear() {
+      map.clear();
+      bytes = 0;
+    },
+    stats() {
+      return { entries: map.size, bytes };
+    }
+  };
+}
+
+const _authorPortraitCache = createAuthorExtrasCache({
+  sizeOf: (value) => value?.data?.length || 0
+});
+const _authorBioCache = createAuthorExtrasCache({
+  sizeOf: (value) => Buffer.byteLength(String(value || ''), 'utf8')
+});
+
+/** Диагностика размеров кэшей портретов/биографий (для тестов и health-отладки). */
+export function getFlibustaAuthorExtrasCacheStats() {
+  return { portrait: _authorPortraitCache.stats(), bio: _authorBioCache.stats() };
+}
 /** Как FLibrary: `GetAdditionalFolder()` + `/reviews` (см. AuthorReviewModel.cpp); у типичной выкладки Флибусты additional = `etc`. */
 const REVIEWS_DIR = path.join('etc', 'reviews');
 const AUTHORS_DIR = path.join('etc', 'authors');
@@ -1354,15 +1421,15 @@ export function flibustaAuthorKeyCandidates(authorName) {
 export async function readFlibustaAuthorPortraitForAuthorName(authorName, libraryRoot) {
   const cacheKey = `${authorName}|${libraryRoot}`;
   const cached = _authorPortraitCache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < AUTHOR_EXTRAS_TTL_MS) return cached.value;
+  if (cached !== undefined) return cached;
   for (const key of flibustaAuthorKeyCandidates(authorName)) {
     const pic = await readFlibustaAuthorPortraitBuffer(String(key).toLowerCase(), libraryRoot);
     if (pic?.data?.length) {
-      _authorPortraitCache.set(cacheKey, { ts: Date.now(), value: pic });
+      _authorPortraitCache.set(cacheKey, pic);
       return pic;
     }
   }
-  _authorPortraitCache.set(cacheKey, { ts: Date.now(), value: null });
+  _authorPortraitCache.set(cacheKey, null);
   return null;
 }
 
@@ -1522,6 +1589,8 @@ export async function refreshFlibustaSidecarForSource(
   { rebuildAuxiliary = true, onProgress = null } = {}
 ) {
   clearSidecarCoverCache();
+  _authorPortraitCache.clear();
+  _authorBioCache.clear();
   const root = path.resolve(libraryRoot);
   const has = detectFlibustaSidecarLayout(root);
   updateSourceFlibustaSidecar(sourceId, has);
@@ -1712,10 +1781,10 @@ function getFlibustaAuthorShardRowPreferGlobal(authorKeyLower, sourceId) {
 export async function readFlibustaAuthorBioHtml(authorName, libraryRoot, sourceId) {
   const cacheKey = `${authorName}|${libraryRoot}|${sourceId ?? ''}`;
   const cached = _authorBioCache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < AUTHOR_EXTRAS_TTL_MS) return cached.value;
+  if (cached !== undefined) return cached;
   const root = path.resolve(String(libraryRoot || '').trim());
   if (!root) {
-    _authorBioCache.set(cacheKey, { ts: Date.now(), value: '' });
+    _authorBioCache.set(cacheKey, '');
     return '';
   }
   for (const key of flibustaAuthorKeyCandidates(authorName)) {
@@ -1736,14 +1805,14 @@ export async function readFlibustaAuthorBioHtml(authorName, libraryRoot, sourceI
       }
       const body = sanitizeRichAnnotationHtml(raw);
       if (body) {
-        _authorBioCache.set(cacheKey, { ts: Date.now(), value: body });
+        _authorBioCache.set(cacheKey, body);
         return body;
       }
     } catch {
       /* skip */
     }
   }
-  _authorBioCache.set(cacheKey, { ts: Date.now(), value: '' });
+  _authorBioCache.set(cacheKey, '');
   return '';
 }
 

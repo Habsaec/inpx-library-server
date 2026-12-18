@@ -1,7 +1,6 @@
 /**
  * OIDC routes: /auth/oidc/start, /auth/oidc/callback
  */
-import { config } from '../config.js';
 import { createSessionValue } from '../services/session.js';
 import {
   beginOidcLogin,
@@ -13,6 +12,7 @@ import {
   resolveOidcRedirectUri,
   safeOidcReturnTo
 } from '../services/oidc.js';
+import { sessionCookieOptions } from '../services/session-cookie.js';
 import {
   getOidcSettings,
   resolveOrProvisionOidcUser
@@ -39,13 +39,8 @@ function mapOidcError(err) {
   return 'OIDC_FAILED';
 }
 
-function issueSession(res, user) {
-  res.cookie('session', createSessionValue(user.username, user.sessionGen || 0), {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: config.sessionSecureCookie,
-    maxAge: config.sessionMaxAgeMs
-  });
+function issueSession(req, res, user) {
+  res.cookie('session', createSessionValue(user.username, user.sessionGen || 0), sessionCookieOptions(req));
 }
 
 /**
@@ -60,7 +55,7 @@ export function registerOidcRoutes(app) {
       }
       const returnTo = safeOidcReturnTo(req.query.returnTo || '/');
       const { authorizationUrl, flowCookie } = await beginOidcLogin(req, { returnTo });
-      res.cookie(getOidcFlowCookieName(), flowCookie, oidcFlowCookieOptions());
+      res.cookie(getOidcFlowCookieName(), flowCookie, oidcFlowCookieOptions(req));
       return res.redirect(authorizationUrl);
     } catch (err) {
       logSystemEvent('error', 'auth', 'oidc start failed', {
@@ -109,7 +104,7 @@ export function registerOidcRoutes(app) {
 
       clearFlow();
       invalidateSessionUserCache(user.username);
-      issueSession(res, user);
+      issueSession(req, res, user);
       logSystemEvent('info', 'auth', 'oidc login successful', {
         client: getClientKey(req),
         username: user.username,

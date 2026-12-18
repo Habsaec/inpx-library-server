@@ -13,7 +13,9 @@ import {
   getEreaderEmail,
   normalizeTelegramId,
   setUserTelegramId,
-  setUserEreaderEmail
+  setUserEreaderEmail,
+  getOauthUser,
+  linkOauthUser
 } from '../db.js';
 import { seriesCatalogKey } from '../inpx.js';
 import { hashPassword } from '../auth.js';
@@ -26,6 +28,7 @@ const USERNAME_RE = /^[a-zA-Z0-9_.-]+$/;
 let _stmtExportUsers = null;
 let _stmtExportFavAuthors = null;
 let _stmtExportFavSeries = null;
+let _stmtExportOauthLinks = null;
 let _stmtAuthorByName = null;
 let _stmtAuthorByDisplay = null;
 let _stmtSeriesByName = null;
@@ -62,6 +65,13 @@ function ensureStmts() {
     JOIN series_catalog s ON s.id = fs.series_id
     WHERE fs.username = ?
     ORDER BY s.name COLLATE NOCASE
+  `);
+  _stmtExportOauthLinks ??= db.prepare(`
+    SELECT provider, provider_user_id AS providerUserId,
+      COALESCE(email, '') AS email, COALESCE(display_name, '') AS displayName
+    FROM oauth_users
+    WHERE username = ?
+    ORDER BY provider, provider_user_id
   `);
   _stmtAuthorByName ??= db.prepare('SELECT id FROM authors WHERE name = ? COLLATE NOCASE LIMIT 1');
   _stmtAuthorByDisplay ??= db.prepare('SELECT id FROM authors WHERE display_name = ? COLLATE NOCASE LIMIT 1');
@@ -125,6 +135,28 @@ function restoreFavorites(username, authors, series) {
   return added;
 }
 
+function restoreOauthLinks(username, links) {
+  if (!Array.isArray(links)) return 0;
+  let added = 0;
+  for (const link of links) {
+    if (!link || typeof link !== 'object') continue;
+    const provider = String(link.provider || '').trim();
+    const providerUserId = String(link.providerUserId ?? link.provider_user_id ?? '').trim();
+    if (!provider || !providerUserId) continue;
+    const owner = getOauthUser(provider, providerUserId);
+    if (owner) continue; // never steal an identity already linked to any account
+    linkOauthUser({
+      provider,
+      providerUserId,
+      username,
+      email: normalizeLookupEmail(link.email) || '',
+      displayName: String(link.displayName ?? link.display_name ?? '')
+    });
+    added += 1;
+  }
+  return added;
+}
+
 function dummyUnusableHash() {
   return hashPassword(`${crypto.randomBytes(32).toString('base64url')}Aa1!`);
 }
@@ -144,6 +176,7 @@ export function exportUsersBackup() {
     ereaderEmailAllowed: Number(row.ereaderEmailAllowed) ? 1 : 0,
     email: row.email || '',
     hasLocalPassword: Number(row.hasLocalPassword) ? 1 : 0,
+    oauthLinks: _stmtExportOauthLinks.all(row.username),
     favoriteAuthors: _stmtExportFavAuthors.all(row.username).map((item) => item.name).filter(Boolean),
     favoriteSeries: _stmtExportFavSeries.all(row.username).map((item) => item.name).filter(Boolean)
   }));
@@ -250,7 +283,7 @@ export function importUsersBackup(payload) {
     throw err;
   }
 
-  const summary = { created: 0, skipped: 0, favorites: 0, invalid: 0 };
+  const summary = { created: 0, skipped: 0, favorites: 0, invalid: 0, oauthLinks: 0 };
 
   const run = db.transaction(() => {
     for (const entry of rows) {
@@ -281,6 +314,7 @@ export function importUsersBackup(payload) {
       insertImportedUser(entry);
       summary.created += 1;
       summary.favorites += restoreFavorites(username, entry.favoriteAuthors, entry.favoriteSeries);
+      summary.oauthLinks += restoreOauthLinks(username, entry.oauthLinks);
     }
   });
 

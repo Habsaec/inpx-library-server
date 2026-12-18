@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ZipArchive } from 'archiver';
 import iconv from 'iconv-lite';
-import { initDb, db, addSource } from '../src/db.js';
+import { initDb, db, addSource, getUserReaderActivitySyncMeta, getReadBookIdSet } from '../src/db.js';
 import { rebuildIndex } from '../src/inpx.js';
 
 initDb();
@@ -49,6 +49,10 @@ test('incremental INPX keeps user data of a book that moved to another .inp', as
     assert.ok(db.prepare('SELECT 1 FROM books WHERE id = ?').get(movedId));
     db.prepare('INSERT INTO read_books(username, book_id) VALUES(?, ?)').run('mover', movedId);
     db.prepare('INSERT INTO read_books(username, book_id) VALUES(?, ?)').run('mover', goneId);
+    db.prepare('INSERT INTO reading_history(username, book_id) VALUES(?, ?)').run('mover', goneId);
+    db.prepare('INSERT INTO reading_history(username, book_id) VALUES(?, ?)').run('mover', movedId);
+    assert.ok(getReadBookIdSet('mover').has(goneId), 'read-id cache warmed before the purge');
+    const revBefore = getUserReaderActivitySyncMeta('mover');
 
     // Daily .inp merged into main.inp: the moved book keeps its lib_id, the other one vanished.
     await writeInpx(inpxPath, { 'main.inp': [stays, moved] });
@@ -60,12 +64,20 @@ test('incremental INPX keeps user data of a book that moved to another .inp', as
     assert.equal(db.prepare('SELECT COUNT(*) AS c FROM read_books WHERE book_id = ?').get(movedId).c, 1,
       'read mark of the moved book survives');
     assert.equal(db.prepare('SELECT 1 FROM books WHERE id = ?').get(goneId), undefined, 'vanished book purged');
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM read_books WHERE book_id = ?').get(goneId).c, 0,
+      'the purged orphan does not leave stale read state for a re-added same id');
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM reading_history WHERE book_id = ?').get(goneId).c, 0);
+    const revAfter = getUserReaderActivitySyncMeta('mover');
+    assert.notEqual(revAfter.readBooksRev, revBefore.readBooksRev, 'purge must bump read_books_rev');
+    assert.notEqual(revAfter.readingHistoryRev, revBefore.readingHistoryRev, 'purge must bump reading_history_rev');
+    assert.equal(getReadBookIdSet('mover').has(goneId), false, 'purged id must disappear from the cached read-id set');
   } finally {
     if (source) {
       db.prepare('DELETE FROM books WHERE source_id = ?').run(source.id);
       db.prepare('DELETE FROM sources WHERE id = ?').run(source.id);
     }
     db.prepare("DELETE FROM read_books WHERE username = 'mover'").run();
+    db.prepare("DELETE FROM reading_history WHERE username = 'mover'").run();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

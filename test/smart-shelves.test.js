@@ -1,7 +1,9 @@
-﻿import { test, before, after } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { initDb, db, createUser, deleteUser, getUserStats, createShelf, getUserShelves } from '../src/db.js';
+import {
+  initDb, db, createUser, deleteUser, getUserStats, createShelf, getUserShelves, ensureActiveBooksProjection
+} from '../src/db.js';
 import {
   parseSmartShelfFilter, serializeSmartShelfFilter, createSmartShelf, updateSmartShelf, deleteSmartShelf,
   listSmartShelves, getSmartShelf, getSmartShelfBooks, setSmartShelfOnHome
@@ -329,4 +331,58 @@ test('shelf lists follow the user order (drag in the shelves list)', async () =>
     deleteSmartShelf(s2, USER);
     db.prepare('DELETE FROM shelves WHERE id IN (?, ?)').run(a, b);
   }
+});
+
+test('smart shelf preview, API books and OPDS apply the profile content languages', async () => {
+  const { markLibraryDedupProjectionStale } = await import('../src/inpx.js');
+  const id = createSmartShelf(USER, 'Profile languages shelf', { genre: 'smartsf' });
+  try {
+    db.prepare("UPDATE users SET content_langs = 'ru' WHERE username = ?").run(USER);
+    markLibraryDedupProjectionStale();
+
+    const list = await (await fetch(`${baseUrl}/api/smart-shelves?preview=1`, { headers: auth(USER) })).json();
+    const listed = list.find((shelf) => shelf.id === id);
+    assert.equal(listed.bookCount, 1, 'preview count must not include the en edition outside the profile languages');
+    assert.deepEqual(listed.previewBookIds, [IDS[0]]);
+
+    const apiBooks = await (await fetch(`${baseUrl}/api/smart-shelves/${id}/books`, { headers: auth(USER) })).json();
+    assert.equal(apiBooks.total, 1);
+    assert.deepEqual(apiBooks.items.map((book) => book.id), [IDS[0]]);
+
+    const opds = await (await fetch(`${baseUrl}/opds/user/smart-shelves/${id}`, { headers: auth(USER) })).text();
+    assert.ok(opds.includes('Smart Alpha'));
+    assert.ok(!opds.includes('Smart Beta'), 'OPDS books feed must also honor the profile languages');
+  } finally {
+    db.prepare("UPDATE users SET content_langs = '' WHERE username = ?").run(USER);
+    markLibraryDedupProjectionStale();
+    deleteSmartShelf(id, USER);
+  }
+});
+
+test('GET /api/smart-shelves/:id/books warms its total and page on the query worker', async () => {
+  const { markLibraryDedupProjectionStale } = await import('../src/inpx.js');
+  const id = createSmartShelf(USER, 'Warmed API shelf', { genre: 'smartsf' });
+  // A background projection rebuild may publish while the warm query is in flight; wait for it
+  // first so warmBrowsePage and searchCatalog use the same projection-fresh key shape.
+  await ensureActiveBooksProjection();
+  markLibraryDedupProjectionStale();
+  const originalPrepare = db.prepare;
+  const seen = [];
+  db.prepare = function (sql) {
+    seen.push(String(sql));
+    return originalPrepare.call(this, sql);
+  };
+  let body;
+  try {
+    const res = await fetch(`${baseUrl}/api/smart-shelves/${id}/books`, { headers: auth(USER) });
+    assert.equal(res.status, 200);
+    body = await res.json();
+  } finally {
+    db.prepare = originalPrepare;
+    deleteSmartShelf(id, USER);
+  }
+  assert.equal(body.total, 2);
+  assert.deepEqual(body.items.map((book) => book.id).sort(), [IDS[0], IDS[1]].sort());
+  assert.equal(seen.some((sql) => /book_genres/i.test(sql)), false,
+    'the genre count/page SQL must have run on the query worker, not on the main thread');
 });

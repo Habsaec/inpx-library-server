@@ -24,6 +24,7 @@ import {
 import { renderAdminTabs } from './helpers.js';
 
 export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordResetEnabled = false, publicBaseUrl = '', flash = '', csrfToken = '' }) {
+  const hasSavedPassword = Boolean(smtp.hasPassword || smtp.pass);
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
     <p class="admin-page-intro">${escapeHtml(t('admin.smtp.intro'))}</p>
@@ -54,7 +55,8 @@ export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordR
         </div>
         <div class="admin-field-group">
           <label for="admin-pass">${escapeHtml(t('admin.smtp.pass'))}</label>
-          <input id="admin-pass" type="password" name="pass" value="${escapeHtml(smtp.pass || '')}" placeholder="App Password" autocomplete="off">
+          <input id="admin-pass" type="password" name="pass" value="" placeholder="${escapeHtml(hasSavedPassword ? t('admin.smtp.passSavedPlaceholder') : 'App Password')}" autocomplete="off">
+          ${hasSavedPassword ? `<label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;margin-top:6px;"><input type="checkbox" name="clearPass" value="1" style="accent-color:var(--accent);width:16px;height:16px;"> ${escapeHtml(t('admin.smtp.clearPass'))}</label>` : ''}
           <span class="admin-field-hint">${escapeHtml(t('admin.smtp.passHint'))} <a href="https://myaccount.google.com/apppasswords" target="_blank" style="color:var(--accent);">App Password</a></span>
         </div>
         <div class="admin-field-group">

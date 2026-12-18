@@ -21,7 +21,7 @@ import { isClusterLeader } from '../utils/cluster-leader.js';
 import { Worker } from 'node:worker_threads';
 import { config } from '../config.js';
 import { db, getEnabledSources, getSourceById, setMeta } from '../db.js';
-import { startSourceIndexing, onIndexComplete } from '../inpx.js';
+import { startSourceIndexing, onIndexComplete, getIndexStatus } from '../inpx.js';
 import { calibreDbFingerprint, calibreDbPath, getStoredCalibreFingerprint } from '../calibre.js';
 import { invalidateCoverThumbCaches } from './cover.js';
 import { logSystemEvent } from './system-events.js';
@@ -133,6 +133,7 @@ function failWatcher(id, state, reason) {
 function fire(id) {
   const state = watchers.get(id);
   if (!state || !options) return;
+  state.timer = null;
   const source = getSourceById(id);
   if (!source || !source.enabled || !source.lastIndexedAt) return;
   const started = options.trigger(id);
@@ -288,9 +289,15 @@ async function pollCalibreDb(id, state) {
   try {
     const live = calibreDbFingerprint(await fs.promises.stat(calibreDbPath(state.path)));
     if (watchers.get(id) !== state) return;
-    const changedSincePoll = live !== state.dbFp;
     state.dbFp = live;
-    if (changedSincePoll && live !== getStoredCalibreFingerprint(id)) schedule(id);
+    /* Retry on a later poll whenever the stored fingerprint still differs: the first trigger only
+       means the indexer accepted the request, not that it succeeded. Do not touch an already armed
+       quiet timer / pending dirty flag (each poll would otherwise postpone it forever) and wait
+       for an active index pass to finish first. */
+    if (live !== getStoredCalibreFingerprint(id)
+      && !state.timer && !state.dirty && !getIndexStatus().active) {
+      schedule(id);
+    }
   } catch {
     // Нет файла / диск не смонтирован: индексатор сам сообщит об этом при проходе.
   } finally {
@@ -316,7 +323,6 @@ function startWatcher(source) {
   const worker = new Worker(new URL('./folder-watch-worker.js', import.meta.url), {
     workerData: { path: source.path, calibre: source.type === 'calibre' }
   });
-  worker.unref();
   state.worker = worker;
   worker.on('message', (msg) => {
     if (state.worker !== worker) return;
@@ -338,6 +344,8 @@ function startWatcher(source) {
   worker.on('exit', () => {
     if (state.worker === worker) failWatcher(source.id, state, 'watcher thread exited');
   });
+  // Adding the message listener refs the port again; unref only sticks when it comes last.
+  worker.unref();
 }
 
 export function reconcileFolderWatchers() {

@@ -34,9 +34,9 @@ export function getSmartShelfFirstPage(shelf, { pageSize = 24, langs = null } = 
   return value;
 }
 
-function getSmartShelfPreview(shelf) {
+function getSmartShelfPreview(shelf, langs = null) {
   try {
-    const { items, total } = getSmartShelfFirstPage(shelf, { pageSize: PREVIEW_COUNT });
+    const { items, total } = getSmartShelfFirstPage(shelf, { pageSize: PREVIEW_COUNT, langs });
     return { bookCount: total, previewBookIds: items.map((book) => book.id) };
   } catch {
     return { bookCount: 0, previewBookIds: [] };
@@ -118,8 +118,9 @@ function toShelf(row) {
 export function listSmartShelves(username, { withPreview = false } = {}) {
   const shelves = db.prepare('SELECT * FROM smart_shelves WHERE username = ? ORDER BY name COLLATE NOCASE, id').all(username).map(toShelf);
   if (!withPreview) return shelves;
+  const langs = effectiveContentLangs(username);
   for (const shelf of shelves) {
-    const { bookCount, previewBookIds } = getSmartShelfPreview(shelf);
+    const { bookCount, previewBookIds } = getSmartShelfPreview(shelf, langs);
     shelf.bookCount = bookCount;
     shelf.previewBookIds = [...previewBookIds];
   }
@@ -195,8 +196,9 @@ registerBrowsePrewarmHook(async () => {
 /**
  * Counts the catalog totals of the user's smart shelves on the query worker, so the shelf pages read next
  * (`getSmartShelfFirstPage`) find them in the memo instead of counting on the event loop (0.3–0.9 s per shelf
- * right after a restart or a catalog change). `home` — pinned shelves with the profile languages (the home page);
- * otherwise every shelf without them (the shelves list previews). `pageSize` — also read the first page there
+ * right after a restart or a catalog change). Both the home page and the shelves-list previews / API / OPDS
+ * apply the owner's profile content languages (see `effectiveContentLangs`); the `home` flag only selects
+ * pinned shelves. `pageSize` — also read the first page there
  * (`warmBrowsePage`) unless `getSmartShelfFirstPage` has it cached: a genre + rating + «в серии» shelf reads up to
  * 100 000 rows of the genre, which froze the server for 55 s on a cold disk after a restart. Never throws.
  */
@@ -206,9 +208,7 @@ export async function warmSmartShelfTotals(username, { home = false, pageSize = 
     if (!rows.length) return;
     if (!home && !pageSize) pageSize = PREVIEW_COUNT; // the shelves list previews (`listSmartShelves` withPreview)
     let langs = null;
-    if (home) {
-      try { langs = effectiveContentLangs(username); } catch { /* none */ }
-    }
+    try { langs = effectiveContentLangs(username); } catch { /* none */ }
     const jobs = [];
     for (const row of rows) {
       if (home && !row.onHome) continue;
@@ -230,13 +230,13 @@ export async function warmSmartShelfTotals(username, { home = false, pageSize = 
 }
 
 /** Warms total and requested page for a single smart shelf on the query worker (used by OPDS). */
-export async function warmSmartShelfPage(shelf, { page = 1, pageSize = 100 } = {}) {
+export async function warmSmartShelfPage(shelf, { page = 1, pageSize = 100, langs = null } = {}) {
   if (!shelf?.query) return;
   try {
     const f = parseSmartShelfFilter(shelf.query);
     if (f.q) return;
     const args = {
-      genre: f.genre.join(','), genreMode: f.genreMode, lang: f.lang, langs: null, format: f.format,
+      genre: f.genre.join(','), genreMode: f.genreMode, lang: f.lang, langs, format: f.format,
       year: f.year, minRate: f.minRate, hasSeries: f.hasSeries
     };
     await Promise.all([

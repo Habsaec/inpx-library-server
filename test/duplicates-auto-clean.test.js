@@ -232,9 +232,13 @@ test('previewAutoClean does not count same lib_id on different archive stems', (
 
 test('autoCleanDuplicates keeps newer source when format matches even if smaller', async () => {
   const stages = [];
+  const preview = previewAutoClean();
   const result = await autoCleanDuplicates({
     onProgress(p) { if (p.stage) stages.push(p.stage); }
   });
+  assert.equal(preview.willDelete, result.totalDeleted, 'preview must match the UNION-deduplicated delete set');
+  assert.equal(preview.totalGroups, result.groupsCleaned);
+  assert.equal(preview.totalBooks, preview.willDelete + preview.totalGroups);
   assert.ok(result.totalDeleted >= 4);
   assert.ok(result.groupsCleaned >= 4);
   assert.ok(stages.includes('rank'));

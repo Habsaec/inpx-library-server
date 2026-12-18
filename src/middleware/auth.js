@@ -162,6 +162,11 @@ export function invalidateSessionUserCache(username) {
   if (key) sessionUserCache.delete(key);
 }
 
+/** Clear every cached session-user row (portable restore may replace arbitrary accounts). */
+export function clearSessionUserCache() {
+  sessionUserCache.clear();
+}
+
 /** Extract the authenticated user from the session cookie. */
 export function getSessionUser(req) {
   const session = parseSession(req.cookies.session);

@@ -411,15 +411,13 @@ export function createReadingPositionsStore({ db }) {
   }
 
   let _stmtDeleteReadHistory = null;
-  let _stmtDeleteReadPos = null;
   function deleteReadingHistoryEntry(username, bookId) {
     const u = String(username || '').trim();
     const id = String(bookId ?? '');
     _stmtDeleteReadHistory ??= db.prepare('DELETE FROM reading_history WHERE username = ? AND book_id = ?');
     const result = _stmtDeleteReadHistory.run(u, id);
     if (result.changes > 0) {
-      _stmtDeleteReadPos ??= db.prepare('DELETE FROM reading_positions WHERE username = ? AND book_id = ?');
-      _stmtDeleteReadPos.run(u, id);
+      /* Removing a history row (or Undo) must not destroy the saved reading position. */
       touchUserReaderRevision(u, 'reading_history_rev');
     }
     return result.changes > 0;
@@ -463,7 +461,6 @@ export function createReadingPositionsStore({ db }) {
     _stmtResetAndMigrateReadPos = null;
     _stmtSetReadPosCas = null;
     _stmtSetReadPosIdleSteal = null;
-    _stmtDeleteReadPos = null;
     _stmtDeleteReadHistory = null;
     _stmtUpsertReadHistory = null;
   }

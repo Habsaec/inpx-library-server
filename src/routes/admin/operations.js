@@ -4,9 +4,9 @@ import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import { config } from '../../config.js';
-import { runWithLocaleLang, resolveLocale, t, tp, countLabel } from '../../i18n.js';
+import { runWithLocaleLang, resolveLocale, setDefaultLocale, t, tp, countLabel } from '../../i18n.js';
 import { ApiErrorCode, apiFail } from '../../api-errors.js';
-import { requireAdminWeb, requireAdminApi } from '../../middleware/auth.js';
+import { requireAdminWeb, requireAdminApi, clearSessionUserCache } from '../../middleware/auth.js';
 import { clearPageDataCache } from '../../services/cache.js';
 import {
   logSystemEvent, getRecentSystemEvents, retainRecentSystemEvents, clearSystemEventsTable
@@ -18,15 +18,20 @@ import {
 import { checkForUpdate, downloadUpdateAsset } from '../../services/update-check.js';
 import { invalidateUiCustomizationCache } from '../../services/ui-customization.js';
 import { migrateAppearanceSettings } from '../../services/theme-sets.js';
+import { reloadRuntimeSettingsFromDb } from '../../services/runtime-settings.js';
+import { clearCardHtmlCache } from '../../templates/shared.js';
+import { clearCoverThumbMemoryCache } from '../../services/cover.js';
 import {
   invalidateSettingsCache, getSources, getSourceById,
-  claimFtsRebuild, invalidateBooksFtsHealthCache
+  claimFtsRebuild, invalidateBooksFtsHealthCache, invalidateReadCache,
+  getSetting, rebuildActiveBooksView
 } from '../../db.js';
 import {
   getIndexStatus, startBackgroundIndexing,
   requestIndexPause, requestIndexResume, requestIndexStop,
-  rebuildTitleTokenDictionary
+  rebuildTitleTokenDictionary, markLibraryDedupProjectionStale, clearWarmSearchBooksPages
 } from '../../inpx.js';
+import { invalidateAllRecommendations } from '../../services/recommendations.js';
 import { refreshFlibustaSidecarForSource } from '../../flibusta-sidecar.js';
 import { SYSTEM_EVENTS_RETAIN_COUNT } from '../../constants.js';
 import { exportUsersBackup, importUsersBackup } from '../../services/user-backup.js';
@@ -52,7 +57,11 @@ export function registerAdminOperationsRoutes(app, {
   clearBookDetailsCache,
   buildPublicSettingsExport,
   runRepairMetadata,
-  gracefulExit
+  gracefulExit,
+  setSiteName = null,
+  setAllowAnonymousDownload = null,
+  broadcastSettingsChanged = null,
+  broadcastPortableRestore = null
 }) {
   app.get('/api/operations/portable-backup', requireAdminApi, async (req, res, next) => {
     try {
@@ -148,9 +157,29 @@ export function registerAdminOperationsRoutes(app, {
       });
       if (!dryRun) {
         invalidateSettingsCache();
+        reloadRuntimeSettingsFromDb();
+        setSiteName?.(getSetting('site_name'));
+        setAllowAnonymousDownload?.(getSetting('allow_anonymous_download') === '1');
+        setDefaultLocale(getSetting('default_locale'));
         migrateAppearanceSettings();
         invalidateUiCustomizationCache();
+        /* excluded_languages/genres/show_deleted_books and excluded_filters are derived
+           state for active_books; the worker wrote settings, so rebuild the view + projection
+           in this process (it also clears/repopulates excluded_filters). */
+        await rebuildActiveBooksView();
+        clearWarmSearchBooksPages();
         clearPageDataCache();
+        clearBookDetailsCache?.();
+        clearCardHtmlCache();
+        clearCoverThumbMemoryCache();
+        /* The restore runs in a worker with its own module state: the main process's
+           username-keyed caches would otherwise keep serving the pre-restore read list,
+           session rows, recommendations and following/facet memos. */
+        invalidateReadCache();
+        clearSessionUserCache();
+        invalidateAllRecommendations();
+        markLibraryDedupProjectionStale();
+        try { (broadcastPortableRestore || broadcastSettingsChanged)?.(); } catch { /* other workers refresh on next message */ }
         logSystemEvent('info', 'operations', 'portable backup restored', { user: req.user.username, ...summary, header: undefined });
       }
       res.json({ ok: true, ...summary });

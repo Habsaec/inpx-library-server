@@ -510,9 +510,10 @@ export function registerAdminRoutes(app, deps) {
   }));
 
   app.get('/admin/smtp', requireAdminWeb, (req, res) => {
+    const { pass: smtpPassword, ...smtpPublic } = getSmtpSettings();
     res.send(renderAdminSmtp({
       user: req.user, stats: getCachedStats(), indexStatus: getIndexStatus(),
-      smtp: getSmtpSettings(),
+      smtp: { ...smtpPublic, hasPassword: Boolean(smtpPassword) },
       passwordResetEnabled: isPasswordResetEnabled(),
       publicBaseUrl: getPublicBaseUrlSetting(),
       flash: String(req.query.flash || ''),
@@ -647,7 +648,8 @@ export function registerAdminRoutes(app, deps) {
     operationsState,
     getCachedStats,
     renderAdminSources,
-    onCoverToolsInstalled: deps.onCoverToolsInstalled
+    onCoverToolsInstalled: deps.onCoverToolsInstalled,
+    broadcastSettingsChanged: deps.broadcastSettingsChanged
   });
   registerAdminUsersRoutes(app);
   registerAdminOperationsRoutes(app, {
@@ -656,7 +658,11 @@ export function registerAdminRoutes(app, deps) {
     clearBookDetailsCache,
     buildPublicSettingsExport,
     runRepairMetadata,
-    gracefulExit
+    gracefulExit,
+    setSiteName,
+    setAllowAnonymousDownload,
+    broadcastSettingsChanged: deps.broadcastSettingsChanged,
+    broadcastPortableRestore: deps.broadcastPortableRestore
   });
   registerAdminDuplicatesRoutes(app, { operationsState, getCachedStats, renderAdminDuplicates });
   registerAdminConversionContentRoutes(app, {

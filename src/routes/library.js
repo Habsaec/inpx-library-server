@@ -424,10 +424,12 @@ export function registerLibraryRoutes(app, deps) {
     }
     const baseSearchNav = query.trim()
       ? getCachedPageData(
-        `catalog:search-nav:${query.trim()}`,
+        `catalog:search-nav:${JSON.stringify([query.trim(), lang, langFilter.lang, contentLangCacheKey(contentLangs)])}`,
         () => {
           const overview = searchOverview({
             query: query.trim(),
+            lang: langFilter.lang,
+            langs: langFilter.langs,
             ...(field === 'books'
               ? { booksTotal: result.total, booksCapped: Boolean(result.capped) }
               : {})
@@ -463,7 +465,7 @@ export function registerLibraryRoutes(app, deps) {
     const requestedSort = String(req.query.sort || '');
     const defaultSort = view === 'recent' ? 'recent' : view === 'recommended' ? 'relevance' : view === 'rated' ? 'rating' : 'title';
     const allowedSorts = view === 'recommended'
-      ? ['relevance', 'title', 'rating', 'author', 'recent']
+      ? ['relevance', 'title', 'rating', 'author', 'series', 'recent']
       : ['recent', 'title', 'author', 'series', 'rating'];
     const sort = allowedSorts.includes(requestedSort) ? requestedSort : defaultSort;
     const order = String(req.query.order || '');
@@ -517,7 +519,7 @@ export function registerLibraryRoutes(app, deps) {
       : view === 'recommended'
         ? getRecommendedLibraryView({
           page, pageSize, username, genre, genreMode,
-          lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, sort
+          lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, sort, order
         })
         : getStaleOrSchedule(
           `library:${view}:${username}:t:${type}:l:${lang}:${contentLangCacheKey(contentLangs)}:sort:${sort}:${order}:p${page}:s${pageSize}`,
@@ -552,7 +554,7 @@ export function registerLibraryRoutes(app, deps) {
       : view === 'recommended'
         ? listRecommendedSectionGenres({
           username: user?.username || '',
-          lang, format, year, minRate, hasSeries
+          lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries
         })
         : [];
     res.send(renderLibraryView({
@@ -926,7 +928,7 @@ export function registerLibraryRoutes(app, deps) {
           if (firstBook) seriesAnnotation = await getDetails(firstBook);
         } catch { /* the hero works without it */ }
       }
-      const seriesRead = facet === 'series' && username ? isSeriesFullyRead(username, value) : false;
+      const seriesRead = facet === 'series' && username ? isSeriesFullyRead(username, value, langState.list) : false;
       let seriesProgress = null;
       // Whole series even under ?author= (the usual link from author / book pages).
       if (facet === 'series' && username) {

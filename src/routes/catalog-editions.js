@@ -18,7 +18,13 @@ export async function countSuggestedWorks(suggestions, langs) {
     if (!rows.length) continue;
     const join = kind === 'series'
       ? 'series_catalog c JOIN book_series link ON link.series_id=c.id'
-      : 'authors c JOIN book_authors link ON link.author_id=c.id';
+      : `authors c
+         JOIN authors a_alias ON (
+           a_alias.id = c.id
+           OR (c.search_name IS NOT NULL AND TRIM(c.search_name) != '' AND a_alias.search_name = c.search_name)
+           OR (c.sort_name IS NOT NULL AND TRIM(c.sort_name) != '' AND a_alias.sort_name = c.sort_name)
+         )
+         JOIN book_authors link ON link.author_id=a_alias.id`;
     const counts = await queryAsync(`SELECT c.name, COUNT(DISTINCT ${editionKey('b')}) AS n
       FROM ${join} JOIN active_books b ON b.id=link.book_id
       WHERE c.name IN (SELECT value FROM json_each(?))${where} GROUP BY c.name`,

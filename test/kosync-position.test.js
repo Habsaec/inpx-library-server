@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
+import { ZipArchive } from 'archiver';
 import { initDb, db, createUser, addSource, getReadingPosition, setReadingPositionCas } from '../src/db.js';
 import { createKosyncPassword, rememberKosyncDocument, kosyncFormatFromFileName } from '../src/kosync.js';
 import {
@@ -18,6 +19,18 @@ import { registerKosyncRoutes } from '../src/routes/kosync.js';
 import { positionForBookFormat } from '../public/position-sync.js';
 
 const md5 = (value) => crypto.createHash('md5').update(value).digest('hex');
+
+async function writeFbz(filePath, xml) {
+  await new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(filePath);
+    const zip = new ZipArchive();
+    out.on('close', resolve);
+    zip.on('error', reject);
+    zip.pipe(out);
+    zip.append(xml, { name: 'book.fb2' });
+    zip.finalize();
+  });
+}
 const LONG = 'Долгий абзац о том, как текст длинный. '.repeat(20).trim();
 
 const FB2 = `<?xml version="1.0" encoding="utf-8"?>
@@ -137,6 +150,7 @@ function describeBridge() {
   const USER = 'kosync_pos_user';
   const BOOK_ID = 'kosync-pos-book-1';
   const EPUB_ID = 'kosync-pos-book-2';
+  const FBZ_ID = 'kosync-pos-book-fbz';
   let dir;
   let sourceId;
   let server;
@@ -145,6 +159,7 @@ function describeBridge() {
   const fb2Doc = md5('fb2 document');
   const legacyDoc = md5('legacy document');
   const epubDoc = md5('epub converted document');
+  const fbzDoc = md5('fbz document');
 
   before(async () => {
     initDb();
@@ -152,15 +167,18 @@ function describeBridge() {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kosync-pos-'));
     fs.writeFileSync(path.join(dir, 'book.fb2'), FB2);
     fs.writeFileSync(path.join(dir, 'other.epub'), 'not really an epub');
+    await writeFbz(path.join(dir, 'book.fbz'), FB2);
     sourceId = addSource({ name: 'KOSync position', type: 'folder', path: dir, fastScan: true }).id;
     const insert = db.prepare(`INSERT OR REPLACE INTO books (id, title, authors, file_name, archive_name, ext, lang, source_id)
       VALUES (?, ?, 'Автор', ?, '', ?, 'ru', ?)`);
     insert.run(BOOK_ID, 'Книга', 'book', 'fb2', sourceId);
     insert.run(EPUB_ID, 'Другая', 'other', 'epub', sourceId);
+    insert.run(FBZ_ID, 'Книга FBZ', 'book', 'fbz', sourceId);
     const remember = db.prepare('INSERT OR REPLACE INTO kosync_documents(document, book_id, format) VALUES(?, ?, ?)');
     remember.run(fb2Doc, BOOK_ID, 'fb2');
     remember.run(legacyDoc, BOOK_ID, '');
     remember.run(epubDoc, EPUB_ID, 'epub');
+    remember.run(fbzDoc, FBZ_ID, 'fbz');
     password = createKosyncPassword(USER);
     const app = express();
     app.use(express.json());
@@ -171,7 +189,7 @@ function describeBridge() {
 
   after(async () => {
     if (server) await new Promise((resolve) => server.close(resolve));
-    db.prepare('DELETE FROM books WHERE id IN (?, ?)').run(BOOK_ID, EPUB_ID);
+    db.prepare('DELETE FROM books WHERE id IN (?, ?, ?)').run(BOOK_ID, EPUB_ID, FBZ_ID);
     db.prepare('DELETE FROM reading_positions WHERE username = ?').run(USER);
     db.prepare('DELETE FROM sources WHERE id = ?').run(sourceId);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -347,6 +365,23 @@ function describeBridge() {
     });
     const pulled = await (await fetch(`${baseUrl}/kosync/syncs/progress/${fb2Doc}`, { headers })).json();
     assert.equal(pulled.progress, '/FictionBook[1]/body[1]/section[2]/title[1]/p[1]', 'web position still reaches KOReader');
+  });
+
+  test('FBZ (FB2-in-ZIP) books bridge xpointers in both directions', async () => {
+    resetPosition();
+    const result = await bridgeKosyncPositionToReader(USER, fbzDoc, {
+      progress: '/FictionBook/body/section[1]/p[2]/text().40', percentage: 0.31, deviceId: 'kobo-fbz',
+    });
+    assert.equal(result, 'saved', 'FBZ is treated as an FB2 document, not skipped by format fallback');
+    const pos = getReadingPosition(USER, FBZ_ID);
+    assert.ok(pos, 'KOReader FBZ progress reaches the web/Android reading position');
+    assert.ok(pos.textOffset != null, 'FBZ anchor was resolved from the archive XML');
+
+    db.prepare("UPDATE reading_positions SET holder_session_id = 'web-fbz' WHERE username = ? AND book_id = ?")
+      .run(USER, FBZ_ID);
+    const served = await readerProgressForKosync(USER, fbzDoc, null);
+    assert.ok(served, 'reader FBZ position is returned to KOReader');
+    assert.match(served.progress, /\/FictionBook/);
   });
 }
 

@@ -310,11 +310,13 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!book) {
         return res.status(404).end();
       }
-      const details = await promiseWithTimeout(
-        resolveBestCoverDetails(book),
-        COVER_RESOLVE_MS,
-        `cover ${book.id}`
-      ).catch(() => null);
+      let details;
+      try {
+        details = await promiseWithTimeout(resolveBestCoverDetails(book), COVER_RESOLVE_MS, `cover ${book.id}`);
+      } catch {
+        res.set('X-Cover-Transient', '1');
+        return res.status(404).end();
+      }
       const coverMime = detectImageMimeFromBuffer(details?.cover?.data);
       if (coverMime && ALLOWED_BOOK_IMAGE_TYPES.has(coverMime)) {
         res.set('Cache-Control', 'private, max-age=86400');
@@ -362,11 +364,13 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!book) {
         return res.status(404).end();
       }
-      const details = await promiseWithTimeout(
-        resolveBestCoverDetails(book),
-        COVER_RESOLVE_MS,
-        `cover-thumb ${bookId}`
-      ).catch(() => null);
+      let details;
+      try {
+        details = await promiseWithTimeout(resolveBestCoverDetails(book), COVER_RESOLVE_MS, `cover-thumb ${bookId}`);
+      } catch {
+        res.set('X-Cover-Transient', '1');
+        return res.status(404).end();
+      }
       const coverMimeHead = detectImageMimeFromBuffer(details?.cover?.data);
       if (!coverMimeHead || !ALLOWED_BOOK_IMAGE_TYPES.has(coverMimeHead)) {
         invalidateCoverThumbCaches(book.id);

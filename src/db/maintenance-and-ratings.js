@@ -98,7 +98,8 @@ export function createMaintenanceAndRatingsStore({ db, refreshCatalogBookCounts 
   }
 
   function getSuppressedBooks({ page = 1, pageSize = 50, filter = '' } = {}) {
-    const offset = (page - 1) * pageSize;
+    const safePage = Math.min(1_000_000_000, Math.max(1, Math.floor(Number(page) || 1)));
+    const offset = (safePage - 1) * pageSize;
     const normalizedFilter = String(filter || '').trim().toLowerCase();
     const tokens = normalizedFilter.split(/\s+/).filter(Boolean);
     const hasTokens = tokens.length > 0;

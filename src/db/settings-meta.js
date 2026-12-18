@@ -43,6 +43,7 @@ export function createSettingsMetaStore({
   )`);
 
   const _settingCache = new Map();
+  let _settingsChangedNotifier = null;
   let _stmtGetMeta = null;
   let _stmtSetMeta = null;
   let _stmtDeleteMeta = null;
@@ -174,6 +175,11 @@ export function createSettingsMetaStore({
     _settingCache.clear();
   }
 
+  /** Called after any setting write (in a worker the server schedules a coalesced settings-changed IPC). */
+  function setSettingsChangedNotifier(fn) {
+    _settingsChangedNotifier = typeof fn === 'function' ? fn : null;
+  }
+
   function getSetting(key) {
     const cached = _settingCache.get(key);
     if (cached !== undefined) return cached;
@@ -211,6 +217,7 @@ export function createSettingsMetaStore({
     _stmtSetSetting ??= db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
     _stmtSetSetting.run(key, String(value ?? ''));
     _settingCache.delete(key);
+    try { _settingsChangedNotifier?.(); } catch { /* peer refresh is best-effort */ }
   }
 
   /** Read admin overrides (empty = env / auto profile) and apply them to this process's connection. */
@@ -297,6 +304,7 @@ export function createSettingsMetaStore({
     isBookInActiveView,
     getLibraryStatsSnapshot,
     invalidateSettingsCache,
+    setSettingsChangedNotifier,
     getSetting,
     dryRunSettings,
     setSetting,

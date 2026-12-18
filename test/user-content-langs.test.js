@@ -4,7 +4,7 @@ import {
   initDb, createUser, db, rebuildActiveBooksView, getSetting, setSetting, setMeta,
   catalogLangCountsReady, adjustCatalogCountsForBook
 } from '../src/db.js';
-import { searchCatalog, getAuthorBooksGrouped, listAuthors, listSeries, listGenres } from '../src/inpx.js';
+import { searchCatalog, searchOverview, getAuthorBooksGrouped, listAuthors, listSeries, listGenres } from '../src/inpx.js';
 import {
   getUserContentLangs,
   setUserContentLangs,
@@ -110,6 +110,14 @@ test('saved languages narrow catalog search and an author book list', async () =
   assert.deepEqual(russian.items.map((book) => book.id), ['pref-ru']);
   const blocked = searchCatalog({ query: title, field: 'books', page: 1, pageSize: 24, langs: ['__none__'] });
   assert.equal(blocked.total, 0);
+  const overviewAll = searchOverview({ query: title });
+  assert.equal(overviewAll.books.total, 1, 'grouped editions of the same work count once');
+  const overviewRu = searchOverview({ query: title, langs: ['ru'] });
+  assert.equal(overviewRu.books.total, 1, 'overview book total must honor effective content languages');
+  const overviewDe = searchOverview({ query: title, langs: ['de'] });
+  assert.equal(overviewDe.books.total, 0, 'unsupported language yields no overview books');
+  assert.equal(overviewDe.authors.total, 0);
+  assert.equal(overviewDe.series.total, 0);
 
   const grouped = getAuthorBooksGrouped('pref,author', 'title', '', { langs: ['ru'] });
   const ids = [

@@ -5,6 +5,7 @@ import {
   getAuthorSeriesGroupsOpds,
   getAuthorStandaloneBooksOpds,
   getAuthorSeriesBooksOpds,
+  countAuthorSeriesBooksOpds,
   getSeriesBooksOpds,
   countSeriesBooksOpds,
   authorAliasBookCount,
@@ -69,4 +70,34 @@ test('OPDS series feed: count and pages beyond the old 500 cap', () => {
   assert.equal(countSeriesBooksOpds('s'), 3);
   assert.deepEqual(getSeriesBooksOpds('s', { limit: 2, offset: 2 }).map((b) => b.id), ['s3']);
   assert.equal(getSeriesBooksOpds('s').length, 3);
+});
+
+test('OPDS author+series feed: count and pages beyond the old 500 cap', () => {
+  reset();
+  const AUTHOR = 'many,author';
+  const SERIES = 'Big Series';
+  const authorId = Number(db.prepare(`
+    INSERT INTO authors (name, display_name, sort_name, search_name, book_count)
+    VALUES ('many,author', 'Many Author', 'many author', 'many author', 505)
+  `).run().lastInsertRowid);
+  const seriesId = Number(db.prepare(`
+    INSERT INTO series_catalog (name, display_name, sort_name, search_name, book_count)
+    VALUES ('big series', 'Big Series', 'big series', 'big series', 505)
+  `).run().lastInsertRowid);
+  const linkAuthor = db.prepare('INSERT INTO book_authors (book_id, author_id) VALUES (?, ?)');
+  const linkSeries = db.prepare('INSERT INTO book_series (book_id, series_id, series_no) VALUES (?, ?, ?)');
+  const setSeriesNo = db.prepare('UPDATE books SET series_no = ? WHERE id = ?');
+  db.transaction(() => {
+    for (let n = 1; n <= 505; n += 1) {
+      const id = `as${n}`;
+      insertBook(id, `Vol ${n}`, AUTHOR, SERIES);
+      setSeriesNo.run(String(n), id);
+      linkAuthor.run(id, authorId);
+      linkSeries.run(id, seriesId, String(n));
+    }
+  })();
+  assert.equal(countAuthorSeriesBooksOpds(AUTHOR, SERIES), 505);
+  assert.equal(getAuthorSeriesBooksOpds(AUTHOR, SERIES, '', { limit: 100, offset: 0 }).length, 100);
+  assert.deepEqual(getAuthorSeriesBooksOpds(AUTHOR, SERIES, '', { limit: 100, offset: 500 }).map((b) => b.id),
+    ['as501', 'as502', 'as503', 'as504', 'as505']);
 });

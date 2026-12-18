@@ -97,6 +97,12 @@ function decipherStream(file, key, head) {
   decipher.setAuthTag(head.tag);
   const source = fs.createReadStream(file, { start: HEADER_LEN, end: head.size - TAG_LEN - 1 });
   source.on('error', (e) => decipher.destroy(e));
+  // pipe() unpipes a paused source but does not destroy it. An early consumer abort
+  // (bad gzip/JSON or a staging error after authentication) would leave the fs.ReadStream
+  // fd open until GC; tie its lifetime to the decipher stream instead.
+  decipher.once('close', () => {
+    if (!source.destroyed) source.destroy();
+  });
   return source.pipe(decipher);
 }
 

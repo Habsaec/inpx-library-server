@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import * as openidClient from 'openid-client';
 import { config } from '../config.js';
 import { getOidcSettings } from '../db.js';
+import { secureCookieForRequest } from './session-cookie.js';
 
 const OIDC_STATE_COOKIE = 'oidc_flow';
 const OIDC_STATE_TTL_MS = 10 * 60 * 1000;
@@ -51,11 +52,11 @@ export function parseOidcFlowCookie(value) {
   }
 }
 
-export function oidcFlowCookieOptions() {
+export function oidcFlowCookieOptions(req = null) {
   return {
     httpOnly: true,
     sameSite: 'lax',
-    secure: config.sessionSecureCookie,
+    secure: secureCookieForRequest(req),
     path: '/',
     maxAge: OIDC_STATE_TTL_MS
   };
@@ -98,7 +99,10 @@ async function getConfiguration(settings = getOidcSettings()) {
   if (!isOidcConfigured(settings)) {
     throw new Error('OIDC_NOT_CONFIGURED');
   }
-  const cacheKey = `${settings.issuer}|${settings.clientId}`;
+  /* Discovery config embeds the client secret; a rotated secret (or portable restore) must not
+     reuse the cached openid-client config until its 5-min TTL expires. */
+  const secretHash = crypto.createHash('sha256').update(String(settings.clientSecret || '')).digest('hex');
+  const cacheKey = `${settings.issuer}|${settings.clientId}|${secretHash}`;
   const cached = discoveryCache.get(cacheKey);
   if (cached && cached.ts > Date.now() - 5 * 60 * 1000) {
     return cached.config;

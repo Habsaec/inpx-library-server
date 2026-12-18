@@ -95,6 +95,14 @@ test('streamed entry limit ignores a lying ZIP header', async () => {
   );
 });
 
+test('in-memory ZIP entry lookup normalizes Windows backslash names', async () => {
+  const payload = Buffer.from('<FictionBook><body>backslash entry</body></FictionBook>');
+  // Some Windows-made ZIPs store the entry name with '\' although the ZIP spec uses '/'.
+  const nested = buildStoredZip([{ name: 'sub\\book.fb2', data: payload }]);
+  const buffer = await readZipEntryFromBuffer(nested, 'sub/book.fb2');
+  assert.deepEqual(buffer, payload);
+});
+
 test('transient archive failures are not classifiable as a missing ZIP entry', () => {
   assert.equal(isTransientArchiveError(serverBusyError('queue is full')), true);
   assert.equal(isTransientArchiveError(new Error('7z: таймаут извлечения (1 с)')), true);

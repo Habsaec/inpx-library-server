@@ -149,5 +149,5 @@ export function opdsAuthorPortraitsEnabled() {
 /** Portrait URL of an author for a navigation entry, or '' (the route answers 404 for an author without one). */
 export function opdsAuthorPortrait(authorName) {
   if (!authorName || !opdsAuthorPortraitsEnabled()) return '';
-  return `/api/authors/portrait?name=${encodeURIComponent(authorName)}`;
+  return `/api/authors/portrait?name=${encodeURIComponent(authorName)}&opds=1`;
 }

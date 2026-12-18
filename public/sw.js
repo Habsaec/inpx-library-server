@@ -101,20 +101,44 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Book covers only. /custom/ui/cover is the admin placeholder and must stay
-  // network-fresh: this cache is cache-first and ignores ?v=, so the first
-  // upload would stick forever after a reset.
+  // network-fresh. Covers are network-first (revalidating the HTTP cache) because
+  // the image can change after a reindex/cover replacement: a cache-first answer
+  // would stick forever, and ignoreSearch would let ?hd=1 alias the normal thumb.
   if (url.pathname.includes('/cover') && !url.pathname.startsWith('/custom/ui/')) {
-    event.respondWith(
-      caches.match(event.request, { cacheName: COVER_CACHE_NAME, ignoreSearch: true }).then((cached) => cached || fetch(event.request).then((resp) => {
-        if (resp.ok && resp.headers.get('content-type')?.startsWith('image/')) {
+    event.respondWith((async () => {
+      try {
+        const resp = await fetch(new Request(event.request, { cache: 'no-cache' }));
+        const isImage = Boolean(resp.headers.get('content-type')?.startsWith('image/'));
+        if (resp.ok && isImage) {
           const clone = resp.clone();
-          caches.open(COVER_CACHE_NAME).then((c) => {
-            c.put(event.request, clone);
-            trimCache(COVER_CACHE_NAME, MAX_COVER_CACHE_ENTRIES);
-          });
+          event.waitUntil(caches.open(COVER_CACHE_NAME).then(async (c) => {
+            await c.put(event.request, clone);
+            await trimCache(COVER_CACHE_NAME, MAX_COVER_CACHE_ENTRIES);
+          }));
+          return resp;
+        }
+        if (resp.status === 404) {
+          /* A timeout/generator error is also HTTP 404 but carries X-Cover-Transient: keep the
+             last good thumbnail. A definitive missing cover evicts the cached entry. */
+          if (resp.headers.get('x-cover-transient') === '1') {
+            const transientCached = await caches.match(event.request, { cacheName: COVER_CACHE_NAME });
+            if (transientCached) return transientCached;
+            return resp;
+          }
+          event.waitUntil(caches.open(COVER_CACHE_NAME).then((c) => c.delete(event.request)));
+          return resp;
+        }
+        /* Generator timeouts / 5xx / a non-image error page: keep showing the known cover
+           while online if we have it; a fresh 404 for a book without a cover is unchanged. */
+        if (!resp.ok || !isImage) {
+          const cached = await caches.match(event.request, { cacheName: COVER_CACHE_NAME });
+          if (cached) return cached;
         }
         return resp;
-      }))
-    );
+      } catch {
+        const cached = await caches.match(event.request, { cacheName: COVER_CACHE_NAME });
+        return cached || Response.error();
+      }
+    })());
   }
 });

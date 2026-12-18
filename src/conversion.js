@@ -107,7 +107,7 @@ async function cleanupStaleTempSessions() {
     const now = Date.now();
     let removed = 0;
     for (const entry of entries) {
-      if (!entry.isDirectory() || !entry.name.startsWith('job-')) continue;
+      if (!entry.isDirectory() || (!entry.name.startsWith('job-') && !entry.name.startsWith('email-batch-'))) continue;
       try {
         const dirPath = path.join(dir, entry.name);
         const stat = await fs.promises.stat(dirPath);
@@ -135,7 +135,7 @@ function cleanupStaleTempDirsSync() {
     let cleaned = 0;
 
     for (const entry of entries) {
-      if (!entry.isDirectory() || !entry.name.startsWith('job-')) continue;
+      if (!entry.isDirectory() || (!entry.name.startsWith('job-') && !entry.name.startsWith('email-batch-'))) continue;
       try {
         const dirPath = path.join(tempBase, entry.name);
         const stat = fs.statSync(dirPath);
@@ -446,11 +446,17 @@ export async function convertForPreview({ book = null, buffer = null, format, co
 function normalizeDownloadFormat(book, requestedFormat) {
   const sourceFormat = String(book?.ext || 'fb2').toLowerCase();
   const format = String(requestedFormat || sourceFormat).toLowerCase();
-  const available = new Set(getAvailableDownloadFormats(book));
-  if (!available.has(format) || (!DOWNLOAD_FORMATS.has(format) && !getBookExtraFile(book, format))) {
-    return sourceFormat;
+  const available = getAvailableDownloadFormats(book);
+  if (!available.length) {
+    const error = new Error('Download format is disabled by the administrator');
+    error.code = 'DOWNLOAD_FORMAT_DISABLED';
+    throw error;
   }
-  return format;
+  const availableSet = new Set(available);
+  if (availableSet.has(format)) return format;
+  /* Fallback only to a format the admin still allows: the native source format when enabled,
+     otherwise the first configured alternative (e.g. fb2 disabled → fb2zip/epub2). */
+  return availableSet.has(sourceFormat) ? sourceFormat : available[0];
 }
 
 export { getFormatMimeType };

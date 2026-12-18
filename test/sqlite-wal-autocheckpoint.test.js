@@ -39,23 +39,25 @@ function configWal(rawEnvValue) {
   return JSON.parse(line.slice(4)).wal;
 }
 
-test('SQLITE_WAL_AUTOCHECKPOINT: default 1000, 0 disables, explicit value wins', () => {
-  assert.equal(configWal(undefined), 1000);
+test('SQLITE_WAL_AUTOCHECKPOINT: default off (0), explicit value wins', () => {
+  assert.equal(configWal(undefined), 0);
   assert.equal(configWal('0'), 0);
   assert.equal(configWal('4000'), 4000);
 });
 
-test('SQLITE_WAL_AUTOCHECKPOINT: invalid value falls back to 1000', () => {
-  assert.equal(configWal('not-a-number'), 1000);
+test('SQLITE_WAL_AUTOCHECKPOINT: invalid value falls back to off (0)', () => {
+  assert.equal(configWal('not-a-number'), 0);
 });
 
-test('the main connection applies SQLITE_WAL_AUTOCHECKPOINT (0 = off)', () => {
+test('the main connection disables wal_autocheckpoint by default and honors the env override', () => {
   const code = `import(${JSON.stringify(DB_URL)}).then((m) => {
   console.log('PRAGMA ' + m.db.pragma('wal_autocheckpoint', { simple: true }));
   m.db.close();
 });`;
-  const out = runChild(code, { SQLITE_WAL_AUTOCHECKPOINT: '0' });
-  const line = out.split(/\r?\n/).find((l) => l.startsWith('PRAGMA '));
-  assert.ok(line, `no pragma marker in: ${out.slice(0, 500)}`);
-  assert.equal(line.trim(), 'PRAGMA 0');
+  for (const [envValue, expected] of [[undefined, 'PRAGMA 0'], ['0', 'PRAGMA 0'], ['4000', 'PRAGMA 4000']]) {
+    const out = runChild(code, envValue === undefined ? {} : { SQLITE_WAL_AUTOCHECKPOINT: envValue });
+    const line = out.split(/\r?\n/).find((l) => l.startsWith('PRAGMA '));
+    assert.ok(line, `no pragma marker in: ${out.slice(0, 500)}`);
+    assert.equal(line.trim(), expected);
+  }
 });

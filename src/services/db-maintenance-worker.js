@@ -113,7 +113,35 @@ function analyzeAll(db) {
   return { tables: rows.length, ms: Date.now() - t0 };
 }
 
+/**
+ * Boot schema indexes: CREATE INDEX over a 600k+ row books table is a multi-second
+ * synchronous SQLite call. Running the same IF NOT EXISTS statements on this worker
+ * connection keeps the HTTP thread responsive while still creating each missing index once.
+ */
+function createIndexes(db, statements) {
+  const t0 = Date.now();
+  const countIndexes = () => Number(db.prepare(
+    `SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'index'`
+  ).get()?.c) || 0;
+  let created = 0;
+  const errors = [];
+  for (const sql of Array.isArray(statements) ? statements : []) {
+    try {
+      const before = countIndexes();
+      db.exec(String(sql));
+      const after = countIndexes();
+      if (after > before) created += after - before;
+    } catch (err) {
+      errors.push({ sql: String(sql).slice(0, 160), error: err?.message || String(err) });
+    }
+  }
+  return { ms: Date.now() - t0, created, errors };
+}
+
 function runOp(db, dbPath, op) {
+  if (op && typeof op === 'object' && op.type === 'createIndexes') {
+    return createIndexes(db, op.statements);
+  }
   if (op === 'checkpoint') {
     const t0 = Date.now();
     const passive = db.pragma('wal_checkpoint(PASSIVE)')[0] || {};

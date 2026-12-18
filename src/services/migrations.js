@@ -164,6 +164,53 @@ export const MIGRATIONS = [
       `);
     }
   },
+  {
+    version: 6,
+    name: 'reader_local_ids_without_book_fk',
+    up(db) {
+      const hasTable = (name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+      const columnsOf = (name) => new Set(db.prepare(`PRAGMA table_info(${name})`).all().map((row) => row.name));
+      const hasColumns = (name, required) => hasTable(name) && required.every((column) => columnsOf(name).has(column));
+      const rebuildWithoutBookFk = (table, createSql, columns) => {
+        if (!hasTable(table)) return;
+        if (!columns.split(', ').every((column) => columnsOf(table).has(column))) return;
+        if (db.prepare(`PRAGMA foreign_key_list(${table})`).all().length === 0) return;
+        db.exec(`DROP TABLE IF EXISTS ${table}__local_tmp`);
+        db.exec(createSql.replace(`CREATE TABLE ${table}`, `CREATE TABLE ${table}__local_tmp`));
+        db.exec(`INSERT INTO ${table}__local_tmp (${columns}) SELECT ${columns} FROM ${table}`);
+        db.exec(`DROP TABLE ${table}`);
+        db.exec(`ALTER TABLE ${table}__local_tmp RENAME TO ${table}`);
+      };
+      /* read_books/reading_history may store Android-local ids (local:<sha256>) that have no
+         `books` row. Their FK to books(id) prevented that: mark-read silently inserted nothing
+         and the history endpoint failed with SQLITE_CONSTRAINT_FOREIGNKEY. Rebuild the two
+         tables without the FK while keeping all existing rows. Do NOT emulate the old cascade
+         with an AFTER DELETE ON books trigger: source deletion/reindex deliberately deletes
+         books with PRAGMA foreign_keys=OFF to preserve user data for re-attachment. */
+      rebuildWithoutBookFk('read_books', `CREATE TABLE read_books (
+        username TEXT NOT NULL,
+        book_id TEXT NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (username, book_id)
+      )`, 'username, book_id, created_at');
+      rebuildWithoutBookFk('reading_history', `CREATE TABLE reading_history (
+        username TEXT NOT NULL,
+        book_id TEXT NOT NULL,
+        last_opened_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        open_count INTEGER DEFAULT 1,
+        PRIMARY KEY (username, book_id)
+      )`, 'username, book_id, last_opened_at, open_count');
+      if (hasColumns('read_books', ['username', 'book_id', 'created_at'])) {
+        db.exec('CREATE INDEX IF NOT EXISTS idx_read_books_username ON read_books(username, book_id)');
+      }
+      if (hasColumns('reading_history', ['username', 'book_id', 'last_opened_at', 'open_count'])) {
+        db.exec('CREATE INDEX IF NOT EXISTS idx_reading_history_username_opened ON reading_history(username, last_opened_at DESC)');
+        db.exec('CREATE INDEX IF NOT EXISTS idx_reading_history_book_id ON reading_history(book_id)');
+        db.exec('CREATE INDEX IF NOT EXISTS idx_reading_history_book_user_open ON reading_history(book_id, username, last_opened_at DESC)');
+        db.exec('CREATE INDEX IF NOT EXISTS idx_reading_history_username_book ON reading_history(username, book_id, last_opened_at DESC)');
+      }
+    }
+  },
 ];
 
 /**

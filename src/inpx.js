@@ -282,6 +282,7 @@ export function getRuntimeQueryCacheGeneration() {
 function clearRuntimeQueryCaches() {
   runtimeQueryCacheGeneration += 1;
   _searchStore.clearRuntimeCaches();
+  _listsStore.clearAuthorsTotalMemo();
   scheduleBrowsePrewarm();
   _opdsStore.clearCaches();
   _libraryViewsStore.clearRecentCutoffMemo();
@@ -1687,6 +1688,18 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     unlinkAuthors.run(bookId);
     unlinkSeries.run(bookId);
     unlinkGenres.run(bookId);
+    /* migration v6 removed the books FK cascade from these tables (local reader ids have no
+       books row). An incremental-INPX orphan purge deliberately erases user state for removed
+       books before they can be re-added with the same id — keep that explicit here. */
+    const readStateUsers = db.prepare('SELECT DISTINCT username FROM read_books WHERE book_id = ?').pluck().all(bookId);
+    const historyUsers = db.prepare('SELECT DISTINCT username FROM reading_history WHERE book_id = ?').pluck().all(bookId);
+    db.prepare('DELETE FROM read_books WHERE book_id = ?').run(bookId);
+    db.prepare('DELETE FROM reading_history WHERE book_id = ?').run(bookId);
+    for (const username of readStateUsers) {
+      touchUserReaderRevision(username, 'read_books_rev');
+      invalidateReadCache(username);
+    }
+    for (const username of historyUsers) touchUserReaderRevision(username, 'reading_history_rev');
     if (sourceId != null && sourceId !== '') deleteBookById.run(bookId, sourceId);
     else deleteBookById.run(bookId);
     existingBookIds.delete(bookId);
@@ -2370,7 +2383,8 @@ export const {
   registerBrowsePrewarmHook,
   prewarmBrowseTotals,
   warmBrowseTotal,
-  searchCatalog
+  searchCatalog,
+  invalidateBrowseTotalMemoForUser
 } = _searchStore;
 
 let _stmtGetBookById = null;
@@ -2676,7 +2690,8 @@ export const {
   listGenresForBookIds,
   getLibrarySections,
   hasContinueBooks,
-  getLibraryView
+  getLibraryView,
+  clearRecentCutoffMemo
 } = _libraryViewsStore;
 
 /* «Новое у любимых» (favorite authors / series) moved to src/inpx-following.js. */
@@ -2713,9 +2728,11 @@ export const {
   opdsQuery,
   getAlphaIndex,
   warmOpdsTitleQuery,
+  warmOpdsQuery,
   opdsSearchAuthors,
   getAuthorBooksOpds,
   getAuthorSeriesBooksOpds,
+  countAuthorSeriesBooksOpds,
   countSeriesBooksOpds,
   getAuthorSeriesGroupsOpds,
   getAuthorStandaloneBooksOpds,

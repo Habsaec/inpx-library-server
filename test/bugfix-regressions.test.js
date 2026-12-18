@@ -103,9 +103,14 @@ test('getDiskCachedCoverThumb detects stored JPEG MIME instead of hardcoding ima
   invalidateCoverThumbCaches(bookId);
   const jpegBytes = Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46]);
   setDiskCachedCoverThumb(bookId, 'image/jpeg', jpegBytes);
-  await new Promise((r) => setTimeout(r, 50));
-
-  const hit = await getDiskCachedCoverThumb(bookId);
+  // setDiskCachedCoverThumb writes asynchronously (fire-and-forget); a fixed 50 ms sleep
+  // was flaky under coverage/IO load. Poll until the write is visible instead.
+  let hit = null;
+  const deadline = Date.now() + 3000;
+  while (!hit && Date.now() < deadline) {
+    hit = await getDiskCachedCoverThumb(bookId);
+    if (!hit) await new Promise((r) => setTimeout(r, 10));
+  }
   assert.ok(hit);
   assert.equal(hit.contentType, 'image/jpeg');
   invalidateCoverThumbCaches(bookId);

@@ -146,8 +146,12 @@ export function rememberKosyncDocument(bookId, buffer, format = '') {
     if (!bookId || !Buffer.isBuffer(buffer) || !buffer.length) return;
     db.prepare(`
       INSERT INTO kosync_documents(document, book_id, format) VALUES(?, ?, ?)
-      ON CONFLICT(document) DO UPDATE SET format = excluded.format
-      WHERE kosync_documents.format = '' AND excluded.format != ''
+      ON CONFLICT(document) DO UPDATE SET
+        book_id = excluded.book_id,
+        format = CASE
+          WHEN kosync_documents.format = '' AND excluded.format != '' THEN excluded.format
+          ELSE kosync_documents.format
+        END
     `).run(partialMd5(buffer), String(bookId), String(format || ''));
   } catch { /* кэш соответствия не должен ломать скачивание */ }
 }

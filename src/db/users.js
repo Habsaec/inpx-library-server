@@ -117,7 +117,7 @@ export function createUsersStore({
   }
 
   function pruneExpiredTelegramLinkTokens() {
-    db.prepare(`DELETE FROM telegram_link_tokens WHERE expires_at < datetime('now')`).run();
+    db.prepare(`DELETE FROM telegram_link_tokens WHERE julianday(expires_at) < julianday('now')`).run();
   }
 
   function createTelegramLinkToken(username) {
@@ -140,7 +140,7 @@ export function createUsersStore({
   }
 
   function pruneExpiredAppPairingTokens() {
-    db.prepare(`DELETE FROM app_pairing_tokens WHERE expires_at < datetime('now')`).run();
+    db.prepare(`DELETE FROM app_pairing_tokens WHERE julianday(expires_at) < julianday('now')`).run();
   }
 
   function createAppPairingToken(username) {
@@ -192,7 +192,7 @@ export function createUsersStore({
   }
 
   function pruneExpiredPasswordResetTokens() {
-    db.prepare(`DELETE FROM password_reset_tokens WHERE expires_at < datetime('now')`).run();
+    db.prepare(`DELETE FROM password_reset_tokens WHERE julianday(expires_at) < julianday('now')`).run();
   }
 
   function normalizePasswordResetEmail(raw) {
@@ -299,6 +299,7 @@ export function createUsersStore({
       'UPDATE users SET password_hash = ?, has_local_password = 1, session_gen = COALESCE(session_gen, 0) + 1 WHERE username = ?'
     ).run(passwordHash, username);
     if (result.changes === 0) throw new Error('Пользователь не найден');
+    db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(username);
   }
 
   function completePasswordReset(token, newPassword) {
@@ -463,15 +464,18 @@ export function createUsersStore({
     const normalizedPassword = String(password || '');
     validatePassword(normalizedPassword);
     const passwordHash = hashPassword(normalizedPassword);
-    db.prepare(`
-      INSERT INTO users(username, password_hash, role, session_gen)
-      VALUES(?, ?, ?, ?)
-      ON CONFLICT(username) DO UPDATE SET
-        password_hash = excluded.password_hash,
-        role = excluded.role
-    `).run(normalizedUsername, passwordHash, normalizedRole, newSessionGeneration());
+  db.prepare(`
+    INSERT INTO users(username, password_hash, role, session_gen)
+    VALUES(?, ?, ?, ?)
+    ON CONFLICT(username) DO UPDATE SET
+      password_hash = excluded.password_hash,
+      role = excluded.role,
+      has_local_password = 1,
+      session_gen = COALESCE(users.session_gen, 0) + 1
+  `).run(normalizedUsername, passwordHash, normalizedRole, newSessionGeneration());
+  db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(normalizedUsername);
 
-    return getUserByUsername(normalizedUsername);
+  return getUserByUsername(normalizedUsername);
   }
 
   function updateUser({ username, password = '', role = 'user' }) {
@@ -490,9 +494,10 @@ export function createUsersStore({
       validatePassword(password);
       db.prepare(`
         UPDATE users
-        SET password_hash = ?, role = ?, session_gen = COALESCE(session_gen, 0) + 1
+        SET password_hash = ?, role = ?, has_local_password = 1, session_gen = COALESCE(session_gen, 0) + 1
         WHERE username = ?
       `).run(hashPassword(password), normalizedRole, normalizedUsername);
+      db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(normalizedUsername);
     } else {
       db.prepare(`
         UPDATE users

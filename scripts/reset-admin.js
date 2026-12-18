@@ -1,4 +1,5 @@
 import '../src/load-env.js';
+import crypto from 'node:crypto';
 import { initDb, getUserByUsername, listUsers, upsertUser } from '../src/db.js';
 import { hashPassword } from '../src/auth.js';
 import { db } from '../src/db.js';
@@ -57,9 +58,10 @@ if (existing) {
   // Сброс пароля существующего пользователя
   db.prepare(`
     UPDATE users
-    SET password_hash = ?, role = 'admin', blocked = 0, session_gen = COALESCE(session_gen, 0) + 1
+    SET password_hash = ?, role = 'admin', blocked = 0, has_local_password = 1, session_gen = COALESCE(session_gen, 0) + 1
     WHERE username = ?
   `).run(hashPassword(DEFAULT_PASSWORD), targetUsername);
+  db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(targetUsername);
   console.log('');
   console.log(`  ✅ Пароль пользователя «${targetUsername}» сброшен.`);
   console.log(`     Логин:  ${targetUsername}`);
@@ -71,9 +73,9 @@ if (existing) {
 } else {
   // Создание нового admin-пользователя
   db.prepare(`
-    INSERT INTO users(username, password_hash, role)
-    VALUES(?, ?, 'admin')
-  `).run(targetUsername, hashPassword(DEFAULT_PASSWORD));
+    INSERT INTO users(username, password_hash, role, session_gen, has_local_password)
+    VALUES(?, ?, 'admin', ?, 1)
+  `).run(targetUsername, hashPassword(DEFAULT_PASSWORD), crypto.randomInt(1, 0x7fffffff));
   console.log('');
   console.log(`  ✅ Создан администратор «${targetUsername}».`);
   console.log(`     Логин:  ${targetUsername}`);

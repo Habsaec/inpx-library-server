@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { db, getMeta, setMeta, deleteMeta } from '../db.js';
+import { db, getMeta, setMeta } from '../db.js';
 import { detectCoverRenderTools, resetCoverRenderToolsCache } from '../fb2.js';
 
 const execFileAsync = promisify(execFile);
@@ -81,26 +81,47 @@ function tryAcquireInstallLease() {
   return acquired ? token : null;
 }
 
-function renewInstallLease(token) {
-  if (!token || _activeLeaseToken !== token) return;
+/**
+ * Conditional single-statement lease update: a late heartbeat of a worker whose lease
+ * already expired must not overwrite (or delete) the lease another worker acquired meanwhile.
+ * The old read-compare-write outside a transaction could clobber a newer token between the
+ * two statements, letting a third install run concurrently.
+ */
+export function renewInstallLeaseToken(token, expiresAt = Date.now() + INSTALL_LEASE_MS) {
+  if (!token) return false;
   try {
-    const lease = readInstallLease();
-    if (lease?.token === token) {
-      setMeta(INSTALL_LEASE_KEY, JSON.stringify({ ...lease, expiresAt: Date.now() + INSTALL_LEASE_MS }));
-    }
+    const info = db.prepare(`
+      UPDATE meta
+      SET value = json_set(value, '$.expiresAt', ?)
+      WHERE key = ? AND CASE WHEN json_valid(value) THEN json_extract(value, '$.token') END = ?
+    `).run(expiresAt, INSTALL_LEASE_KEY, String(token));
+    return Number(info.changes) > 0;
   } catch {
     /* the next renew/finalizer can recover; an expired lease just allows a retry */
+    return false;
   }
+}
+
+export function releaseInstallLeaseToken(token) {
+  if (!token) return;
+  try {
+    db.prepare(`
+      DELETE FROM meta
+      WHERE key = ? AND CASE WHEN json_valid(value) THEN json_extract(value, '$.token') END = ?
+    `).run(INSTALL_LEASE_KEY, String(token));
+  } catch {
+    /* ignore */
+  }
+}
+
+function renewInstallLease(token) {
+  if (!token || _activeLeaseToken !== token) return;
+  renewInstallLeaseToken(token, Date.now() + INSTALL_LEASE_MS);
 }
 
 function releaseInstallLease(token) {
   if (!token) return;
-  try {
-    const lease = readInstallLease();
-    if (lease?.token === token) deleteMeta(INSTALL_LEASE_KEY);
-  } catch {
-    /* ignore */
-  }
+  releaseInstallLeaseToken(token);
 }
 
 function startLeaseHeartbeat(token) {

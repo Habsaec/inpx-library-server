@@ -91,6 +91,7 @@ if (numWorkers > 1 && cluster.isPrimary) {
       msg?.type === 'appearance-changed'
       || msg?.type === 'catalog-indexed'
       || msg?.type === 'settings-changed'
+      || msg?.type === 'portable-restore'
       || msg?.type === 'cover-tools-installed'
       || msg?.type === 'cover-cache-invalidated'
     ) {

@@ -520,7 +520,7 @@ export function renderLiteProfileRead({ user, books = [], csrfToken = '' }) {
   return litePageShell({ title: t('profile.readBooks'), content, user, csrfToken, backHref: liteProfileHome() });
 }
 
-export function renderLiteProfileSettings({ user, ereaderEmail = '', accountEmail = '', ereaderEmailAllowed = true, flash = '', csrfToken = '' }) {
+export function renderLiteProfileSettings({ user, ereaderEmail = '', accountEmail = '', ereaderEmailAllowed = true, hasLocalPassword = true, flash = '', csrfToken = '' }) {
   const accountEmailSection = `
     <section class="lite-profile-section">
       <h2 class="lite-profile-heading">${escapeHtml(t('profile.accountEmail'))}</h2>
@@ -547,14 +547,14 @@ export function renderLiteProfileSettings({ user, ereaderEmail = '', accountEmai
 
   const passwordSection = `
     <section class="lite-profile-section">
-      <h2 class="lite-profile-heading">${escapeHtml(t('profile.changePassword'))}</h2>
-      <p class="lite-hint">${escapeHtml(t('profile.passwordRules'))}</p>
+      <h2 class="lite-profile-heading">${escapeHtml(t(hasLocalPassword ? 'profile.changePassword' : 'profile.setPassword'))}</h2>
+      <p class="lite-hint">${escapeHtml(t(hasLocalPassword ? 'profile.passwordRules' : 'profile.setPasswordHint'))}</p>
       <form class="lite-login" method="post" action="${litePath('profile/password')}">
         ${csrfHiddenField(csrfToken)}
-        <input class="lite-login-input" type="password" name="currentPassword" placeholder="${escapeHtml(t('profile.currentPassword'))}" autocomplete="current-password" required>
+        ${hasLocalPassword ? `<input class="lite-login-input" type="password" name="currentPassword" placeholder="${escapeHtml(t('profile.currentPassword'))}" autocomplete="current-password" required>` : ''}
         <input class="lite-login-input" type="password" name="newPassword" placeholder="${escapeHtml(t('profile.newPassword'))}" autocomplete="new-password" required>
         <input class="lite-login-input" type="password" name="confirmPassword" placeholder="${escapeHtml(t('profile.confirmPassword'))}" autocomplete="new-password" required>
-        <button class="lite-login-submit" type="submit">${escapeHtml(t('profile.changeBtn'))}</button>
+        <button class="lite-login-submit" type="submit">${escapeHtml(t(hasLocalPassword ? 'profile.changeBtn' : 'profile.setPasswordBtn'))}</button>
       </form>
     </section>`;
 

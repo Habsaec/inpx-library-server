@@ -793,6 +793,7 @@ export const {
   isBookInActiveView,
   getLibraryStatsSnapshot,
   invalidateSettingsCache,
+  setSettingsChangedNotifier,
   getSetting,
   dryRunSettings,
   setSetting,
@@ -918,9 +919,9 @@ export function getActiveOperation() {
 
 /**
  * На время массового импорта: synchronous=OFF (быстрее, при сбое питания возможна порча БД).
- * wal_autocheckpoint по умолчанию 1000 страниц (SQLITE_WAL_AUTOCHECKPOINT); завышенное значение
- * откладывает checkpoint в «одну огромную» операцию и даёт минутные паузы; 0 — off, тогда WAL
- * сдерживает только периодический checkpoint в worker.
+ * wal_autocheckpoint по умолчанию 0 (SQLITE_WAL_AUTOCHECKPOINT); иначе коммит, переваливший
+ * порог, запускает многсекундный PASSIVE checkpoint на main thread. WAL сдерживает
+ * периодический checkpoint в worker и post-index maintenance; env задаёт порог при необходимости.
  * busy_timeout увеличиваем: при конкурирующих читателях (HTTP) не ронять писатель коротким 5 с.
  * Вызывать парно с endFastSqliteImport() из finally; допускается вложенность (refcount).
  */
@@ -1494,8 +1495,7 @@ export function initDb() {
       username TEXT NOT NULL,
       book_id TEXT NOT NULL,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY (username, book_id),
-      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      PRIMARY KEY (username, book_id)
     );
 
 /* Retroactively mark books with 99%+ reading progress as read.
@@ -1626,8 +1626,7 @@ WHERE rp.progress >= 99
       book_id TEXT NOT NULL,
       last_opened_at TEXT DEFAULT CURRENT_TIMESTAMP,
       open_count INTEGER DEFAULT 1,
-      PRIMARY KEY (username, book_id),
-      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      PRIMARY KEY (username, book_id)
     );
 
     CREATE TABLE IF NOT EXISTS favorite_authors (
@@ -2467,26 +2466,70 @@ export function ensureSchemaIndexes({ sync = false } = {}) {
     return;
   }
 
-  function step() {
-    if (i >= indexes.length) {
-      // CREATE INDEX IF NOT EXISTS is cheap when present; ANALYZE on a multi‑GB DB is not.
-      // Only ANALYZE when this boot actually added indexes.
-      if (created > 0) {
-        console.log(`[boot] Создано индексов: ${created} — запускаем ANALYZE в фоне…`);
-        analyzeDatabaseYielding()
-          .then(() => console.log('[boot] ANALYZE завершён после создания индексов.'))
-          .catch((err) => console.warn('[boot] ANALYZE после индексов не удался:', err.message));
-      } else if (booksIndexStatsMissing()) {
-        console.log('[boot] Нет статистики индексов books — ANALYZE по индексам в фоне…');
-        analyzeBooksIndexesYielding()
-          .catch((err) => console.warn('[boot] ANALYZE индексов books не удался:', err.message));
-      }
-      return;
+  // CREATE INDEX IF NOT EXISTS is cheap when present; ANALYZE on a multi‑GB DB is not.
+  // Only ANALYZE when this boot actually added indexes.
+  const finishIndexSetup = (createdCount) => {
+    if (createdCount > 0) {
+      console.log(`[boot] Создано индексов: ${createdCount} — запускаем ANALYZE в фоне…`);
+      analyzeDatabaseInMaintenanceWorker()
+        .then(() => console.log('[boot] ANALYZE завершён после создания индексов.'))
+        .catch((err) => console.warn('[boot] ANALYZE после индексов не удался:', err.message));
+    } else if (booksIndexStatsMissing()) {
+      console.log('[boot] Нет статистики индексов books — ANALYZE по индексам в фоне…');
+      analyzeBooksIndexesYielding()
+        .catch((err) => console.warn('[boot] ANALYZE индексов books не удался:', err.message));
     }
-    createOne();
+  };
+
+  // CREATE INDEX itself is one blocking statement (13.5 s on a 664k-row books table in the
+  // runtime log): yielding only between statements does not help. Ask the maintenance worker
+  // (own connection) to create the missing indexes; fall back to the inline loop only on error.
+  const runInlineIndexCreation = () => new Promise((resolve) => {
+    i = 0;
+    created = 0;
+    beforeCount = indexCountBefore();
+    const step = () => {
+      if (i >= indexes.length) {
+        resolve(created);
+        return;
+      }
+      createOne();
+      setImmediate(step);
+    };
     setImmediate(step);
+  });
+  import('./services/db-maintenance.js')
+    .then(({ runDbMaintenance }) => runDbMaintenance({ type: 'createIndexes', statements: indexes }))
+    .then((result) => {
+      if (result?.errors?.length) {
+        console.warn('[boot] индексы: часть не создана в worker:',
+          result.errors.slice(0, 3).map((item) => item.error).join('; '));
+      }
+      finishIndexSetup(Number(result?.created) || 0);
+    })
+    .catch((err) => {
+      console.warn('[boot] создание индексов в worker не удалось, выполняем в процессе:', err.message);
+      runInlineIndexCreation()
+        .then(finishIndexSetup)
+        .catch((fallbackErr) => console.warn('[boot] индексы в процессе не удались:', fallbackErr.message));
+    });
+}
+
+/*
+ * ANALYZE после создания индексов на большой БД — это десятки секунд блокировки:
+ * analyzeDatabaseYielding уступает цикл только между таблицами, а одна таблица books
+ * молотит 20–60 с и держит writer-lock SQLite. Поэтому запускаем тот же ANALYZE в
+ * db-maintenance worker (как post-index maintenance), а в процесс возвращаемся только
+ * если worker недоступен.
+ */
+async function analyzeDatabaseInMaintenanceWorker() {
+  try {
+    const { runDbMaintenance } = await import('./services/db-maintenance.js');
+    await runDbMaintenance('analyze');
+  } catch (err) {
+    console.warn('[boot] ANALYZE в worker не удался, выполняем в процессе:', err.message);
+    await analyzeDatabaseYielding();
   }
-  step();
 }
 
 // --- Sources CRUD ---

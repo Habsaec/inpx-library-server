@@ -12,6 +12,7 @@ import {
   listGenres, getBookById,
   opdsQuery,
   getAuthorSeriesBooksOpds,
+  countAuthorSeriesBooksOpds,
   getSeriesBooksOpds,
   opdsSearchAuthors,
   searchCatalog,
@@ -21,6 +22,7 @@ import {
   getLibraryView,
   getFollowingNewBooks,
   warmOpdsTitleQuery,
+  warmOpdsQuery,
   getAuthorSeriesGroupsOpds,
   getAuthorStandaloneBooksOpds,
   countSeriesBooksOpds,
@@ -36,7 +38,9 @@ function opdsAuthorKey(name) {
 }
 import { getRecommendedLibraryViewAsync } from '../services/recommendations.js';
 import { effectiveContentLangs } from '../user-content-langs.js';
-import { getUserShelves, getShelfById, getShelfBooks } from '../db.js';
+import {
+  getUserShelves, getSharedShelves, getVisibleShelfById, getVisibleShelfBooks
+} from '../db.js';
 import { listSmartShelves, getSmartShelf, getSmartShelfBooks, warmSmartShelfTotals, warmSmartShelfPage } from '../smart-shelves.js';
 import { opdsPaging } from '../opds-common.js';
 import {
@@ -226,6 +230,14 @@ export function registerOpdsRoutes(app, deps) {
       href: `/opds/user/shelves/${shelf.id}`,
       content: countLabel('book', shelf.bookCount)
     }));
+    for (const shelf of getSharedShelves(username)) {
+      entries.push({
+        id: `shared-shelf-${shelf.id}`,
+        title: `${shelf.name} (${shelf.owner})`,
+        href: `/opds/user/shelves/${shelf.id}`,
+        content: countLabel('book', shelf.bookCount || 0)
+      });
+    }
     // Как на сайте и в приложении: умные полки — в том же списке (иначе при одних умных полках лента пустая).
     await warmSmartShelfTotals(username);
     for (const shelf of listSmartShelves(username, { withPreview: true })) {
@@ -246,9 +258,9 @@ export function registerOpdsRoutes(app, deps) {
     if (!username) return res.status(401).type('text/plain').send(t('api.auth.unauthorized'));
     const shelfId = Number(req.params.id);
     if (!Number.isFinite(shelfId) || shelfId < 1) return res.status(404).type('text/plain').send(t('shelf.notFound'));
-    const shelf = getShelfById(shelfId, username);
+    const shelf = getVisibleShelfById(shelfId, username);
     if (!shelf) return res.status(404).type('text/plain').send(t('shelf.notFound'));
-    const items = getShelfBooks(shelf.id, username);
+    const items = getVisibleShelfBooks(shelf.id, username);
     await attachFlibustaAnnotationsFromShards(items);
     res.type('application/atom+xml; charset=utf-8');
     res.send(renderOpdsBooksFeed(baseUrl(req), { username: req.user?.username,
@@ -281,8 +293,9 @@ export function registerOpdsRoutes(app, deps) {
     if (!shelf) return res.status(404).type('text/plain').send(t('shelf.notFound'));
     const page = safePage(req.query.page);
     const limit = 100;
-    await warmSmartShelfPage(shelf, { page, pageSize: limit });
-    const result = getSmartShelfBooks(shelf, { page, pageSize: limit });
+    const langs = effectiveContentLangs(username);
+    await warmSmartShelfPage(shelf, { page, pageSize: limit, langs });
+    const result = getSmartShelfBooks(shelf, { page, pageSize: limit, langs });
     await attachFlibustaAnnotationsFromShards(result.items);
     res.type('application/atom+xml; charset=utf-8');
     res.send(renderOpdsBooksFeed(baseUrl(req), {
@@ -467,9 +480,16 @@ export function registerOpdsRoutes(app, deps) {
 
     if (seriesQ) {
       const authorName = author.startsWith('=') ? opdsAuthorKey(author.slice(1)) : '';
-      const items = authorName
-        ? getAuthorSeriesBooksOpds(authorName, seriesQ, genre)
-        : getSeriesBooksOpds(seriesQ);
+      if (authorName) {
+        const page = safePage(req.query.page);
+        const limit = 100;
+        const items = getAuthorSeriesBooksOpds(authorName, seriesQ, genre, { limit, offset: (page - 1) * limit });
+        const total = countAuthorSeriesBooksOpds(authorName, seriesQ, genre);
+        await attachFlibustaAnnotationsFromShards(items);
+        res.type('application/atom+xml; charset=utf-8');
+        return res.send(renderOpdsBooksFeed(base, { username: req.user?.username, id: 'search', title: seriesQ, selfPath: req.originalUrl, items, paging: opdsPaging(req.originalUrl, total, page, limit) }));
+      }
+      const items = getSeriesBooksOpds(seriesQ);
       await attachFlibustaAnnotationsFromShards(items);
       res.type('application/atom+xml; charset=utf-8');
       return res.send(renderOpdsBooksFeed(base, { username: req.user?.username, id: 'search', title: seriesQ, selfPath: req.originalUrl, items }));
@@ -507,6 +527,7 @@ export function registerOpdsRoutes(app, deps) {
       entries.push({ id: 'select_genre', title: t('opds.selectGenre'), href: `/opds/genre?from=author` });
     }
 
+    await warmOpdsQuery('authors', author, genre); // genre branch groups catalog × links on the query worker
     const items = opdsQuery('authors', author, 0, genre);
     for (const item of items) {
       if (item.isNav) {
@@ -541,6 +562,7 @@ export function registerOpdsRoutes(app, deps) {
       entries.push({ id: 'select_genre', title: t('opds.selectGenre'), href: `/opds/genre?from=series` });
     }
 
+    await warmOpdsQuery('series', series, genre); // genre branch groups catalog × links on the query worker
     const items = opdsQuery('series', series, 0, genre);
     for (const item of items) {
       if (item.isNav) {

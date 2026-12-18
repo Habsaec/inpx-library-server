@@ -6,6 +6,8 @@ import { createSortKey, normalizeText } from './text-normalize.js';
 import { withGenreNameEn } from './genre-map.js';
 import { invalidateAllRecommendations } from './services/recommendations.js';
 
+const LOCAL_READER_BOOK_ID = /^local:[a-f0-9]{64}$/;
+
 export function createInpxPersonalStore({
   mapBookListRow,
   resolveAuthorName,
@@ -37,6 +39,7 @@ export function createInpxPersonalStore({
     `);
     _stmtRecordHistoryUpsert.run(username, bookId);
     removeWantToRead(username, bookId);
+    touchUserReaderRevision(username, 'reading_history_rev');
   }
 
   let _stmtGetReadHistory = null;
@@ -351,6 +354,14 @@ export function createInpxPersonalStore({
     rating: 'b.lib_rate DESC, b.title_sort ASC'
   };
 
+  function applyListOrder(orderBy, order) {
+    if (order !== 'asc' && order !== 'desc') return orderBy;
+    const firstMatch = orderBy.match(/\b(ASC|DESC)\b/);
+    if (!firstMatch || firstMatch[1] === order.toUpperCase()) return orderBy;
+    return orderBy.replace(/\bASC\b/, '#ASC#').replace(/\bDESC\b/, '#DESC#')
+      .replace('#ASC#', 'DESC').replace('#DESC#', 'ASC');
+  }
+
   let _stmtBookmarksCount = null;
   function getBookmarksCount(username) {
     _stmtBookmarksCount ??= db.prepare(`
@@ -366,8 +377,8 @@ export function createInpxPersonalStore({
   const _stmtBookmarksLimitedBySort = new Map();
   const _stmtBookmarksPagedBySort = new Map();
 
-  function getBookmarksPage(username, { sort = 'date', page = 1, pageSize = 24 } = {}) {
-    const orderBy = _bookmarksOrderMap[sort] || _bookmarksOrderMap.date;
+  function getBookmarksPage(username, { sort = 'date', order = '', page = 1, pageSize = 24 } = {}) {
+    const orderBy = applyListOrder(_bookmarksOrderMap[sort] || _bookmarksOrderMap.date, order);
     const safePage = Math.max(1, Math.floor(Number(page) || 1));
     const safeSize = Math.max(1, Math.min(100, Math.floor(Number(pageSize) || 24)));
     const offset = (safePage - 1) * safeSize;
@@ -438,27 +449,12 @@ export function createInpxPersonalStore({
   }
 
   let _stmtIsSeriesFullyRead = null;
-  function isSeriesFullyRead(username, seriesName) {
+  function isSeriesFullyRead(username, seriesName, langs = null) {
     if (!username || !seriesName) return false;
     const canonical = resolveSeriesCatalogName(String(seriesName));
-    if (!_stmtIsSeriesFullyRead) {
-      _stmtIsSeriesFullyRead = db.prepare(`
-        SELECT
-          (SELECT COUNT(*) FROM active_books ab
-           JOIN book_series bs ON bs.book_id = ab.id
-           JOIN series_catalog sc ON sc.id = bs.series_id
-           WHERE sc.name = ?) AS total,
-          (SELECT COUNT(*) FROM read_books rb
-           JOIN active_books ab ON ab.id = rb.book_id
-           JOIN book_series bs ON bs.book_id = ab.id
-           JOIN series_catalog sc ON sc.id = bs.series_id
-           WHERE rb.username = ? AND sc.name = ?) AS readCount
-      `);
-    }
-    const row = _stmtIsSeriesFullyRead.get(canonical, username, canonical);
-    return row && row.total > 0 && row.readCount >= row.total;
+    const progress = getSeriesReadingProgress(username, canonical, { langs });
+    return Boolean(progress && progress.total > 0 && progress.read >= progress.total);
   }
-
   /**
    * Series reading progress for one user: «Прочитано N из M» and the next unread book in series
    * order. Editions of one volume (same number + title, e.g. FB2 and EPUB, or two languages) count
@@ -743,6 +739,7 @@ export function createInpxPersonalStore({
       deleteTx();
     }
     invalidateReadCache(username);
+    if (removed > 0) touchUserReaderRevision(username, 'read_books_rev');
     return { removed };
   }
 
@@ -877,7 +874,7 @@ export function createInpxPersonalStore({
     let already = 0;
     let missing = 0;
     for (const bookId of unique) {
-      if (!getBookById(bookId)) {
+      if (!getBookById(bookId) && !LOCAL_READER_BOOK_ID.test(bookId)) {
         missing++;
         continue;
       }
@@ -908,8 +905,8 @@ export function createInpxPersonalStore({
   const _stmtReadBooksLimitedBySort = new Map();
   const _stmtReadBooksPagedBySort = new Map();
 
-  function getReadBooksPage(username, { sort = 'date', page = 1, pageSize = 24 } = {}) {
-    const orderBy = _readBooksOrderMap[sort] || _readBooksOrderMap.date;
+  function getReadBooksPage(username, { sort = 'date', order = '', page = 1, pageSize = 24 } = {}) {
+    const orderBy = applyListOrder(_readBooksOrderMap[sort] || _readBooksOrderMap.date, order);
     const safePage = Math.max(1, Math.floor(Number(page) || 1));
     const safeSize = Math.max(1, Math.min(100, Math.floor(Number(pageSize) || 24)));
     const offset = (safePage - 1) * safeSize;

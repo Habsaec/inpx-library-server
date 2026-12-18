@@ -91,8 +91,10 @@ export function createInpxOpdsStore({
   /* Grouped title prefixes: a GROUP BY over every visible book (0.9–1.5 s for the root). The rows are memoized, and
      `warmOpdsTitleQuery` can fill them on the query worker so the OPDS request itself never runs the scan. */
   const _opdsTitleRowsMemo = new Map();
+  let _opdsCacheVersion = 0;
 
   function clearCaches() {
+    _opdsCacheVersion += 1;
     _opdsQueryMemo.clear();
     _alphaIndexMemo.clear();
     _opdsTitleRowsMemo.clear();
@@ -219,14 +221,12 @@ export function createInpxOpdsStore({
     }));
   }
 
-  function opdsSearchFacet(facet, prefix, genre = '') {
+  function opdsSearchFacetSql(facet, prefixKey, genre = '') {
     const conf = {
       authors: { table: 'authors', join: 'book_authors', joinCol: 'author_id' },
       series: { table: 'series_catalog', join: 'book_series', joinCol: 'series_id' }
     }[facet];
-    if (!conf) return [];
-
-    const prefixKey = prefix ? createSortKey(prefix) : '';
+    if (!conf) return null;
     let sql, params;
     if (genre && facet === 'authors') {
       // Same books as the author feed with this genre: every alias (same search name) of the listed spelling.
@@ -262,9 +262,10 @@ export function createInpxOpdsStore({
              ORDER BY c.search_name LIMIT 200`;
       params = [prefixKey, prefixKey + '\uffff'];
     }
+    return { sql, params };
+  }
 
-    const rows = db.prepare(sql).all(...params);
-    // One row per author key (preferredAuthorRowSql) and its count with the aliases — the feed merges them.
+  function mapOpdsSearchFacetRows(facet, rows, genre = '') {
     if (facet === 'authors' && !genre) for (const r of rows) r.bookCount = authorAliasBookCount(r.name, r.bookCount);
     return rows.filter((r) => r.bookCount > 0).map((r) => ({
       id: r.name,
@@ -273,6 +274,87 @@ export function createInpxOpdsStore({
       bookCount: r.bookCount,
       isNav: false
     }));
+  }
+
+  function opdsSearchFacet(facet, prefix, genre = '') {
+    const prefixKey = prefix ? createSortKey(prefix) : '';
+    const query = opdsSearchFacetSql(facet, prefixKey, genre);
+    if (!query) return [];
+    const { sql, params } = query;
+    const rows = db.prepare(sql).all(...params);
+    // One row per author key (preferredAuthorRowSql) and its count with the aliases — the feed merges them.
+    return mapOpdsSearchFacetRows(facet, rows, genre);
+  }
+
+  function opdsFacetGenreRowsSql(facet, prefixKey, effectiveDepth, genre) {
+    const conf = {
+      authors: { table: 'authors', join: 'book_authors', joinCol: 'author_id' },
+      series: { table: 'series_catalog', join: 'book_series', joinCol: 'series_id' }
+    }[facet];
+    if (!conf || !genre) return null;
+    const prefixCond = prefixKey ? 'AND c.search_name >= ? AND c.search_name < ?' : '';
+    const prefixParams = prefixKey ? [prefixKey, prefixKey + '\uffff'] : [];
+    return {
+      sql: `SELECT SUBSTR(c.search_name, 1, ?) AS prefix_val, COUNT(DISTINCT c.id) AS cnt
+             FROM ${conf.table} c
+             JOIN ${conf.join} j ON j.${conf.joinCol} = c.id
+             JOIN active_books b ON b.id = j.book_id
+             JOIN book_genres bg ON bg.book_id = b.id
+             JOIN genres_catalog gc ON gc.id = bg.genre_id AND gc.name IN (${genre.split(',').map(() => '?').join(',')})
+             WHERE c.search_name IS NOT NULL AND c.search_name <> '' ${prefixCond}
+             GROUP BY prefix_val
+             ORDER BY prefix_val`,
+      params: [effectiveDepth, ...genre.split(',').map((g) => g.trim()), ...prefixParams]
+    };
+  }
+
+  function mapOpdsFacetPrefixRows(rows) {
+    return sortOpdsPrefixRows(rows.filter(hasOpdsPrefixValue)).map((r) => ({
+      id: r.prefix_val,
+      title: r.prefix_val.toUpperCase().replace(/ /g, '·'),
+      prefix: r.prefix_val,
+      count: r.cnt,
+      isNav: true
+    }));
+  }
+
+  /** Fills `opdsQuery(facet, prefix, 0, genre)` for authors/series in the query worker, following auto-deepening.
+   *  The genre branch joins catalog × links × active_books × book_genres with COUNT(DISTINCT) and otherwise
+   *  blocks the event loop for hundreds of ms on a large catalog; non-genre queries are cheap indexed counts. */
+  async function warmOpdsQuery(facet, prefix = '', genre = '') {
+    if ((facet !== 'authors' && facet !== 'series') || !genre) return;
+    const memoKey = `${facet}|${prefix}|0|${genre}`;
+    const hit = _opdsQueryMemo.get(memoKey);
+    if (hit && Date.now() - hit.at < OPDS_QUERY_MEMO_TTL_MS) return;
+    const cacheVersion = _opdsCacheVersion;
+    try {
+      const prefixKey = prefix ? createSortKey(prefix) : '';
+      let depth = prefixKey.length + 1;
+      for (let step = 0; step < 6; step += 1) {
+        const query = opdsFacetGenreRowsSql(facet, prefixKey, depth, genre);
+        if (!query) return;
+        const rows = await queryAsync(query.sql, query.params);
+        if (cacheVersion !== _opdsCacheVersion) return;
+        let totalCount = 0;
+        for (const r of rows) totalCount += r.cnt;
+        let items;
+        if (totalCount <= 50) {
+          const facetQuery = opdsSearchFacetSql(facet, prefixKey, genre);
+          if (!facetQuery) return;
+          const detailRows = await queryAsync(facetQuery.sql, facetQuery.params);
+          if (cacheVersion !== _opdsCacheVersion) return;
+          items = mapOpdsSearchFacetRows(facet, detailRows, genre);
+        } else if (prefixKey && rows.length < 10 && depth < 6) {
+          depth += 1;
+          continue;
+        } else {
+          items = mapOpdsFacetPrefixRows(rows);
+        }
+        if (_opdsQueryMemo.size >= 400) _opdsQueryMemo.delete(_opdsQueryMemo.keys().next().value);
+        _opdsQueryMemo.set(memoKey, { rows: items, at: Date.now() });
+        return;
+      }
+    } catch { /* the sync path still works */ }
   }
 
   function opdsQueryUncached(facet, prefix = '', depth = 0, genre = '') {
@@ -296,17 +378,8 @@ export function createInpxOpdsStore({
     const prefixParams = prefixKey ? [prefixKey, prefixKey + '\uffff'] : [];
     let sql, params;
     if (genre) {
-      sql = `SELECT SUBSTR(c.search_name, 1, ?) AS prefix_val, COUNT(DISTINCT c.id) AS cnt
-             FROM ${conf.table} c
-             JOIN ${conf.join} j ON j.${conf.joinCol} = c.id
-             JOIN active_books b ON b.id = j.book_id
-             JOIN book_genres bg ON bg.book_id = b.id
-             JOIN genres_catalog gc ON gc.id = bg.genre_id AND gc.name IN (${genre.split(',').map(() => '?').join(',')})
-             WHERE c.search_name IS NOT NULL AND c.search_name <> '' ${prefixCond}
-             GROUP BY prefix_val
-             ORDER BY prefix_val`;
-      const genreParams = genre.split(',').map((g) => g.trim());
-      params = [effectiveDepth, ...genreParams, ...prefixParams];
+      const query = opdsFacetGenreRowsSql(facet, prefixKey, effectiveDepth, genre);
+      if (query) { sql = query.sql; params = query.params; }
     } else {
       /* book_count > 0 = «has a visible book» (refreshCatalogBookCounts / adjustCatalogCountsForBook). The old
          join author × book_authors × active_books grouped over ~1.5M links took 1.8–3.5 s on every request.
@@ -333,13 +406,7 @@ export function createInpxOpdsStore({
       return opdsQueryUncached(facet, prefix, effectiveDepth + 1, genre);
     }
 
-    return sortOpdsPrefixRows(rows.filter(hasOpdsPrefixValue)).map((r) => ({
-      id: r.prefix_val,
-      title: r.prefix_val.toUpperCase().replace(/ /g, '·'),
-      prefix: r.prefix_val,
-      count: r.cnt,
-      isNav: true
-    }));
+    return mapOpdsFacetPrefixRows(rows);
   }
 
   function opdsQuery(facet, prefix = '', depth = 0, genre = '') {
@@ -475,9 +542,36 @@ export function createInpxOpdsStore({
     return db.prepare(sql).all(...params);
   }
 
-  function getAuthorSeriesBooksOpds(authorName, seriesName, genre = '') {
+  function authorSeriesOpdsWhere(authorName, seriesName, genre = '') {
+    const seriesKey = resolveSeriesCatalogName(String(seriesName || ''));
+    const genreParams = String(genre || '').split(',').map((g) => g.trim()).filter(Boolean);
+    return {
+      seriesKey,
+      genreParams,
+      genreJoin: genreParams.length
+        ? `JOIN book_genres bg ON bg.book_id = b.id
+           JOIN genres_catalog gc ON gc.id = bg.genre_id AND gc.name IN (${genreParams.map(() => '?').join(',')})`
+        : '',
+    };
+  }
+
+  function countAuthorSeriesBooksOpds(authorName, seriesName, genre = '') {
+    const { seriesKey, genreParams, genreJoin } = authorSeriesOpdsWhere(authorName, seriesName, genre);
+    return Number(db.prepare(`
+      SELECT COUNT(DISTINCT b.id) AS n
+      FROM active_books b
+      JOIN book_authors ba ON ba.book_id = b.id
+      JOIN authors a ON a.id = ba.author_id AND ${authorAliasMatchSql('a')}
+      ${genreJoin}
+      WHERE EXISTS (SELECT 1 FROM book_series bs JOIN series_catalog sc ON sc.id = bs.series_id WHERE bs.book_id = b.id AND sc.name = ?)
+    `).get(authorName, ...genreParams, seriesKey)?.n) || 0;
+  }
+
+  function getAuthorSeriesBooksOpds(authorName, seriesName, genre = '', { limit = 500, offset = 0 } = {}) {
     const rankOrder = 'CAST(b.series_no AS INTEGER), b.title';
     const seriesKey = resolveSeriesCatalogName(String(seriesName || ''));
+    const safeLimit = Math.max(1, Math.min(1000, Number(limit) || 500));
+    const safeOffset = Math.max(0, Number(offset) || 0);
     let sql;
     let params;
     if (genre) {
@@ -497,8 +591,8 @@ export function createInpxOpdsStore({
         WHERE EXISTS (SELECT 1 FROM book_series bs JOIN series_catalog sc ON sc.id = bs.series_id WHERE bs.book_id = b.id AND sc.name = ?)
         GROUP BY b.id
         ORDER BY ${rankOrder}
-        LIMIT 500`;
-      params = [authorName, ...genreParams, seriesKey];
+        LIMIT ? OFFSET ?`;
+      params = [authorName, ...genreParams, seriesKey, safeLimit, safeOffset];
     } else {
       sql = `
         SELECT b.id, b.title, b.authors, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.genres,
@@ -512,8 +606,8 @@ export function createInpxOpdsStore({
         LEFT JOIN book_details_cache dc ON dc.book_id = b.id
         WHERE EXISTS (SELECT 1 FROM book_series bs JOIN series_catalog sc ON sc.id = bs.series_id WHERE bs.book_id = b.id AND sc.name = ?)
         ORDER BY ${rankOrder}
-        LIMIT 500`;
-      params = [authorName, seriesKey];
+        LIMIT ? OFFSET ?`;
+      params = [authorName, seriesKey, safeLimit, safeOffset];
     }
     return db.prepare(sql).all(...params);
   }
@@ -630,9 +724,11 @@ export function createInpxOpdsStore({
     opdsQuery,
     getAlphaIndex,
     warmOpdsTitleQuery,
+    warmOpdsQuery,
     opdsSearchAuthors,
     getAuthorBooksOpds,
     getAuthorSeriesBooksOpds,
+    countAuthorSeriesBooksOpds,
     countSeriesBooksOpds,
     getAuthorSeriesGroupsOpds,
     getAuthorStandaloneBooksOpds,

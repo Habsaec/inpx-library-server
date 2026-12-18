@@ -83,10 +83,10 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
   function getAllReaderBookmarks(username, limit = 10) {
     _stmtAllReaderBm ??= db.prepare(`
       SELECT rb.id, rb.book_id AS bookId, rb.position, rb.title AS label, rb.created_at AS createdAt,
-             b.title AS bookTitle, b.authors
+             COALESCE(b.title, rb.book_id) AS bookTitle, COALESCE(b.authors, '') AS authors
       FROM reader_bookmarks rb
-      JOIN active_books b ON b.id = rb.book_id
-      WHERE rb.username = ?
+      LEFT JOIN active_books b ON b.id = rb.book_id
+      WHERE rb.username = ? AND (b.id IS NOT NULL OR rb.book_id LIKE 'local:%')
       ORDER BY rb.created_at DESC
       LIMIT ?
     `);
@@ -99,18 +99,18 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
     const offset = (safePageNum - 1) * size;
     _stmtAllReaderBmPage ??= db.prepare(`
       SELECT rb.id, rb.book_id AS bookId, rb.position, rb.title AS label, rb.created_at AS createdAt,
-             b.title AS bookTitle, b.authors, b.ext
+             COALESCE(b.title, rb.book_id) AS bookTitle, COALESCE(b.authors, '') AS authors, COALESCE(b.ext, '') AS ext
       FROM reader_bookmarks rb
-      JOIN active_books b ON b.id = rb.book_id
-      WHERE rb.username = ?
+      LEFT JOIN active_books b ON b.id = rb.book_id
+      WHERE rb.username = ? AND (b.id IS NOT NULL OR rb.book_id LIKE 'local:%')
       ORDER BY rb.created_at DESC
       LIMIT ? OFFSET ?
     `);
     _stmtAllReaderBmCount ??= db.prepare(`
       SELECT COUNT(*) AS n
       FROM reader_bookmarks rb
-      JOIN active_books b ON b.id = rb.book_id
-      WHERE rb.username = ?
+      LEFT JOIN active_books b ON b.id = rb.book_id
+      WHERE rb.username = ? AND (b.id IS NOT NULL OR rb.book_id LIKE 'local:%')
     `);
     const items = _stmtAllReaderBmPage.all(username, size, offset);
     const total = _stmtAllReaderBmCount.get(username)?.n || 0;
@@ -166,10 +166,10 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
   function getAllReaderAnnotations(username, limit = 10) {
     _stmtAllReaderAnnotations ??= db.prepare(`
       SELECT ra.id, ra.book_id AS bookId, ra.cfi, ra.text, ra.note, ra.color, ra.created_at AS createdAt,
-             b.title AS bookTitle, b.authors
+             COALESCE(b.title, ra.book_id) AS bookTitle, COALESCE(b.authors, '') AS authors
       FROM reader_annotations ra
-      JOIN active_books b ON b.id = ra.book_id
-      WHERE ra.username = ?
+      LEFT JOIN active_books b ON b.id = ra.book_id
+      WHERE ra.username = ? AND (b.id IS NOT NULL OR ra.book_id LIKE 'local:%')
       ORDER BY ra.created_at DESC
       LIMIT ?
     `);
@@ -182,18 +182,18 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
     const offset = (safePageNum - 1) * size;
     _stmtAllReaderAnnPage ??= db.prepare(`
       SELECT ra.id, ra.book_id AS bookId, ra.cfi, ra.text, ra.note, ra.color, ra.created_at AS createdAt,
-             b.title AS bookTitle, b.authors, b.ext
+             COALESCE(b.title, ra.book_id) AS bookTitle, COALESCE(b.authors, '') AS authors, COALESCE(b.ext, '') AS ext
       FROM reader_annotations ra
-      JOIN active_books b ON b.id = ra.book_id
-      WHERE ra.username = ?
+      LEFT JOIN active_books b ON b.id = ra.book_id
+      WHERE ra.username = ? AND (b.id IS NOT NULL OR ra.book_id LIKE 'local:%')
       ORDER BY ra.created_at DESC
       LIMIT ? OFFSET ?
     `);
     _stmtAllReaderAnnCount ??= db.prepare(`
       SELECT COUNT(*) AS n
       FROM reader_annotations ra
-      JOIN active_books b ON b.id = ra.book_id
-      WHERE ra.username = ?
+      LEFT JOIN active_books b ON b.id = ra.book_id
+      WHERE ra.username = ? AND (b.id IS NOT NULL OR ra.book_id LIKE 'local:%')
     `);
     const items = _stmtAllReaderAnnPage.all(username, size, offset);
     const total = _stmtAllReaderAnnCount.get(username)?.n || 0;
@@ -209,9 +209,9 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
     const inBook = oldestFirst || sort === 'title' ? 'ra.created_at ASC, ra.id ASC' : 'ra.created_at DESC, ra.id DESC';
     let orderBy;
     if (group === 'color') {
-      orderBy = `${ANNOTATION_COLOR_RANK_SQL}, ${sort === 'title' ? 'b.title COLLATE NOCASE, ra.created_at ASC, ra.id ASC' : inBook}`;
+      orderBy = `${ANNOTATION_COLOR_RANK_SQL}, ${sort === 'title' ? 'COALESCE(b.title, ra.book_id) COLLATE NOCASE, ra.created_at ASC, ra.id ASC' : inBook}`;
     } else if (sort === 'title') {
-      orderBy = `b.title COLLATE NOCASE, ra.book_id, ${inBook}`;
+      orderBy = `COALESCE(b.title, ra.book_id) COLLATE NOCASE, ra.book_id, ${inBook}`;
     } else {
       orderBy = `${bookEdge(oldestFirst ? 'MIN' : 'MAX')} ${oldestFirst ? 'ASC' : 'DESC'}, ra.book_id, ${inBook}`;
     }
@@ -220,7 +220,8 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
       ? Math.min(ANNOTATION_QUERY_MAX_IDS, Math.floor(limit))
       : Math.min(200, Math.max(1, Math.floor(Number(pageSize) || 50)));
     const offset = limit > 0 ? 0 : (safePageNum - 1) * size;
-    const from = `FROM reader_annotations ra JOIN active_books b ON b.id = ra.book_id WHERE ${where}`;
+    const from = `FROM reader_annotations ra LEFT JOIN active_books b ON b.id = ra.book_id
+      WHERE ${where} AND (b.id IS NOT NULL OR ra.book_id LIKE 'local:%')`;
     const items = db.prepare(`
       SELECT ra.id, ra.book_id AS bookId, ra.cfi, ra.text, ra.note, ra.color, ra.created_at AS createdAt,
              b.title AS bookTitle, b.authors, b.ext
@@ -236,8 +237,8 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
     const { where, params } = annotationFilterSql(username, { bookId, q }, { skipColor: true });
     const rows = db.prepare(`
       SELECT ra.color AS color, COUNT(*) AS n
-      FROM reader_annotations ra JOIN active_books b ON b.id = ra.book_id
-      WHERE ${where}
+      FROM reader_annotations ra LEFT JOIN active_books b ON b.id = ra.book_id
+      WHERE ${where} AND (b.id IS NOT NULL OR ra.book_id LIKE 'local:%')
       GROUP BY ra.color
     `).all(...params);
     const colorCounts = { all: 0 };
@@ -247,11 +248,11 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
       if (row.color in colorCounts) colorCounts[row.color] = row.n;
     }
     const books = db.prepare(`
-      SELECT ra.book_id AS bookId, b.title AS title, COUNT(*) AS n
-      FROM reader_annotations ra JOIN active_books b ON b.id = ra.book_id
-      WHERE ra.username = ?
+      SELECT ra.book_id AS bookId, COALESCE(b.title, ra.book_id) AS title, COUNT(*) AS n
+      FROM reader_annotations ra LEFT JOIN active_books b ON b.id = ra.book_id
+      WHERE ra.username = ? AND (b.id IS NOT NULL OR ra.book_id LIKE 'local:%')
       GROUP BY ra.book_id
-      ORDER BY b.title COLLATE NOCASE
+      ORDER BY COALESCE(b.title, ra.book_id) COLLATE NOCASE
       LIMIT 300
     `).all(username);
     return { colorCounts, books };

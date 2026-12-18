@@ -33,13 +33,20 @@ const DUP_LOSER_ROWS_SQL = `
   SELECT id, COALESCE(title, '') AS title, COALESCE(authors, '') AS authors,
          title_sort, COALESCE(author_sort, '') AS author_sort
   FROM (
-    SELECT id, title, authors, title_sort, author_sort,
+    SELECT b.id, b.title, b.authors, b.title_sort, b.author_sort,
            ROW_NUMBER() OVER (
-             PARTITION BY title_sort, COALESCE(author_sort, '')
+             PARTITION BY b.title_sort, COALESCE(b.author_sort, '')
              ORDER BY ${DUP_RANK_ORDER_SQL}
            ) AS rn
-    FROM active_books
-    WHERE title_sort IS NOT NULL AND title_sort != ''
+    FROM active_books b
+    JOIN (
+      SELECT title_sort, COALESCE(author_sort, '') AS author_sort
+      FROM active_books
+      WHERE title_sort IS NOT NULL AND title_sort != ''
+      GROUP BY title_sort, COALESCE(author_sort, '')
+      HAVING COUNT(*) > 1
+    ) k ON k.title_sort = b.title_sort AND k.author_sort = COALESCE(b.author_sort, '')
+    WHERE b.title_sort IS NOT NULL AND b.title_sort != ''
   ) ranked
   WHERE rn > 1
   UNION
@@ -87,6 +94,38 @@ const DUP_LOSER_ROWS_SQL = `
   WHERE rn > 1
 `;
 
+/* Every active book that belongs to at least one duplicate category (winners included).
+   Used together with DUP_LOSER_ROWS_SQL: totalBooks - willDelete = number of logical groups. */
+const DUP_GROUP_MEMBER_ROWS_SQL = `
+  SELECT a.id FROM active_books a
+  JOIN (
+    SELECT title_sort, COALESCE(author_sort, '') AS author_sort
+    FROM active_books
+    WHERE title_sort IS NOT NULL AND title_sort != ''
+    GROUP BY title_sort, COALESCE(author_sort, '')
+    HAVING COUNT(*) > 1
+  ) k ON k.title_sort = a.title_sort AND k.author_sort = COALESCE(a.author_sort, '')
+  UNION
+  SELECT b.id FROM active_books b
+  JOIN (
+    SELECT lib_id, archive_stem(archive_name) AS stem
+    FROM active_books
+    WHERE lib_id IS NOT NULL AND TRIM(lib_id) != ''
+    GROUP BY lib_id, stem
+    HAVING COUNT(*) > 1 AND COUNT(DISTINCT source_id) > 1
+  ) k ON k.lib_id = b.lib_id AND k.stem = archive_stem(b.archive_name)
+  UNION
+  SELECT b.id FROM active_books b
+  JOIN (
+    SELECT title_sort FROM active_books
+    WHERE title_sort IS NOT NULL AND title_sort != ''
+    GROUP BY title_sort
+    HAVING COUNT(*) = 2
+       AND COUNT(DISTINCT source_id) = 2
+       AND COUNT(DISTINCT COALESCE(author_sort, '')) > 1
+  ) k ON k.title_sort = b.title_sort
+`;
+
 const DUP_SNAPSHOT_KEYS_CTE = `
   dup_keys AS (
     SELECT title_sort, author_sort FROM duplicate_scan_keys
@@ -102,6 +141,7 @@ export function createInpxDuplicatesStore({ readTimedCache, writeTimedCache }) {
   let _dupSummaryCache = null;
   const dupGroupsCache = new Map();
   let _stmtDupSummary = null;
+  let _stmtDupSingleSummary = null;
   let _stmtDupLibSummary = null;
   let _stmtDupTitlePairSummary = null;
   let _stmtDupAuthorTotal = null;
@@ -122,48 +162,36 @@ export function createInpxDuplicatesStore({ readTimedCache, writeTimedCache }) {
     if (_dupSummaryCache && Date.now() < _dupSummaryCache.expiresAt) {
       return _dupSummaryCache.value;
     }
-    _stmtDupSummary ??= db.prepare(`
-      SELECT COALESCE(SUM(c), 0) AS totalBooks, COUNT(*) AS totalGroups
-      FROM (
-        SELECT COUNT(*) AS c FROM active_books
-        WHERE title_sort IS NOT NULL AND title_sort != ''
-        GROUP BY title_sort, COALESCE(author_sort, '')
-        HAVING COUNT(*) > 1
-      )
-    `);
-    const ta = _stmtDupSummary.get() || { totalBooks: 0, totalGroups: 0 };
     const enabledSources = Number(db.prepare('SELECT COUNT(*) AS c FROM sources WHERE enabled = 1').get()?.c) || 0;
-    let lib = { totalBooks: 0, totalGroups: 0 };
-    let pairs = { totalBooks: 0, totalGroups: 0 };
-    if (enabledSources >= 2) {
-      _stmtDupLibSummary ??= db.prepare(`
-        SELECT COALESCE(SUM(c), 0) AS totalBooks, COUNT(*) AS totalGroups
-        FROM (
-          SELECT COUNT(*) AS c FROM active_books
-          WHERE lib_id IS NOT NULL AND TRIM(lib_id) != ''
-          GROUP BY lib_id, archive_stem(archive_name)
-          HAVING COUNT(*) > 1 AND COUNT(DISTINCT source_id) > 1
-        )
-      `);
-      _stmtDupTitlePairSummary ??= db.prepare(`
+    if (enabledSources < 2) {
+      /* With one enabled source only title+author groups exist; keep the old cheap aggregate
+         instead of the cross-source UNION/window scans. */
+      _stmtDupSingleSummary ??= db.prepare(`
         SELECT COALESCE(SUM(c), 0) AS totalBooks, COUNT(*) AS totalGroups
         FROM (
           SELECT COUNT(*) AS c FROM active_books
           WHERE title_sort IS NOT NULL AND title_sort != ''
-          GROUP BY title_sort
-          HAVING COUNT(*) = 2
-             AND COUNT(DISTINCT source_id) = 2
-             AND COUNT(DISTINCT COALESCE(author_sort, '')) > 1
+          GROUP BY title_sort, COALESCE(author_sort, '')
+          HAVING COUNT(*) > 1
         )
       `);
-      lib = _stmtDupLibSummary.get() || lib;
-      pairs = _stmtDupTitlePairSummary.get() || pairs;
+      const single = _stmtDupSingleSummary.get() || { totalBooks: 0, totalGroups: 0 };
+      const totalBooks = Math.max(0, Number(single.totalBooks) || 0);
+      const totalGroups = Math.max(0, Number(single.totalGroups) || 0);
+      const value = { totalBooks, totalGroups, willDelete: Math.max(0, totalBooks - totalGroups) };
+      _dupSummaryCache = { value, expiresAt: Date.now() + DUP_SUMMARY_TTL_MS };
+      return value;
     }
-    const totalGroups = (Number(ta.totalGroups) || 0) + (Number(lib.totalGroups) || 0) + (Number(pairs.totalGroups) || 0);
-    const totalBooks = (Number(ta.totalBooks) || 0) + (Number(lib.totalBooks) || 0) + (Number(pairs.totalBooks) || 0);
-    const willDelete = Math.max(0, (Number(ta.totalBooks) || 0) - (Number(ta.totalGroups) || 0))
-      + Math.max(0, (Number(lib.totalBooks) || 0) - (Number(lib.totalGroups) || 0))
-      + Math.max(0, (Number(pairs.totalBooks) || 0) - (Number(pairs.totalGroups) || 0));
+    _stmtDupSummary ??= db.prepare(`
+      SELECT (SELECT COUNT(*) FROM (${DUP_GROUP_MEMBER_ROWS_SQL})) AS totalBooks,
+             (SELECT COUNT(*) FROM (${DUP_LOSER_ROWS_SQL})) AS willDelete
+    `);
+    /* Count exactly the rows autoCleanDuplicates will hide (the three categories UNION-deduped);
+       totalBooks counts distinct books in those groups (winners included), so groups = books - losers. */
+    const summary = _stmtDupSummary.get() || { totalBooks: 0, willDelete: 0 };
+    const willDelete = Math.max(0, Number(summary.willDelete) || 0);
+    const totalBooks = Math.max(willDelete, Number(summary.totalBooks) || 0);
+    const totalGroups = Math.max(0, totalBooks - willDelete);
     const value = { totalBooks, totalGroups, willDelete };
     _dupSummaryCache = { value, expiresAt: Date.now() + DUP_SUMMARY_TTL_MS };
     return value;
@@ -199,7 +227,7 @@ export function createInpxDuplicatesStore({ readTimedCache, writeTimedCache }) {
   function getDuplicateGroups({ page = 1, pageSize = 50, filter = '' } = {}) {
     const needle = createSortKey(filter);
     const hasFilter = needle ? 1 : 0;
-    const safePage = Math.max(1, Math.floor(Number(page) || 1));
+    const safePage = Math.min(1_000_000_000, Math.max(1, Math.floor(Number(page) || 1)));
     const safePageSize = Math.max(1, Math.min(200, Math.floor(Number(pageSize) || 50)));
     const offset = (safePage - 1) * safePageSize;
     if (!getDuplicateScanMeta()) return { total: 0, groups: [], scanned: false };
@@ -307,6 +335,7 @@ export function createInpxDuplicatesStore({ readTimedCache, writeTimedCache }) {
         ${DUP_LOSER_ROWS_SQL}
       `);
       const total = Number(db.prepare('SELECT COUNT(*) AS c FROM dup_losers').get()?.c) || 0;
+      const totalBooksBefore = Number(db.prepare(`SELECT COUNT(*) AS c FROM (${DUP_GROUP_MEMBER_ROWS_SQL})`).get()?.c) || 0;
       report('rank', { percent: 48, total, deleted: 0 });
       await yieldLoop();
 
@@ -327,11 +356,7 @@ export function createInpxDuplicatesStore({ readTimedCache, writeTimedCache }) {
           reason = 'auto_clean',
           suppressed_at = CURRENT_TIMESTAMP
       `);
-      const groupsCleaned = db.prepare(`
-        SELECT COUNT(*) AS c FROM (
-          SELECT 1 FROM dup_losers GROUP BY title_sort, author_sort
-        )
-      `).get()?.c || 0;
+      const groupsCleaned = Math.max(0, totalBooksBefore - totalDeleted);
       report('suppress', { percent: 72, total, deleted: totalDeleted, groups: groupsCleaned });
       await yieldLoop();
 
@@ -366,6 +391,7 @@ export function createInpxDuplicatesStore({ readTimedCache, writeTimedCache }) {
 
   function resetStatements() {
     _stmtDupSummary = null;
+    _stmtDupSingleSummary = null;
     _dupSummaryCache = null;
     _stmtDupLibSummary = null;
     _stmtDupTitlePairSummary = null;

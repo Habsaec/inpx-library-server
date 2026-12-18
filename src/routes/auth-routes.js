@@ -2,11 +2,11 @@
  * Маршруты аутентификации: login, logout, register, profile.
  */
 import { readingDay } from '../db/reading-time.js';
-import { config } from '../config.js';
 import { t, tp, translateKnownErrorMessage } from '../i18n.js';
 import { requireWebAuth, invalidateSessionUserCache } from '../middleware/auth.js';
 import { verifyPassword, timingSafeStringEqual } from '../auth.js';
 import { createSessionValue, csrfTokenForSession } from '../services/session.js';
+import { sessionCookieOptions } from '../services/session-cookie.js';
 import { isRateLimited, registerFailedLogin, clearLoginAttempts, getClientKey, isPasswordResetRateLimited, registerPasswordResetAttempt } from '../services/rate-limiter.js';
 import { DUMMY_PASSWORD_HASH } from '../constants.js';
 import { getIndexStatus } from '../inpx.js';
@@ -61,15 +61,7 @@ function safeCatalogViewReturn(value) {
 }
 
 /** Secure-cookie на голом HTTP по LAN браузер молча выбрасывает: вход в журнале есть, сессии нет. */
-function sessionCookieOptions(req) {
-  const https = Boolean(req.secure || req.protocol === 'https');
-  return {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: Boolean(config.sessionSecureCookie) && https,
-    maxAge: config.sessionMaxAgeMs,
-  };
-}
+
 import {
   renderLogin, renderAdminLogin, renderRegister, renderProfile, renderProfileSettings,
   renderForgotPassword, renderResetPassword,
@@ -216,27 +208,28 @@ export function registerAuthRoutes(app, deps) {
   });
 
   app.post('/login', (req, res) => {
-    if (isRateLimited(req)) {
+    const { username, password } = req.body;
+    const loginName = String(username || '').trim();
+    if (isRateLimited(req, loginName)) {
       logSystemEvent('warn', 'auth', 'login rate limit triggered', { client: getClientKey(req) });
       return res.status(429).send(renderLogin(t('auth.rateLimitLogin'), loginPageOptions()));
     }
 
-    const { username, password } = req.body;
-    const user = getUserByUsername(String(username || '').trim());
+    const user = getUserByUsername(loginName);
     const passwordValid = verifyPassword(password, user?.passwordHash || DUMMY_PASSWORD_HASH);
     if (!user || !passwordValid) {
-      registerFailedLogin(req);
+      registerFailedLogin(req, loginName);
       logSystemEvent('warn', 'auth', 'login failed', { client: getClientKey(req), username: String(username || '') });
       return res.status(401).send(renderLogin(t('auth.invalidCredentials'), loginPageOptions()));
     }
 
     if (user.blocked) {
-      registerFailedLogin(req);
+      registerFailedLogin(req, loginName);
       logSystemEvent('warn', 'auth', 'blocked user login attempt', { client: getClientKey(req), username: user.username });
       return res.status(403).send(renderLogin(t('auth.accountBlocked'), loginPageOptions()));
     }
 
-    clearLoginAttempts(req);
+    clearLoginAttempts(req, loginName);
     invalidateSessionUserCache(user.username);
     const freshUser = getUserByUsername(user.username);
     logSystemEvent('info', 'auth', 'login successful', { client: getClientKey(req), username: user.username, role: user.role });
@@ -245,34 +238,30 @@ export function registerAuthRoutes(app, deps) {
   });
 
   app.post('/admin/login', (req, res) => {
-    if (isRateLimited(req)) {
+    const { username, password } = req.body;
+    const loginName = String(username || '').trim();
+    if (isRateLimited(req, loginName)) {
       logSystemEvent('warn', 'auth', 'admin login rate limit triggered', { client: getClientKey(req) });
       return res.status(429).send(renderAdminLogin(t('auth.rateLimitLogin')));
     }
 
-    const { username, password } = req.body;
-    const user = getUserByUsername(String(username || '').trim());
+    const user = getUserByUsername(loginName);
     const passwordValid = verifyPassword(password, user?.passwordHash || DUMMY_PASSWORD_HASH);
     if (!user || user.role !== 'admin' || !passwordValid) {
-      registerFailedLogin(req);
+      registerFailedLogin(req, loginName);
       logSystemEvent('warn', 'auth', 'admin login failed', { client: getClientKey(req), username: String(username || '') });
       return res.status(401).send(renderAdminLogin(t('auth.adminRequired')));
     }
 
     if (user.blocked) {
-      registerFailedLogin(req);
+      registerFailedLogin(req, loginName);
       logSystemEvent('warn', 'auth', 'blocked admin login attempt', { client: getClientKey(req), username: user.username });
       return res.status(403).send(renderAdminLogin(t('auth.accountBlockedShort')));
     }
 
-    clearLoginAttempts(req);
+    clearLoginAttempts(req, loginName);
     logSystemEvent('info', 'auth', 'admin login successful', { client: getClientKey(req), username: user.username, role: user.role });
-    res.cookie('session', createSessionValue(user.username, user.sessionGen || 0), {
-      httpOnly: true,
-      sameSite: 'lax',
-      ...sessionCookieOptions(req),
-      maxAge: config.sessionMaxAgeMs
-    });
+    res.cookie('session', createSessionValue(user.username, user.sessionGen || 0), sessionCookieOptions(req));
     res.redirect('/admin');
   });
 
@@ -400,12 +389,7 @@ export function registerAuthRoutes(app, deps) {
     try {
       const user = createUser({ username: req.body.username, password: req.body.password });
       logSystemEvent('info', 'auth', 'user registered', { username: user.username });
-      res.cookie('session', createSessionValue(user.username, user.sessionGen || 0), {
-        httpOnly: true,
-        sameSite: 'lax',
-        ...sessionCookieOptions(req),
-        maxAge: config.sessionMaxAgeMs
-      });
+      res.cookie('session', createSessionValue(user.username, user.sessionGen || 0), sessionCookieOptions(req));
       res.redirect('/');
     } catch (error) {
       registerFailedLogin(req);
@@ -498,6 +482,7 @@ export function registerAuthRoutes(app, deps) {
       const picked = normalizeContentLangList(req.body.contentLangs).filter((code) => available.includes(code));
       const stored = !picked.length || picked.length === available.length ? [] : picked;
       setUserContentLangs(req.user.username, stored);
+      invalidateUserPageCaches(req.user.username);
       res.send(renderSettingsPage(req, t('profile.contentLangsSaved'), req.csrfToken || '', 'view'));
     } catch (error) {
       res.status(500).send(renderSettingsPage(req, translateKnownErrorMessage(error.message), req.csrfToken || '', 'view'));
@@ -587,12 +572,7 @@ export function registerAuthRoutes(app, deps) {
       changePassword(req.user.username, newPassword);
       invalidateSessionUserCache(req.user.username);
       const freshUser = getUserByUsername(req.user.username);
-      res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), {
-        httpOnly: true,
-        sameSite: 'lax',
-        ...sessionCookieOptions(req),
-        maxAge: config.sessionMaxAgeMs
-      });
+      res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
       logSystemEvent('info', 'auth', 'password changed', { username: req.user.username });
       const okMsg = hasLocal ? t('profile.passwordChanged') : t('profile.passwordSet');
       const nextCsrf = csrfTokenForSession(freshUser.username, freshUser.sessionGen || 0);

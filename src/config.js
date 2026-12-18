@@ -221,13 +221,15 @@ function resolvePerfProfile() {
   const sqliteCacheSizeMb = parseEnvInt('SQLITE_CACHE_SIZE_MB', process.env.SQLITE_CACHE_SIZE_MB, defaultCache, { min: 8, max: 2048 });
   const sqliteMmapSizeMb = parseEnvInt('SQLITE_MMAP_SIZE_MB', process.env.SQLITE_MMAP_SIZE_MB, defaultMmap, { min: 0, max: 2048 });
   /* WAL auto-checkpoint: коммит, переваливший порог, сам запускает PASSIVE checkpoint на этом
-     соединении (main thread). На медленном диске это секунды; 0 отключает autocheckpoint
-     (периодический checkpoint в worker остаётся), большое значение откладывает его в «одну
-     огромную» операцию — поэтому дефолт не меняем, но даём env для A/B и диагностики. */
-  const sqliteWalAutocheckpoint = parseEnvInt('SQLITE_WAL_AUTOCHECKPOINT', process.env.SQLITE_WAL_AUTOCHECKPOINT, 1000, { min: 0, max: 1_000_000 });
+     соединении (main thread). На медленном диске это секунды: в runtime.log ~3 с stall шли
+     сразу после записи system_event, ровно как worker-checkpoint того же WAL. По умолчанию
+     autocheckpoint выключен (0) — WAL убирает периодический PASSIVE checkpoint в worker
+     (schedulePeriodicWalCheckpoint) и post-index maintenance; env SQLITE_WAL_AUTOCHECKPOINT
+     задаёт порог, если он нужен. */
+  const sqliteWalAutocheckpoint = parseEnvInt('SQLITE_WAL_AUTOCHECKPOINT', process.env.SQLITE_WAL_AUTOCHECKPOINT, 0, { min: 0, max: 1_000_000 });
 
   console.log(`[perf] profile: ${profileLabel} (RAM: ${totalMemMb} MB, cache: ${sqliteCacheSizeMb} MB, mmap: ${sqliteMmapSizeMb} MB)`);
-  if (sqliteWalAutocheckpoint !== 1000) {
+  if (sqliteWalAutocheckpoint !== 0) {
     console.log(`[perf] WAL autocheckpoint = ${sqliteWalAutocheckpoint} (SQLITE_WAL_AUTOCHECKPOINT)`);
   }
 

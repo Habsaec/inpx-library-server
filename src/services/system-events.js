@@ -8,6 +8,22 @@ import { emitRuntimeLog } from './runtime-logs.js';
 
 const systemEventSubscribers = new Set();
 const MAX_EVENT_SUBSCRIBERS = 50;
+const SYSTEM_EVENT_DETAILS_MAX_CHARS = 4096;
+
+/** Bound attacker-controlled event details before they enter the runtime log or system_events. */
+function boundSystemEventDetails(details) {
+  if (!details) return details;
+  let text;
+  try {
+    text = typeof details === 'string' ? details : JSON.stringify(details);
+  } catch {
+    text = String(details);
+  }
+  if (typeof text !== 'string') text = String(text ?? '');
+  if (text.length <= SYSTEM_EVENT_DETAILS_MAX_CHARS) return details;
+  if (typeof details === 'string') return `${text.slice(0, SYSTEM_EVENT_DETAILS_MAX_CHARS)}…`;
+  return { truncated: true, preview: `${text.slice(0, SYSTEM_EVENT_DETAILS_MAX_CHARS - 128)}…` };
+}
 
 function pad2(value) {
   return String(value).padStart(2, '0');
@@ -58,6 +74,7 @@ function publishSystemEvent(event) {
 }
 
 export function logSystemEvent(level, category, message, details = '') {
+  details = boundSystemEventDetails(details);
   try {
     const det = details ? (typeof details === 'string' ? details : JSON.stringify(details)) : '';
     const objectDetails = typeof details === 'object' && details !== null;

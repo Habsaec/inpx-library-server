@@ -13,7 +13,7 @@ import { getVisibleShelfById, getVisibleShelfBooks, recordUserDownload } from '.
 import { invalidateRecommendationsCache } from '../services/recommendations.js';
 import { getBookById, getBooksByIds, getAllBookIdsByFacet } from '../inpx.js';
 import { logSystemEvent } from '../services/system-events.js';
-import { resolveDownload } from '../conversion.js';
+import { resolveDownload, getAvailableDownloadFormats } from '../conversion.js';
 import { contentDispositionAttachment } from '../download-filename.js';
 import { rememberKosyncDocument, kosyncFormatFromFileName } from '../kosync.js';
 
@@ -160,6 +160,15 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     if (batchDownloadLocks.has(lockKey)) {
       return res.status(429).send(t('api.batch.downloadInProgress'));
     }
+    const booksMap = getBooksByIds(bookIds);
+    /* Fail before any archive bytes are sent: if even one selected book has no enabled
+       delivery format, stream-global failure would otherwise cut a partially written ZIP. */
+    if (bookIds.some((id) => {
+      const book = booksMap.get(id);
+      return book && getAvailableDownloadFormats(book).length === 0;
+    })) {
+      return res.status(400).send(t('api.download.formatDisabled'));
+    }
     batchDownloadLocks.add(lockKey);
 
     const perBookZip = parsePerBookZip(req);
@@ -241,7 +250,6 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     const envWorkers = Math.max(1, Math.min(20, envWorkerRaw || defaultWorkers));
     const workerCount = Math.max(1, Math.min(envWorkers, bookIds.length));
     const sourceExtStats = Object.create(null);
-    const booksMap = getBooksByIds(bookIds);
     let fatalError = null;
     const workers = Array.from({ length: workerCount }, async () => {
       for (;;) {
@@ -267,6 +275,7 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
           const download = await resolveDownload(book, format || undefined);
           totalResolveMs += Date.now() - tResolve;
           if (aborted) return;
+          if (fatalError) { releaseSlot(); return; }
 
           const folder = zipSeriesFolderName(book);
           let fileName = sanitizeZipEntryName(download.fileName, `book-${bookId}.${download.format || 'fb2'}`);
@@ -303,6 +312,11 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
         } catch (error) {
           if (!appended) releaseSlot();
           if (error?.code === 'FB2CNG_NOT_CONFIGURED') {
+            fatalError = error;
+            cursor = bookIds.length;
+            return;
+          }
+          if (error?.code === 'DOWNLOAD_FORMAT_DISABLED') {
             fatalError = error;
             cursor = bookIds.length;
             return;
@@ -363,6 +377,10 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     }
     if (error?.code === 'FB2CNG_NOT_CONFIGURED') {
       if (!res.headersSent) return res.status(503).send(t('api.email.err.converterMissing'));
+      return res.end();
+    }
+    if (error?.code === 'DOWNLOAD_FORMAT_DISABLED') {
+      if (!res.headersSent) return res.status(400).send(t('api.download.formatDisabled'));
       return res.end();
     }
     if (!res.headersSent) next(error);
@@ -485,6 +503,9 @@ export function registerDownloadRoutes(app) {
     } catch (error) {
       if (error?.code === 'FB2CNG_NOT_CONFIGURED') {
         return res.status(503).send(t('api.email.err.converterMissing'));
+      }
+      if (error?.code === 'DOWNLOAD_FORMAT_DISABLED') {
+        return res.status(400).send(t('api.download.formatDisabled'));
       }
       next(error);
     }

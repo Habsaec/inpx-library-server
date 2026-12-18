@@ -6,6 +6,7 @@ import {
 } from '../../services/system-events.js';
 import { getRecentRuntimeLogs, subscribeRuntimeLogs, getRuntimeLogFilePath } from '../../services/runtime-logs.js';
 import { markStreamingResponse } from '../../services/perf-metrics.js';
+import { createSseWriter } from '../../services/sse-writer.js';
 import { getIndexStatus } from '../../inpx.js';
 import { SYSTEM_EVENTS_MAX_COUNT } from '../../constants.js';
 
@@ -66,21 +67,21 @@ export function registerAdminMonitoringRoutes(app, { getOperationsSnapshot, getS
     };
 
     res.on('error', cleanup);
+    res.on('close', cleanup);
     req.on('close', cleanup);
 
-    try {
-      res.write(`data: ${JSON.stringify({ type: 'snapshot', events: initial.items, total: initial.total })}\n\n`);
-    } catch { cleanup(); return; }
+    const sse = createSseWriter(res, cleanup);
+    if (!sse.write(`data: ${JSON.stringify({ type: 'snapshot', events: initial.items, total: initial.total })}\n\n`)) {
+      return;
+    }
 
     unsubscribe = subscribeSystemEvents((event) => {
       if (filters.level && event.level !== filters.level) return;
       if (filters.category && event.category !== filters.category) return;
-      try {
-        res.write(`data: ${JSON.stringify({ type: 'event', event })}\n\n`);
-      } catch { cleanup(); }
+      sse.write(`data: ${JSON.stringify({ type: 'event', event })}\n\n`);
     });
     heartbeat = setInterval(() => {
-      try { res.write(': ping\n\n'); } catch { cleanup(); }
+      sse.write(': ping\n\n');
     }, 15000);
   });
 
@@ -108,19 +109,19 @@ export function registerAdminMonitoringRoutes(app, { getOperationsSnapshot, getS
     };
 
     res.on('error', cleanup);
+    res.on('close', cleanup);
     req.on('close', cleanup);
 
-    try {
-      res.write(`data: ${JSON.stringify({ type: 'snapshot', logs: getRecentRuntimeLogs(limit) })}\n\n`);
-    } catch { cleanup(); return; }
+    const sse = createSseWriter(res, cleanup);
+    if (!sse.write(`data: ${JSON.stringify({ type: 'snapshot', logs: getRecentRuntimeLogs(limit) })}\n\n`)) {
+      return;
+    }
 
     unsubscribe = subscribeRuntimeLogs((entry) => {
-      try {
-        res.write(`data: ${JSON.stringify({ type: 'log', entry })}\n\n`);
-      } catch { cleanup(); }
+      sse.write(`data: ${JSON.stringify({ type: 'log', entry })}\n\n`);
     });
     heartbeat = setInterval(() => {
-      try { res.write(': ping\n\n'); } catch { cleanup(); }
+      sse.write(': ping\n\n');
     }, 15000);
   });
 

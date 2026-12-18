@@ -115,11 +115,11 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
     let series = [];
     let total = 0;
     if (view === 'books') {
-      const result = getBookmarksPage(username, { sort, page, pageSize });
+      const result = getBookmarksPage(username, { sort, order, page, pageSize });
       books = result.items;
       total = result.total;
     } else if (view === 'read') {
-      const result = getReadBooksPage(username, { sort, page, pageSize });
+      const result = getReadBooksPage(username, { sort, order, page, pageSize });
       readBooks = result.items;
       total = result.total;
     } else if (view === 'authors') {

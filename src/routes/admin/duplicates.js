@@ -11,6 +11,7 @@ import {
   previewAutoClean, invalidateDuplicatesCache, getDuplicateScanMeta, runDuplicateScan
 } from '../../inpx.js';
 import { asyncHandler } from '../../utils/async-handler.js';
+import { safePage } from '../../utils/safe-int.js';
 
 export function registerAdminDuplicatesRoutes(app, { operationsState, getCachedStats, renderAdminDuplicates }) {
   function serializeDupCleanProgress() {
@@ -50,7 +51,7 @@ export function registerAdminDuplicatesRoutes(app, { operationsState, getCachedS
   });
 
   app.get('/api/admin/duplicates', requireAdminApi, (req, res) => {
-    const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const page = safePage(req.query.page);
     const pageSize = 50;
     const filter = String(req.query.filter || '').trim();
     const cleanProgress = serializeDupCleanProgress();
@@ -170,7 +171,7 @@ export function registerAdminDuplicatesRoutes(app, { operationsState, getCachedS
   }));
 
   app.get('/api/admin/suppressed', requireAdminApi, (req, res) => {
-    const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const page = safePage(req.query.page);
     const filter = String(req.query.filter || '').trim();
     const cleanProgress = serializeDupCleanProgress();
     if (cleanProgress.running) {

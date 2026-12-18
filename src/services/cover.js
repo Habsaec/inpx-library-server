@@ -66,7 +66,16 @@ export function getCoverQuality() {
 const COVER_THUMB_CACHE_TTL_MS = 30 * 60_000;
 const COVER_THUMB_DISK_TTL_MS = config.coverThumbDiskTtlDays * 24 * 60 * 60_000;
 const COVER_THUMB_DISK_DIR = path.join(config.dataDir, 'cover-thumb-cache');
+const COVER_THUMB_CACHE_MAX_ENTRIES = Math.max(
+  1,
+  Number.parseInt(String(process.env.COVER_THUMB_CACHE_MAX_ENTRIES || ''), 10) || 4000
+);
+const COVER_THUMB_CACHE_MAX_BYTES = Math.max(
+  1024,
+  Number.parseInt(String(process.env.COVER_THUMB_CACHE_MAX_BYTES || ''), 10) || 64 * 1024 * 1024
+);
 const coverThumbCache = new Map();
+let coverThumbCacheBytes = 0;
 let coverThumbDiskReady = false;
 
 export function detectImageMimeFromBuffer(buf) {
@@ -132,6 +141,7 @@ export function getCachedCoverThumb(bookId) {
   if (!item) return null;
   if (Date.now() - item.ts > COVER_THUMB_CACHE_TTL_MS) {
     coverThumbCache.delete(key);
+    coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (item.bytes || 0));
     return null;
   }
   // LRU promotion: move to end of insertion order
@@ -143,16 +153,40 @@ export function getCachedCoverThumb(bookId) {
 /** Drop every in-process thumbnail; disk cache and DB rows are handled separately. */
 export function clearCoverThumbMemoryCache() {
   coverThumbCache.clear();
+  coverThumbCacheBytes = 0;
 }
 
 export function setCachedCoverThumb(bookId, contentType, data) {
   const key = String(bookId || '').trim();
   if (!key || !data?.length) return;
-  coverThumbCache.set(key, { contentType, data, ts: Date.now() });
-  if (coverThumbCache.size > 4000) {
-    const oldest = coverThumbCache.keys().next().value;
-    coverThumbCache.delete(oldest);
+  const previous = coverThumbCache.get(key);
+  if (previous) {
+    coverThumbCache.delete(key);
+    coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (previous.bytes || 0));
   }
+  const bytes = Number(data.byteLength ?? data.length) || 0;
+  /* A single oversized cover (e.g. the original returned when sharp failed) must not empty
+     the cache or blow the budget: skip it, the disk cache still holds it. */
+  if (!bytes || bytes > COVER_THUMB_CACHE_MAX_BYTES) return;
+  coverThumbCache.set(key, { contentType, data, ts: Date.now(), bytes });
+  coverThumbCacheBytes += bytes;
+  while (coverThumbCache.size > COVER_THUMB_CACHE_MAX_ENTRIES || coverThumbCacheBytes > COVER_THUMB_CACHE_MAX_BYTES) {
+    const oldest = coverThumbCache.keys().next().value;
+    if (oldest === undefined) break;
+    const oldestItem = coverThumbCache.get(oldest);
+    coverThumbCache.delete(oldest);
+    coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (oldestItem?.bytes || 0));
+  }
+}
+
+/** In-memory thumbnail diagnostics (bounded by entries and bytes; disk cache has its own GC). */
+export function getCoverThumbMemoryCacheStats() {
+  return {
+    entries: coverThumbCache.size,
+    bytes: coverThumbCacheBytes,
+    maxEntries: COVER_THUMB_CACHE_MAX_ENTRIES,
+    maxBytes: COVER_THUMB_CACHE_MAX_BYTES
+  };
 }
 
 function ensureCoverThumbDiskDir() {
@@ -217,6 +251,8 @@ export function invalidateCoverThumbCaches(bookId) {
   deleteCoverTone(key); // the color / placeholder came from this cover
 
   for (const k of [key, coverThumbCacheKey(key, true)]) {
+    const cached = coverThumbCache.get(k);
+    if (cached) coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (cached.bytes || 0));
     coverThumbCache.delete(k);
     try {
       ensureCoverThumbDiskDir();

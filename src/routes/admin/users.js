@@ -1,11 +1,12 @@
 import { t, tp, translateKnownErrorMessage } from '../../i18n.js';
 import { requireAdminWeb, invalidateSessionUserCache } from '../../middleware/auth.js';
 import { logSystemEvent } from '../../services/system-events.js';
+import { invalidateUserPageCaches } from '../../services/cache.js';
 import {
   getUserByUsername, upsertUser, updateUser, deleteUser, blockUser, unblockUser,
   getUserByTelegramId, normalizeTelegramId, setUserTelegramId, setUserTelegramBotAllowed,
   setUserEreaderEmailAllowed, setUserEreaderEmail, getEreaderEmail, setUserAccountEmail,
-  assertAccountEmailAvailable
+  assertAccountEmailAvailable, invalidateReadCache
 } from '../../db.js';
 
 function lastFormFieldValue(value) {
@@ -163,6 +164,11 @@ export function registerAdminUsersRoutes(app) {
       }
       deleteUser(username);
       invalidateSessionUserCache(username);
+      /* A re-created same-name user must not inherit the deleted one's process-local state:
+         read ids/series memo and username-keyed page/recs/following caches would otherwise
+         survive until their TTL. */
+      invalidateReadCache(username);
+      invalidateUserPageCaches(username);
       logSystemEvent('info', 'auth', 'user deleted', { actor: req.user.username, username });
       res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashDeleted', { username })));
     } catch (error) {

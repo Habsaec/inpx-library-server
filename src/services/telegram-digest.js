@@ -16,6 +16,7 @@ import { logSystemEvent } from './system-events.js';
 const CHECK_INTERVAL_MS = 60 * 60_000;
 const DIGEST_HOUR = 10;
 const DIGEST_MAX = 10;
+const DIGEST_MAX_ATTEMPTS = 5;
 
 let timer = null;
 let running = false;
@@ -85,32 +86,94 @@ export async function runTelegramDigest({ now = new Date(), force = false, send 
     `).all();
     for (const row of rows) {
       const state = readState(row.username);
-      if (!force && state.week === week) continue;
+      const continuing = state.complete === false;
+      if (!force && state.week === week && !continuing) continue;
+      const coveredSince = window.maxStamp || window.maxDate;
+      if (continuing && (Number(state.attempts) || 0) >= DIGEST_MAX_ATTEMPTS) {
+        /* A permanently failing card must not be retried every hour/week forever. */
+        setMeta(digestKey(row.username), JSON.stringify({
+          week: state.week || week, since: state.coveredSince || coveredSince, complete: true, capped: true
+        }));
+        logSystemEvent('warn', 'telegram-bot', 'weekly digest retry cap reached', {
+          user: row.username, attempts: Number(state.attempts) || 0
+        });
+        continue;
+      }
+      const attempts = continuing ? (Number(state.attempts) || 0) + 1 : 1;
       const since = state.since || minusDays(window.maxDate, 7);
-      const result = getFollowingNewBooks(row.username, {
-        pageSize: DIGEST_MAX,
-        langs: effectiveContentLangs(row.username),
-        newerThan: since
-      });
-      // Remember the covered date even when nothing new came, so the next week starts from here.
-      setMeta(digestKey(row.username), JSON.stringify({ week, since: window.maxStamp || window.maxDate }));
-      if (!result.items.length) continue;
+      let pendingIds = null;
+      let moreCount = 0;
+      let coveredForState = coveredSince;
+      if (continuing && Array.isArray(state.pendingIds)) {
+        /* Freeze the first tick's chosen top-N list. The window can shift (new books arrive)
+           between retries; refetching it would drop a failed card and duplicate delivered ones. */
+        pendingIds = state.pendingIds.map((id) => String(id));
+        moreCount = Math.max(0, Number(state.moreCount) || 0);
+        if (state.coveredSince) coveredForState = state.coveredSince;
+      } else {
+        const result = getFollowingNewBooks(row.username, {
+          pageSize: DIGEST_MAX,
+          langs: effectiveContentLangs(row.username),
+          newerThan: since
+        });
+        // Remember the covered date even when nothing new came, so the next week starts from here.
+        if (!result.items.length) {
+          setMeta(digestKey(row.username), JSON.stringify({ week, since: coveredSince }));
+          continue;
+        }
+        pendingIds = result.items.map((book) => String(book.id));
+        moreCount = Math.max(0, result.total - result.items.length);
+        coveredForState = coveredSince;
+      }
       users++;
+      const deliveredIds = new Set(continuing && Array.isArray(state.deliveredIds)
+        ? state.deliveredIds.map((id) => String(id))
+        : []);
+      let headerSent = Boolean(continuing && state.headerSent);
+      let moreSent = Boolean(continuing && state.moreSent);
+      const persistPartial = () => setMeta(digestKey(row.username), JSON.stringify({
+        week, since, complete: false, attempts, headerSent, moreSent,
+        deliveredIds: [...deliveredIds], pendingIds, moreCount, coveredSince: coveredForState
+      }));
+      persistPartial(); // remember this attempt even if the header/transport fails again
+      let delivered = false;
+      let cardsFailed = false;
       try {
-        await sender.sendText(row.chatId, `<b>${escapeTelegramHtml(t('telegram.digest.title'))}</b>`);
-        for (const book of result.items) {
+        if (!headerSent) {
+          await sender.sendText(row.chatId, '<b>' + escapeTelegramHtml(t('telegram.digest.title')) + '</b>');
+          headerSent = true;
+          persistPartial();
+        }
+        for (const bookId of pendingIds) {
+          if (deliveredIds.has(bookId)) continue; // already delivered before a failed tick
           try {
-            await sender.sendCard(row.chatId, book.id);
+            await sender.sendCard(row.chatId, bookId);
+            deliveredIds.add(bookId);
             sent++;
-          } catch {
-            /* one book the bot could not send — keep going */
+            persistPartial();
+          } catch (err) {
+            logSystemEvent('warn', 'telegram-bot', 'weekly digest card failed', {
+              user: row.username, bookId, error: err.message
+            });
+            cardsFailed = true;
+            continue; // keep sending the following cards; do not mark the week delivered
           }
         }
-        if (result.total > result.items.length) {
-          await sender.sendText(row.chatId, escapeTelegramHtml(tp('telegram.digest.more', { n: result.total - result.items.length })));
+        if (moreCount > 0 && !moreSent) {
+          await sender.sendText(row.chatId, escapeTelegramHtml(tp('telegram.digest.more', { n: moreCount })));
+          moreSent = true;
+          persistPartial();
         }
+        delivered = !cardsFailed && pendingIds.every((id) => deliveredIds.has(id));
       } catch (err) {
         logSystemEvent('warn', 'telegram-bot', 'weekly digest failed', { user: row.username, error: err.message });
+      }
+      // Persist the week only when every selected card was delivered. A failed tick keeps the
+      // partial state (pendingIds/deliveredIds/attempts) so the next tick sends only the rest.
+      if (delivered) {
+        setMeta(digestKey(row.username), JSON.stringify({ week, since: coveredForState }));
+      } else if (headerSent || deliveredIds.size || moreSent || pendingIds.length) {
+        persistPartial();
       }
     }
     if (users) logSystemEvent('info', 'telegram-bot', 'weekly digest sent', { users, books: sent });

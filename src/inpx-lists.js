@@ -42,6 +42,30 @@ export function createInpxListsStore({
   logSlowSearchSteps
 }) {
   const _authorsTotalMemo = new Map();
+  const AUTHORS_TOTAL_MEMO_MAX = 256;
+
+  /** Memo живет PAGE_CACHE_TTL_MS от момента расчёта; hit не продлевает TTL, но обновляет LRU. */
+  function getAuthorsTotalMemo(key) {
+    const memo = _authorsTotalMemo.get(key);
+    if (!memo) return null;
+    if ((Date.now() - memo.at) >= PAGE_CACHE_TTL_MS) {
+      _authorsTotalMemo.delete(key);
+      return null;
+    }
+    _authorsTotalMemo.delete(key);
+    _authorsTotalMemo.set(key, memo);
+    return memo;
+  }
+
+  function setAuthorsTotalMemo(key, total) {
+    _authorsTotalMemo.delete(key);
+    _authorsTotalMemo.set(key, { total, at: Date.now() });
+    while (_authorsTotalMemo.size > AUTHORS_TOTAL_MEMO_MAX) {
+      const oldest = _authorsTotalMemo.keys().next().value;
+      if (oldest === undefined) break;
+      _authorsTotalMemo.delete(oldest);
+    }
+  }
 
   function resetStatements() {
     _authorsTotalMemo.clear();
@@ -102,10 +126,11 @@ export function createInpxListsStore({
       `;
       /* total не зависит от страницы/сортировки — как _authorsTotalMemo в пути без языков. */
       const memoKey = `langs:${counts.params.join(',')}|${letterNorm}`;
-      let memo = _authorsTotalMemo.get(memoKey);
-      if (!memo || (Date.now() - memo.at) >= PAGE_CACHE_TTL_MS) {
-        memo = { total: Number(db.prepare(`SELECT COUNT(*) AS count ${from}`).get(...params).count) || 0, at: Date.now() };
-        _authorsTotalMemo.set(memoKey, memo);
+      let memo = getAuthorsTotalMemo(memoKey);
+      if (!memo) {
+        const total = Number(db.prepare(`SELECT COUNT(*) AS count ${from}`).get(...params).count) || 0;
+        setAuthorsTotalMemo(memoKey, total);
+        memo = { total };
       }
       const total = memo.total;
       const items = db.prepare(`
@@ -239,13 +264,16 @@ export function createInpxListsStore({
       }
       const whereClause = `WHERE ${whereParts.join(' AND ')}`;
       /* total не зависит от страницы/сортировки — не сканировать 180k авторов на каждую страницу. */
-      const memo = _authorsTotalMemo.get(letterNorm);
-      const total = memo && (Date.now() - memo.at) < PAGE_CACHE_TTL_MS
-        ? memo.total
-        : db.prepare(`
+      const memo = getAuthorsTotalMemo(letterNorm);
+      let total;
+      if (memo) {
+        total = memo.total;
+      } else {
+        total = Number(db.prepare(`
           SELECT COUNT(*) AS count FROM authors a ${whereClause}
-        `).get(...whereParams).count;
-      _authorsTotalMemo.set(letterNorm, { total, at: Date.now() });
+        `).get(...whereParams).count) || 0;
+        setAuthorsTotalMemo(letterNorm, total);
+      }
       const items = db.prepare(`
         SELECT a.name AS name,
                COALESCE(a.display_name, a.name) AS displayName,
@@ -340,27 +368,36 @@ export function createInpxListsStore({
       ? applyOrder(`${rankSQL} ASC, COALESCE(a.sort_name, LOWER(a.name)) ASC`, order)
       : applyOrder(`bookCount DESC, ${rankSQL} ASC, COALESCE(a.sort_name, LOWER(a.name)) ASC`, order);
 
+    const authorLangSql = langClause
+      ? `AND EXISTS (SELECT 1 FROM book_authors ba_lang JOIN active_books bl ON bl.id = ba_lang.book_id
+           WHERE ba_lang.author_id = a.id AND ${langClause.where.replace(/\bb\.lang\b/g, 'bl.lang')})`
+      : '';
+    const whereParamsWithLang = langClause ? [...whereParams, ...langClause.params] : whereParams;
     const items = db.prepare(`
       SELECT a.name AS name,
              COALESCE(a.display_name, a.name) AS displayName,
              COALESCE(a.sort_name, LOWER(a.name)) AS sortKey,
              ${authorAliasBookCountSql('a')} AS bookCount
       FROM authors a
-      WHERE (${whereSQL}) AND a.book_count > 0 AND ${preferredAuthorRowSql('a')}
+      WHERE (${whereSQL}) AND a.book_count > 0 AND ${preferredAuthorRowSql('a')} ${authorLangSql}
       ORDER BY ${orderBy}
       LIMIT ? OFFSET ?
-    `).all(...whereParams, ...rankParams, pageSize, offset);
+    `).all(...whereParamsWithLang, ...rankParams, pageSize, offset);
 
     const namedItems = countLinkedBooksInLangs(withAuthorDisplayNames(items), langClause, { link: 'book_authors', key: 'author_id', langs });
     if (skipTotal) return { total: offset + namedItems.length, items: namedItems };
 
-    let total = knownTotal != null
-      ? knownTotal
-      : db.prepare(`
+    let total = langClause
+      ? db.prepare(`
         SELECT COUNT(*) AS count FROM authors a
-        WHERE (${whereSQL}) AND a.book_count > 0 AND ${preferredAuthorRowSql('a')}
-      `).get(...whereParams).count;
-    if (langClause && offset === 0 && items.length >= total) total = namedItems.length;
+        WHERE (${whereSQL}) AND a.book_count > 0 AND ${preferredAuthorRowSql('a')} ${authorLangSql}
+      `).get(...whereParamsWithLang).count
+      : (knownTotal != null
+        ? knownTotal
+        : db.prepare(`
+          SELECT COUNT(*) AS count FROM authors a
+          WHERE (${whereSQL}) AND a.book_count > 0 AND ${preferredAuthorRowSql('a')}
+        `).get(...whereParams).count);
 
     return { total, items: namedItems };
   }
@@ -573,6 +610,11 @@ export function createInpxListsStore({
     }
     if (!mainWhereParts.length) return { total: 0, items: [] };
     const combinedWhere = mainWhereParts.map(p => `(${p})`).join(' OR ');
+    const seriesLangSql = langClause
+      ? `AND EXISTS (SELECT 1 FROM book_series bs_lang JOIN active_books bl ON bl.id = bs_lang.book_id
+           WHERE bs_lang.series_id = s.id AND ${langClause.where.replace(/\bb\.lang\b/g, 'bl.lang')})`
+      : '';
+    const mainWhereParamsWithLang = langClause ? [...mainWhereParams, ...langClause.params] : mainWhereParams;
 
     const nameRankParts = [];
     const nameRankParams = [];
@@ -619,21 +661,25 @@ export function createInpxListsStore({
              COALESCE(s.sort_name, LOWER(s.name)) AS sortKey,
              s.book_count AS bookCount
       FROM ${seriesFrom}
-      WHERE (${combinedWhere}) AND s.book_count > 0
+      WHERE (${combinedWhere}) AND s.book_count > 0 ${seriesLangSql}
       ORDER BY ${orderBy}
       LIMIT ? OFFSET ?
-    `).all(...mainWhereParams, ...allRankParams, pageSize, offset);
+    `).all(...mainWhereParamsWithLang, ...allRankParams, pageSize, offset);
 
     const countedItems = countLinkedBooksInLangs(items, langClause, { link: 'book_series', key: 'series_id', langs });
     if (skipTotal) return { total: offset + countedItems.length, items: countedItems };
 
-    let total = seriesKnownTotal != null
-      ? seriesKnownTotal
-      : db.prepare(`
+    let total = langClause
+      ? db.prepare(`
         SELECT COUNT(*) AS count FROM ${seriesFrom}
-        WHERE (${combinedWhere}) AND s.book_count > 0
-      `).get(...mainWhereParams).count;
-    if (langClause && offset === 0 && items.length >= total) total = countedItems.length;
+        WHERE (${combinedWhere}) AND s.book_count > 0 ${seriesLangSql}
+      `).get(...mainWhereParamsWithLang).count
+      : (seriesKnownTotal != null
+        ? seriesKnownTotal
+        : db.prepare(`
+          SELECT COUNT(*) AS count FROM ${seriesFrom}
+          WHERE (${combinedWhere}) AND s.book_count > 0
+        `).get(...mainWhereParams).count);
 
     return { total, items: countedItems };
   }

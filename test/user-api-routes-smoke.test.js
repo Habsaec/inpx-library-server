@@ -176,10 +176,19 @@ test('user-api mutation, shelf, favorites, pairing and validation routes work en
   fs.writeFileSync(path.join(root, 'first.txt'), 'first volume');
   setSmtpSettings({ host: 'smtp.invalid', port: 587, from: 'test@example.org' });
   let fail = true;
+  const sentMails = [];
   t.mock.method(nodemailer, 'createTransport', () => ({
     close() {},
     async sendMail(mail) {
       assert.equal(mail.attachments.length, 1);
+      const attachment = mail.attachments[0];
+      const spoolPath = attachment?.path || '';
+      sentMails.push({
+        mail,
+        spoolPath,
+        spoolPresent: Boolean(spoolPath) && fs.existsSync(spoolPath),
+        spoolText: spoolPath && fs.existsSync(spoolPath) ? fs.readFileSync(spoolPath, 'utf8') : ''
+      });
       if (fail) throw new Error('test rejection');
     }
   }));
@@ -190,10 +199,18 @@ test('user-api mutation, shelf, favorites, pairing and validation routes work en
   assert.ok((await send()).status >= 400);
   assert.equal((await options()).sentAt, null);
   fail = false;
+  sentMails.length = 0;
   const batch = await (await reqJson('POST', '/api/send-to-ereader/batch', { ids: ['s1:1', 's1:2'], format: 'txt' })).json();
   assert.equal(batch.attached, 1, JSON.stringify(batch));
   assert.equal(batch.skipped, 1);
   assert.deepEqual(batch.sentIds, ['s1:1']);
+  const sentBatch = sentMails[0];
+  assert.ok(sentBatch?.spoolPath, 'the batch content attachment is spooled to a temp file path');
+  assert.equal(sentBatch.mail.attachments[0].content, undefined, 'the book Buffer is not kept in the mail attachments');
+  assert.equal(sentBatch.spoolPresent, true, 'the temp file exists while nodemailer is sending');
+  assert.equal(sentBatch.spoolText, 'first volume');
+  for (let i = 0; i < 100 && fs.existsSync(sentBatch.spoolPath); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(fs.existsSync(sentBatch.spoolPath), false, 'the temp attachment is removed after the send');
   assert.ok((await options()).sentAt);
   assert.equal((await send()).status, 200);
   assert.equal(

@@ -262,6 +262,11 @@ function popNavSnapshot(chatId) {
   return session.navStack.pop() || null;
 }
 
+function peekNavSnapshot(chatId) {
+  const session = getChatSession(chatId);
+  return session.navStack[session.navStack.length - 1] || null;
+}
+
 function canNavigateBack(chatId) {
   return getChatSession(chatId).navStack.length > 0;
 }
@@ -1139,7 +1144,8 @@ async function doWantList(chatId, username, page = 1, { fresh = false } = {}) {
 }
 
 async function doRecommendedBooks(chatId, username, page = 1, { fresh = false } = {}) {
-  let view = getRecommendedLibraryView({ username, page, pageSize: TG_RECOMMENDED_PAGE_SIZE });
+  const langs = effectiveContentLangs(username);
+  let view = getRecommendedLibraryView({ username, page, pageSize: TG_RECOMMENDED_PAGE_SIZE, langs });
   if (view.computing) {
     await sendText(chatId, '⏳ Рекомендации ещё собираются. Попробуйте через минуту.');
     return;
@@ -1155,7 +1161,7 @@ async function doRecommendedBooks(chatId, username, page = 1, { fresh = false } 
   const maxPage = Math.max(1, Math.ceil(cappedTotal / TG_RECOMMENDED_PAGE_SIZE));
   const safePage = Math.min(Math.max(1, page), maxPage);
   if (safePage !== page) {
-    view = getRecommendedLibraryView({ username, page: safePage, pageSize: TG_RECOMMENDED_PAGE_SIZE });
+    view = getRecommendedLibraryView({ username, page: safePage, pageSize: TG_RECOMMENDED_PAGE_SIZE, langs });
   }
   const books = view.items
     .slice(0, Math.max(0, cappedTotal - (safePage - 1) * TG_RECOMMENDED_PAGE_SIZE))
@@ -1484,8 +1490,10 @@ async function restoreSearchState(chatId, state) {
   else if (state.kind === 'recommended-books') await doRecommendedBooks(chatId, state.username, state.page);
 }
 
-async function continueListedSearch(chatId, page) {
-  const state = getSearchState(chatId);
+async function continueListedSearch(chatId, page, checkedState = null) {
+  /* Callers that validated a personal state pass it through: awaiting answerCallbackQuery
+     must not let another presser swap in a private shelf state and leak page 2. */
+  const state = checkedState || getSearchState(chatId);
   if (!state) return;
   const next = { ...state, page };
   setSearchState(chatId, next);
@@ -1653,12 +1661,20 @@ async function handleUpdate(upd) {
       } else if (data.startsWith('dl:')) {
         await doDownload(chatId, data.slice(3), cq.id);
       } else if (data.startsWith('fa:')) {
-        await answerCb(cq.id);
         const entry = _facetCache.get(data.slice(3));
+        if (entry?.username) {
+          const owner = resolveLinkedUser(cq.from?.id);
+          if (!owner || owner.username !== entry.username) {
+            await answerCb(cq.id, '⛔ Нет доступа.');
+            return;
+          }
+        }
         if (!entry) {
+          await answerCb(cq.id);
           await sendText(chatId, '⚠️ Ссылка устарела. Повторите поиск.');
           return;
         }
+        await answerCb(cq.id);
         pushNavSnapshot(chatId);
         await openNavEntry(chatId, entry, 1);
       } else if (data.startsWith('bc:')) {
@@ -1727,19 +1743,35 @@ async function handleUpdate(upd) {
         else if (data === 'sm:a') await doAuthorSearch(chatId, q, 1, { fresh: false });
         else await doSeriesSearch(chatId, q, 1, { fresh: false });
       } else if (data === 'nav:back') {
-        await answerCb(cq.id);
-        const prev = popNavSnapshot(chatId);
+        const prev = peekNavSnapshot(chatId);
         if (!prev) {
+          await answerCb(cq.id);
           await sendText(chatId, '⚠️ Некуда возвращаться.');
           return;
         }
+        if (prev.username) {
+          const owner = resolveLinkedUser(cq.from?.id);
+          if (!owner || owner.username !== prev.username) {
+            await answerCb(cq.id, '⛔ Нет доступа.');
+            return;
+          }
+        }
+        popNavSnapshot(chatId);
+        await answerCb(cq.id);
         await restoreSearchState(chatId, prev);
       } else if (data === 'pgn' || data === 'pgp') {
-        await answerCb(cq.id);
         const state = getSearchState(chatId);
+        if (state?.username) {
+          const owner = resolveLinkedUser(cq.from?.id);
+          if (!owner || owner.username !== state.username) {
+            await answerCb(cq.id, '⛔ Нет доступа.');
+            return;
+          }
+        }
+        await answerCb(cq.id);
         if (state) {
           const newPage = data === 'pgn' ? state.page + 1 : state.page - 1;
-          await continueListedSearch(chatId, newPage);
+          await continueListedSearch(chatId, newPage, state);
         }
       }
       return;

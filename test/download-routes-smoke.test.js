@@ -10,6 +10,7 @@ import path from 'node:path';
 import express from 'express';
 import { initDb, db, createShelf, addBookToShelf } from '../src/db.js';
 import { registerDownloadRoutes } from '../src/routes/download.js';
+import { setDisabledDownloadFormats } from '../src/download-formats.js';
 
 const AUTHOR_NAME = 'пелевин,виктор,олегович';
 const AUTHOR_DISPLAY = 'Пелевин Виктор Олегович';
@@ -57,6 +58,8 @@ test('single and batch download routes stream files and handle validation errors
   insertBook('s1:1', 'Первая книга', AUTHOR_DISPLAY, SERIES_DISPLAY, 'b1');
   insertBook('s1:2', 'Вторая книга', AUTHOR_DISPLAY, '', 'b2');
   insertBook('s1:3', 'Пропавший файл', AUTHOR_DISPLAY, '', 'missing-on-disk');
+  insertBook('s1:4', 'Disabled PDF', AUTHOR_DISPLAY, '', 'missing.pdf');
+  db.prepare("UPDATE books SET ext = 'pdf' WHERE id = 's1:4'").run();
 
   const authorId = db.prepare('SELECT id FROM authors').get().id;
   const seriesId = db.prepare('SELECT id FROM series_catalog').get().id;
@@ -140,4 +143,15 @@ test('single and batch download routes stream files and handle validation errors
   const postFacetRes = await postJson({ facet: 'authors', value: AUTHOR_NAME, format: 'fb2' });
   assert.equal(postFacetRes.status, 200);
   assert.equal(Buffer.from(await postFacetRes.arrayBuffer()).subarray(0, 2).toString('ascii'), 'PK');
+
+  // A mixed batch with one book that has no enabled format must fail before any ZIP bytes are sent.
+  setDisabledDownloadFormats(['pdf']);
+  try {
+    const mixed = await fetch(`${base}/download/batch?ids=s1:1,s1:4`);
+    assert.equal(mixed.status, 400);
+    assert.ok(!(mixed.headers.get('content-type') || '').includes('zip'), 'no partial ZIP must be sent');
+    assert.ok((await mixed.text()).length > 0);
+  } finally {
+    setDisabledDownloadFormats([]);
+  }
 });

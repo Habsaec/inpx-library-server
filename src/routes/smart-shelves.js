@@ -8,9 +8,11 @@ import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { safePage } from '../utils/safe-int.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import {
-  listSmartShelves, getSmartShelf, createSmartShelf, updateSmartShelf, deleteSmartShelf, getSmartShelfBooks, setSmartShelfOnHome, warmSmartShelfTotals
+  listSmartShelves, getSmartShelf, createSmartShelf, updateSmartShelf, deleteSmartShelf, getSmartShelfBooks, setSmartShelfOnHome,
+  warmSmartShelfTotals, warmSmartShelfPage
 } from '../smart-shelves.js';
 import { getUserHomeLayout, orderShelves } from '../home-layout.js';
+import { effectiveContentLangs } from '../user-content-langs.js';
 
 const PAGE_SIZE = 24;
 
@@ -62,7 +64,7 @@ export function registerSmartShelfRoutes(app) {
     res.json({ ok: true, onHome: on ? 1 : 0 });
   });
 
-  app.get('/api/smart-shelves/:id/books', requireApiAuth, (req, res) => {
+  app.get('/api/smart-shelves/:id/books', requireApiAuth, asyncHandler(async (req, res) => {
     const shelf = getSmartShelf(req.params.id, req.user.username);
     if (!shelf) return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
     const page = safePage(req.query.page);
@@ -71,9 +73,14 @@ export function registerSmartShelfRoutes(app) {
     const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 && pageSizeRaw <= PAGE_SIZE
       ? Math.floor(pageSizeRaw)
       : PAGE_SIZE;
-    const result = getSmartShelfBooks(shelf, { page, pageSize });
+    const langs = effectiveContentLangs(req.user.username);
+    // Prepare the total and the requested page on the query worker before searchCatalog reads them:
+    // on a cold memo this genre/rating/hasSeries request otherwise counts on the event loop (up to tens
+    // of seconds on slow disks). OPDS and the shelves list already warm the same memos.
+    await warmSmartShelfPage(shelf, { page, pageSize, langs });
+    const result = getSmartShelfBooks(shelf, { page, pageSize, langs });
     res.json({ items: result.items, total: result.total, page, pageSize });
-  });
+  }));
 
   app.post('/shelves/smart', requireWebAuth, (req, res) => {
     try {

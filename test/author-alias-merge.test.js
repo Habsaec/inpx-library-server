@@ -76,3 +76,13 @@ test('INPX and folder author spellings share a page and one catalog card', () =>
   assert.equal(facet.total, 5);
   assert.equal(facet.items.length, 5);
 });
+
+test('author suggestions use the same alias-merged count as the author list', async () => {
+  const { countSuggestedWorks } = await import('../src/routes/catalog-editions.js');
+  const listed = listAuthors({ page: 1, pageSize: 5, sort: 'count' });
+  assert.equal(listed.items[0].bookCount, 5, 'the author list already merges both alias rows');
+  const suggestions = { authors: listed.items.map((row) => ({ ...row })), series: [], books: [] };
+  await countSuggestedWorks(suggestions, null);
+  assert.equal(suggestions.authors[0].bookCount, 5,
+    'the typeahead suggestion must count works of every alias sharing the same author key');
+});

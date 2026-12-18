@@ -1,11 +1,11 @@
 /**
  * Lightweight e-ink UI at /lite/* — separate URL space with its own login.
  */
-import { config } from '../config.js';
 import { t, tp, getLocale, translateKnownErrorMessage } from '../i18n.js';
 import { requireLiteBrowseAuth } from '../middleware/auth.js';
 import { renderWithCspNoncePlaceholder, injectCspNonce } from '../middleware/security-headers.js';
 import { getCachedPageData, getStaleOrSchedule, invalidateUserPageCaches } from '../services/cache.js';
+import { sessionCookieOptions } from '../services/session-cookie.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { safePage } from '../utils/safe-int.js';
 import { PAGE_CACHE_TTL_MS } from '../constants.js';
@@ -50,7 +50,7 @@ import {
 import { formatAuthorLabel, localizeGenreLabel, localizeGenreGroupLabel, formatLanguageLabel, getGenreGroups } from '../genre-map.js';
 import { verifyPassword } from '../auth.js';
 import { invalidateSessionUserCache } from '../middleware/auth.js';
-import { createSessionValue } from '../services/session.js';
+import { createSessionValue, csrfTokenForSession } from '../services/session.js';
 import { isRateLimited, registerFailedLogin, clearLoginAttempts, getClientKey } from '../services/rate-limiter.js';
 import { DUMMY_PASSWORD_HASH } from '../constants.js';
 import {
@@ -88,33 +88,29 @@ export function registerLiteRoutes(app, { getCachedStats }) {
   });
 
   app.post('/lite/login', (req, res) => {
-    if (isRateLimited(req)) {
+    const { username, password } = req.body;
+    const loginName = String(username || '').trim();
+    if (isRateLimited(req, loginName)) {
       logSystemEvent('warn', 'auth', 'lite login rate limit triggered', { client: getClientKey(req) });
       return res.status(429).send(renderLiteLogin({ error: t('auth.rateLimitLogin'), csrfToken: req.csrfToken || '' }));
     }
-    const { username, password } = req.body;
-    const user = getUserByUsername(String(username || '').trim());
+    const user = getUserByUsername(loginName);
     const passwordValid = verifyPassword(password, user?.passwordHash || DUMMY_PASSWORD_HASH);
     if (!user || !passwordValid) {
-      registerFailedLogin(req);
+      registerFailedLogin(req, loginName);
       logSystemEvent('warn', 'auth', 'lite login failed', { client: getClientKey(req), username: String(username || '') });
       return res.status(401).send(renderLiteLogin({ error: t('auth.invalidCredentials'), csrfToken: req.csrfToken || '' }));
     }
     if (user.blocked) {
-      registerFailedLogin(req);
+      registerFailedLogin(req, loginName);
       logSystemEvent('warn', 'auth', 'lite login blocked user', { client: getClientKey(req), username: user.username });
       return res.status(403).send(renderLiteLogin({ error: t('auth.accountBlocked'), csrfToken: req.csrfToken || '' }));
     }
-    clearLoginAttempts(req);
+    clearLoginAttempts(req, loginName);
     invalidateSessionUserCache(user.username);
     const freshUser = getUserByUsername(user.username);
     logSystemEvent('info', 'auth', 'lite login successful', { client: getClientKey(req), username: user.username });
-    res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.sessionSecureCookie,
-      maxAge: config.sessionMaxAgeMs
-    });
+    res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
     res.redirect(`${LITE_BASE}/`);
   });
 
@@ -438,13 +434,14 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       ereaderEmail: getEreaderEmail(user.username),
       accountEmail: fullUser?.email || '',
       ereaderEmailAllowed: fullUser ? isEreaderEmailAllowedForUser(fullUser) : true,
+      hasLocalPassword: Number(fullUser?.hasLocalPassword ?? 1) !== 0,
       flash: String(req.query.flash || ''),
       csrfToken: csrf(req)
     }));
   });
 
   // Сборка пропсов для страницы настроек (повторно для POST-обработчиков).
-  const buildLiteSettingsProps = (req, flash) => {
+  const buildLiteSettingsProps = (req, flash, csrfToken = csrf(req)) => {
     const user = req.user;
     const fullUser = getUserByUsername(user.username);
     return {
@@ -452,8 +449,9 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       ereaderEmail: getEreaderEmail(user.username),
       accountEmail: fullUser?.email || '',
       ereaderEmailAllowed: fullUser ? isEreaderEmailAllowedForUser(fullUser) : true,
+      hasLocalPassword: Number(fullUser?.hasLocalPassword ?? 1) !== 0,
       flash,
-      csrfToken: csrf(req)
+      csrfToken
     };
   };
 
@@ -490,7 +488,8 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     const user = req.user;
     const { currentPassword, newPassword, confirmPassword } = req.body;
     const fullUser = getUserByUsername(user.username);
-    if (!fullUser || !verifyPassword(currentPassword, fullUser.passwordHash)) {
+    const hasLocal = Number(fullUser?.hasLocalPassword ?? 1) !== 0;
+    if (!fullUser || (hasLocal && !verifyPassword(currentPassword, fullUser.passwordHash))) {
       return res.status(400).send(renderLiteProfileSettings(buildLiteSettingsProps(req, t('profile.wrongCurrentPassword'))));
     }
     if (newPassword !== confirmPassword) {
@@ -501,10 +500,9 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       invalidateSessionUserCache(user.username);
       const freshUser = getUserByUsername(user.username);
       logSystemEvent('info', 'auth', 'lite profile password changed', { username: user.username });
-      res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), {
-        httpOnly: true, sameSite: 'lax', secure: config.sessionSecureCookie, maxAge: config.sessionMaxAgeMs
-      });
-      res.send(renderLiteProfileSettings(buildLiteSettingsProps(req, t('profile.passwordChanged'))));
+      res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
+      const nextCsrf = csrfTokenForSession(freshUser.username, freshUser.sessionGen || 0);
+      res.send(renderLiteProfileSettings(buildLiteSettingsProps(req, t(hasLocal ? 'profile.passwordChanged' : 'profile.passwordSet'), nextCsrf)));
     } catch (err) {
       res.status(400).send(renderLiteProfileSettings(buildLiteSettingsProps(req, translateKnownErrorMessage(err.message))));
     }
