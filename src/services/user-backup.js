@@ -14,6 +14,7 @@ import {
   normalizeTelegramId,
   setUserTelegramId,
   setUserEreaderEmail,
+  setUserAccountEmail,
   getOauthUser,
   linkOauthUser
 } from '../db.js';
@@ -219,8 +220,12 @@ function tryFillEmail(username, email) {
   if (!normalized) return false;
   const owner = getUserByEmail(normalized);
   if (owner && owner.username !== username) return false;
-  _stmtFillEmail.run(normalized, username);
-  return true;
+  try {
+    setUserAccountEmail(username, normalized);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function tryFillEreaderEmail(username, email) {
@@ -245,16 +250,30 @@ function insertImportedUser(entry) {
   const hasLocalPassword = hashOk && Number(entry.hasLocalPassword) !== 0 ? 1 : 0;
   const email = normalizeLookupEmail(entry.email) || '';
   const emailOwner = email ? getUserByEmail(email) : null;
-  const emailToStore = email && (!emailOwner || emailOwner.username === username) ? email : '';
+  const emailEreaderOwner = email ? db.prepare(`
+    SELECT username FROM users
+    WHERE username <> ? AND TRIM(COALESCE(ereader_email, '')) != ''
+      AND LOWER(TRIM(ereader_email)) = ?
+    LIMIT 1
+  `).get(username, email) : null;
+  const emailToStore = email && (!emailOwner || emailOwner.username === username) && !emailEreaderOwner ? email : '';
   const telegramId = normalizeTelegramId(entry.telegramId);
   const telegramOwner = telegramId ? getUserByTelegramId(telegramId) : null;
   const telegramToStore = telegramId && (!telegramOwner || telegramOwner.username === username)
     ? telegramId
     : null;
-  let ereader = String(entry.ereaderEmail || '').trim();
+  let ereader = normalizeLookupEmail(entry.ereaderEmail) || '';
   if (ereader) {
     const owner = getUserByEreaderEmail(ereader);
     if (owner && owner.username !== username) ereader = '';
+    const accountOwner = getUserByEmail(ereader);
+    if (accountOwner && accountOwner.username !== username) ereader = '';
+    if (ereader && db.prepare(`
+      SELECT username FROM users
+      WHERE username <> ? AND TRIM(COALESCE(ereader_email, '')) != ''
+        AND LOWER(TRIM(ereader_email)) = ?
+      LIMIT 1
+    `).get(username, ereader)) ereader = '';
   }
   const createdAt = String(entry.createdAt || '').trim() || null;
   _stmtInsertUser.run(

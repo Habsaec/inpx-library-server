@@ -82,3 +82,29 @@ test('migration v7 does not fail on orphan legacy favorites and keeps canonical 
     db.close();
   }
 });
+
+test('migration v7 dedupes more than 16,383 legacy bookmark rows without exceeding SQLite variables', () => {
+  const db = new Database(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE reader_bookmarks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, book_id TEXT, position TEXT, title TEXT
+      );
+    `);
+    const legacy = 'many\uFFFDid';
+    const canonical = 'many\0id';
+    const insert = db.prepare('INSERT INTO reader_bookmarks(username, book_id, position, title) VALUES(?, ?, ?, ?)');
+    db.transaction(() => {
+      for (let i = 0; i < 16384; i += 1) insert.run('u', legacy, `pos-${i}`, `legacy-${i}`);
+      insert.run('u', canonical, 'pos-0', 'canonical-0');
+    })();
+    setSchemaVersion(db, 6);
+    const result = runMigrations(db, MIGRATIONS.filter((migration) => migration.version === 7));
+    assert.ok(result.applied.includes(7));
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM reader_bookmarks').get().n, 16384);
+    assert.equal(db.prepare('SELECT title FROM reader_bookmarks WHERE book_id = ? AND position = ?').get(canonical, 'pos-0').title,
+      'canonical-0');
+  } finally {
+    db.close();
+  }
+});

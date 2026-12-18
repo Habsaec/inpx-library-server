@@ -16,6 +16,7 @@ import {
 } from '../src/db.js';
 import { registerAuthRoutes } from '../src/routes/auth-routes.js';
 import { mintDeviceToken } from '../src/services/device-tokens.js';
+import { getUserContentLangs, setUserContentLangs } from '../src/user-content-langs.js';
 
 const form = (obj) => new URLSearchParams(obj).toString();
 
@@ -125,7 +126,14 @@ test('auth and profile routes render templates and process forms', async (t) => 
   assert.equal(accountPage.status, 200);
   assert.doesNotMatch(await accountPage.text(), /profile-device-list|profile\/devices|Test Phone/);
 
+  setUserContentLangs('alice', ['zz']);
+  const contentSettings = await fetch(`${base}/profile/settings?section=view`);
+  const contentSettingsHtml = await contentSettings.text();
+  assert.equal(contentSettings.status, 200);
+  assert.match(contentSettingsHtml, /value="zz"[^>]*checked/, 'a saved absent language stays in the form');
   assert.equal((await postForm('/profile/content-langs', { contentLangs: 'ru' })).status, 200);
+  assert.ok(getUserContentLangs('alice').includes('zz'), 'saving present languages preserves saved absent ones');
+  setUserContentLangs('alice', []);
   assert.equal((await postForm('/profile/home-view', { view: 'list' })).status, 302);
   const catViewRes = await postForm('/profile/catalog-view', { view: 'list', next: '/catalog?q=test&view=grid' });
   assert.equal(catViewRes.status, 302);

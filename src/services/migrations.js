@@ -261,25 +261,33 @@ export const MIGRATIONS = [
       /* Unlike the PK tables, bookmark/annotation tables allow duplicate legacy + canonical
          copies after book_id normalisation. Prefer the pre-existing canonical row over the
          migrated legacy row (which may be stale), then keep the newest remaining copy. */
-      for (const [table, keyColumn] of [['reader_bookmarks', 'position'], ['reader_annotations', 'cfi']]) {
-        if (!['id', 'username', 'book_id', keyColumn].every((c) => hasTable(table) && columnsOf(table).has(c))) continue;
-        const legacyIds = legacyDuplicateIds.get(table) || [];
-        if (legacyIds.length) {
-          const marks = legacyIds.map(() => '?').join(',');
+      db.exec('CREATE TEMP TABLE IF NOT EXISTS _migration_v7_legacy_ids (id INTEGER PRIMARY KEY)');
+      try {
+        for (const [table, keyColumn] of [['reader_bookmarks', 'position'], ['reader_annotations', 'cfi']]) {
+          if (!['id', 'username', 'book_id', keyColumn].every((c) => hasTable(table) && columnsOf(table).has(c))) continue;
+          const legacyIds = legacyDuplicateIds.get(table) || [];
+          if (legacyIds.length) {
+            db.exec('DELETE FROM _migration_v7_legacy_ids');
+            const insertLegacy = db.prepare('INSERT OR IGNORE INTO _migration_v7_legacy_ids(id) VALUES(?)');
+            for (const id of legacyIds) insertLegacy.run(id);
+            db.prepare(`
+              DELETE FROM ${table}
+              WHERE id IN (SELECT id FROM _migration_v7_legacy_ids) AND EXISTS (
+                SELECT 1 FROM ${table} x
+                WHERE x.username = ${table}.username AND x.book_id = ${table}.book_id
+                  AND x.${keyColumn} IS ${table}.${keyColumn}
+                  AND x.id NOT IN (SELECT id FROM _migration_v7_legacy_ids)
+              )
+            `).run();
+          }
           db.prepare(`
-            DELETE FROM ${table}
-            WHERE id IN (${marks}) AND EXISTS (
-              SELECT 1 FROM ${table} x
-              WHERE x.username = ${table}.username AND x.book_id = ${table}.book_id
-                AND x.${keyColumn} IS ${table}.${keyColumn} AND x.id NOT IN (${marks})
+            DELETE FROM ${table} WHERE id NOT IN (
+              SELECT MAX(id) FROM ${table} GROUP BY username, book_id, ${keyColumn}
             )
-          `).run(...legacyIds, ...legacyIds);
+          `).run();
         }
-        db.prepare(`
-          DELETE FROM ${table} WHERE id NOT IN (
-            SELECT MAX(id) FROM ${table} GROUP BY username, book_id, ${keyColumn}
-          )
-        `).run();
+      } finally {
+        db.exec('DROP TABLE IF EXISTS _migration_v7_legacy_ids');
       }
       /* Favorites have a books FK. Normalize only rows whose canonical book exists (an
          orphan legacy favorite cannot be updated without violating the FK and stays hidden);
@@ -305,6 +313,49 @@ export const MIGRATIONS = [
       }
     }
   },
+  {
+    version: 8,
+    name: 'unique_user_email_identity',
+    up(db) {
+      const hasTable = (name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+      if (!hasTable('users')) return;
+      const columns = new Set(db.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
+      if (!columns.has('email') || !columns.has('ereader_email')) return;
+      /* Both account and e-reader email are password-reset identities. Enforce cross-field
+         uniqueness atomically (SQLite serializes writers); app setters pre-check for friendly
+         errors, but imports/OIDC/cluster races must not be able to commit a duplicate. */
+      const conflict = (newEmail, newEreader) => `(
+        (TRIM(COALESCE(${newEmail}, '')) <> '' AND (
+          LOWER(TRIM(COALESCE(u.email, ''))) = LOWER(TRIM(${newEmail}))
+          OR LOWER(TRIM(COALESCE(u.ereader_email, ''))) = LOWER(TRIM(${newEmail}))
+        ))
+        OR (TRIM(COALESCE(${newEreader}, '')) <> '' AND (
+          LOWER(TRIM(COALESCE(u.email, ''))) = LOWER(TRIM(${newEreader}))
+          OR LOWER(TRIM(COALESCE(u.ereader_email, ''))) = LOWER(TRIM(${newEreader}))
+        ))
+      )`;
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS trg_users_email_identity_insert
+        BEFORE INSERT ON users
+        WHEN TRIM(COALESCE(NEW.email, '')) <> '' OR TRIM(COALESCE(NEW.ereader_email, '')) <> ''
+        BEGIN
+          SELECT RAISE(ABORT, 'Email already in use') WHERE EXISTS (
+            SELECT 1 FROM users u WHERE u.username <> NEW.username AND ${conflict('NEW.email', 'NEW.ereader_email')}
+          );
+        END
+      `);
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS trg_users_email_identity_update
+        BEFORE UPDATE OF email, ereader_email ON users
+        WHEN TRIM(COALESCE(NEW.email, '')) <> '' OR TRIM(COALESCE(NEW.ereader_email, '')) <> ''
+        BEGIN
+          SELECT RAISE(ABORT, 'Email already in use') WHERE EXISTS (
+            SELECT 1 FROM users u WHERE u.username <> NEW.username AND ${conflict('NEW.email', 'NEW.ereader_email')}
+          );
+        END
+      `);
+    }
+  }
 ];
 
 /**

@@ -9,7 +9,7 @@ import { PAGE_CACHE_TTL_MS } from './constants.js';
 import { getLibraryView, listLanguages } from './inpx.js';
 import { listCollections, getCollection } from './collections.js';
 import { getStaleOrSchedule } from './services/cache.js';
-import { effectiveContentLangs, resolveContentLangFilter, contentLangCacheKey } from './user-content-langs.js';
+import { effectiveContentLangs, resolveContentLangFilter } from './user-content-langs.js';
 import { withParam } from './opds-common.js';
 
 export const OPDS_NEW_SORTS = ['recent', 'title', 'rating'];
@@ -18,7 +18,9 @@ export const OPDS_NEW_SORTS = ['recent', 'title', 'rating'];
 export function getOpdsNewBooks(username, { page = 1, pageSize = 100, sort = 'recent', lang = '' } = {}) {
   const safeSort = OPDS_NEW_SORTS.includes(sort) ? sort : 'recent';
   const langFilter = resolveContentLangFilter(username || '', String(lang || ''));
-  const key = `opds:new:v1:${safeSort}:${langFilter.lang || ''}:${contentLangCacheKey(langFilter.langs)}:p${page}:s${pageSize}`;
+  /* JSON keeps the `['__none__']` blocked-filter sentinel distinct from [] (contentLangCacheKey
+     strips it, which made a blocked user share the unrestricted feed cache entry). */
+  const key = `opds:new:v1:${safeSort}:${JSON.stringify([langFilter.lang || '', langFilter.langs || []])}:p${page}:s${pageSize}`;
   return getStaleOrSchedule(key, () => getLibraryView('recent', {
     page, pageSize, sort: safeSort, lang: langFilter.lang, langs: langFilter.langs,
   }), PAGE_CACHE_TTL_MS, { total: 0, items: [] });

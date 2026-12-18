@@ -352,6 +352,15 @@ test('folder attention removes errors hidden beyond the 100-item display cap aft
     assert.equal(report.items.length, 100);
     assert.equal(report.hiddenItems?.length, 899);
     assert.equal(report.truncated, true);
+
+    for (let i = 1002; i <= 2002; i += 1) {
+      fs.writeFileSync(path.join(dir, `${String(i).padStart(4, '0')}.txt`), 'unparseable file name');
+    }
+    await indexFolder(getSourceById(source.id), { incremental: true });
+    report = JSON.parse(getMeta(key));
+    assert.equal(report.total, 2001, 'newly discovered hidden errors add to the previous opaque remainder');
+    assert.ok((report.items.length + (report.hiddenItems?.length || 0)) <= 1000,
+      'incremental merge still obeys the 1000 stored-path cap');
   } finally {
     removeSource(source?.id, dir);
   }

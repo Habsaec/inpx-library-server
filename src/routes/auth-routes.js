@@ -10,7 +10,7 @@ import { sessionCookieOptions } from '../services/session-cookie.js';
 import { isRateLimited, registerFailedLogin, clearLoginAttempts, getClientKey, isPasswordResetRateLimited, registerPasswordResetAttempt } from '../services/rate-limiter.js';
 import { DUMMY_PASSWORD_HASH } from '../constants.js';
 import { getIndexStatus } from '../inpx.js';
-import { getUserContentLangs, setUserContentLangs, normalizeContentLangList, listEnabledContentLangs } from '../user-content-langs.js';
+import { getUserContentLangs, setUserContentLangs, normalizeContentLangList, listEnabledContentLangs, effectiveContentLangs } from '../user-content-langs.js';
 import {
   getUserByUsername, getSetting, createUser, changePassword,
   setEreaderEmail, getEreaderEmail, setUserAccountEmail, getUserStats, getReadingTimeSummary,
@@ -136,6 +136,7 @@ export function registerAuthRoutes(app, deps) {
     const fullUser = getUserByUsername(user.username);
     const tgRuntime = resolveTelegramRuntimeConfig();
     const browseView = getUserBrowseViewPrefs(user.username);
+    const contentLangOptions = [...new Set([...effectiveContentLangs(user.username), ...listEnabledContentLangs()])].sort();
     return {
       user,
       stats: getCachedStats(),
@@ -149,7 +150,7 @@ export function registerAuthRoutes(app, deps) {
       homeView: browseView.homeView,
       catalogView: browseView.catalogView,
       contentLangs: getUserContentLangs(user.username),
-      contentLangOptions: listEnabledContentLangs(),
+      contentLangOptions,
       telegramId: fullUser?.telegramId || '',
       telegramLinkedAt: fullUser?.telegramLinkedAt || '',
       telegramBotUsername: getTelegramBotUsername(),
@@ -485,10 +486,21 @@ export function registerAuthRoutes(app, deps) {
 
   app.post('/profile/content-langs', requireWebAuth, (req, res) => {
     try {
-      const available = listEnabledContentLangs();
-      const picked = normalizeContentLangList(req.body.contentLangs).filter((code) => available.includes(code));
-      const stored = !picked.length || picked.length === available.length ? [] : picked;
-      setUserContentLangs(req.user.username, stored);
+      const username = req.user.username;
+      const present = listEnabledContentLangs();
+      const savedAllowed = effectiveContentLangs(username);
+      const available = [...new Set([...present, ...savedAllowed])].sort();
+      const posted = normalizeContentLangList(req.body.contentLangs).filter((code) => available.includes(code));
+      /* Saved languages that currently have no indexed books stay in the selection (and in the
+         form) until books for them return; only present languages drive the "all = no filter" rule. */
+      const preservedAbsent = savedAllowed.filter((code) => !present.includes(code));
+      const picked = [...new Set([...posted, ...preservedAbsent])];
+      const presentPicked = picked.filter((code) => present.includes(code));
+      const hasAbsent = picked.some((code) => !present.includes(code));
+      const stored = !picked.length
+        ? []
+        : (present.length > 0 && !hasAbsent && presentPicked.length === present.length ? [] : picked);
+      setUserContentLangs(username, stored);
       invalidateUserPageCaches(req.user.username);
       res.send(renderSettingsPage(req, t('profile.contentLangsSaved'), req.csrfToken || '', 'view'));
     } catch (error) {

@@ -181,3 +181,11 @@ test('a maximal valid home layout round-trips instead of being cut at 2000 chara
   assert.deepEqual(restored.collectionOrder, collectionOrder, 'all 100 collection slugs survive the round trip');
   assert.deepEqual(restored.hidden, ['recommended']);
 });
+
+test('reorderVisibleCollections keeps disabled collection slugs in their stored slots', async () => {
+  const { reorderVisibleCollections } = await import('../src/home-layout.js');
+  const layout = normalizeHomeLayout({ collectionOrder: ['c', 'a', 'b'] });
+  const reordered = reorderVisibleCollections(layout, ['a', 'b'], ['b', 'a']);
+  assert.deepEqual(reordered.collectionOrder, ['c', 'b', 'a']);
+  assert.equal(reorderVisibleCollections(layout, ['a', 'b'], ['b']), layout, 'not a visible permutation');
+});

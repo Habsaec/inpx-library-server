@@ -399,7 +399,7 @@ export async function importPortableBackup(filePath, {
       attempt(keys);
     } catch {
       try {
-        attempt(keys.filter((k) => !['email', 'telegram_id'].includes(k))); // UNIQUE clash with another account
+        attempt(keys.filter((k) => !['email', 'ereader_email', 'telegram_id'].includes(k))); // identity clash with another account
       } catch { summary.users.invalid += 1; return; }
     }
     summary.users[exists ? 'replaced' : 'created'] += 1;

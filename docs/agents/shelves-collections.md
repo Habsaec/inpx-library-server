@@ -35,3 +35,5 @@ Scope: the user's own ordering of the catalog
 - `users.home_layout` is stored without the old 2000-char slice (`setUserHomeLayoutRaw`): a valid normalized layout (up to 100 shelf keys + 100 collection slugs of ≤64 chars) can exceed 2000 chars, and cutting the JSON mid-token made the next `getUserHomeLayout` silently fall back to defaults. Regression: `test/home-layout.test.js`: «maximal valid home layout round-trips».
 
 - `setUserHomeLayout` preserves omitted `shelfOrder` as well as `collectionOrder` for older clients (explicit reset `''` still clears the whole stored home layout, covered by `test/bugfix-regressions.test.js`). Regression: `test/home-layout.test.js`.
+
+- `/collections/order` uses `reorderVisibleCollections`: it reorders enabled collection slots and keeps disabled collections' slugs in their stored order positions instead of dropping them. Regression: `test/home-layout.test.js`.

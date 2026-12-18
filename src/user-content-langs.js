@@ -74,13 +74,16 @@ export function effectiveContentLangs(username) {
   /* Filter against the admin's exclusion setting directly. `listEnabledContentLangs()` only
      contains languages currently present in `books`; using it here dropped a saved language
      while it had no indexed books, turning the filter off and showing every other language. */
+  const presentEnabled = new Set(listEnabledContentLangs());
   const excluded = new Set(
     String(getSetting('excluded_languages') || '')
       .split(',')
       .map((code) => code.trim().toLowerCase())
       .filter(Boolean)
   );
-  return saved.filter((code) => !excluded.has(code));
+  /* If some enabled raw spelling of a code remains, keep it (admin excludes raw spellings, not
+     lower-case codes); otherwise an absent-but-allowed saved language also stays selected. */
+  return saved.filter((code) => presentEnabled.has(code) || !excluded.has(code));
 }
 
 export function resolveContentLangFilter(username, requestLang = '') {

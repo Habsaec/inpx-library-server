@@ -160,6 +160,20 @@ export function reorderCollectionList(layout, allSlugs, slugs) {
   return { ...layout, collectionOrder: wanted };
 }
 
+/** Drag in the enabled collections list: reorder visible slots and keep disabled slugs in place. */
+export function reorderVisibleCollections(layout, visibleSlugs, slugs) {
+  const visible = collectionSlugList(visibleSlugs);
+  const wanted = collectionSlugList(slugs);
+  const visibleSet = new Set(visible);
+  const slots = layout.collectionOrder.filter((slug) => visibleSet.has(slug));
+  for (const slug of visible) if (!slots.includes(slug)) slots.push(slug);
+  if (wanted.length !== slots.length || !slots.every((slug) => wanted.includes(slug))) return layout;
+  let next = 0;
+  const collectionOrder = layout.collectionOrder.map((slug) => (visibleSet.has(slug) ? wanted[next++] : slug));
+  while (next < wanted.length) collectionOrder.push(wanted[next++]);
+  return { ...layout, collectionOrder };
+}
+
 /** Drag-and-drop: `ids` is the new order of the `visibleIds` blocks; other ids keep their slots. */
 export function reorderHomeSections(layout, ids, visibleIds = HOME_SECTION_IDS) {
   const wanted = idList(ids).filter((id) => visibleIds.includes(id));

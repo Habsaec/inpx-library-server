@@ -70,3 +70,5 @@ Plain browse and its worker warmups use the same size-dependent join order descr
 - Duplicate-loser window ranking is restricted to rows already in multi-member title+author groups (pre-grouped join), keeping the same ranking semantics with much less work than numbering the whole active catalog. Multi-source summary remains more expensive than the old uncounted-overlap aggregate; single-source still takes the cheap aggregate.
 
 - `effectiveContentLangs` filters saved languages against admin `excluded_languages` directly, not against languages currently present in `books`; a saved language with zero indexed books stays selected and returns zero results instead of falling back to all languages.
+
+- `effectiveContentLangs` keeps a saved code when any enabled raw spelling of it remains (admin excludes raw `books.lang` spellings, not lower-case codes) and keeps absent-but-allowed saved codes; `/profile/content-langs` renders and preserves saved absent languages and only applies the all-present = no-filter rule to present languages.

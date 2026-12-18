@@ -178,7 +178,12 @@ export function createUserPrefsStatsStore({
     if (!user) throw new Error('User not found');
     const normalized = assertEreaderEmailAvailable(username, email);
     _stmtSetEreaderEmail ??= db.prepare('UPDATE users SET ereader_email = ? WHERE username = ?');
-    _stmtSetEreaderEmail.run(normalized || '', username);
+    try {
+      _stmtSetEreaderEmail.run(normalized || '', username);
+    } catch (error) {
+      if (/Email already in use|SQLITE_CONSTRAINT/i.test(String(error?.message || ''))) throw new Error('Email already in use');
+      throw error;
+    }
   }
 
   function assertAccountEmailAvailable(username, email) {
@@ -202,7 +207,12 @@ export function createUserPrefsStatsStore({
     if (!getUserByUsername(username)) throw new Error('User not found');
     const normalized = assertAccountEmailAvailable(username, email);
     _stmtSetAccountEmail ??= db.prepare('UPDATE users SET email = ? WHERE username = ?');
-    _stmtSetAccountEmail.run(normalized, username);
+    try {
+      _stmtSetAccountEmail.run(normalized, username);
+    } catch (error) {
+      if (/Email already in use|SQLITE_CONSTRAINT/i.test(String(error?.message || ''))) throw new Error('Email already in use');
+      throw error;
+    }
     return normalized;
   }
 

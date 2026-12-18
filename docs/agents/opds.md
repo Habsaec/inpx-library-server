@@ -35,3 +35,5 @@ The OPDS route smoke test uses a real FB2 in its temporary source directory. The
 - `opdsAuthorPortrait()` returns `/api/authors/portrait?name=…&opds=1` (same convention as OPDS cover URLs), so author portraits load on anonymous-OPDS-only deployments (`allow_anonymous_opds=1`, `allow_anonymous_browse=0`). Regression: `test/opds-author-portrait-opds-flag.test.js`.
 
 - OPDS 1.x/2 series deep feeds (`series==…` / `prefix==…`) accept and apply the `genre` query filter in both `getSeriesBooksOpds` and `countSeriesBooksOpds` (EXISTS on book_genres, no duplicates for multi-genre lists), matching the navigation counts; v1 search series links preserve `genre`. Regression: `test/opds-counts.test.js`.
+
+- OPDS «Новинки» cache key now embeds `JSON.stringify([langFilter.lang, langFilter.langs])`, keeping the blocked `['__none__']` filter separate from unrestricted `[]`; a blocked `?lang=` request can no longer poison or leak through the shared 15-min feed cache. Regression: `test/opds-new-lang-cache.test.js`.

@@ -1340,6 +1340,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     } catch { /* ignore malformed meta */ }
     const prevAll = [...prevItems, ...prevHiddenItems];
     if (prevAll.length > 0 || prevTotal > 0) {
+      const oldPrevSigs = new Set(prevAll.map((item) => `${normalizeAttentionPath(item.path)}\0${item.reason || ''}`));
       const stalePaths = new Set();
       for (const f of filesToProcess) stalePaths.add(normalizeAttentionPath(f.relativePath));
       for (const k of deletedKeys) stalePaths.add(normalizeAttentionPath(k));
@@ -1357,11 +1358,13 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       });
       const seen = new Set(kept.map((item) => `${normalizeAttentionPath(item.path)}\0${item.reason || ''}`));
       const incomingUnique = [];
+      let refreshedOldCount = 0;
       for (const item of [...attentionReport.items, ...(attentionReport.hiddenItems || [])]) {
         if (!item?.path) continue;
         const sig = `${normalizeAttentionPath(item.path)}\0${item.reason || ''}`;
         if (seen.has(sig)) continue;
         seen.add(sig);
+        if (oldPrevSigs.has(sig)) refreshedOldCount += 1;
         incomingUnique.push(item);
       }
       const mergedItems = [...kept, ...incomingUnique];
@@ -1369,11 +1372,15 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
          New reports persist hiddenItems too, letting recovered hidden paths be removed. */
       const prevHidden = Math.max(0, prevTotal - prevAll.length);
       const incomingHidden = Math.max(0, attentionReport.total - attentionReport.items.length - (attentionReport.hiddenItems?.length || 0));
-      /* Both sides include errors beyond what could be stored; treat that opaque remainder
-         once (max), otherwise touching all >1000 broken files inflates the total every pass. */
-      const total = mergedItems.length + Math.max(prevHidden, incomingHidden);
-      const items = mergedItems.slice(0, MAX_ATTENTION_ITEMS);
-      const hiddenItems = mergedItems.slice(MAX_ATTENTION_ITEMS);
+      /* If old stored errors were re-observed (a fuller rescan), the opaque remainder is the same
+         population (max, do not double count). Otherwise new opaque errors add to the old ones. */
+      const opaqueHidden = refreshedOldCount > 0
+        ? Math.max(prevHidden, incomingHidden)
+        : prevHidden + incomingHidden;
+      const total = mergedItems.length + opaqueHidden;
+      const storedItems = mergedItems.slice(0, MAX_ATTENTION_STORED);
+      const items = storedItems.slice(0, MAX_ATTENTION_ITEMS);
+      const hiddenItems = storedItems.slice(MAX_ATTENTION_ITEMS);
       attentionReport = {
         updatedAt: attentionReport.updatedAt,
         total,

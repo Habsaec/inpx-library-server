@@ -98,19 +98,25 @@ export function registerAdminUsersRoutes(app) {
       const rawEreaderEmail = readAdminUserField(req.body, username, 'accountEreaderEmail')
         || readAdminUserField(req.body, username, 'ereaderEmail');
       const scopedField = (base) => adminUserFieldKey(base, username);
-      if (rawEreaderEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(rawEreaderEmail)) {
+      const rawAccountEmail = readAdminUserField(req.body, username, 'accountEmail');
+      const scopedFieldsReady = isAdminUserScopedFieldsReady(req.body, username);
+      const prevEreaderEmail = String(getEreaderEmail(username) || '').trim();
+      if (scopedFieldsReady && rawEreaderEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(rawEreaderEmail)) {
         return usersFieldRedirect(res, scopedField('accountEreaderEmail'), translateKnownErrorMessage('Invalid email'));
       }
-      const rawAccountEmail = readAdminUserField(req.body, username, 'accountEmail');
-      try {
-        assertAccountEmailAvailable(username, rawAccountEmail);
-      } catch (error) {
-        return usersFieldRedirect(res, scopedField('accountEmail'), translateKnownErrorMessage(error.message));
+      if (scopedFieldsReady && rawAccountEmail.toLowerCase() !== String(existing.email || '').trim().toLowerCase()) {
+        try {
+          assertAccountEmailAvailable(username, rawAccountEmail);
+        } catch (error) {
+          return usersFieldRedirect(res, scopedField('accountEmail'), translateKnownErrorMessage(error.message));
+        }
       }
-      try {
-        assertEreaderEmailAvailable(username, rawEreaderEmail);
-      } catch (error) {
-        return usersFieldRedirect(res, scopedField('accountEreaderEmail'), translateKnownErrorMessage(error.message));
+      if (scopedFieldsReady && rawEreaderEmail !== prevEreaderEmail) {
+        try {
+          assertEreaderEmailAvailable(username, rawEreaderEmail);
+        } catch (error) {
+          return usersFieldRedirect(res, scopedField('accountEreaderEmail'), translateKnownErrorMessage(error.message));
+        }
       }
       if (rawTelegramId !== prevTelegramId && rawTelegramId) {
         const normalizedTg = normalizeTelegramId(rawTelegramId);
@@ -125,11 +131,10 @@ export function registerAdminUsersRoutes(app) {
       }
       updateUser({ username, password, role });
       invalidateSessionUserCache(username);
-      if (isAdminUserScopedFieldsReady(req.body, username)) {
+      if (scopedFieldsReady) {
         if (rawTelegramId !== prevTelegramId) {
           setUserTelegramId(username, rawTelegramId);
         }
-        const prevEreaderEmail = String(getEreaderEmail(username) || '').trim();
         if (rawEreaderEmail !== prevEreaderEmail) {
           setUserEreaderEmail(username, rawEreaderEmail);
         }

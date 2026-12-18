@@ -59,3 +59,5 @@ Hardening: filename metadata takes a year only from an explicit trailing `[YYYY]
 - `folder_attention` stores at most 1000 attention paths (first 100 displayed, next 900 in `hiddenItems`); large noisy folders remain bounded in memory/meta, and old reports whose visible items were all fixed retain their opaque hidden count on subsequent unchanged passes.
 
 - Folder attention merge treats the opaque remainder (errors beyond the 1000 stored paths) as `max(prevHidden,incomingHidden)` once instead of summing both, so touching >1000 broken files no longer increments total every pass.
+
+- Folder-attention incremental total counts previously known opaque remainder plus newly discovered opaque errors, but avoids double counting when old stored paths are re-observed in a fuller scan; merged stored paths are capped at 1000 again for incremental merges.

@@ -14,7 +14,7 @@ import {
 } from '../collections.js';
 import { renderCollections, renderCollection } from '../templates/library.js';
 import { isListBrowseView } from '../browse-view-prefs.js';
-import { getUserHomeLayout, setUserHomeLayout, reorderCollectionList } from '../home-layout.js';
+import { getUserHomeLayout, setUserHomeLayout, reorderVisibleCollections } from '../home-layout.js';
 
 const ADMIN_BACK = '/admin/content';
 
@@ -88,9 +88,9 @@ export function registerCollectionRoutes(app, { getCachedStats }) {
   /* Drag in the /collections list (app.js initSortableLists): `order=slug1,slug2,…` → homeLayout.collectionOrder. */
   app.post('/collections/order', requireWebAuth, (req, res) => {
     const username = req.user.username;
-    const allSlugs = listCollections({ username }).map((c) => c.slug);
+    const visibleSlugs = listCollections({ username }).map((c) => c.slug);
     const slugs = String([].concat(req.body?.order ?? '').pop() || '').split(',');
-    setUserHomeLayout(username, reorderCollectionList(getUserHomeLayout(username), allSlugs, slugs));
+    setUserHomeLayout(username, reorderVisibleCollections(getUserHomeLayout(username), visibleSlugs, slugs));
     if (String(req.get('accept') || '').includes('application/json')) return res.json({ ok: true });
     res.redirect(303, '/collections');
   });

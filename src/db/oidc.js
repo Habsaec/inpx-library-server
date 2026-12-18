@@ -172,6 +172,13 @@ export function createOidcStore({
     if (normalizedEmail && getUserByEmail(normalizedEmail)) {
       throw new Error('EMAIL_EXISTS');
     }
+    if (normalizedEmail && db.prepare(`
+      SELECT username FROM users
+      WHERE TRIM(COALESCE(ereader_email, '')) != '' AND LOWER(TRIM(ereader_email)) = ?
+      LIMIT 1
+    `).get(normalizedEmail)) {
+      throw new Error('EMAIL_EXISTS');
+    }
     const username = allocateUniqueUsername(preferredUsername || normalizedEmail || `u${sub.slice(0, 8)}`);
     const randomSecret = `${crypto.randomBytes(32).toString('base64url')}Aa1!`;
     const passwordHash = hashPassword(randomSecret);

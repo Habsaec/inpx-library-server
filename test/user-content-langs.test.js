@@ -324,3 +324,34 @@ test('a saved content language with no indexed books still filters instead of sh
     clearEnabledContentLangCache();
   }
 });
+
+test('admin exclusion of one raw spelling does not disable an enabled same-code language', () => {
+  initDb();
+  const prev = getSetting('excluded_languages') || '';
+  const user = 'langcaseuser';
+  try { createUser({ username: user, password: 'LangcasePass1!' }); } catch { /* already exists */ }
+  const insertBook = db.prepare(`
+    INSERT INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort,
+      series_sort, series_index, title_search, authors_search, series_search,
+      genres_search, keywords_search, file_name, archive_name, size, lib_id, deleted,
+      ext, date, lang, keywords, lib_rate, source_id
+    ) VALUES (?, ?, '', '', '', '', ?, '', '', 0, ?, '', '', '', '', ?, 'a.zip', 1, ?, 0, 'fb2', '', ?, '', 0, NULL)
+  `);
+  insertBook.run('case-yy-lower', 'lower', 'lower', 'lower', 'case-yy-lower.fb2', 'case-yy-lower', 'yy');
+  insertBook.run('case-yy-upper', 'upper', 'upper', 'upper', 'case-yy-upper.fb2', 'case-yy-upper', 'YY');
+  setSetting('excluded_languages', 'YY');
+  clearEnabledContentLangCache();
+  setUserContentLangs(user, ['yy']);
+  try {
+    assert.ok(listEnabledContentLangs().includes('yy'), 'lower-case spelling remains enabled');
+    assert.deepEqual(effectiveContentLangs(user), ['yy'],
+      'excluding only the upper-case raw spelling must not drop the lower-case saved language');
+    assert.deepEqual(resolveContentLangFilter(user, ''), { lang: 'yy', langs: [] });
+  } finally {
+    setSetting('excluded_languages', prev);
+    setUserContentLangs(user, []);
+    clearEnabledContentLangCache();
+    db.prepare('DELETE FROM books WHERE id IN (?, ?)').run('case-yy-lower', 'case-yy-upper');
+  }
+});
