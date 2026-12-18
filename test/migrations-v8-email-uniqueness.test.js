@@ -21,8 +21,9 @@ test('migration v8 enforces cross-field email uniqueness atomically for inserts 
       INSERT INTO users(username, ereader_email) VALUES ('legacy2', 'LEGACY@example.com');
     `);
     setSchemaVersion(db, 7);
-    const result = runMigrations(db, MIGRATIONS.filter((migration) => migration.version === 8));
+    const result = runMigrations(db, MIGRATIONS.filter((migration) => migration.version >= 8));
     assert.ok(result.applied.includes(8));
+    assert.ok(result.applied.includes(9));
 
     assert.throws(
       () => db.prepare('INSERT INTO users(username, email) VALUES (?, ?)').run('carol', 'BOB-READER@example.com'),
@@ -44,6 +45,9 @@ test('migration v8 enforces cross-field email uniqueness atomically for inserts 
     );
     assert.doesNotThrow(() => db.prepare("UPDATE users SET password_hash = 'x' WHERE username = 'legacy1'").run(),
       'unrelated updates of pre-existing legacy duplicates still work');
+    assert.doesNotThrow(() => db.prepare("UPDATE users SET email = 'fresh-legacy1@example.com' WHERE username = 'legacy1'").run(),
+      'changing one identity field is not blocked by an old duplicate on the other field');
+    assert.doesNotThrow(() => db.prepare("UPDATE users SET ereader_email = 'fresh-legacy1-reader@example.com' WHERE username = 'legacy1'").run());
     assert.doesNotThrow(() => db.prepare("INSERT INTO users(username, email, ereader_email) VALUES ('frank', 'frank@example.com', 'frank-r@example.com')").run());
   } finally {
     db.close();

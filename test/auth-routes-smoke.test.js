@@ -131,8 +131,10 @@ test('auth and profile routes render templates and process forms', async (t) => 
   const contentSettingsHtml = await contentSettings.text();
   assert.equal(contentSettings.status, 200);
   assert.match(contentSettingsHtml, /value="zz"[^>]*checked/, 'a saved absent language stays in the form');
-  assert.equal((await postForm('/profile/content-langs', { contentLangs: 'ru' })).status, 200);
-  assert.ok(getUserContentLangs('alice').includes('zz'), 'saving present languages preserves saved absent ones');
+  assert.equal((await postForm('/profile/content-langs', { contentLangs: 'ru,zz' })).status, 200);
+  assert.ok(getUserContentLangs('alice').includes('zz'), 'submitting the checked absent language keeps it');
+  assert.equal((await postForm('/profile/content-langs', { contentLangs: '' })).status, 200);
+  assert.deepEqual(getUserContentLangs('alice'), [], 'unchecking the absent language clears it');
   setUserContentLangs('alice', []);
   assert.equal((await postForm('/profile/home-view', { view: 'list' })).status, 302);
   const catViewRes = await postForm('/profile/catalog-view', { view: 'list', next: '/catalog?q=test&view=grid' });

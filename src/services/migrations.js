@@ -355,6 +355,50 @@ export const MIGRATIONS = [
         END
       `);
     }
+  },
+  {
+    version: 9,
+    name: 'email_identity_changed_field_triggers',
+    up(db) {
+      const hasTable = (name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+      if (!hasTable('users')) return;
+      const columns = new Set(db.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
+      if (!columns.has('email') || !columns.has('ereader_email')) return;
+      /* v8's single UPDATE OF email, ereader_email trigger re-checked both NEW values, so an
+         unrelated change of one field was rejected while a legacy duplicate existed on the other.
+         Split it: each trigger validates only the field that actually changed. */
+      db.exec('DROP TRIGGER IF EXISTS trg_users_email_identity_update');
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS trg_users_email_identity_update_email
+        BEFORE UPDATE OF email ON users
+        WHEN NEW.email IS NOT OLD.email AND TRIM(COALESCE(NEW.email, '')) <> ''
+        BEGIN
+          SELECT RAISE(ABORT, 'Email already in use') WHERE EXISTS (
+            SELECT 1 FROM users u
+            WHERE u.username <> NEW.username
+              AND (
+                LOWER(TRIM(COALESCE(u.email, ''))) = LOWER(TRIM(NEW.email))
+                OR LOWER(TRIM(COALESCE(u.ereader_email, ''))) = LOWER(TRIM(NEW.email))
+              )
+          );
+        END
+      `);
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS trg_users_email_identity_update_ereader
+        BEFORE UPDATE OF ereader_email ON users
+        WHEN NEW.ereader_email IS NOT OLD.ereader_email AND TRIM(COALESCE(NEW.ereader_email, '')) <> ''
+        BEGIN
+          SELECT RAISE(ABORT, 'Email already in use') WHERE EXISTS (
+            SELECT 1 FROM users u
+            WHERE u.username <> NEW.username
+              AND (
+                LOWER(TRIM(COALESCE(u.email, ''))) = LOWER(TRIM(NEW.ereader_email))
+                OR LOWER(TRIM(COALESCE(u.ereader_email, ''))) = LOWER(TRIM(NEW.ereader_email))
+              )
+          );
+        END
+      `);
+    }
   }
 ];
 

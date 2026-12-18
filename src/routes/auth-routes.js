@@ -491,10 +491,9 @@ export function registerAuthRoutes(app, deps) {
       const savedAllowed = effectiveContentLangs(username);
       const available = [...new Set([...present, ...savedAllowed])].sort();
       const posted = normalizeContentLangList(req.body.contentLangs).filter((code) => available.includes(code));
-      /* Saved languages that currently have no indexed books stay in the selection (and in the
-         form) until books for them return; only present languages drive the "all = no filter" rule. */
-      const preservedAbsent = savedAllowed.filter((code) => !present.includes(code));
-      const picked = [...new Set([...posted, ...preservedAbsent])];
+      /* The form now renders saved absent languages too, so an omitted checkbox means the user
+         intentionally cleared it. Only present languages drive the "all = no filter" rule. */
+      const picked = [...new Set(posted)];
       const presentPicked = picked.filter((code) => present.includes(code));
       const hasAbsent = picked.some((code) => !present.includes(code));
       const stored = !picked.length

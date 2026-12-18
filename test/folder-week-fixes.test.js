@@ -334,7 +334,7 @@ test('folder attention removes errors hidden beyond the 100-item display cap aft
     let report = JSON.parse(getMeta(key));
     assert.equal(report.total, 1001);
     assert.equal(report.items.length, 100);
-    assert.equal(report.hiddenItems?.length, 900, 'hidden error paths are retained up to the storage cap');
+    assert.equal(report.hiddenItems?.length, 901, 'hidden error paths are retained up to the storage cap');
     assert.equal(report.truncated, true);
 
     const future = new Date(Date.now() + 2000);
@@ -350,7 +350,7 @@ test('folder attention removes errors hidden beyond the 100-item display cap aft
     report = JSON.parse(getMeta(key));
     assert.equal(report.total, 1000, 'the hidden fixed file is removed from the count');
     assert.equal(report.items.length, 100);
-    assert.equal(report.hiddenItems?.length, 899);
+    assert.equal(report.hiddenItems?.length, 900);
     assert.equal(report.truncated, true);
 
     for (let i = 1002; i <= 2002; i += 1) {
@@ -358,9 +358,10 @@ test('folder attention removes errors hidden beyond the 100-item display cap aft
     }
     await indexFolder(getSourceById(source.id), { incremental: true });
     report = JSON.parse(getMeta(key));
-    assert.equal(report.total, 2001, 'newly discovered hidden errors add to the previous opaque remainder');
-    assert.ok((report.items.length + (report.hiddenItems?.length || 0)) <= 1000,
-      'incremental merge still obeys the 1000 stored-path cap');
+    assert.equal(report.total, 2001, 'newly discovered hidden errors add to the previous count');
+    assert.equal(report.hiddenItems?.length, 1901);
+    assert.ok((report.items.length + (report.hiddenItems?.length || 0)) <= 10000,
+      'incremental merge still obeys the stored-path cap');
   } finally {
     removeSource(source?.id, dir);
   }

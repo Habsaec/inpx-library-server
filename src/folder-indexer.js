@@ -160,7 +160,7 @@ const SUPPORTED_EXTENSIONS = new Set(['fb2', 'fbz', 'epub', 'mobi', 'azw3']);
 const LOOSE_ONLY_EXTENSIONS = new Set([...DOCUMENT_FORMATS, 'cb7']);
 
 const MAX_ATTENTION_ITEMS = 100;
-const MAX_ATTENTION_STORED = 1000;
+const MAX_ATTENTION_STORED = 10_000;
 const normalizeAttentionPath = (value) => String(value || '').replace(/\\/g, '/');
 
 function createAttentionCollector() {

@@ -28,13 +28,15 @@ test('e-reader email is normalized and unique across account and e-reader fields
 
   assert.equal(getUserByResetEmail('shared@example.com')?.username, a);
   // Legacy duplicate data bypassing the setter must be treated as ambiguous, not first-match.
-  db.exec('DROP TRIGGER IF EXISTS trg_users_email_identity_update');
+  db.exec(`DROP TRIGGER IF EXISTS trg_users_email_identity_update;
+    DROP TRIGGER IF EXISTS trg_users_email_identity_update_email;
+    DROP TRIGGER IF EXISTS trg_users_email_identity_update_ereader;`);
   try {
     db.prepare('UPDATE users SET ereader_email = ? WHERE username = ?').run('shared@example.com', b);
     assert.equal(getUserByResetEmail('SHARED@example.com'), null);
     db.prepare('UPDATE users SET ereader_email = ? WHERE username = ?').run('b-reader@example.com', b);
   } finally {
-    MIGRATIONS.find((migration) => migration.version === 8).up(db);
+    MIGRATIONS.find((migration) => migration.version === 9).up(db);
   }
   assert.equal(getUserByResetEmail('shared@example.com')?.username, a);
 });
