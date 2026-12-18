@@ -82,3 +82,5 @@ Plain browse and its worker warmups use the same size-dependent join order descr
 - Early author search branches (initials and token-subset) now collapse preferred aliases, count language-linked books for all matches (chunked `IN` lists, 400 names per query), filter, and only then paginate; their filtered totals are exact even with a 1-row overview page. `searchOverview` therefore requests 1 author / 3 series rows for normal queries; only the ambiguous language-filtered `preferredField` hint (no author hits, books exist, top 3 series are not a prefix match) re-fetches the wider series sample to preserve the old hint result. Regression: `test/search-overview-langs-regression.test.js` (early initials/token-subset cases).
 
 - The wide `preferredField` series-sample fallback runs only when `seriesTotal` exceeds the already fetched items, avoiding a duplicate full series query for one-to-three-result searches.
+
+- `updateBookMetadata` mirrors `enrichBookRow`'s indexed search recipe: stemmed title/authors fields and raw+localized genre-label tokens. Editing a book no longer drops it from genre-label or stem search. Regression: `test/book-edit-search-fields.test.js`.

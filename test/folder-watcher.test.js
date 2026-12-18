@@ -31,8 +31,13 @@ test('isRelevantWatchName keeps books, archives and directories, drops temp/cove
   }
   assert.equal(isRelevantWatchName('J.R.R. Tolkien', { isDirectory: true }), true, 'dotted directory names are relevant');
   assert.equal(isRelevantWatchName('cover.jpg', { isDirectory: true }), true, 'a directory is not treated as a cover file');
+  assert.equal(isRelevantWatchName('J.R.R. Tolkien', { isDirectory: true, eventType: 'change' }), false,
+    'a parent-directory change caused by a child cover write must not trigger a full scan');
   assert.equal(isRelevantWatchName('J.R.R. Tolkien', { isMissing: true }), true, 'removal of a dotted directory is relevant');
   assert.equal(isRelevantWatchName('x.part', { isMissing: true }), false, 'temporary files stay irrelevant when missing');
+  for (const name of ['Thumbs.db', 'desktop.ini', 'readme.md', 'metadata.json', 'book.fb2~']) {
+    assert.equal(isRelevantWatchName(name, { isMissing: true }), false, `routine metadata deletion stays ignored: ${name}`);
+  }
 });
 
 test('folder watcher triggers an incremental index after a book appears (indexed sources only)', async () => {

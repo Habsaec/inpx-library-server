@@ -2472,12 +2472,17 @@ export function updateBookMetadata(bookId, { title, authors, series, seriesNo, g
   const authorSortVal = createSortKey(authorSortKey(primaryAuthor));
   const seriesSortVal = createSortKey(seriesNorm);
   const seriesIndexVal = normalizeSeriesIndex(seriesNoNorm);
-  const titleSearchVal = createSortKey(titleNorm);
-  const authorsSearchVal = splitAuthorValues(authorsNorm)
-    .map((item) => createSortKey(formatSingleAuthorName(item) || item))
-    .filter(Boolean).join(' | ');
+  /* Mirror enrichBookRow's indexed search recipe: stems for titles/authors and raw+localized
+     genre tokens. A plain sort key here made an edited book disappear from genre/stem search. */
+  const titleSearchVal = appendStemmedSearchTokens(createSortKey(titleNorm));
+  const authorsSearchVal = buildAuthorsSearchField(authorsNorm);
   const seriesSearchVal = createSortKey(seriesNorm);
-  const genresSearchVal = createSortKey(genresNorm);
+  const genresSearchVal = splitFacetValues(genresNorm)
+    .flatMap((item) => [item, formatGenreLabel(item)])
+    .map((item) => createSortKey(item))
+    .filter(Boolean)
+    .filter((item, index, items) => items.indexOf(item) === index)
+    .join(' | ');
   const keywordsSearchVal = createSortKey(keywordsNorm);
 
   const doUpdate = db.transaction(() => {

@@ -17,6 +17,7 @@ const BOOK_EXTENSIONS = new Set([
 const COVER_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp']);
 /* Extensions that stay irrelevant when a missing path cannot be stat'ed (e.g. its deletion event). */
 const IGNORED_MISSING_EXTENSIONS = new Set(['part', 'tmp', 'temp', 'crdownload', 'download', 'swp', 'swo', 'bak', 'lock', '~']);
+const NON_BOOK_METADATA_EXTENSIONS = new Set(['db', 'sqlite', 'ini', 'md', 'json', 'log', 'yml', 'yaml', 'xml', 'nfo', 'url', 'lnk', 'cfg', 'conf', 'csv', 'html', 'htm', 'js', 'css', 'map']);
 const COALESCE_MS = 1000;
 
 const CALIBRE_DB_NAMES = new Set(['metadata.db', 'metadata.db-journal']);
@@ -28,8 +29,10 @@ export function isRelevantCalibreWatchName(filename) {
 }
 
 /** Событие интересно, если это книга/архив или каталог (имя без расширения). Временные .part/.tmp и картинки — нет. */
-export function isRelevantWatchName(filename, { isDirectory = false, isMissing = false } = {}) {
-  if (isDirectory) return true;
+export function isRelevantWatchName(filename, { isDirectory = false, isMissing = false, eventType = 'rename' } = {}) {
+  /* A child creation inside an existing author folder emits a directory `change` too (Windows);
+     only rename events can mean a new/removed directory whose children need indexing. */
+  if (isDirectory) return eventType === 'rename';
   const name = String(filename ?? '').replace(/\\/g, '/').split('/').pop() || '';
   if (!name) return true;
   const dot = name.lastIndexOf('.');
@@ -37,9 +40,10 @@ export function isRelevantWatchName(filename, { isDirectory = false, isMissing =
   if (dot === 0) return false;
   const ext = name.slice(dot + 1).toLowerCase();
   if (BOOK_EXTENSIONS.has(ext)) return true;
-  /* A removed/renamed dotted-name directory has no stat and an unknown "extension"; treat it as
-     relevant unless it looks like a temp file, otherwise its removal would go unnoticed. */
-  return isMissing && !IGNORED_MISSING_EXTENSIONS.has(ext);
+  if (!isMissing || IGNORED_MISSING_EXTENSIONS.has(ext) || NON_BOOK_METADATA_EXTENSIONS.has(ext) || name.endsWith('~')) return false;
+  /* A removed/renamed dotted directory has no stat and an unknown "extension": treat it as a
+     possible directory unless it is a known temp/metadata file (guarded above). */
+  return true;
 }
 
 /** Картинка-обложка рядом с книгой в папочном источнике (для лёгкой инвалидации кэша обложек без переиндексации). */
@@ -61,8 +65,10 @@ if (!isMainThread && parentPort) {
     const calibre = Boolean(workerData.calibre);
     const relevant = calibre ? isRelevantCalibreWatchName : isRelevantWatchName;
     const watcher = fs.watch(workerData.path, { recursive: !calibre }, (_eventType, filename) => {
+      const eventType = String(_eventType || '');
       let isDirectory = false;
       let isMissing = false;
+      let coverEvent = false;
       if (!calibre) {
         const rel = String(filename ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
         if (rel) {
@@ -73,6 +79,7 @@ if (!isMainThread && parentPort) {
           } catch { isMissing = true; }
         }
         if (!isDirectory && isRelevantCoverWatchName(filename)) {
+          coverEvent = true;
           if (rel) pendingCoverFiles.add(rel);
           if (!coverPending) {
             coverPending = true;
@@ -83,10 +90,10 @@ if (!isMainThread && parentPort) {
               if (files.length) post({ type: 'cover', files });
             }, COALESCE_MS);
           }
-          return;
+          if (!(isMissing && eventType === 'rename')) return;
         }
       }
-      if (!relevant(filename, { isDirectory, isMissing }) || pending) return;
+      if ((!coverEvent && !relevant(filename, { isDirectory, isMissing, eventType })) || pending) return;
       pending = true;
       setTimeout(() => {
         pending = false;
