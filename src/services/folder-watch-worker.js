@@ -8,12 +8,15 @@
  * Файл же экспортирует isRelevantWatchName() — его импортирует основной поток (там побочных эффектов нет).
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 const BOOK_EXTENSIONS = new Set([
   'fb2', 'fbz', 'epub', 'mobi', 'azw3', 'zip', '7z', 'pdf', 'djvu', 'djv', 'cbz', 'cbr', 'cb7', 'txt', 'rtf', 'docx', 'opf'
 ]);
 const COVER_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp']);
+/* Extensions that stay irrelevant when a missing path cannot be stat'ed (e.g. its deletion event). */
+const IGNORED_MISSING_EXTENSIONS = new Set(['part', 'tmp', 'temp', 'crdownload', 'download', 'swp', 'swo', 'bak', 'lock', '~']);
 const COALESCE_MS = 1000;
 
 const CALIBRE_DB_NAMES = new Set(['metadata.db', 'metadata.db-journal']);
@@ -25,13 +28,18 @@ export function isRelevantCalibreWatchName(filename) {
 }
 
 /** Событие интересно, если это книга/архив или каталог (имя без расширения). Временные .part/.tmp и картинки — нет. */
-export function isRelevantWatchName(filename) {
+export function isRelevantWatchName(filename, { isDirectory = false, isMissing = false } = {}) {
+  if (isDirectory) return true;
   const name = String(filename ?? '').replace(/\\/g, '/').split('/').pop() || '';
   if (!name) return true;
   const dot = name.lastIndexOf('.');
   if (dot < 0) return true;
   if (dot === 0) return false;
-  return BOOK_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+  const ext = name.slice(dot + 1).toLowerCase();
+  if (BOOK_EXTENSIONS.has(ext)) return true;
+  /* A removed/renamed dotted-name directory has no stat and an unknown "extension"; treat it as
+     relevant unless it looks like a temp file, otherwise its removal would go unnoticed. */
+  return isMissing && !IGNORED_MISSING_EXTENSIONS.has(ext);
 }
 
 /** Картинка-обложка рядом с книгой в папочном источнике (для лёгкой инвалидации кэша обложек без переиндексации). */
@@ -53,21 +61,32 @@ if (!isMainThread && parentPort) {
     const calibre = Boolean(workerData.calibre);
     const relevant = calibre ? isRelevantCalibreWatchName : isRelevantWatchName;
     const watcher = fs.watch(workerData.path, { recursive: !calibre }, (_eventType, filename) => {
-      if (!calibre && isRelevantCoverWatchName(filename)) {
+      let isDirectory = false;
+      let isMissing = false;
+      if (!calibre) {
         const rel = String(filename ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
-        if (rel) pendingCoverFiles.add(rel);
-        if (!coverPending) {
-          coverPending = true;
-          setTimeout(() => {
-            coverPending = false;
-            const files = [...pendingCoverFiles];
-            pendingCoverFiles.clear();
-            if (files.length) post({ type: 'cover', files });
-          }, COALESCE_MS);
+        if (rel) {
+          try {
+            const stat = fs.statSync(path.join(workerData.path, rel), { throwIfNoEntry: false });
+            isDirectory = Boolean(stat?.isDirectory());
+            isMissing = !stat;
+          } catch { isMissing = true; }
         }
-        return;
+        if (!isDirectory && isRelevantCoverWatchName(filename)) {
+          if (rel) pendingCoverFiles.add(rel);
+          if (!coverPending) {
+            coverPending = true;
+            setTimeout(() => {
+              coverPending = false;
+              const files = [...pendingCoverFiles];
+              pendingCoverFiles.clear();
+              if (files.length) post({ type: 'cover', files });
+            }, COALESCE_MS);
+          }
+          return;
+        }
       }
-      if (!relevant(filename) || pending) return;
+      if (!relevant(filename, { isDirectory, isMissing }) || pending) return;
       pending = true;
       setTimeout(() => {
         pending = false;

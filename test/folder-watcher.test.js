@@ -29,6 +29,10 @@ test('isRelevantWatchName keeps books, archives and directories, drops temp/cove
   for (const name of ['a.fb2.part', 'cover.jpg', 'notes.bak', '.hidden', 'Thumbs.db', 'sub/x.tmp']) {
     assert.equal(isRelevantWatchName(name), false, name);
   }
+  assert.equal(isRelevantWatchName('J.R.R. Tolkien', { isDirectory: true }), true, 'dotted directory names are relevant');
+  assert.equal(isRelevantWatchName('cover.jpg', { isDirectory: true }), true, 'a directory is not treated as a cover file');
+  assert.equal(isRelevantWatchName('J.R.R. Tolkien', { isMissing: true }), true, 'removal of a dotted directory is relevant');
+  assert.equal(isRelevantWatchName('x.part', { isMissing: true }), false, 'temporary files stay irrelevant when missing');
 });
 
 test('folder watcher triggers an incremental index after a book appears (indexed sources only)', async () => {
@@ -179,5 +183,28 @@ test('busy indexer: no timer retries; re-trigger only after a successful index c
     stopFolderWatcher();
     db.prepare('DELETE FROM sources WHERE path = ?').run(folder);
     fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('folder watcher triggers on a moved-in directory whose name contains dots', async () => {
+  const watched = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-dotted-'));
+  const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-dotted-src-'));
+  const calls = [];
+  try {
+    const source = addSource({ name: 'Dotted directory watch', type: 'folder', path: watched, fastScan: true });
+    updateSourceIndexedAt(source.id);
+    const stagedDir = path.join(staging, 'J.R.R. Tolkien');
+    fs.mkdirSync(stagedDir);
+    fs.writeFileSync(path.join(stagedDir, 'new-book.fb2'), 'x');
+    startFolderWatcher({ trigger: (id) => { calls.push(id); return true; }, quietMs: 300, reconcileMs: 60_000 });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    fs.renameSync(stagedDir, path.join(watched, 'J.R.R. Tolkien'));
+    assert.ok(await waitFor(() => calls.length > 0, 8000), 'moving a dotted-name directory with a book triggers indexing');
+    assert.deepEqual([...new Set(calls)], [source.id]);
+  } finally {
+    stopFolderWatcher();
+    db.prepare('DELETE FROM sources WHERE path = ?').run(watched);
+    fs.rmSync(watched, { recursive: true, force: true });
+    fs.rmSync(staging, { recursive: true, force: true });
   }
 });

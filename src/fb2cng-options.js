@@ -54,7 +54,9 @@ export async function saveVignetteImage(buffer) {
 export async function gcVignetteImages(options) {
   const keep = new Set(Object.values(options || {}).filter((v) => typeof v === 'string' && VIGNETTE_FILE_RE.test(v)).map((v) => v.slice(5)));
   let names = [];
-  try { names = await fs.promises.readdir(getVignetteDir()); } catch { return; }
+  /* The vignette directory only exists after a vignette upload; its absence must not skip the
+     font cleanup below (fonts can be uploaded independently). */
+  try { names = await fs.promises.readdir(getVignetteDir()); } catch { names = []; }
   for (const name of names) {
     if (keep.has(name) || !/^[0-9a-f]{16}\.(png|jpg|gif|webp)$/.test(name)) continue;
     try {
@@ -64,7 +66,7 @@ export async function gcVignetteImages(options) {
   }
   const keepFonts = new Set(Object.values(options || {}).filter((v) => typeof v === 'string' && FONT_FILE_RE.test(v)).map((v) => v.slice(5, 21)));
   let fontNames = [];
-  try { fontNames = await fs.promises.readdir(getFontDir()); } catch { return; }
+  try { fontNames = await fs.promises.readdir(getFontDir()); } catch { fontNames = []; }
   for (const name of fontNames) {
     const m = /^([0-9a-f]{16})\.(ttf|otf|json)$/.exec(name);
     if (!m || keepFonts.has(m[1])) continue;

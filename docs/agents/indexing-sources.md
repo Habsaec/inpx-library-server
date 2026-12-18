@@ -63,3 +63,5 @@ Hardening: filename metadata takes a year only from an explicit trailing `[YYYY]
 - Folder-attention incremental total counts previously known opaque remainder plus newly discovered opaque errors, but avoids double counting when old stored paths are re-observed in a fuller scan; merged stored paths are capped at 1000 again for incremental merges.
 
 - Sidecar XML decoding (`decodeXmlBuffer`) honors UTF-8/UTF-16 BOM and XML declaration encodings (CP1251 etc.) for loose/zip OPF, EPUB container/OPF, and CBZ ComicInfo; plain UTF-8 used to corrupt Russian metadata. Regression: `test/folder-sidecar-meta.test.js`.
+
+- Folder watcher relevance is path-aware: an event for an existing directory (including dotted names like `J.R.R. Tolkien`, or a directory ending in `.jpg`) is relevant and never treated as a cover file; a missing dotted path is treated as a possible removed directory unless it looks like a temp file. Regression: `test/folder-watcher.test.js`.

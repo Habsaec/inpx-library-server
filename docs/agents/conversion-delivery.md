@@ -38,3 +38,5 @@ Scope: turning a catalog book into a downloadable or mailed file
 
 - Batch send-to-ereader mail body/log use the actual attached format(s) from `attachedBooks` (e.g. fallback `FB2`/mixed `FB2, EPUB2`), not the requested format when `resolveDownload` falls back; the log also carries `requestedFormat`.
 - Startup/periodic data/tmp cleanup covers all owned prefixes (`job-`, `email-batch-`, `inpx-zip-`, `inpx-cover-`, `fbc-update-`, `cssdump-`, `cfgcheck-`, `cfgcur-`) and stale `portable-restore-*.gz` files; unknown entries and `.restore-*` rollback dirs are left alone. Exported `cleanupStaleTempEntriesSync` is unit-tested in `test/temp-cleanup-prefixes.test.js`.
+
+- `gcVignetteImages` always runs font GC even when `data/converter/vignettes` does not exist (missing directory yields an empty list instead of early return); unreferenced `.ttf/.otf/.json` older than an hour are removed. Regression: `test/font-gc-without-vignettes.test.js`.
