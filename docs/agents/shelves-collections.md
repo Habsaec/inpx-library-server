@@ -37,3 +37,5 @@ Scope: the user's own ordering of the catalog
 - `setUserHomeLayout` preserves omitted `shelfOrder` as well as `collectionOrder` for older clients (explicit reset `''` still clears the whole stored home layout, covered by `test/bugfix-regressions.test.js`). Regression: `test/home-layout.test.js`.
 
 - `/collections/order` uses `reorderVisibleCollections`: it reorders enabled collection slots and keeps disabled collections' slugs in their stored order positions instead of dropping them. Regression: `test/home-layout.test.js`.
+
+- Non-leader cluster workers do not run collection matching: `scheduleCollectionsMatch` sends `collections-rematch { immediate }` to the primary, which forwards it to the leader worker; the leader's `catalog-indexed` handler also calls `scheduleCollectionsMatch()`. Imports and follower index passes therefore match in the leader instead of leaving collections unmatched. Regression: `test/collections-rematch-forward.test.js`.

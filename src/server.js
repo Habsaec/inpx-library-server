@@ -918,7 +918,16 @@ if (cluster.isWorker) {
       }
       return;
     }
-    if (message?.type === 'catalog-indexed') return invalidateIndexedCatalog();
+    if (message?.type === 'catalog-indexed') {
+      invalidateIndexedCatalog();
+      /* A follower's index pass also changes book ids; the leader must rematch collections. */
+      scheduleCollectionsMatch();
+      return;
+    }
+    if (message?.type === 'collections-rematch') {
+      scheduleCollectionsMatch({ immediate: Boolean(message.immediate) });
+      return;
+    }
     if (message?.type === 'cover-tools-installed' || message?.type === 'cover-cache-invalidated') {
       return invalidateCoverDependentCaches();
     }

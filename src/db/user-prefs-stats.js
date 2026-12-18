@@ -423,7 +423,7 @@ export function createUserPrefsStatsStore({
                 WHERE rb.username = rh.username AND rb.book_id = rh.book_id
               )
           ) AS readingCount,
-          (SELECT COUNT(*) FROM bookmarks bk WHERE bk.username = ? AND EXISTS (SELECT 1 FROM books bb WHERE bb.id = bk.book_id)) AS bookmarkCount,
+          (SELECT COUNT(*) FROM bookmarks bk WHERE bk.username = ? AND EXISTS (SELECT 1 FROM active_books bb WHERE bb.id = bk.book_id)) AS bookmarkCount,
           (SELECT COUNT(*) FROM read_books rb2 JOIN active_books ab2 ON ab2.id = rb2.book_id WHERE rb2.username = ?) AS readBooksCount,
           (SELECT COUNT(*) FROM favorite_authors WHERE username = ?) AS favoriteAuthorsCount,
           (SELECT COUNT(*) FROM favorite_series WHERE username = ?) AS favoriteSeriesCount,

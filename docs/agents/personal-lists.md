@@ -80,3 +80,5 @@ A SQLite write lock when saving a reading goal or creating or editing a shelf pr
 - Recommendation pools are invalidated by admin duplicate mutation routes (delete/auto-clean/unsuppress/unsuppress-all) and by `updateBookMetadata`; mutation routes and book edit broadcast `settings-changed` so peer workers drop their pools too. A read-only duplicate scan must NOT invalidate recommendation pools or schedule prewarm. Regression: `test/recommendations-admin-invalidation.test.js`.
 
 - Reading-time `recordReadingTime` clamps each heartbeat against the whole user/day sum (24 h cap), not just the same book row; extra books cannot store hidden seconds or report nonzero `addedSeconds` once the day is full. Regression: `test/reading-time.test.js`.
+
+- Profile `bookmarkCount` in `getUserStats` counts bookmarks against `active_books`, matching the bookmark list/count it links to (hidden, disabled-source, or filter-excluded books are not counted). Regression: `test/bookmark-count-active.test.js`.

@@ -87,6 +87,9 @@ if (numWorkers > 1 && cluster.isPrimary) {
     } else if (msg?.type === 'telegram-send-card-reply') {
       const target = Object.values(cluster.workers || {}).find((w) => w.id === msg.fromWorkerId && w.isConnected());
       target?.send(msg, () => {});
+    } else if (msg?.type === 'collections-rematch') {
+      const w1 = leaderWorker && leaderWorker.isConnected() ? leaderWorker : null;
+      if (w1 && w1.id !== worker.id) w1.send({ type: 'collections-rematch', immediate: Boolean(msg.immediate) }, () => {});
     } else if (
       msg?.type === 'appearance-changed'
       || msg?.type === 'catalog-indexed'

@@ -487,7 +487,16 @@ export function matchCollectionsNow({ onlyUnmatched = false } = {}) {
 
 /** Debounced background re-match (after indexing); `immediate` = only collections not matched yet. */
 export function scheduleCollectionsMatch({ immediate = false } = {}) {
-  if (!isClusterLeader()) return;
+  if (!isClusterLeader()) {
+    /* Only the leader runs collection matching; ask it to rematch when an upload or indexing
+       pass happened in this follower worker. The primary forwards the message to the leader. */
+    if (process.connected && typeof process.send === 'function') {
+      try {
+        process.send({ type: 'collections-rematch', immediate: Boolean(immediate) }, () => {});
+      } catch { /* leader unavailable; next boot/index will retry */ }
+    }
+    return;
+  }
   if (immediate) {
     matchCollectionsNow({ onlyUnmatched: true });
     return;
