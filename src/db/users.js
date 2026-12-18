@@ -562,7 +562,7 @@ export function createUsersStore({
       db.prepare(`DELETE FROM smart_shelves WHERE username = ?`).run(normalizedUsername);
       /* Per-user tables without ON DELETE CASCADE that were left behind (read marks, ratings,
          reader notes, sync revisions, download history). Some are created lazily, so skip a table an old DB lacks. */
-      for (const table of ['read_books', 'book_ratings', 'reader_annotations', 'reader_book_revisions', 'user_reader_revisions', 'want_to_read', 'user_downloads', 'reading_goals', 'collection_pins', 'not_recommended_authors', 'reading_time_daily']) {
+      for (const table of ['read_books', 'book_ratings', 'reader_annotations', 'reader_book_revisions', 'user_reader_revisions', 'want_to_read', 'user_downloads', 'reading_goals', 'collection_pins', 'not_recommended_authors', 'reading_time_daily', 'pending_favorite_authors', 'pending_favorite_series']) {
         const exists = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table);
         if (exists) db.prepare(`DELETE FROM ${table} WHERE username = ?`).run(normalizedUsername);
       }

@@ -399,6 +399,28 @@ export const MIGRATIONS = [
         END
       `);
     }
+  },
+  {
+    version: 10,
+    name: 'pending_favorite_authors_series',
+    up(db) {
+      /* Additive: favorites restored before the catalog is indexed are stored by name here
+         and resolved into favorite_authors / favorite_series after indexing creates the rows. */
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS pending_favorite_authors (
+          username TEXT NOT NULL,
+          name TEXT NOT NULL,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (username, name)
+        );
+        CREATE TABLE IF NOT EXISTS pending_favorite_series (
+          username TEXT NOT NULL,
+          name TEXT NOT NULL,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (username, name)
+        );
+      `);
+    }
   }
 ];
 

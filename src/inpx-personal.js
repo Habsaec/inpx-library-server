@@ -5,6 +5,7 @@ import { authorSortKey, authorDisplayName, authorSearchName, seriesCatalogKey, s
 import { createSortKey, normalizeText } from './text-normalize.js';
 import { withGenreNameEn } from './genre-map.js';
 import { invalidateAllRecommendations } from './services/recommendations.js';
+import { resolvePendingFavorites } from './services/pending-favorites.js';
 
 const LOCAL_READER_BOOK_ID = /^local:[a-f0-9]{64}$/;
 
@@ -126,6 +127,8 @@ export function createInpxPersonalStore({
       return null;
     }
 
+    // A restored favorite may still be waiting by name (e.g. the catalog was indexed after it).
+    resolvePendingFavorites(username);
     const author = db.prepare('SELECT id FROM authors WHERE name = ?').get(resolvedName);
     if (!author) {
       return null;
@@ -148,6 +151,7 @@ export function createInpxPersonalStore({
 
   function toggleFavoriteSeries(username, seriesName) {
     const resolved = resolveSeriesCatalogName(String(seriesName || ''));
+    resolvePendingFavorites(username);
     const series = db.prepare('SELECT id FROM series_catalog WHERE name = ?').get(resolved);
     if (!series) {
       return null;

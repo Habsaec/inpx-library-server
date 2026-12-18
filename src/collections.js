@@ -380,25 +380,38 @@ function authorMatches(keys, bookAuthors) {
   return keys.some((key) => words.some((w) => (key.length >= 5 ? w.startsWith(key) : w === key)));
 }
 
-let _stmtTitlePrefix;
+const TITLE_CANDIDATE_PAGE = 300;
+const TITLE_PREFIX_FALLBACK_CAP = 300;
+let _stmtTitleCandidatesByAuthorCount = new Map();
 
 /**
- * Books whose `title_search` (createSortKey of the title + stems, indexed) starts with the key:
- * one index range, ~20 ms on 700k books. searchBooks (FTS ranking, ~1 s a call) would stall the
- * event loop for minutes over a few hundred list items.
+ * One page of books whose `title_search` (createSortKey of the title + stems, indexed) starts
+ * with the key. The author condition is a SQL superset of `authorMatches`, so the first 300
+ * same-title books by other authors cannot consume the whole LIMIT; paging in matchCollectionItem
+ * continues until the real author match appears. The fallback for a prefix (non-exact) title is
+ * still capped to the first page, preserving the ~20 ms search budget.
  */
-function findTitleCandidates(cleanedTitle) {
+function findTitleCandidatePage(cleanedTitle, keys, offset) {
   const key = createSortKey(cleanedTitle);
   if (!key) return [];
-  if (!_stmtTitlePrefix) {
-    _stmtTitlePrefix = db.prepare(`
+  let stmt = _stmtTitleCandidatesByAuthorCount.get(keys.length);
+  if (!stmt) {
+    /* Same normalisation as authorKeys/bookSurnameWords: lower case, ё→е, х≈г. A key is the first
+       up-to-5 chars of a word, so a matching surname always contains it as a substring. */
+    const authorFilter = keys.length
+      ? ` AND (${keys.map(() => "instr(REPLACE(REPLACE(lower_unicode(authors), 'ё', 'е'), 'х', 'г'), ?) > 0").join(' OR ')})`
+      : '';
+    stmt = db.prepare(`
       SELECT id, title, authors, lang, lib_rate AS libRate, ext
       FROM active_books
-      WHERE title_search >= ? AND title_search < ?
-      LIMIT 300
+      WHERE title_search >= ? AND title_search < ?${authorFilter}
+      ORDER BY title_search, id
+      LIMIT ? OFFSET ?
     `);
+    if (_stmtTitleCandidatesByAuthorCount.size > 16) _stmtTitleCandidatesByAuthorCount = new Map();
+    _stmtTitleCandidatesByAuthorCount.set(keys.length, stmt);
   }
-  return _stmtTitlePrefix.all(key, `${key}￿`);
+  return stmt.all(key, `${key}￿`, ...keys, TITLE_CANDIDATE_PAGE, offset);
 }
 
 /** The list title is cleaned («Дюна: роман» → «Дюна»), the book title is not: «Мастер и Маргарита»: статья ≠ the novel. */
@@ -417,17 +430,7 @@ export function matchCollectionItem(author, title) {
   const cleaned = cleanTitle(title);
   const wanted = normalizeText(cleaned);
   if (!wanted) return null;
-  let rows = [];
-  try {
-    rows = findTitleCandidates(cleaned);
-  } catch {
-    return null;
-  }
   const keys = authorKeys(author);
-  const pool = rows
-    .map((book) => ({ book, kind: titleMatchKind(wanted, book.title) }))
-    .filter(({ book, kind }) => kind && authorMatches(keys, book.authors));
-  if (!pool.length) return null;
   const cyrillic = /[а-я]/i.test(cleaned);
   const score = ({ book, kind }) =>
     (kind === 'exact' ? 1000 : 0)
@@ -435,7 +438,38 @@ export function matchCollectionItem(author, title) {
     + (Number(book.libRate) || 0) * 10
     + (String(book.ext || '').toLowerCase() === 'fb2' ? 1 : 0)
     - Math.min(0.9, String(book.title || '').length / 1000);
-  return pool.reduce((best, entry) => (score(entry) > score(best) ? entry : best), pool[0]).book;
+  const best = (pool) => pool.reduce((top, entry) => (score(entry) > score(top) ? entry : top), pool[0]).book;
+
+  const prefixFallback = [];
+  let offset = 0;
+  for (;;) {
+    let rows = [];
+    try {
+      rows = findTitleCandidatePage(cleaned, keys, offset);
+    } catch {
+      return null;
+    }
+    if (!rows.length) break;
+    const exactMatches = [];
+    let pageHasExactTitles = false;
+    for (const book of rows) {
+      const kind = titleMatchKind(wanted, book.title);
+      if (!kind) continue;
+      if (kind === 'exact') pageHasExactTitles = true;
+      if (!authorMatches(keys, book.authors)) continue;
+      if (kind === 'exact') exactMatches.push({ book, kind });
+      else if (offset < TITLE_PREFIX_FALLBACK_CAP) prefixFallback.push({ book, kind });
+    }
+    // An exact author match wins over every prefix candidate; stop before paging the rest.
+    if (exactMatches.length) return best(exactMatches);
+    /* Exact titles sort at the start of the title_search range; once a page contains only
+       prefix matches (or no title match at all) later pages are prefix fallback too — never
+       page through a 20k "Дюна. Том N" range just to keep the first-page fallback. */
+    if (!pageHasExactTitles) break;
+    offset += rows.length;
+    if (rows.length < TITLE_CANDIDATE_PAGE) break;
+  }
+  return prefixFallback.length ? best(prefixFallback) : null;
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));

@@ -165,6 +165,28 @@ export function deleteCoverTone(bookId) {
   try { _deleteStmt.run(id); } catch { /* ignore */ }
 }
 
+/** Bulk invalidation for a reindexed source: one SQL statement per chunk, no per-book autocommit. */
+export function deleteCoverTones(bookIds) {
+  const list = [...new Set((bookIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+  for (const id of list) {
+    _known.delete(id);
+    _missing.delete(id);
+  }
+  for (let i = 0; i < list.length; i += 500) {
+    const chunk = list.slice(i, i + 500);
+    try {
+      db.prepare(`DELETE FROM cover_tones WHERE book_id IN (${chunk.map(() => '?').join(',')})`).run(...chunk);
+    } catch { /* ignore per-chunk errors */ }
+  }
+}
+
+/** Drop process-local tone knowledge after catalog-level invalidation (peer workers too). */
+export function clearCoverToneMemoryState() {
+  _known.clear();
+  _missing.clear();
+  _queue.clear();
+}
+
 const hex2 = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
 
 /**

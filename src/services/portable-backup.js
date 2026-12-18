@@ -25,6 +25,7 @@ import {
 } from '../db.js';
 import { config } from '../config.js';
 import { createEncryptTransform, openBackupSource } from './portable-backup-crypto.js';
+import { resolvePendingFavorites } from './pending-favorites.js';
 
 export function importPortableBackupInWorker(filePath, options) {
   return new Promise((resolve, reject) => {
@@ -71,6 +72,7 @@ const SIMPLE_TABLES = [
 export const PORTABLE_EXPORTED_TABLES = new Set([
   ...BOOK_TABLES, ...SIMPLE_TABLES.map((s) => s.table),
   'users', 'shelves', 'shelf_books', 'smart_shelves', 'favorite_authors', 'favorite_series',
+  'pending_favorite_authors', 'pending_favorite_series',
   'collections', 'collection_items', 'collection_pins', 'sources'
 ]);
 export const PORTABLE_SKIPPED_TABLES = new Set([
@@ -222,6 +224,14 @@ export async function writePortableBackup(out, { appVersion = '', encryption = n
     }
     for await (const row of pageRows('favorite_series', { joins: 'JOIN series_catalog s ON s.id = t.series_id', select: ', s.name AS _name' })) {
       await emit('fav_series', { username: row.username, name: row._name, created_at: row.created_at });
+    }
+    // Favorites still waiting for their catalog row travel as the same fav_* records, so a
+    // restore-before-index install does not lose them on the next backup.
+    for await (const row of pageRows('pending_favorite_authors')) {
+      await emit('fav_author', { username: row.username, name: row.name, created_at: row.created_at });
+    }
+    for await (const row of pageRows('pending_favorite_series')) {
+      await emit('fav_series', { username: row.username, name: row.name, created_at: row.created_at });
     }
     if (tableExists('collection_pins') && tableExists('collections')) {
       for await (const row of pageRows('collection_pins', { joins: 'JOIN collections c ON c.id = t.collection_id', select: ', c.slug AS _slug' })) {
@@ -457,16 +467,33 @@ export async function importPortableBackup(filePath, {
       case 'user': applyUser(r); break;
       case 'fav_author': {
         if (!hasUser(r.username)) { summary.skipped += 1; break; }
-        const row = db.prepare('SELECT id FROM authors WHERE name = ?').get(r.name);
+        const name = String(r.name || '').trim();
+        if (!name) { summary.skipped += 1; break; }
+        const row = db.prepare('SELECT id FROM authors WHERE name = ?').get(name);
         summary.favorites += 1;
-        if (!dryRun && row) db.prepare('INSERT OR IGNORE INTO favorite_authors(username, author_id, created_at) VALUES(?, ?, ?)').run(r.username, row.id, r.created_at || null);
+        if (!dryRun) {
+          if (row) {
+            db.prepare('INSERT OR IGNORE INTO favorite_authors(username, author_id, created_at) VALUES(?, ?, ?)').run(r.username, row.id, r.created_at || null);
+          } else {
+            // The catalog is not indexed yet: keep the favorite by name until it is.
+            db.prepare('INSERT OR IGNORE INTO pending_favorite_authors(username, name, created_at) VALUES(?, ?, ?)').run(r.username, name, r.created_at || null);
+          }
+        }
         break;
       }
       case 'fav_series': {
         if (!hasUser(r.username)) { summary.skipped += 1; break; }
-        const row = db.prepare('SELECT id FROM series_catalog WHERE name = ?').get(r.name);
+        const name = String(r.name || '').trim();
+        if (!name) { summary.skipped += 1; break; }
+        const row = db.prepare('SELECT id FROM series_catalog WHERE name = ?').get(name);
         summary.favorites += 1;
-        if (!dryRun && row) db.prepare('INSERT OR IGNORE INTO favorite_series(username, series_id, created_at) VALUES(?, ?, ?)').run(r.username, row.id, r.created_at || null);
+        if (!dryRun) {
+          if (row) {
+            db.prepare('INSERT OR IGNORE INTO favorite_series(username, series_id, created_at) VALUES(?, ?, ?)').run(r.username, row.id, r.created_at || null);
+          } else {
+            db.prepare('INSERT OR IGNORE INTO pending_favorite_series(username, name, created_at) VALUES(?, ?, ?)').run(r.username, name, r.created_at || null);
+          }
+        }
         break;
       }
       case 'collection_pin': {
@@ -602,6 +629,7 @@ export async function importPortableBackup(filePath, {
         }
       }
       summary.matchedNow = reattachDetachedUserData(null);
+      resolvePendingFavorites();
       for (const username of touchedUsers) {
         touchUserReaderRevision(username, 'read_books_rev');
         touchUserReaderRevision(username, 'reading_history_rev');

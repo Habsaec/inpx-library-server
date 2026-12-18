@@ -4,7 +4,7 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { getSetting } from '../db.js';
 import { getSharp } from './sharp-loader.js';
-import { deleteCoverTone } from './cover-tones.js';
+import { deleteCoverTones } from './cover-tones.js';
 
 // --- Sharp concurrency limiter ---
 
@@ -244,7 +244,11 @@ export function coverThumbCacheKey(bookId, hd = false) {
   const key = String(bookId || '').trim();
   if (!key) return '';
   /* Width/height/quality are user settings; include them so old thumbnails never mask a change. */
-  return `${key}${hd ? '#hd' : ''}#v${getCoverWidth()}x${getCoverHeight()}q${getCoverQuality()}`;
+  return `${key}${hd ? '#hd' : ''}#${coverThumbVariant()}`;
+}
+
+function coverThumbVariant() {
+  return `v${getCoverWidth()}x${getCoverHeight()}q${getCoverQuality()}`;
 }
 
 /** Telegram sends full-size normalized covers, not resized thumbnails — keep its cache separate. */
@@ -254,21 +258,45 @@ export function coverTelegramCacheKey(bookId) {
 }
 
 export function invalidateCoverThumbCaches(bookId) {
-  const key = String(bookId || '').trim();
-  if (!key) return;
-  deleteCoverTone(key); // the color / placeholder came from this cover
+  invalidateCoverThumbCachesMany([bookId]);
+}
 
-  /* Legacy raw keys (tests/manual cache writes) plus current and in-memory old settings variants. */
-  const keys = new Set([key, `${key}#hd`, coverThumbCacheKey(key, false), coverThumbCacheKey(key, true), coverTelegramCacheKey(key)]);
-  for (const k of [...coverThumbCache.keys()]) {
-    if (k.startsWith(`${key}#v`) || k.startsWith(`${key}#hd#v`)) keys.add(k);
+/** Bulk version for full-source reindex: one tone DELETE batch, one memory sweep, cached settings once. */
+export function invalidateCoverThumbCachesMany(bookIds) {
+  const ids = [...new Set((bookIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+  if (!ids.length) return;
+  deleteCoverTones(ids);
+  const variant = coverThumbVariant();
+  const keys = new Set();
+  for (const key of ids) {
+    keys.add(key);
+    keys.add(`${key}#hd`);
+    keys.add(`${key}#${variant}`);
+    keys.add(`${key}#hd#${variant}`);
+    keys.add(coverTelegramCacheKey(key));
   }
+  const idSet = new Set(ids);
+  for (const k of [...coverThumbCache.keys()]) {
+    if (keys.has(k)) continue;
+    let base = k;
+    if (base.endsWith('#tg')) base = base.slice(0, -3);
+    else {
+      const versioned = /^(.*?)(?:#hd)?#v\d+x\d+q\d+$/.exec(base);
+      if (versioned) base = versioned[1];
+      else if (base.endsWith('#hd')) base = base.slice(0, -3);
+    }
+    if (idSet.has(base)) keys.add(k);
+  }
+  let diskDirReady = false;
   for (const k of keys) {
     const cached = coverThumbCache.get(k);
     if (cached) coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (cached.bytes || 0));
     coverThumbCache.delete(k);
     try {
-      ensureCoverThumbDiskDir();
+      if (!diskDirReady) {
+        ensureCoverThumbDiskDir();
+        diskDirReady = true;
+      }
       void fs.promises.unlink(coverThumbDiskPath(k)).catch(() => {});
     } catch {
       /* ignore */

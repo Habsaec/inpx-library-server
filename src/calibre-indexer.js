@@ -54,7 +54,8 @@ import {
   pickCalibrePrimaryFormat,
   calibreFormatsSignature
 } from './calibre.js';
-import { invalidateCoverThumbCaches } from './services/cover.js';
+import { invalidateCoverThumbCaches, invalidateCoverThumbCachesMany } from './services/cover.js';
+import { resolvePendingFavorites } from './services/pending-favorites.js';
 import { resetBookFilesProbe } from './download-formats.js';
 import { appendIndexDiaryLine } from './services/file-log.js';
 import { clearReviewLinksForBooks } from './services/migrations.js';
@@ -369,6 +370,11 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       const existingCreatedAt = !incremental
         ? new Map(db.prepare('SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').all(source.id).map((r) => [r.id, r.created_at]))
         : null;
+      // Snapshot old ids before the FK-off full delete, so derived cover files / tones are dropped
+      // for books whose cover or metadata was re-read (the ids usually stay the same).
+      const previousFullBookIds = !incremental
+        ? db.prepare('SELECT id FROM books WHERE source_id = ?').all(source.id).map((r) => r.id)
+        : [];
       let convertCreatedAt = null;
 
       if (!incremental) {
@@ -397,6 +403,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
           db.prepare('DELETE FROM calibre_book_state WHERE source_id = ?').run(source.id);
         })());
         await yieldEventLoop();
+        invalidateCoverThumbCachesMany(previousFullBookIds);
       } else if (deletedStates.length) {
         // Как пропавший файл папки: книга с данными пользователя ждёт 30 дней (удалена и добавлена заново
         // в Calibre — новый uuid; совпадение по размеру + названию в reattachMovedFolderUserData).
@@ -507,6 +514,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       }
       reattachDetachedUserData(source.id);
       if (incremental) reattachMovedFolderUserData(source.id, newBookIds);
+      resolvePendingFavorites();
       repairBookJunctionLinks();
       try {
         checkCalibreFilesOnDisk(source);

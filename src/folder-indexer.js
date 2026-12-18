@@ -53,7 +53,8 @@ import {
   readPdfMetadata,
   readSidecarOpf
 } from './folder-sidecar-meta.js';
-import { invalidateCoverThumbCaches } from './services/cover.js';
+import { invalidateCoverThumbCaches, invalidateCoverThumbCachesMany } from './services/cover.js';
+import { resolvePendingFavorites } from './services/pending-favorites.js';
 import { clearKosyncXmlCache } from './services/kosync-position-bridge.js';
 import { isServerBusyError } from './services/heavy-task-limiter.js';
 import { logSystemEvent } from './services/system-events.js';
@@ -1069,6 +1070,11 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   const existingCreatedAt = !incremental
     ? new Map(db.prepare('SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').all(source.id).map((r) => [r.id, r.created_at]))
     : null;
+  // A full pass removes every old book with foreign keys off: snapshot their ids to drop the
+  // derived cover thumbnails / tones that would otherwise survive the delete (FK cascade is off).
+  const previousFullBookIds = !incremental
+    ? db.prepare('SELECT id FROM books WHERE source_id = ?').all(source.id).map((r) => r.id)
+    : [];
   if (!incremental) {
     // Пользовательские данные сохраняем: отпечаток + удаление без FK-каскада + перепривязка в конце.
     stashUserDataRefsForSource(source.id);
@@ -1081,6 +1087,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       db.prepare('DELETE FROM books WHERE source_id = ?').run(source.id);
     })());
     await yieldEventLoop();
+    invalidateCoverThumbCachesMany(previousFullBookIds);
   } else {
     if (!canReconcileDeletedFiles && deletedKeys.length > 0) {
       console.warn(
@@ -1402,6 +1409,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   updateSourceIndexedAt(source.id);
   reattachDetachedUserData(source.id);
   if (incremental) reattachMovedFolderUserData(source.id, newBookIds || []);
+  resolvePendingFavorites();
 
   const resolvedSidecarRoot = path.resolve(source.path);
   try {

@@ -202,3 +202,23 @@ test('migration v5 cleanly removes review links on delete and meaningful book me
     db.close();
   }
 });
+
+test('migration v10 adds pending favorite tables to an existing database without touching favorites', () => {
+  const db = makeDb();
+  try {
+    db.exec(`
+      CREATE TABLE favorite_authors (username TEXT NOT NULL, author_id INTEGER NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+      CREATE TABLE favorite_series (username TEXT NOT NULL, series_id INTEGER NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+      INSERT INTO favorite_authors(username, author_id) VALUES('alice', 1);
+    `);
+    setSchemaVersion(db, 9);
+    const result = runMigrations(db, MIGRATIONS);
+    assert.deepEqual(result.applied, [10]);
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
+    assert.ok(tables.includes('pending_favorite_authors'));
+    assert.ok(tables.includes('pending_favorite_series'));
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM favorite_authors').get().c, 1);
+  } finally {
+    db.close();
+  }
+});

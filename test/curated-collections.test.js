@@ -176,3 +176,40 @@ test('bundled collections are loaded once and cannot be deleted', () => {
   assert.notEqual(listCollections()[0].slug, last);
   setUserHomeLayout(USER, { collectionOrder: [] });
 });
+
+test('matching resolves an exact author/title behind more than 300 same-title books', async () => {
+  const decoyAuthors = 'Левин,Иван,Сергеевич:';
+  const targetAuthors = 'Толстой,Лев,Николаевич:';
+  const title = 'Война и мир';
+  const insert = db.prepare(`
+    INSERT INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort,
+      series_sort, series_index, title_search, authors_search, series_search,
+      genres_search, keywords_search, file_name, archive_name, size, lib_id, deleted,
+      ext, date, lang, keywords, lib_rate, source_id, imported_at
+    ) VALUES (?, ?, ?, '', '', '', ?, '', '', 0, ?, '', '', '', '', ?, '', 1, ?, 0, 'fb2', '', ?, '', ?, ${SOURCE_ID}, 0)
+  `);
+  const addPad = (id, authors) => insert.run(id, title, authors, title.toLowerCase(), createSortKey(title), `${id}.fb2`, id, 'ru', 0);
+  try {
+    // Decoys pass the SQL superset author prefilter ("Левин" contains the short key "лев") but
+    // fail authorMatches; all 300 sort before the exact target, which is inserted last.
+    for (let i = 0; i < 300; i += 1) addPad(`col-cap-decoy-${String(i).padStart(3, '0')}`, decoyAuthors);
+    addPad('col-cap-target', targetAuthors);
+
+    assert.equal(matchCollectionItem('Лев Толстой', title)?.id, 'col-cap-target');
+
+    const { id } = importCollectionJson(JSON.stringify({
+      slug: 'test-title-cap', title: 'Тест: лимит кандидатов',
+      items: [{ author: 'Лев Толстой', title }]
+    }));
+    await matchCollectionsNow();
+    assert.equal(
+      db.prepare('SELECT book_id FROM collection_items WHERE collection_id = ? AND position = 1').get(id).book_id,
+      'col-cap-target'
+    );
+    assert.equal(getCollection('test-title-cap').items[0].book?.id, 'col-cap-target');
+  } finally {
+    db.prepare("DELETE FROM collections WHERE slug = 'test-title-cap'").run();
+    db.prepare("DELETE FROM books WHERE id LIKE 'col-cap-%'").run();
+  }
+});

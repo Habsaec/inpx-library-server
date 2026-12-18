@@ -39,3 +39,7 @@ Scope: the user's own ordering of the catalog
 - `/collections/order` uses `reorderVisibleCollections`: it reorders enabled collection slots and keeps disabled collections' slugs in their stored order positions instead of dropping them. Regression: `test/home-layout.test.js`.
 
 - Non-leader cluster workers do not run collection matching: `scheduleCollectionsMatch` sends `collections-rematch { immediate }` to the primary, which forwards it to the leader worker; the leader's `catalog-indexed` handler also calls `scheduleCollectionsMatch()`. Imports and follower index passes therefore match in the leader instead of leaving collections unmatched. Regression: `test/collections-rematch-forward.test.js`.
+
+- Collection matching (`matchCollectionItem`) no longer loses an exact author + title behind >300 same-title books: `findTitleCandidatePage` filters candidates by a SQL author-key superset (same lower-case / ё→е / х≈г normalisation, still verified in JS by `authorMatches`) and pages until an exact match is found; the 300 cap applies only to the prefix (non-exact) fallback. Regression: `test/curated-collections.test.js`: «matching resolves an exact author/title behind more than 300 same-title books».
+
+- Collection title matching pages exact-title candidates by author superset until the real author match, but stops paging once a page has no exact-title rows (prefix fallback stays capped to the first page) — no full scan of huge prefix-title ranges.

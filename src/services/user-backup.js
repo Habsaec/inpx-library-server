@@ -21,6 +21,7 @@ import {
 import { seriesCatalogKey } from '../inpx.js';
 import { hashPassword } from '../auth.js';
 import { normalizeLookupEmail } from '../utils/email-address.js';
+import { resolvePendingFavorites } from './pending-favorites.js';
 
 export const USER_BACKUP_VERSION = 1;
 const SCRYPT_HASH_RE = /^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/i;
@@ -29,6 +30,8 @@ const USERNAME_RE = /^[a-zA-Z0-9_.-]+$/;
 let _stmtExportUsers = null;
 let _stmtExportFavAuthors = null;
 let _stmtExportFavSeries = null;
+let _stmtExportPendingFavAuthors = null;
+let _stmtExportPendingFavSeries = null;
 let _stmtExportOauthLinks = null;
 let _stmtAuthorByName = null;
 let _stmtAuthorByDisplay = null;
@@ -37,6 +40,8 @@ let _stmtSeriesByDisplay = null;
 let _stmtInsertUser = null;
 let _stmtInsertFavAuthor = null;
 let _stmtInsertFavSeries = null;
+let _stmtInsertPendingFavAuthor = null;
+let _stmtInsertPendingFavSeries = null;
 let _stmtFillEmail = null;
 
 function ensureStmts() {
@@ -67,6 +72,12 @@ function ensureStmts() {
     WHERE fs.username = ?
     ORDER BY s.name COLLATE NOCASE
   `);
+  _stmtExportPendingFavAuthors ??= db.prepare(`
+    SELECT name FROM pending_favorite_authors WHERE username = ? ORDER BY name COLLATE NOCASE
+  `);
+  _stmtExportPendingFavSeries ??= db.prepare(`
+    SELECT name FROM pending_favorite_series WHERE username = ? ORDER BY name COLLATE NOCASE
+  `);
   _stmtExportOauthLinks ??= db.prepare(`
     SELECT provider, provider_user_id AS providerUserId,
       COALESCE(email, '') AS email, COALESCE(display_name, '') AS displayName
@@ -87,6 +98,8 @@ function ensureStmts() {
   `);
   _stmtInsertFavAuthor ??= db.prepare('INSERT OR IGNORE INTO favorite_authors(username, author_id) VALUES(?, ?)');
   _stmtInsertFavSeries ??= db.prepare('INSERT OR IGNORE INTO favorite_series(username, series_id) VALUES(?, ?)');
+  _stmtInsertPendingFavAuthor ??= db.prepare('INSERT OR IGNORE INTO pending_favorite_authors(username, name) VALUES(?, ?)');
+  _stmtInsertPendingFavSeries ??= db.prepare('INSERT OR IGNORE INTO pending_favorite_series(username, name) VALUES(?, ?)');
   _stmtFillEmail ??= db.prepare('UPDATE users SET email = ? WHERE username = ?');
 }
 
@@ -123,14 +136,16 @@ function restoreFavorites(username, authors, series) {
   let added = 0;
   for (const name of uniqueNames(authors)) {
     const id = findAuthorId(name);
-    if (!id) continue;
-    const info = _stmtInsertFavAuthor.run(username, id);
+    const info = id
+      ? _stmtInsertFavAuthor.run(username, id)
+      : _stmtInsertPendingFavAuthor.run(username, name);
     if (info.changes) added += 1;
   }
   for (const name of uniqueNames(series)) {
     const id = findSeriesId(name);
-    if (!id) continue;
-    const info = _stmtInsertFavSeries.run(username, id);
+    const info = id
+      ? _stmtInsertFavSeries.run(username, id)
+      : _stmtInsertPendingFavSeries.run(username, name);
     if (info.changes) added += 1;
   }
   return added;
@@ -178,8 +193,14 @@ export function exportUsersBackup() {
     email: row.email || '',
     hasLocalPassword: Number(row.hasLocalPassword) ? 1 : 0,
     oauthLinks: _stmtExportOauthLinks.all(row.username),
-    favoriteAuthors: _stmtExportFavAuthors.all(row.username).map((item) => item.name).filter(Boolean),
-    favoriteSeries: _stmtExportFavSeries.all(row.username).map((item) => item.name).filter(Boolean)
+    favoriteAuthors: uniqueNames([
+      ..._stmtExportFavAuthors.all(row.username).map((item) => item.name),
+      ..._stmtExportPendingFavAuthors.all(row.username).map((item) => item.name),
+    ]),
+    favoriteSeries: uniqueNames([
+      ..._stmtExportFavSeries.all(row.username).map((item) => item.name),
+      ..._stmtExportPendingFavSeries.all(row.username).map((item) => item.name),
+    ])
   }));
   return {
     version: USER_BACKUP_VERSION,
@@ -338,5 +359,6 @@ export function importUsersBackup(payload) {
   });
 
   run();
+  resolvePendingFavorites();
   return summary;
 }

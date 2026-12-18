@@ -1647,6 +1647,22 @@ WHERE rp.progress >= 99
       FOREIGN KEY (series_id) REFERENCES series_catalog(id) ON DELETE CASCADE
     );
 
+    /* Portable restore may run before the catalog is indexed: favorites wait by name here and
+       move into favorite_authors / favorite_series once indexing creates the catalog row. */
+    CREATE TABLE IF NOT EXISTS pending_favorite_authors (
+      username TEXT NOT NULL,
+      name TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (username, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS pending_favorite_series (
+      username TEXT NOT NULL,
+      name TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (username, name)
+    );
+
     /* «Не рекомендовать» автора: by name (authors.name), so it survives a reindex. */
     CREATE TABLE IF NOT EXISTS not_recommended_authors (
       username TEXT NOT NULL,

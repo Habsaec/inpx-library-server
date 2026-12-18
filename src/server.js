@@ -20,7 +20,7 @@ import { runWithLocale, t, setDefaultLocale } from './i18n.js';
 import { ApiErrorCode, apiFail } from './api-errors.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerBrowseApiRoutes } from './routes/browse-api.js';
-import { attachCoverTonesToBody } from './services/cover-tones.js';
+import { attachCoverTonesToBody, clearCoverToneMemoryState } from './services/cover-tones.js';
 import { registerProfileApiRoutes } from './routes/profile-api.js';
 import { registerOpdsRoutes } from './routes/opds.js';
 import { registerOpdsV2Routes } from './routes/opds-v2.js';
@@ -875,6 +875,7 @@ function invalidateIndexedCatalog() {
   clearPageDataCache();
   clearCardHtmlCache();
   clearCoverThumbMemoryCache();
+  clearCoverToneMemoryState();
   clearKosyncXmlCache();
   detailsCache.clear();
 }
@@ -884,6 +885,7 @@ function invalidateCoverDependentCaches() {
   clearPageDataCache();
   clearCardHtmlCache();
   clearCoverThumbMemoryCache();
+  clearCoverToneMemoryState();
 }
 
 function broadcastWorkerMessage(type) {

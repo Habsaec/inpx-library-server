@@ -52,6 +52,7 @@ import {
   CATALOG_LANG_KIND,
 } from './db.js';
 import { languageFilterClause, resolveContentLangFilter } from './user-content-langs.js';
+import { resolvePendingFavorites } from './services/pending-favorites.js';
 import { queryAsync } from './services/query-pool.js';
 import { appendStemmedSearchTokens, expandSearchTokenVariants } from './search-stem.js';
 import { filterSearchContentTokens, normalizeLookalikeSortKey } from './search-normalize.js';
@@ -2147,6 +2148,8 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
 
   repairBookJunctionLinks();
 
+  // A favorite restored by name before indexing can be attached once its catalog row exists.
+  resolvePendingFavorites();
   completedSuccessfully = true;
   return {
     imported: indexState.importedBooks,
@@ -2597,6 +2600,8 @@ export function updateBookMetadata(bookId, { title, authors, series, seriesNo, g
   });
 
   doUpdate();
+  // A metadata edit may have just created the author / series row a pending favorite waits for.
+  resolvePendingFavorites();
   /* Инвалидируем in-memory runtime-кеши (facetBooksCache, authorGroupedCache, etc.) —
      иначе админ после edit видит на странице автора/серии прежнюю выборку
      из кеша TTL=60s и думает, что edit ничего не изменил. clearPageDataCache()
