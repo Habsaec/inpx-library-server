@@ -44,4 +44,4 @@ Scope: the user's own ordering of the catalog
 
 - Collection title matching pages exact-title candidates by author superset until the real author match, but stops paging once a page has no exact-title rows (prefix fallback stays capped to the first page) — no full scan of huge prefix-title ranges.
 
-- Collection candidate paging keeps the indexed `ORDER BY title_search` order (no id tie-break that forced a TEMP B-TREE) and is bounded to at most 4 pages (1200 rows): exact-title matches behind a few hundred decoys are found, while multi-thousand prefix-title ranges are not scanned end-to-end.
+- Collection candidate paging keeps the indexed `ORDER BY title_search` order (no id tie-break that forced a TEMP B-TREE). It always checks two pages, and beyond that continues only while a page contains exact-title rows: exact targets behind >1200 exact decoys or behind a large prefix-title range (e.g. `Война и мир. Азбука`) are found, while a huge prefix-only range is not scanned end-to-end; prefix fallback stays capped to the first page.

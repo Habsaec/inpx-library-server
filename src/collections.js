@@ -382,9 +382,10 @@ function authorMatches(keys, bookAuthors) {
 
 const TITLE_CANDIDATE_PAGE = 300;
 const TITLE_PREFIX_FALLBACK_CAP = 300;
-/* Exact-title candidates behind decoys need a few pages, but a huge prefix-title range must not
-   be scanned end-to-end (old behaviour was one 300-row window; this is a bounded 4x improvement). */
-const TITLE_CANDIDATE_MAX_PAGES = 4;
+/* Always look two pages; beyond that only continue while the page contains exact-title rows.
+   That reaches an exact target behind a huge prefix-title range or hundreds of exact decoys,
+   without scanning a 20k prefix-only range end-to-end. */
+const TITLE_CANDIDATE_MIN_PAGES = 2;
 let _stmtTitleCandidatesByAuthorCount = new Map();
 
 /**
@@ -455,9 +456,12 @@ export function matchCollectionItem(author, title) {
     }
     if (!rows.length) break;
     const exactMatches = [];
+    let pageHasExactTitles = false;
     for (const book of rows) {
       const kind = titleMatchKind(wanted, book.title);
-      if (!kind || !authorMatches(keys, book.authors)) continue;
+      if (!kind) continue;
+      if (kind === 'exact') pageHasExactTitles = true;
+      if (!authorMatches(keys, book.authors)) continue;
       if (kind === 'exact') exactMatches.push({ book, kind });
       else if (offset < TITLE_PREFIX_FALLBACK_CAP) prefixFallback.push({ book, kind });
     }
@@ -465,7 +469,8 @@ export function matchCollectionItem(author, title) {
     if (exactMatches.length) return best(exactMatches);
     offset += rows.length;
     pageIndex += 1;
-    if (rows.length < TITLE_CANDIDATE_PAGE || pageIndex >= TITLE_CANDIDATE_MAX_PAGES) break;
+    if (rows.length < TITLE_CANDIDATE_PAGE) break;
+    if (!pageHasExactTitles && pageIndex >= TITLE_CANDIDATE_MIN_PAGES) break;
   }
   return prefixFallback.length ? best(prefixFallback) : null;
 }

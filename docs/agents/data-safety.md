@@ -56,4 +56,4 @@ Portable restore runs in a worker with its own module state; after a non-dry res
 
 - Admin users JSON backup (`user-backup.js`) also exports pending favorite names and imports unmatched names into `pending_favorite_*`, then runs `resolvePendingFavorites()`; portable and admin backups now behave the same when restoring before indexing.
 
-- Pending favorite resolution also matches author `display_name` and the canonical `seriesCatalogKey` series name (same acceptance as admin user backup), so display-name/uppercase favorites restored before indexing resolve once the catalog appears.
+- Pending favorite resolution uses set-based chunk lookups (no per-pending full scans): exact canonical `name` first, then Unicode case-folded name, then display name; series also accepts the canonical `seriesCatalogKey` name (same precedence as admin user-backup). This avoids shadowing an exact author with another row's display name and resolves display-name/uppercase favorites before/after indexing.

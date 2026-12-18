@@ -288,9 +288,8 @@ export function invalidateCoverThumbCachesMany(bookIds) {
       if (cached) coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (cached.bytes || 0));
       coverThumbCache.delete(k);
     }
-    _createdThumbDirs.clear();
     try { fs.rmSync(COVER_THUMB_DISK_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
-    coverThumbDiskReady = false;
+    resetCoverThumbDiskDirState();
     return;
   }
   const variant = coverThumbVariant();
@@ -325,14 +324,14 @@ export function invalidateCoverThumbCachesMany(bookIds) {
 
 /** Drop every persisted cover thumbnail (used after changing cover size/quality settings). */
 export async function clearCoverThumbDiskCache() {
-  _createdThumbDirs.clear();
+  resetCoverThumbDiskDirState();
   try {
     await fs.promises.rm(COVER_THUMB_DISK_DIR, { recursive: true, force: true });
   } catch { /* ignore */ }
-  coverThumbDiskReady = false;
 }
 
-/** Peer workers did not delete the directory themselves; forget cached mkdir state on settings broadcast. */
+/** Peer workers did not delete the directory themselves; forget cached mkdir state after a shared wipe. */
 export function resetCoverThumbDiskDirState() {
   _createdThumbDirs.clear();
+  coverThumbDiskReady = false;
 }

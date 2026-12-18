@@ -876,6 +876,7 @@ function invalidateIndexedCatalog() {
   clearCardHtmlCache();
   clearCoverThumbMemoryCache();
   clearCoverToneMemoryState();
+  resetCoverThumbDiskDirState();
   clearKosyncXmlCache();
   detailsCache.clear();
 }
@@ -886,6 +887,7 @@ function invalidateCoverDependentCaches() {
   clearCardHtmlCache();
   clearCoverThumbMemoryCache();
   clearCoverToneMemoryState();
+  resetCoverThumbDiskDirState();
 }
 
 function broadcastWorkerMessage(type) {
