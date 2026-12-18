@@ -744,30 +744,33 @@ export function createInpxFacetsStore({
     return row?.sourceId != null ? row.sourceId : null;
   }
 
-  function getAllBookIdsByFacet(facet, value) {
+  function getAllBookIdsByFacet(facet, value, { langs = null } = {}) {
     if (facet === 'series') {
       value = resolveSeriesCatalogName(String(value || ''));
     } else if (facet === 'authors') {
       value = resolveAuthorName(String(value || '')) || String(value || '');
     }
+    const langClause = languageFilterClause('b.lang', '', langs);
+    const langSql = langClause ? ` AND ${langClause.where}` : '';
+    const langParams = langClause ? langClause.params : [];
     const queries = {
       authors: `
         SELECT b.id FROM book_authors ba
         JOIN authors a ON a.id = ba.author_id
         JOIN active_books b ON b.id = ba.book_id
-        WHERE ${authorAliasMatchSql('a')}
+        WHERE ${authorAliasMatchSql('a')}${langSql}
         GROUP BY b.id
         ORDER BY MIN(b.series_sort) ASC, CAST(MIN(b.series_index) AS INTEGER) ASC, MIN(b.title_sort) ASC`,
       series: `
         SELECT b.id FROM book_series bs
         JOIN series_catalog s ON s.id = bs.series_id
         JOIN active_books b ON b.id = bs.book_id
-        WHERE s.name = ?
+        WHERE s.name = ?${langSql}
         ORDER BY CAST(bs.series_no AS INTEGER) ASC, b.title_sort ASC`
     };
     const query = queries[facet];
     if (!query) return [];
-    return db.prepare(query).all(value).map((row) => row.id);
+    return db.prepare(query).all(value, ...langParams).map((row) => row.id);
   }
 
   /**

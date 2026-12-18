@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initDb, db, createUser, getUserReaderActivitySyncMeta, getFullyReadSeriesNames } from '../src/db.js';
 import {
-  getSeriesReadingProgress, isSeriesFullyRead, removeReadBooksForSeries
+  getSeriesReadingProgress, isSeriesFullyRead, removeReadBooksForSeries, getAllBookIdsByFacet
 } from '../src/inpx.js';
 
 test('a series is fully read by volumes (editions collapse) and unmarking its series bumps read_books_rev', () => {
@@ -44,4 +44,34 @@ test('a series is fully read by volumes (editions collapse) and unmarking its se
   assert.equal(result.removed, 2);
   const after = getUserReaderActivitySyncMeta(user).readBooksRev;
   assert.notEqual(after, before, 'removing a series from read state must advance Android sync revision');
+});
+
+test('language-scoped series toggle targets and removes only volumes in the displayed language', () => {
+  initDb();
+  const user = 'series_lang_scope_user';
+  createUser({ username: user, password: 'SeriesLangScope1!' });
+  db.prepare("INSERT INTO sources (id, name, type, path, enabled) VALUES (9911, 'series-lang-src', 'folder', '/series-lang-src', 1)").run();
+  const seriesId = Number(db.prepare(`
+    INSERT INTO series_catalog (name, display_name, sort_name, search_name, book_count)
+    VALUES ('langseries', 'Lang Series', 'lang series', 'lang series', 2)
+  `).run().lastInsertRowid);
+  const insertBook = db.prepare(`
+    INSERT INTO books (id, title, authors, genres, series, series_no, title_sort, author_sort,
+      series_sort, series_index, title_search, authors_search, series_search, genres_search, keywords_search,
+      file_name, archive_name, size, lib_id, deleted, ext, date, lang, keywords, lib_rate, source_id)
+    VALUES (?, ?, 'Author', '', 'Lang Series', '1', ?, '', 'lang series', 1, '', '', '', '', '', ?, 'a.zip', 100, ?, 0, 'fb2', '2026-01-01', ?, '', 4, 9911)
+  `);
+  insertBook.run('series-lang-ru', 'Lang Volume', 'lang volume', 'series-lang-ru.fb2', 'series-lang-ru', 'ru');
+  insertBook.run('series-lang-en', 'Lang Volume', 'lang volume', 'series-lang-en.fb2', 'series-lang-en', 'en');
+  for (const id of ['series-lang-ru', 'series-lang-en']) {
+    db.prepare('INSERT INTO book_series (book_id, series_id, series_no) VALUES (?, ?, ?)').run(id, seriesId, '1');
+  }
+  db.prepare('INSERT INTO read_books(username, book_id) VALUES(?, ?)').run(user, 'series-lang-ru');
+
+  assert.equal(isSeriesFullyRead(user, 'langseries', ['ru']), true);
+  assert.deepEqual(getAllBookIdsByFacet('series', 'langseries', { langs: ['ru'] }), ['series-lang-ru']);
+  const result = removeReadBooksForSeries(user, 'langseries', { langs: ['ru'] });
+  assert.equal(result.removed, 1);
+  assert.deepEqual(db.prepare('SELECT book_id FROM read_books WHERE username = ?').pluck().all(user), [],
+    'the hidden-language edition was neither added nor left as a read mark');
 });

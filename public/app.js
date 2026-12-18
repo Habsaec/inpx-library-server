@@ -2223,7 +2223,10 @@ function attachMarkSeriesReadActions() {
         btn.disabled = true;
         const response = await fetch('/api/read/batch', {
           method: 'POST', credentials: 'same-origin', headers,
-          body: JSON.stringify({ facet: 'series', value: seriesName })
+          body: JSON.stringify({
+            facet: 'series', value: seriesName,
+            lang: new URLSearchParams(location.search).get('lang') || ''
+          })
         });
         if (await handleAuthRequired(response)) return;
         if (!response.ok) { btn.disabled = false; return; }

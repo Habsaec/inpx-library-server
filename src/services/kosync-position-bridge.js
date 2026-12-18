@@ -48,8 +48,8 @@ async function loadFb2Body(book) {
   const job = (async () => {
     let buffer = await readBookBuffer(book);
     if (String(book?.ext || '').toLowerCase() === 'fbz') buffer = await readFbzFb2Buffer(buffer);
-    const xml = truncateFb2AfterFirstBody(decodeFb2LikeReader(buffer));
-    if (xml.length > XML_MAX_CHARS) return null;
+    let xml = truncateFb2AfterFirstBody(decodeFb2LikeReader(buffer));
+    if (xml.length > XML_MAX_CHARS) xml = null;
     xmlCache.set(key, { xml, at: Date.now() });
     while (xmlCache.size > XML_CACHE_MAX) xmlCache.delete(xmlCache.keys().next().value);
     return xml;
@@ -108,7 +108,12 @@ export async function bridgeKosyncPositionToReader(username, document, { progres
   let next = null;
   let xml = null;
   if (isFb2Document(doc, book, progress)) {
-    xml = await loadFb2Body(book);
+    try {
+      xml = await loadFb2Body(book);
+    } catch {
+      /* Corrupt/oversized FBZ or missing entry: fall back to the percentage coordinate below. */
+      xml = null;
+    }
   }
   const current = getReadingPosition(username, book.id);
   if (xml) {

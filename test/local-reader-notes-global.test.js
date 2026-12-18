@@ -1,7 +1,7 @@
 import { after, before, it } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { initDb, createUser, db } from '../src/db.js';
+import { initDb, createUser, db, getUserStats } from '../src/db.js';
 import { registerReaderRoutes } from '../src/routes/reader.js';
 import { registerNotesRoutes } from '../src/routes/notes.js';
 
@@ -74,8 +74,14 @@ it('local reader bookmarks and annotations appear in global lists, notes and exp
 
   const notes = await api('GET', '/api/reader-notes?pageSize=100');
   assert.equal(notes.status, 200);
-  assert.ok(notes.body.items.some((row) => row.bookId === LOCAL_ID && row.note === 'local note text'));
+  const noteRow = notes.body.items.find((row) => row.bookId === LOCAL_ID && row.note === 'local note text');
+  assert.ok(noteRow);
+  assert.equal(noteRow.bookTitle, LOCAL_ID, 'notes list falls back to the local id for bookTitle');
   assert.ok(notes.body.total >= 1);
+
+  const stats = getUserStats(USER);
+  assert.ok(stats.readerBookmarksCount >= 1, 'profile reader bookmark badge counts local rows');
+  assert.ok(stats.readerAnnotationsCount >= 1, 'profile reader annotation badge counts local rows');
 
   const exported = await api('GET', '/api/reader-notes/export?format=md');
   assert.equal(exported.status, 200, 'notes export no longer answers 404 for local-id notes');

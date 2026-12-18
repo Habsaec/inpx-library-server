@@ -379,8 +379,8 @@ export function registerOpdsV2Routes(app, deps) {
     if (prefix.startsWith('=')) {
       const seriesName = prefix.slice(1);
       const page = safePage(req.query.page);
-      const items = getSeriesBooksOpds(seriesName, { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
-      const total = countSeriesBooksOpds(seriesName);
+      const items = getSeriesBooksOpds(seriesName, { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, genre });
+      const total = countSeriesBooksOpds(seriesName, genre);
       await attachFlibustaAnnotationsFromShards(items);
       res.type(OPDS_JSON);
       return res.send(renderOpds2PublicationsFeed(base, {

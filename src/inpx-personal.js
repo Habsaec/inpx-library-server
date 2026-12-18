@@ -722,9 +722,9 @@ export function createInpxPersonalStore({
     return new Map(_stmtSeriesReadCounts.all(u).map((r) => [r.name, r.n]));
   }
 
-  function removeReadBooksForSeries(username, seriesName) {
+  function removeReadBooksForSeries(username, seriesName, { langs = null } = {}) {
     if (!username || !seriesName) return { removed: 0 };
-    const ids = getAllBookIdsByFacet('series', seriesName);
+    const ids = getAllBookIdsByFacet('series', seriesName, { langs });
     let removed = 0;
     if (ids.length) {
       const deleteTx = db.transaction(() => {
@@ -818,8 +818,13 @@ export function createInpxPersonalStore({
   }
 
   /** Добавить в избранное только отсутствующие; bookIds — в порядке запроса, дубликаты пропускаются. */
+  function canonicalStorageBookId(raw) {
+    const id = String(raw ?? '');
+    return getBookById(id)?.id || id;
+  }
+
   function addBookmarksIfMissing(username, bookIds) {
-    const unique = [...new Set(bookIds.map((x) => String(x || '').trim()).filter(Boolean))];
+    const unique = [...new Set(bookIds.map((x) => canonicalStorageBookId(String(x || '').trim())).filter(Boolean))];
     let added = 0;
     let already = 0;
     let missing = 0;
@@ -840,6 +845,7 @@ export function createInpxPersonalStore({
   }
 
   function toggleReadBook(username, bookId) {
+    bookId = canonicalStorageBookId(bookId);
     const exists = isBookRead(username, bookId);
     if (exists) {
       db.prepare('DELETE FROM read_books WHERE username = ? AND book_id = ?').run(username, bookId);
@@ -851,12 +857,15 @@ export function createInpxPersonalStore({
     db.prepare('INSERT OR IGNORE INTO read_books(username, book_id) VALUES(?, ?)').run(username, bookId);
     removeWantToRead(username, bookId);
     deleteReadingHistoryEntry(username, bookId);
+    /* Manual mark-read keeps its old progress reset; DELETE history itself keeps the position. */
+    db.prepare('DELETE FROM reading_positions WHERE username = ? AND book_id = ?').run(username, bookId);
     touchUserReaderRevision(username, 'read_books_rev');
     invalidateReadCache(username);
     return true;
   }
 
   function removeReadBookIfPresent(username, bookId) {
+    bookId = canonicalStorageBookId(bookId);
     const result = db.prepare(
       'DELETE FROM read_books WHERE username = ? AND book_id = ?',
     ).run(username, bookId);
@@ -869,7 +878,7 @@ export function createInpxPersonalStore({
   }
 
   function addReadBooksIfMissing(username, bookIds) {
-    const unique = [...new Set(bookIds.map((x) => String(x || '').trim()).filter(Boolean))];
+    const unique = [...new Set(bookIds.map((x) => canonicalStorageBookId(String(x || '').trim())).filter(Boolean))];
     let added = 0;
     let already = 0;
     let missing = 0;

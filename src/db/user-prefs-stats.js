@@ -366,8 +366,8 @@ export function createUserPrefsStatsStore({
           (SELECT COUNT(*) FROM favorite_series WHERE username = ?) AS favoriteSeriesCount,
           (SELECT COUNT(*) FROM shelves WHERE username = ?) AS shelvesCount,
           (SELECT COUNT(*) FROM smart_shelves WHERE username = ?) AS smartShelvesCount,
-          (SELECT COUNT(*) FROM reader_bookmarks rbm JOIN active_books ab3 ON ab3.id = rbm.book_id WHERE rbm.username = ?) AS readerBookmarksCount,
-          (SELECT COUNT(*) FROM reader_annotations ra JOIN active_books ab4 ON ab4.id = ra.book_id WHERE ra.username = ?) AS readerAnnotationsCount,
+          (SELECT COUNT(*) FROM reader_bookmarks rbm LEFT JOIN active_books ab3 ON ab3.id = rbm.book_id WHERE rbm.username = ? AND (ab3.id IS NOT NULL OR rbm.book_id LIKE 'local:%')) AS readerBookmarksCount,
+          (SELECT COUNT(*) FROM reader_annotations ra LEFT JOIN active_books ab4 ON ab4.id = ra.book_id WHERE ra.username = ? AND (ab4.id IS NOT NULL OR ra.book_id LIKE 'local:%')) AS readerAnnotationsCount,
           (SELECT created_at FROM users WHERE username = ?) AS createdAt,
           (SELECT COUNT(*) FROM want_to_read w JOIN active_books ab5 ON ab5.id = w.book_id
             WHERE w.username = ?

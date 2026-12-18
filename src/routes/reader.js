@@ -34,6 +34,12 @@ import {
 /** Файл с диска, не из каталога. Один и тот же sha256 на разных устройствах — один bookId. */
 const LOCAL_READER_BOOK_ID = /^local:[a-f0-9]{64}$/;
 
+function canonicalReaderBookId(rawId) {
+  const raw = String(rawId ?? '');
+  const book = getBookById(raw);
+  return book ? book.id : raw;
+}
+
 function readerBookKnown(bookId) {
   return Boolean(getBookById(bookId)) || LOCAL_READER_BOOK_ID.test(String(bookId || ''));
 }
@@ -68,7 +74,7 @@ export function registerReaderRoutes(app) {
 
   app.get('/api/books/:id/position', requireApiAuth, asyncHandler(async (req, res) => {
     const username = req.user.username;
-    const bookId = req.params.id;
+    const bookId = canonicalReaderBookId(req.params.id);
     let pos = getReadingPosition(username, bookId);
     if (pos && pos.positionVersion < 4) {
       const ext = String(getBookById(bookId)?.ext || '').replace(/^\./, '').toLowerCase();
@@ -99,7 +105,7 @@ export function registerReaderRoutes(app) {
   }));
 
   app.get('/api/books/:id/reader-sync-meta', requireApiAuth, asyncHandler(async (req, res) => {
-    res.json(getReaderBookSyncMeta(req.user.username, req.params.id));
+    res.json(getReaderBookSyncMeta(req.user.username, canonicalReaderBookId(req.params.id)));
   }));
 
   app.get('/api/reader-activity-sync-meta', requireApiAuth, asyncHandler(async (req, res) => {
@@ -115,6 +121,7 @@ export function registerReaderRoutes(app) {
     } else if (raw != null) {
       ids = String(raw).split(',');
     }
+    ids = ids.map((id) => canonicalReaderBookId(id));
     res.json(getReaderSyncIndex(req.user.username, ids));
   }));
 
@@ -149,7 +156,7 @@ export function registerReaderRoutes(app) {
       sessionId,
       releaseSession,
     } = req.body;
-    const bookId = req.params.id;
+    const bookId = canonicalReaderBookId(req.params.id);
     const username = req.user.username;
     const hasBaseRevision = Object.prototype.hasOwnProperty.call(req.body || {}, 'baseRevision');
     const normalizedBaseRevision = baseRevision === null ? 0 : baseRevision;
@@ -269,14 +276,14 @@ export function registerReaderRoutes(app) {
     if (!sessionId || sessionId.length > 128) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, 'sessionId required');
     }
-    const released = releaseReadingPositionSession(req.user.username, req.params.id, sessionId);
+    const released = releaseReadingPositionSession(req.user.username, canonicalReaderBookId(req.params.id), sessionId);
     res.json({ ok: true, released });
   }));
 
   /* ── Auto-mark as read when finished ────────────────────────── */
 
   app.post('/api/books/:id/mark-read', requireApiAuth, asyncHandler(async (req, res) => {
-    const bookId = req.params.id;
+    const bookId = canonicalReaderBookId(req.params.id);
     if (isBookRead(req.user.username, bookId)) {
       return res.json({ ok: true, already: true });
     }
@@ -301,7 +308,7 @@ export function registerReaderRoutes(app) {
   }));
 
   app.get('/api/books/:id/bookmarks', requireApiAuth, asyncHandler(async (req, res) => {
-    res.json(getReaderBookmarks(req.user.username, req.params.id));
+    res.json(getReaderBookmarks(req.user.username, canonicalReaderBookId(req.params.id)));
   }));
 
   app.post('/api/books/:id/bookmarks', requireApiAuth, asyncHandler(async (req, res) => {
@@ -313,10 +320,11 @@ export function registerReaderRoutes(app) {
     if (title.length > 500) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.bookmark.titleTooLong'));
     }
-    if (!readerBookKnown(req.params.id)) {
+    const bookId = canonicalReaderBookId(req.params.id);
+    if (!readerBookKnown(bookId)) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    const id = addReaderBookmark(req.user.username, req.params.id, position, title);
+    const id = addReaderBookmark(req.user.username, bookId, position, title);
     res.json({ ok: true, id: Number(id) });
   }));
 
@@ -325,7 +333,7 @@ export function registerReaderRoutes(app) {
     if (!Number.isInteger(bmId) || bmId < 1) {
       return apiFail(res, 400, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
-    if (!deleteReaderBookmark(bmId, req.user.username, req.params.id)) {
+    if (!deleteReaderBookmark(bmId, req.user.username, canonicalReaderBookId(req.params.id))) {
       return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
     res.json({ ok: true });
@@ -340,7 +348,7 @@ export function registerReaderRoutes(app) {
     if (title.length > 500) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.bookmark.titleTooLong'));
     }
-    if (!updateReaderBookmarkTitle(bmId, req.user.username, title, req.params.id)) {
+    if (!updateReaderBookmarkTitle(bmId, req.user.username, title, canonicalReaderBookId(req.params.id))) {
       return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
     res.json({ ok: true });
@@ -373,7 +381,7 @@ export function registerReaderRoutes(app) {
   }));
 
   app.get('/api/books/:id/annotations', requireApiAuth, asyncHandler(async (req, res) => {
-    res.json(getReaderAnnotations(req.user.username, req.params.id));
+    res.json(getReaderAnnotations(req.user.username, canonicalReaderBookId(req.params.id)));
   }));
 
   app.post('/api/books/:id/annotations', requireApiAuth, asyncHandler(async (req, res) => {
@@ -390,10 +398,11 @@ export function registerReaderRoutes(app) {
     if (!ANNOTATION_COLORS.has(color)) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.annotation.invalidColor'));
     }
-    if (!readerBookKnown(req.params.id)) {
+    const bookId = canonicalReaderBookId(req.params.id);
+    if (!readerBookKnown(bookId)) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    const id = addReaderAnnotation(req.user.username, req.params.id, cfi, text, note, color);
+    const id = addReaderAnnotation(req.user.username, bookId, cfi, text, note, color);
     res.json({ ok: true, id: Number(id) });
   }));
 
@@ -417,7 +426,7 @@ export function registerReaderRoutes(app) {
       }
       patch.color = color;
     }
-    if (!updateReaderAnnotation(aid, req.user.username, patch, req.params.id)) {
+    if (!updateReaderAnnotation(aid, req.user.username, patch, canonicalReaderBookId(req.params.id))) {
       return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
     res.json({ ok: true });
@@ -428,7 +437,7 @@ export function registerReaderRoutes(app) {
     if (!Number.isInteger(aid) || aid < 1) {
       return apiFail(res, 400, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
-    if (!deleteReaderAnnotation(aid, req.user.username, req.params.id)) {
+    if (!deleteReaderAnnotation(aid, req.user.username, canonicalReaderBookId(req.params.id))) {
       return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
     res.json({ ok: true });
@@ -437,7 +446,7 @@ export function registerReaderRoutes(app) {
   /* ── Reading history ───────────────────────────────────────────── */
 
   app.post('/api/reading-history/:bookId', requireApiAuth, asyncHandler(async (req, res) => {
-    const bookId = String(req.params.bookId || '');
+    const bookId = canonicalReaderBookId(String(req.params.bookId || ''));
     if (!bookId) {
       return apiFail(res, 400, ApiErrorCode.BOOK_INVALID_ID, t('api.book.invalidId'));
     }
@@ -453,7 +462,7 @@ export function registerReaderRoutes(app) {
   }));
 
   app.delete('/api/reading-history/:bookId', requireApiAuth, asyncHandler(async (req, res) => {
-    const bookId = String(req.params.bookId || '');
+    const bookId = canonicalReaderBookId(String(req.params.bookId || ''));
     if (!bookId) {
       return apiFail(res, 400, ApiErrorCode.BOOK_INVALID_ID, t('api.book.invalidId'));
     }
@@ -468,7 +477,7 @@ export function registerReaderRoutes(app) {
   /* ── Reading time & streaks ───────────────────────────────────── */
 
   app.post('/api/books/:id/reading-time', requireApiAuth, asyncHandler(async (req, res) => {
-    const bookId = String(req.params.id || '');
+    const bookId = canonicalReaderBookId(String(req.params.id || ''));
     if (!bookId) {
       return apiFail(res, 400, ApiErrorCode.BOOK_INVALID_ID, t('api.book.invalidId'));
     }

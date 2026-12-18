@@ -30,7 +30,7 @@ function annotationFilterSql(username, { color = '', bookId = '', q = '', ids = 
   const needle = String(q || '').trim().toLowerCase().slice(0, 200);
   if (needle) {
     const like = `%${needle.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    where.push(`(lower_unicode(ra.text) LIKE ? ESCAPE '\\' OR lower_unicode(ra.note) LIKE ? ESCAPE '\\' OR lower_unicode(b.title) LIKE ? ESCAPE '\\')`);
+    where.push(`(lower_unicode(ra.text) LIKE ? ESCAPE '\\' OR lower_unicode(ra.note) LIKE ? ESCAPE '\\' OR lower_unicode(COALESCE(b.title, ra.book_id)) LIKE ? ESCAPE '\\')`);
     params.push(like, like, like);
   }
   const idList = normalizeAnnotationIds(ids);
@@ -224,7 +224,7 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
       WHERE ${where} AND (b.id IS NOT NULL OR ra.book_id LIKE 'local:%')`;
     const items = db.prepare(`
       SELECT ra.id, ra.book_id AS bookId, ra.cfi, ra.text, ra.note, ra.color, ra.created_at AS createdAt,
-             b.title AS bookTitle, b.authors, b.ext
+             COALESCE(b.title, ra.book_id) AS bookTitle, COALESCE(b.authors, '') AS authors, COALESCE(b.ext, '') AS ext
       ${from}
       ORDER BY ${orderBy}
       LIMIT ? OFFSET ?

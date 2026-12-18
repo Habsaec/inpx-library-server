@@ -456,7 +456,7 @@ export function registerOpdsRoutes(app, deps) {
       const entries = result.items.map((item) => ({
         id: item.name,
         title: tp('book.seriesPrefix', { name: item.displayName || item.name }),
-        href: `/opds/series?series=${encodeURIComponent(`=${item.name}`)}`,
+        href: `/opds/series?series=${encodeURIComponent(`=${item.name}`)}${genre ? `&genre=${encodeURIComponent(genre)}` : ''}`,
         content: countLabel('book', item.bookCount),
         name: item.name,
       }));
@@ -550,8 +550,8 @@ export function registerOpdsRoutes(app, deps) {
       const seriesName = series.slice(1);
       const page = safePage(req.query.page);
       const limit = 100;
-      const items = getSeriesBooksOpds(seriesName, { limit, offset: (page - 1) * limit });
-      const total = countSeriesBooksOpds(seriesName);
+      const items = getSeriesBooksOpds(seriesName, { limit, offset: (page - 1) * limit, genre });
+      const total = countSeriesBooksOpds(seriesName, genre);
       await attachFlibustaAnnotationsFromShards(items);
       res.type('application/atom+xml; charset=utf-8');
       return res.send(renderOpdsBooksFeed(base, { username: req.user?.username, id: 'search', title: seriesName || t('facet.facetSeries'), selfPath: req.originalUrl, items, paging: opdsPaging(req.originalUrl, total, page, limit) }));

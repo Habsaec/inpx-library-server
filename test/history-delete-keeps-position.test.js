@@ -4,7 +4,7 @@ import {
   initDb, db, createUser, setReadingPositionCas, getReadingPosition,
   upsertReadingHistoryEntry, deleteReadingHistoryEntry
 } from '../src/db.js';
-import { getReadingHistory } from '../src/inpx.js';
+import { getReadingHistory, toggleReadBook } from '../src/inpx.js';
 
 test('removing a reading-history entry (and Undo) keeps the saved reading position', () => {
   initDb();
@@ -32,4 +32,9 @@ test('removing a reading-history entry (and Undo) keeps the saved reading positi
   assert.ok(afterUndo);
   assert.equal(afterUndo.progress, 50);
   assert.equal(afterUndo.revision, before.revision);
+
+  // Manual «mark read» keeps its explicit progress reset; only DELETE history/Undo preserves it.
+  assert.equal(toggleReadBook(username, bookId), true);
+  assert.equal(getReadingPosition(username, bookId), null);
+  assert.equal(getReadingHistory(username).length, 0);
 });

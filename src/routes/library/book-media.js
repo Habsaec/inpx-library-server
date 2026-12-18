@@ -17,7 +17,7 @@ import {
   getCoverWidth,
   getCoverHeight
 } from '../../services/cover.js';
-import { scheduleCoverTone, setCoverToneSource } from '../../services/cover-tones.js';
+import { scheduleCoverTone, setCoverToneSource, clearCoverToneMissing } from '../../services/cover-tones.js';
 import { config } from '../../config.js';
 import { getSetting } from '../../db.js';
 import { t } from '../../i18n.js';
@@ -341,7 +341,8 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       // 1. Check in-memory cache FIRST (cheapest). HD thumbs skip it: ~4× larger, disk is enough.
       const cached = hd ? null : getCachedCoverThumb(cacheKey);
       if (cached?.data?.length) {
-        scheduleCoverTone(bookId, async () => cached.data, SHARP_SLOTS);
+  clearCoverToneMissing(bookId);
+  scheduleCoverTone(bookId, async () => cached.data, SHARP_SLOTS);
         res.set('Cache-Control', 'private, max-age=86400');
         res.type(cached.contentType || 'image/webp');
         return res.send(cached.data);
@@ -352,7 +353,8 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (diskCached?.data?.length) {
         if (!hd) {
           setCachedCoverThumb(cacheKey, diskCached.contentType, diskCached.data);
-          scheduleCoverTone(bookId, async () => diskCached.data, SHARP_SLOTS);
+  clearCoverToneMissing(bookId);
+  scheduleCoverTone(bookId, async () => diskCached.data, SHARP_SLOTS);
         }
         res.set('Cache-Control', 'private, max-age=86400');
         res.type(diskCached.contentType || 'image/webp');
@@ -412,7 +414,8 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!hd) {
         setCachedCoverThumb(book.id, outType, outBuf);
         const thumb = outBuf;
-        scheduleCoverTone(book.id, async () => thumb, SHARP_SLOTS);
+  clearCoverToneMissing(book.id);
+  scheduleCoverTone(book.id, async () => thumb, SHARP_SLOTS);
       }
       setDiskCachedCoverThumb(coverThumbCacheKey(book.id, hd), outType, outBuf);
       res.set('Cache-Control', 'private, max-age=86400');

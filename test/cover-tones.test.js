@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { db, initDb } from '../src/db.js';
 import {
   computeCoverTone, setCoverTone, getCoverTones, attachCoverTones, deleteCoverTone, hasCoverTone,
+  scheduleCoverTone, clearCoverToneMissing
 } from '../src/services/cover-tones.js';
 import { renderCover, coverToneStyle } from '../src/templates/shared.js';
 
@@ -83,4 +84,41 @@ test('API tone hook also covers the author grouped shape', async () => {
   assert.doesNotThrow(() => attachCoverTonesToBody(body));
   assert.doesNotThrow(() => attachCoverTonesToBody(null));
   assert.doesNotThrow(() => attachCoverTonesToBody({ items: 'nope' }));
+});
+
+test('a transient cached-thumb miss is cleared when fresh thumb bytes arrive', async () => {
+  const id = 'tone-cold-thumb-book';
+  initDb();
+  db.pragma('foreign_keys = OFF');
+  db.prepare(`
+    INSERT OR IGNORE INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort,
+      series_sort, series_index, title_search, authors_search, series_search,
+      genres_search, keywords_search, file_name, archive_name, size, lib_id, deleted,
+      ext, date, lang, keywords, lib_rate, source_id
+    ) VALUES (?, 'Cold Thumb', 'A', '', '', '', 'cold thumb', 'a', '', 0, 'cold thumb', 'a', '', '', '', 'cold.fb2', 'a.zip', 1, ?, 0, 'fb2', '', 'ru', '', 0, 1)
+  `).run(id, id);
+  db.pragma('foreign_keys = ON');
+  const slots = { acquire: async () => {}, release: () => {} };
+  const cover = await sampleCover();
+  let calls = 0;
+  try {
+    scheduleCoverTone(id, async () => { calls += 1; return null; }, slots, { skipDbCheck: true });
+    for (let i = 0; i < 100 && calls < 1; i += 1) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 30)); // let drain record the miss
+    assert.equal(calls, 1);
+
+    scheduleCoverTone(id, async () => { calls += 1; return cover; }, slots, { skipDbCheck: true });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(calls, 1, 'negative cache still blocks the retry until it is cleared');
+
+    clearCoverToneMissing(id);
+    scheduleCoverTone(id, async () => { calls += 1; return cover; }, slots, { skipDbCheck: true });
+    for (let i = 0; i < 100 && !getCoverTones([id]).has(id); i += 1) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 2, 'fresh thumb bytes schedule the tone despite the earlier disk miss');
+    assert.ok(getCoverTones([id]).get(id)?.color, 'a cover_tones row is created');
+  } finally {
+    deleteCoverTone(id);
+    db.prepare('DELETE FROM books WHERE id = ?').run(id);
+  }
 });

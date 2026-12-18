@@ -613,11 +613,22 @@ export function createInpxOpdsStore({
   }
 
   /** Books of a series in an OPDS feed (the series feed pages them, the old LIMIT 500 cut 30+ big series short). */
-  function countSeriesBooksOpds(seriesName) {
-    const name = resolveSeriesCatalogName(String(seriesName || ''));
-    return db.prepare(`SELECT COUNT(*) AS n FROM active_books b JOIN book_series bs ON bs.book_id = b.id
-      JOIN series_catalog sc ON sc.id = bs.series_id AND sc.name = ?`).get(name)?.n || 0;
-  }
+function seriesGenreClause(genre = '') {
+  const params = String(genre || '').split(',').map((g) => g.trim()).filter(Boolean);
+  if (!params.length) return { sql: '', params: [] };
+  return {
+    sql: ` AND EXISTS (SELECT 1 FROM book_genres bg JOIN genres_catalog gc ON gc.id = bg.genre_id
+      WHERE bg.book_id = b.id AND gc.name IN (${params.map(() => '?').join(',')}))`,
+    params
+  };
+}
+
+function countSeriesBooksOpds(seriesName, genre = '') {
+  const name = resolveSeriesCatalogName(String(seriesName || ''));
+  const g = seriesGenreClause(genre);
+  return db.prepare(`SELECT COUNT(*) AS n FROM active_books b JOIN book_series bs ON bs.book_id = b.id
+  JOIN series_catalog sc ON sc.id = bs.series_id AND sc.name = ?${g.sql}`).get(name, ...g.params)?.n || 0;
+}
 
   /* OPDS author feed, built from cheap parts: the series groups come from book_series (the same membership the
      author + series feed reads, so a group's count is what it opens), the books outside series are paged. The old feed
@@ -698,9 +709,10 @@ export function createInpxOpdsStore({
     return out;
   }
 
-  function getSeriesBooksOpds(seriesName, { limit = 500, offset = 0 } = {}) {
-    const name = resolveSeriesCatalogName(String(seriesName || ''));
-    return db
+function getSeriesBooksOpds(seriesName, { limit = 500, offset = 0, genre = '' } = {}) {
+  const name = resolveSeriesCatalogName(String(seriesName || ''));
+  const g = seriesGenreClause(genre);
+  return db
       .prepare(
         `
       SELECT b.id, b.title, b.authors, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.genres,
@@ -709,15 +721,15 @@ export function createInpxOpdsStore({
              dc.annotation
       FROM active_books b
       JOIN book_series bs ON bs.book_id = b.id
-      JOIN series_catalog sc ON sc.id = bs.series_id AND sc.name = ?
+JOIN series_catalog sc ON sc.id = bs.series_id AND sc.name = ?${g.sql}
       LEFT JOIN sources s ON s.id = b.source_id
       LEFT JOIN book_details_cache dc ON dc.book_id = b.id
       ORDER BY CAST(b.series_no AS INTEGER), b.title
       LIMIT ? OFFSET ?
     `
       )
-      .all(name, Math.max(1, Math.min(1000, Number(limit) || 500)), Math.max(0, Number(offset) || 0));
-  }
+.all(name, ...g.params, Math.max(1, Math.min(1000, Number(limit) || 500)), Math.max(0, Number(offset) || 0));
+}
 
   return {
     clearCaches,

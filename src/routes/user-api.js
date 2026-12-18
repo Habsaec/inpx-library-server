@@ -34,7 +34,7 @@ import { createSmtpTransport, formatSmtpErrorMeta } from '../services/email.js';
 import { invalidateUserPageCaches } from '../services/cache.js';
 import { invalidateRecommendationsCache } from '../services/recommendations.js';
 import { logSystemEvent } from '../services/system-events.js';
-import { effectiveContentLangs } from '../user-content-langs.js';
+import { effectiveContentLangs, resolveContentLangFilter } from '../user-content-langs.js';
 import { isServerBusyError } from '../services/heavy-task-limiter.js';
 import { isBookFileMissingError } from '../fb2.js';
 import { formatAuthorLabel } from '../genre-map.js';
@@ -153,7 +153,7 @@ export function registerUserApiRoutes(app, deps) {
   app.post('/api/bookmarks/batch', requireApiAuth, (req, res) => {
     const raw = req.body?.ids;
     const ids = Array.isArray(raw) ? raw.map((x) => String(x).trim()).filter(Boolean) : [];
-    const unique = [...new Set(ids)];
+    const unique = [...new Set(ids.map((id) => getBookById(id)?.id || id))];
     if (!unique.length) {
       return apiFail(res, 400, ApiErrorCode.BATCH_NO_BOOKS, t('api.batch.noBooks'));
     }
@@ -364,13 +364,15 @@ export function registerUserApiRoutes(app, deps) {
     const value = String(body.value ?? '').trim();
     // Series toggle: if fully read → unmark, otherwise → mark
     if (facet === 'series' && value) {
-      if (isSeriesFullyRead(req.user.username, value)) {
-        const result = removeReadBooksForSeries(req.user.username, value);
+      const langFilter = resolveContentLangFilter(req.user.username, String(body.lang || ''));
+      const scopedLangs = langFilter.lang ? [langFilter.lang] : langFilter.langs;
+      if (isSeriesFullyRead(req.user.username, value, scopedLangs)) {
+        const result = removeReadBooksForSeries(req.user.username, value, { langs: scopedLangs });
         invalidateUserPageCaches(req.user.username);
         invalidateRecommendationsCache(req.user.username);
         return res.json({ ...result, action: 'removed' });
       }
-      const ids = getAllBookIdsByFacet('series', value);
+      const ids = getAllBookIdsByFacet('series', value, { langs: scopedLangs });
       if (!ids.length) {
         return apiFail(res, 400, ApiErrorCode.BATCH_NO_BOOKS, t('api.batch.noBooks'));
       }

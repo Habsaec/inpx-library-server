@@ -72,6 +72,26 @@ test('OPDS series feed: count and pages beyond the old 500 cap', () => {
   assert.equal(getSeriesBooksOpds('s').length, 3);
 });
 
+test('OPDS series feed applies the same genre filter as its navigation count', () => {
+  reset();
+  db.prepare(`INSERT INTO series_catalog (name, display_name, sort_name, search_name, book_count) VALUES ('gseries', 'GSeries', 'gseries', 'gseries', 2)`).run();
+  const sid = db.prepare('SELECT id FROM series_catalog').get().id;
+  insertBook('g1', 'SF Volume', 'X,Y', 'GSeries');
+  insertBook('g2', 'Det Volume', 'X,Y', 'GSeries');
+  const linkSeries = db.prepare('INSERT INTO book_series (book_id, series_id, series_no) VALUES (?, ?, ?)');
+  linkSeries.run('g1', sid, '1'); linkSeries.run('g2', sid, '2');
+  const genre = db.prepare("INSERT INTO genres_catalog (name, display_name, sort_name, search_name) VALUES (?, ?, ?, ?)");
+  const sf = Number(genre.run('sf', 'SF', 'sf', 'sf').lastInsertRowid);
+  const det = Number(genre.run('det', 'Detective', 'det', 'det').lastInsertRowid);
+  const linkGenre = db.prepare('INSERT INTO book_genres (book_id, genre_id) VALUES (?, ?)');
+  linkGenre.run('g1', sf); linkGenre.run('g2', det);
+
+  assert.equal(countSeriesBooksOpds('gseries', 'sf'), 1);
+  assert.deepEqual(getSeriesBooksOpds('gseries', { genre: 'sf' }).map((b) => b.id), ['g1']);
+  assert.equal(countSeriesBooksOpds('gseries'), 2);
+  assert.equal(getSeriesBooksOpds('gseries', { genre: 'sf,det' }).length, 2, 'genre list does not duplicate books');
+});
+
 test('OPDS author+series feed: count and pages beyond the old 500 cap', () => {
   reset();
   const AUTHOR = 'many,author';

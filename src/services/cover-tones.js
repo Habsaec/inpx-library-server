@@ -77,6 +77,12 @@ export function hasCoverTone(bookId) {
   return has;
 }
 
+/** A cached-thumb miss is transient: fresh thumb bytes must be able to replace it in the same process. */
+export function clearCoverToneMissing(bookId) {
+  const id = String(bookId || '');
+  if (id) _missing.delete(id);
+}
+
 /*
  * Where list-time scheduling reads thumbs from: set by the cover routes (cover.js imports this module,
  * so it cannot be imported back). Browsers keep up to 500 covers in the Service Worker and the Android
