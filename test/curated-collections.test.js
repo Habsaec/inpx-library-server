@@ -213,3 +213,30 @@ test('matching resolves an exact author/title behind more than 300 same-title bo
     db.prepare("DELETE FROM books WHERE id LIKE 'col-cap-%'").run();
   }
 });
+
+test('matching finds an exact title after 700 stem-sorted prefix-title rows', () => {
+  const decoyAuthors = 'Levin,Ivan,Sergeevich:';
+  const targetAuthors = 'Tolstoy,Lev,Nikolaevich:';
+  const decoyTitle = 'Alpha Beta Aardvark';
+  const targetTitle = 'Alpha Beta';
+  const insert = db.prepare(`
+    INSERT INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort,
+      series_sort, series_index, title_search, authors_search, series_search,
+      genres_search, keywords_search, file_name, archive_name, size, lib_id, deleted,
+      ext, date, lang, keywords, lib_rate, source_id, imported_at
+    ) VALUES (?, ?, ?, '', '', '', ?, '', '', 0, ?, '', '', '', '', ?, '', 1, ?, 0, 'fb2', '', ?, '', ?, ${SOURCE_ID}, 0)
+  `);
+  try {
+    for (let i = 0; i < 700; i += 1) {
+      insert.run(`col-prefix-decoy-${String(i).padStart(3, '0')}`, decoyTitle, decoyAuthors,
+        createSortKey(decoyTitle), 'alpha beta aardvark alpha beta', `${i}.fb2`, i, 'ru', 0);
+    }
+    // Stemmed title_search of the exact title sorts after the prefix decoys ("alpha" > "aardvark").
+    insert.run('col-prefix-target', targetTitle, targetAuthors,
+      createSortKey(targetTitle), 'alpha beta alpha', 'target.fb2', 999, 'ru', 0);
+    assert.equal(matchCollectionItem('Lev Tolstoy', targetTitle)?.id, 'col-prefix-target');
+  } finally {
+    db.prepare("DELETE FROM books WHERE id LIKE 'col-prefix-%'").run();
+  }
+});
