@@ -6,6 +6,7 @@ import { t, tp, translateKnownErrorMessage, setDefaultLocale } from '../i18n.js'
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { requireAdminWeb, requireAdminApi } from '../middleware/auth.js';
 import { clearPageDataCache } from '../services/cache.js';
+import { clearCoverThumbMemoryCache, clearCoverThumbDiskCache } from '../services/cover.js';
 import { resolvePublicBaseUrl } from '../services/password-reset.js';
 import {
   logSystemEvent, getSystemEventCategories, parseSystemEventsFilters, getRecentSystemEvents
@@ -256,7 +257,7 @@ export function registerAdminRoutes(app, deps) {
     });
   });
 
-  app.post('/admin/settings/covers', requireAdminWeb, (req, res) => {
+  app.post('/admin/settings/covers', requireAdminWeb, async (req, res) => {
     try {
       const width = Math.max(32, Math.min(1200, Math.floor(Number(req.body.width) || 220)));
       const height = Math.max(32, Math.min(1600, Math.floor(Number(req.body.height) || 320)));
@@ -264,6 +265,8 @@ export function registerAdminRoutes(app, deps) {
       setSetting('cover_max_width', String(width));
       setSetting('cover_max_height', String(height));
       setSetting('cover_quality', String(quality));
+      clearCoverThumbMemoryCache();
+      await clearCoverThumbDiskCache();
       logSystemEvent('info', 'admin', 'cover settings updated', { admin: req.user.username, width, height, quality });
       res.redirect('/admin/sources?flash=' + encodeURIComponent(`Covers: ${width}\u00d7${height}, quality ${quality}`));
     } catch (error) {

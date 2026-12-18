@@ -125,3 +125,5 @@ Reading time uses the device calendar. Web and Android send optional `utcOffsetM
 - Lite profile activity and main bookmarks/notes render local-id bookmarks without dead `/lite/read`, `/read`, `/book` or cover-thumb links; local bookmark rows keep an anchor so delete confirmation can read the label.
 
 - `getFullyReadSeriesNames` requires the series to have at least one volume in the language scope (unknown `?lang=` returns an empty set, not every read series); per-user language caches are capped (16 scopes) and scoped statements capped (32), so repeated arbitrary `?lang=` cannot grow memory without bound.
+
+- KOSync FB2 body cache (10 min, max 4 books) is cleared by `invalidateIndexedCatalog()` (all workers on reindex/catalog-indexed) and by folder reread invalidation, so a rewritten/reindexed FB2 resolves xpointers against the new text instead of a stale cached body. Regression: `test/kosync-reindex-cache.test.js`.

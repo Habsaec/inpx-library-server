@@ -59,3 +59,5 @@ Catalog edition counts and the sent flag are part of the HTML card cache key. Fu
 - Cover route sets `X-Cover-Transient: 1` on a resolver timeout/error 404; the service worker keeps/uses the cached cover for that header, while a definitive missing-cover 404 still evicts the cache entry. Regression: `test/service-worker-cover-cache.test.js`.
 
 - Cover-tone negative cache: a transient disk-thumb miss recorded by the background list loader is cleared (`clearCoverToneMissing`) when cached or freshly generated thumb bytes are available, so coverColor/LQIP appears in the same process after the first thumbnail request. Regression: `test/cover-tones.test.js`.
+
+- Cover-thumbnail cache keys include configured width x height x quality (`coverThumbCacheKey`), so changing `COVER_MAX_WIDTH/HEIGHT/QUALITY` or `/admin/settings/covers` never serves an old-size thumbnail; the route uses `getCoverQuality()` for `.webp()` and the admin save clears memory/disk thumbnail caches. Regression: `test/cover-thumb-settings.test.js`.

@@ -15,7 +15,8 @@ import {
   invalidateCoverThumbCaches,
   coverThumbCacheKey,
   getCoverWidth,
-  getCoverHeight
+  getCoverHeight,
+  getCoverQuality
 } from '../../services/cover.js';
 import { scheduleCoverTone, setCoverToneSource, clearCoverToneMissing } from '../../services/cover-tones.js';
 import { config } from '../../config.js';
@@ -397,7 +398,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
               fit: 'inside',
               withoutEnlargement: true
             })
-            .webp({ quality: hd ? 80 : 62, effort: hd ? 4 : 2 })
+            .webp({ quality: getCoverQuality(), effort: hd ? 4 : 2 })
             .toBuffer();
         } catch {
           outType = coverMime;
@@ -412,12 +413,12 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       }
 
       if (!hd) {
-        setCachedCoverThumb(book.id, outType, outBuf);
+        setCachedCoverThumb(cacheKey, outType, outBuf);
         const thumb = outBuf;
   clearCoverToneMissing(book.id);
   scheduleCoverTone(book.id, async () => thumb, SHARP_SLOTS);
       }
-      setDiskCachedCoverThumb(coverThumbCacheKey(book.id, hd), outType, outBuf);
+      setDiskCachedCoverThumb(cacheKey, outType, outBuf);
       res.set('Cache-Control', 'private, max-age=86400');
       res.type(outType);
       return res.send(outBuf);

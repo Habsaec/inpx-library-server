@@ -242,7 +242,9 @@ export function setDiskCachedCoverThumb(bookId, contentType, data) {
 /** Cache key of the double-size thumb (`cover-thumb?hd=1`, E-Ink / high-DPI clients). */
 export function coverThumbCacheKey(bookId, hd = false) {
   const key = String(bookId || '').trim();
-  return hd && key ? `${key}#hd` : key;
+  if (!key) return '';
+  /* Width/height/quality are user settings; include them so old thumbnails never mask a change. */
+  return `${key}${hd ? '#hd' : ''}#v${getCoverWidth()}x${getCoverHeight()}q${getCoverQuality()}`;
 }
 
 export function invalidateCoverThumbCaches(bookId) {
@@ -250,7 +252,12 @@ export function invalidateCoverThumbCaches(bookId) {
   if (!key) return;
   deleteCoverTone(key); // the color / placeholder came from this cover
 
-  for (const k of [key, coverThumbCacheKey(key, true)]) {
+  /* Legacy raw keys (tests/manual cache writes) plus current and in-memory old settings variants. */
+  const keys = new Set([key, `${key}#hd`, coverThumbCacheKey(key, false), coverThumbCacheKey(key, true)]);
+  for (const k of [...coverThumbCache.keys()]) {
+    if (k.startsWith(`${key}#v`) || k.startsWith(`${key}#hd#v`)) keys.add(k);
+  }
+  for (const k of keys) {
     const cached = coverThumbCache.get(k);
     if (cached) coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (cached.bytes || 0));
     coverThumbCache.delete(k);
@@ -261,4 +268,12 @@ export function invalidateCoverThumbCaches(bookId) {
       /* ignore */
     }
   }
+}
+
+/** Drop every persisted cover thumbnail (used after changing cover size/quality settings). */
+export async function clearCoverThumbDiskCache() {
+  try {
+    await fs.promises.rm(COVER_THUMB_DISK_DIR, { recursive: true, force: true });
+  } catch { /* ignore */ }
+  coverThumbDiskReady = false;
 }

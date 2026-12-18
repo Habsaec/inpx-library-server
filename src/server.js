@@ -26,6 +26,7 @@ import { registerOpdsRoutes } from './routes/opds.js';
 import { registerOpdsV2Routes } from './routes/opds-v2.js';
 import { scheduleRecommendationPrewarm, invalidateAllRecommendations, invalidateRecommendationsCache } from './services/recommendations.js';
 import { registerKosyncRoutes } from './routes/kosync.js';
+import { clearKosyncXmlCache } from './services/kosync-position-bridge.js';
 import { registerSmartShelfRoutes } from './routes/smart-shelves.js';
 import { registerCollectionRoutes } from './routes/collections.js';
 import { initCollections, scheduleCollectionsMatch } from './collections.js';
@@ -873,6 +874,7 @@ function invalidateIndexedCatalog() {
   clearPageDataCache();
   clearCardHtmlCache();
   clearCoverThumbMemoryCache();
+  clearKosyncXmlCache();
   detailsCache.clear();
 }
 

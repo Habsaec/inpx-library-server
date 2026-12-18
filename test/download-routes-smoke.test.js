@@ -106,12 +106,15 @@ test('single and batch download routes stream files and handle validation errors
   assert.equal((await fetch(`${base}/download/batch?ids=s1:999`)).status, 400);
 
   // Batch GET by ad-hoc ids (includes a missing-on-disk book -> _batch_report.txt appended)
+  db.prepare('DELETE FROM user_downloads WHERE username = ?').run('admin');
   const batchIdsRes = await fetch(`${base}/download/batch?ids=s1:1,s1:3&format=fb2`);
   assert.equal(batchIdsRes.status, 200);
   assert.equal(batchIdsRes.headers.get('x-batch-requested'), '2');
   const batchIdsBuf = Buffer.from(await batchIdsRes.arrayBuffer());
   assert.equal(batchIdsBuf.subarray(0, 2).toString('ascii'), 'PK');
   assert.ok(batchIdsBuf.includes(Buffer.from('_batch_report.txt')), 'missing book produces _batch_report.txt');
+  const batchDownloaded = db.prepare('SELECT book_id FROM user_downloads WHERE username = ? ORDER BY book_id').all('admin').map((r) => r.book_id);
+  assert.deepEqual(batchDownloaded, ['s1:1'], 'batch ZIP records only successfully included books in download history');
 
   // Batch GET by shelf with perBookZip=1
   const batchShelfRes = await fetch(`${base}/download/batch?shelf=${shelfId}&format=fb2&perBookZip=1`);

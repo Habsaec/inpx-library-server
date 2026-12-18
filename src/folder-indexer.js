@@ -54,6 +54,7 @@ import {
   readSidecarOpf
 } from './folder-sidecar-meta.js';
 import { invalidateCoverThumbCaches } from './services/cover.js';
+import { clearKosyncXmlCache } from './services/kosync-position-bridge.js';
 import { isServerBusyError } from './services/heavy-task-limiter.js';
 import { logSystemEvent } from './services/system-events.js';
 import { PERF_LOG_ENABLED, perfLog, readMemoryUsageMb } from './services/perf-log.js';
@@ -1243,6 +1244,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     });
     tx(batchRows);
     for (const id of rereadIds) invalidateCoverThumbCaches(id);
+    if (rereadIds.length) clearKosyncXmlCache();
     throwIfCancelled();
     const txMs = Date.now() - txStartedAt;
     const batchMs = metaMs + txMs;

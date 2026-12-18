@@ -186,6 +186,7 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     const usedNames = new Map();
     const usedOuterZipBase = new Map();
     let includedCount = 0;
+    const downloadedIds = [];
     let skippedMissing = 0;
     let skippedFailed = 0;
     const skippedDetails = [];
@@ -320,6 +321,7 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
           }
           appended = true;
           includedCount++;
+          downloadedIds.push(bookId);
         } catch (error) {
           if (!appended) releaseSlot();
           if (error?.code === 'FB2CNG_NOT_CONFIGURED') {
@@ -359,6 +361,12 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
 
     await archive.finalize();
     archiveFinalized = true;
+    if (req.user?.username && downloadedIds.length) {
+      try {
+        for (const id of downloadedIds) recordUserDownload(req.user.username, id);
+        invalidateRecommendationsCache(req.user.username);
+      } catch { /* история скачиваний не должна ломать уже отправленный ZIP */ }
+    }
     const elapsedMs = Date.now() - startedAt;
     if (String(process.env.DEBUG_BATCH || '') === '1') {
       logSystemEvent('info', 'operations', 'batch download timing', {
