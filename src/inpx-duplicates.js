@@ -197,7 +197,7 @@ export function createInpxDuplicatesStore({ readTimedCache, writeTimedCache }) {
     return value;
   }
 
-  function runDuplicateScan() {
+  function runDuplicateScan({ summaryOverride = null } = {}) {
     const t0 = Date.now();
     db.transaction(() => {
       db.prepare('DELETE FROM duplicate_scan_keys').run();
@@ -212,7 +212,9 @@ export function createInpxDuplicatesStore({ readTimedCache, writeTimedCache }) {
     })();
     dupGroupsCache.clear();
     _dupSummaryCache = null;
-    const summary = getDuplicatesSummary();
+    /* After auto-clean every loser (all three categories) is hidden, so no duplicate group can
+       remain; callers may supply the known zero summary instead of paying for both UNION scans. */
+    const summary = summaryOverride || getDuplicatesSummary();
     const meta = {
       scannedAt: new Date().toISOString(),
       tookMs: Date.now() - t0,
@@ -364,7 +366,9 @@ export function createInpxDuplicatesStore({ readTimedCache, writeTimedCache }) {
         onProgress: (p) => report(p.stage, { ...p, total, deleted: totalDeleted, groups: groupsCleaned })
       });
 
-      if (getDuplicateScanMeta()) runDuplicateScan();
+      if (getDuplicateScanMeta()) {
+        runDuplicateScan({ summaryOverride: { totalGroups: 0, totalBooks: 0, willDelete: 0 } });
+      }
 
       console.log(`[autoCleanDuplicates] groups=${groupsCleaned} deleted=${totalDeleted} in ${Date.now() - t0}ms`);
       report('done', { percent: 100, total, deleted: totalDeleted, groups: groupsCleaned });

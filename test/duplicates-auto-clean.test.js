@@ -241,6 +241,8 @@ test('autoCleanDuplicates keeps newer source when format matches even if smaller
   assert.equal(preview.totalBooks, preview.willDelete + preview.totalGroups);
   assert.ok(result.totalDeleted >= 4);
   assert.ok(result.groupsCleaned >= 4);
+  assert.deepEqual(previewAutoClean(), { totalGroups: 0, totalBooks: 0, willDelete: 0 },
+    'post-clean scan meta is zero without rerunning the exact summary UNION scans');
   assert.ok(stages.includes('rank'));
   assert.ok(stages.includes('hide'));
   assert.ok(stages.includes('done'));

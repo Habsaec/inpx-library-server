@@ -72,3 +72,5 @@ Plain browse and its worker warmups use the same size-dependent join order descr
 - `effectiveContentLangs` filters saved languages against admin `excluded_languages` directly, not against languages currently present in `books`; a saved language with zero indexed books stays selected and returns zero results instead of falling back to all languages.
 
 - `effectiveContentLangs` keeps a saved code when any enabled raw spelling of it remains (admin excludes raw `books.lang` spellings, not lower-case codes) and keeps absent-but-allowed saved codes; `/profile/content-langs` renders saved absent languages as checked options; submitting that form keeps them, unchecking them clears them, and only present languages drive the all-present = no-filter rule.
+
+- Duplicate summary wording now states that `totalGroups` is the number of surviving books after collapsing duplicate clusters (not a literal category group count); `autoCleanDuplicates` passes a known zero summary into the post-clean `runDuplicateScan` instead of rerunning both exact UNION scans when every loser was just hidden.
