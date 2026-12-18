@@ -143,6 +143,27 @@ test('collectionOrder: normalized, kept when a client does not send it, orders c
   assert.deepEqual(getUserHomeLayout(user).collectionOrder, []);
 });
 
+test('shelfOrder: omitted by old clients does not wipe shelf or collection order', async () => {
+  const { setUserHomeLayout, getUserHomeLayout } = await import('../src/home-layout.js');
+  const { initDb, db, createUser } = await import('../src/db.js');
+  initDb();
+  const user = 'shelf_order_preserve_user';
+  if (!db.prepare('SELECT 1 FROM users WHERE username = ?').get(user)) createUser({ username: user, password: 'Order12345!' });
+  setUserHomeLayout(user, {
+    order: ['novinki', 'shelves'], hidden: ['recommended'],
+    shelfOrder: ['smart:2', 'shelf:1'], collectionOrder: ['classics']
+  });
+  // Old app payload predating shelfOrder: both entity orders must stay.
+  setUserHomeLayout(user, { order: ['novinki'], hidden: [] });
+  assert.deepEqual(getUserHomeLayout(user).shelfOrder, ['smart:2', 'shelf:1']);
+  assert.deepEqual(getUserHomeLayout(user).collectionOrder, ['classics']);
+  setUserHomeLayout(user, '');
+  assert.deepEqual(getUserHomeLayout(user).order, HOME_SECTION_IDS);
+  assert.deepEqual(getUserHomeLayout(user).hidden, []);
+  assert.deepEqual(getUserHomeLayout(user).shelfOrder, [], 'reset clears the stored home layout');
+  assert.deepEqual(getUserHomeLayout(user).collectionOrder, []);
+});
+
 test('a maximal valid home layout round-trips instead of being cut at 2000 characters', async () => {
   const { setUserHomeLayout, getUserHomeLayout } = await import('../src/home-layout.js');
   const { initDb, db, createUser } = await import('../src/db.js');

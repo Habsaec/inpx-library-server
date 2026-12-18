@@ -102,10 +102,13 @@ export function getUserHomeLayout(username) {
 export function setUserHomeLayout(username, raw) {
   const isReset = raw === '' || raw === null;
   const input = parseLayoutInput(raw);
-  // Older apps know nothing about collectionOrder: their save must not wipe it.
-  const layout = normalizeHomeLayout(isReset || Object.prototype.hasOwnProperty.call(input, 'collectionOrder')
-    ? input
-    : { ...input, collectionOrder: getUserHomeLayout(username).collectionOrder });
+  const current = getUserHomeLayout(username);
+  const preserve = {};
+  // Older clients know nothing about shelfOrder/collectionOrder: their save must not wipe them.
+  // Reset intentionally clears the whole stored home layout (including entity orders).
+  if (!isReset && !Object.prototype.hasOwnProperty.call(input, 'shelfOrder')) preserve.shelfOrder = current.shelfOrder;
+  if (!isReset && !Object.prototype.hasOwnProperty.call(input, 'collectionOrder')) preserve.collectionOrder = current.collectionOrder;
+  const layout = normalizeHomeLayout({ ...input, ...preserve });
   const isDefault = !layout.hidden.length && !layout.shelfOrder.length && !layout.collectionOrder.length
     && layout.order.every((id, i) => id === HOME_SECTION_IDS[i]);
   setUserHomeLayoutRaw(username, isDefault ? '' : JSON.stringify(layout));

@@ -902,6 +902,10 @@ setSettingsChangedNotifier(scheduleSettingsChangedBroadcast);
 
 if (cluster.isWorker) {
   process.on('message', (message) => {
+    if (message?.type === 'shutdown') {
+      handleShutdownSignal(message.signal || 'SIGTERM');
+      return;
+    }
     if (message?.type === 'user-read-changed') {
       const username = String(message.username || '').trim();
       if (username) {

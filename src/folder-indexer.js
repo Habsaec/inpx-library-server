@@ -1369,7 +1369,9 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
          New reports persist hiddenItems too, letting recovered hidden paths be removed. */
       const prevHidden = Math.max(0, prevTotal - prevAll.length);
       const incomingHidden = Math.max(0, attentionReport.total - attentionReport.items.length - (attentionReport.hiddenItems?.length || 0));
-      const total = kept.length + prevHidden + incomingUnique.length + incomingHidden;
+      /* Both sides include errors beyond what could be stored; treat that opaque remainder
+         once (max), otherwise touching all >1000 broken files inflates the total every pass. */
+      const total = mergedItems.length + Math.max(prevHidden, incomingHidden);
       const items = mergedItems.slice(0, MAX_ATTENTION_ITEMS);
       const hiddenItems = mergedItems.slice(MAX_ATTENTION_ITEMS);
       attentionReport = {

@@ -126,7 +126,14 @@ if (numWorkers > 1 && cluster.isPrimary) {
     }, 10_000);
     _shutdownTimer.unref?.();
     for (const worker of workers) {
-      try { worker.process.kill(signal); } catch { /* exited between snapshot and kill */ }
+      /* IPC shutdown lets workers run gracefulExit on Windows too, where process.kill
+         terminates immediately without delivering SIGTERM/SIGINT handlers. */
+      try {
+        if (worker.isConnected()) worker.send({ type: 'shutdown', signal }, () => {});
+        else worker.process.kill(signal);
+      } catch {
+        try { worker.process.kill(signal); } catch { /* exited between snapshot and kill */ }
+      }
     }
   };
   process.on('SIGTERM', () => shutdownCluster('SIGTERM'));

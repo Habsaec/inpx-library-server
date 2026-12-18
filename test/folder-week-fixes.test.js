@@ -325,25 +325,33 @@ test('folder attention removes errors hidden beyond the 100-item display cap aft
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-attention-hidden-'));
   let source;
   try {
-    for (let i = 1; i <= 101; i += 1) {
-      fs.writeFileSync(path.join(dir, `${String(i).padStart(3, '0')}.txt`), 'unparseable file name');
+    for (let i = 1; i <= 1001; i += 1) {
+      fs.writeFileSync(path.join(dir, `${String(i).padStart(4, '0')}.txt`), 'unparseable file name');
     }
     source = addSource({ name: 'Hidden attention', type: 'folder', path: dir });
     await indexFolder(getSourceById(source.id), { incremental: false });
     const key = `folder_attention_${source.id}`;
     let report = JSON.parse(getMeta(key));
-    assert.equal(report.total, 101);
+    assert.equal(report.total, 1001);
     assert.equal(report.items.length, 100);
-    assert.equal(report.hiddenItems?.length, 1, 'the 101st error path is retained for later reconciliation');
+    assert.equal(report.hiddenItems?.length, 900, 'hidden error paths are retained up to the storage cap');
     assert.equal(report.truncated, true);
 
-    fs.unlinkSync(path.join(dir, '101.txt'));
+    const future = new Date(Date.now() + 2000);
+    for (let i = 1; i <= 1001; i += 1) {
+      fs.utimesSync(path.join(dir, `${String(i).padStart(4, '0')}.txt`), future, future);
+    }
     await indexFolder(getSourceById(source.id), { incremental: true });
     report = JSON.parse(getMeta(key));
-    assert.equal(report.total, 100, 'the hidden fixed file is removed from the count');
+    assert.equal(report.total, 1001, 'touching all broken files must not inflate the opaque hidden count');
+
+    fs.unlinkSync(path.join(dir, '0500.txt'));
+    await indexFolder(getSourceById(source.id), { incremental: true });
+    report = JSON.parse(getMeta(key));
+    assert.equal(report.total, 1000, 'the hidden fixed file is removed from the count');
     assert.equal(report.items.length, 100);
-    assert.equal(report.truncated, false);
-    assert.equal(report.hiddenItems, undefined);
+    assert.equal(report.hiddenItems?.length, 899);
+    assert.equal(report.truncated, true);
   } finally {
     removeSource(source?.id, dir);
   }

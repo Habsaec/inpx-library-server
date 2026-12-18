@@ -40,7 +40,7 @@ import { isBookFileMissingError } from '../fb2.js';
 import { formatAuthorLabel } from '../genre-map.js';
 import { BATCH_DOWNLOAD_MAX, BATCH_ZIP_MAX, TELEGRAM_BATCH_MAX } from '../constants.js';
 import { getUserHomeLayout, orderShelves } from '../home-layout.js';
-import { normalizeBatchIdsParam, resolveAdhocBookIdsFromClientList, resolveBatchScopeBookIds } from './download.js';
+import { normalizeBatchIdsParam, resolveAdhocBookIdsFromClientList, resolveBatchScopeBookIds, uniqueAttachmentName } from './download.js';
 import { decodeBookRef } from '../utils/book-ref.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { attachCoverTones } from '../services/cover-tones.js';
@@ -618,7 +618,17 @@ export function registerUserApiRoutes(app, deps) {
     if (rawEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(rawEmail)) {
       return apiFail(res, 400, ApiErrorCode.PROFILE_INVALID_EMAIL, t('profile.invalidEmail'));
     }
-    setEreaderEmail(req.user.username, rawEmail);
+    try {
+      setEreaderEmail(req.user.username, rawEmail);
+    } catch (error) {
+      if (error.message === 'Invalid email') {
+        return apiFail(res, 400, ApiErrorCode.PROFILE_INVALID_EMAIL, t('profile.invalidEmail'));
+      }
+      if (error.message === 'Email already in use') {
+        return apiFail(res, 409, ApiErrorCode.PROFILE_EMAIL_TAKEN, t('profile.accountEmail.taken'));
+      }
+      throw error;
+    }
     res.json({ ok: true, email: getEreaderEmail(req.user.username) });
   });
 
@@ -732,14 +742,7 @@ export function registerUserApiRoutes(app, deps) {
               continue;
             }
 
-            let fileName = download.fileName;
-            const count = usedNames.get(fileName) || 0;
-            if (count > 0) {
-              const ext = path.extname(fileName);
-              const base = fileName.slice(0, fileName.length - ext.length);
-              fileName = `${base} (${count})${ext}`;
-            }
-            usedNames.set(download.fileName, count + 1);
+            const fileName = uniqueAttachmentName(usedNames, download.fileName);
 
             if (download.filePath) {
               attachments.push({ filename: fileName, path: download.filePath, contentType: download.mimeType });

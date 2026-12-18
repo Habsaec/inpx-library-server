@@ -241,7 +241,17 @@ export function createUsersStore({
   function getUserByResetEmail(email) {
     const byAccount = getUserByEmail(email);
     if (byAccount && !byAccount.blocked) return byAccount;
-    return getUserByEreaderEmail(email);
+    const normalized = normalizeLookupEmail(email);
+    if (!normalized) return null;
+    const owners = db.prepare(`
+      SELECT username FROM users
+      WHERE TRIM(COALESCE(ereader_email, '')) != ''
+        AND LOWER(TRIM(ereader_email)) = ?
+        AND COALESCE(blocked, 0) = 0
+      LIMIT 2
+    `).all(normalized);
+    /* Legacy duplicate e-reader emails are ambiguous: never reset an arbitrary first account. */
+    return owners.length === 1 ? getUserByUsername(owners[0].username) : null;
   }
 
   /** `toEmail` — адрес, по которому найден пользователь; иначе email аккаунта, затем e-reader email. */

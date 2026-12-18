@@ -138,14 +138,25 @@ export function zipSeriesFolderName(book) {
   return sanitizeZipFolderName(t('authorPage.outsideSeries'), 'outside-series');
 }
 
-function uniqueNameInFolder(used, folder, fileName) {
-  const key = `${folder}/${fileName}`;
-  const count = used.get(key) || 0;
-  used.set(key, count + 1);
-  if (count === 0) return fileName;
+export function uniqueNameInFolder(used, folder, fileName) {
   const ext = path.extname(fileName);
   const base = fileName.slice(0, fileName.length - ext.length);
-  return `${base} (${count})${ext}`;
+  let candidate = fileName;
+  for (let n = 1; used.has(`${folder}/${candidate}`); n += 1) {
+    candidate = `${base} (${n})${ext}`;
+  }
+  used.set(`${folder}/${candidate}`, 1);
+  return candidate;
+}
+
+/** Flat attachment names (e-mail): reserve the actual suffixed candidate, not only its source. */
+export function uniqueAttachmentName(used, fileName) {
+  const ext = path.extname(fileName);
+  const base = fileName.slice(0, fileName.length - ext.length);
+  let candidate = fileName;
+  for (let n = 1; used.has(candidate); n += 1) candidate = `${base} (${n})${ext}`;
+  used.set(candidate, 1);
+  return candidate;
 }
 
 async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, format }) {

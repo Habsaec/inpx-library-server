@@ -19,6 +19,7 @@ import { checkForUpdate, downloadUpdateAsset } from '../../services/update-check
 import { invalidateUiCustomizationCache } from '../../services/ui-customization.js';
 import { migrateAppearanceSettings } from '../../services/theme-sets.js';
 import { reloadRuntimeSettingsFromDb } from '../../services/runtime-settings.js';
+import { restartScanScheduler } from '../../services/scheduler.js';
 import { clearCardHtmlCache } from '../../templates/shared.js';
 import { clearCoverThumbMemoryCache } from '../../services/cover.js';
 import {
@@ -179,6 +180,7 @@ export function registerAdminOperationsRoutes(app, {
         clearSessionUserCache();
         invalidateAllRecommendations();
         markLibraryDedupProjectionStale();
+        restartScanScheduler();
         try { (broadcastPortableRestore || broadcastSettingsChanged)?.(); } catch { /* other workers refresh on next message */ }
         logSystemEvent('info', 'operations', 'portable backup restored', { user: req.user.username, ...summary, header: undefined });
       }

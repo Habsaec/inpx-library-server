@@ -72,3 +72,5 @@ A SQLite write lock when saving a reading goal or creating or editing a shelf pr
 - Recommended view sorting is complete: `getRecommendedLibraryView({ sort, order })` / `sortRecommendedBooks` support `relevance` (builder score, explicit `order=asc` reverses), `title`, `author`, `series` (series name + numeric series number), `recent` (date/importedAt; date and importedAt are now returned by `getBooksByFacetLight`) and `rating`, with `order=asc|desc`; both `/library/recommended` and `/api/library/recommended` pass `order` and allow `series` (the web select already offered it). Regression: `test/recommended-sort-order.test.js`.
 
 - CSV reading import reports `totalRows`, `processed` and `truncated` in addition to `rows`; UI shows a warning when the 5000-row cap clipped the file instead of presenting 5000 as the file total. Regression: `test/usability-features.test.js`.
+
+- Year-review downloaded dates: SQLite UTC `YYYY-MM-DD HH:MM:SS` is parsed explicitly as UTC before local date formatting, fixing off-by-one-day labels in non-UTC timezones. Regression: `test/year-review.test.js`.

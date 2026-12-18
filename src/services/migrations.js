@@ -225,7 +225,7 @@ export const MIGRATIONS = [
       const legacyWhere = "instr(book_id, char(65533)) > 0";
       const tables = [
         'read_books', 'reading_history', 'reading_positions', 'reader_bookmarks',
-        'reader_annotations', 'reader_book_revisions', 'bookmarks'
+        'reader_annotations', 'reader_book_revisions'
       ];
       /* reading_time_daily rows for the same user/day merge by summing (same cap as
          moveUserBookRows); OR IGNORE would silently discard the legacy seconds. */
@@ -244,8 +244,12 @@ export const MIGRATIONS = [
         }
         db.prepare(`DELETE FROM reading_time_daily WHERE ${legacyWhere}`).run();
       }
+      const legacyDuplicateIds = new Map();
       for (const table of tables) {
         if (!hasBookId(table)) continue;
+        if ((table === 'reader_bookmarks' || table === 'reader_annotations') && columnsOf(table).has('id')) {
+          legacyDuplicateIds.set(table, db.prepare(`SELECT id FROM ${table} WHERE ${legacyWhere}`).pluck().all());
+        }
         db.prepare(`
           UPDATE OR IGNORE ${table}
           SET book_id = replace(book_id, char(65533), char(0))
@@ -255,18 +259,47 @@ export const MIGRATIONS = [
         db.prepare(`DELETE FROM ${table} WHERE ${legacyWhere}`).run();
       }
       /* Unlike the PK tables, bookmark/annotation tables allow duplicate legacy + canonical
-         copies after book_id normalisation; collapse them by their natural uniqueness key. */
-      if (hasTable('reader_bookmarks') && ['id', 'username', 'book_id', 'position'].every((c) => columnsOf('reader_bookmarks').has(c))) {
+         copies after book_id normalisation. Prefer the pre-existing canonical row over the
+         migrated legacy row (which may be stale), then keep the newest remaining copy. */
+      for (const [table, keyColumn] of [['reader_bookmarks', 'position'], ['reader_annotations', 'cfi']]) {
+        if (!['id', 'username', 'book_id', keyColumn].every((c) => hasTable(table) && columnsOf(table).has(c))) continue;
+        const legacyIds = legacyDuplicateIds.get(table) || [];
+        if (legacyIds.length) {
+          const marks = legacyIds.map(() => '?').join(',');
+          db.prepare(`
+            DELETE FROM ${table}
+            WHERE id IN (${marks}) AND EXISTS (
+              SELECT 1 FROM ${table} x
+              WHERE x.username = ${table}.username AND x.book_id = ${table}.book_id
+                AND x.${keyColumn} IS ${table}.${keyColumn} AND x.id NOT IN (${marks})
+            )
+          `).run(...legacyIds, ...legacyIds);
+        }
         db.prepare(`
-          DELETE FROM reader_bookmarks WHERE id NOT IN (
-            SELECT MIN(id) FROM reader_bookmarks GROUP BY username, book_id, position
+          DELETE FROM ${table} WHERE id NOT IN (
+            SELECT MAX(id) FROM ${table} GROUP BY username, book_id, ${keyColumn}
           )
         `).run();
       }
-      if (hasTable('reader_annotations') && ['id', 'username', 'book_id', 'cfi'].every((c) => columnsOf('reader_annotations').has(c))) {
+      /* Favorites have a books FK. Normalize only rows whose canonical book exists (an
+         orphan legacy favorite cannot be updated without violating the FK and stays hidden);
+         when both raw and canonical favorite exist, keep the canonical row. */
+      if (hasTable('bookmarks') && columnsOf('bookmarks').has('book_id')) {
+        const hasBooks = hasTable('books');
+        const bookExistsSql = hasBooks
+          ? ' AND EXISTS (SELECT 1 FROM books b WHERE b.id = replace(bookmarks.book_id, char(65533), char(0)))'
+          : '';
         db.prepare(`
-          DELETE FROM reader_annotations WHERE id NOT IN (
-            SELECT MIN(id) FROM reader_annotations GROUP BY username, book_id, cfi
+          UPDATE OR IGNORE bookmarks
+          SET book_id = replace(book_id, char(65533), char(0))
+          WHERE ${legacyWhere}${bookExistsSql}
+        `).run();
+        db.prepare(`
+          DELETE FROM bookmarks
+          WHERE ${legacyWhere} AND EXISTS (
+            SELECT 1 FROM bookmarks b2
+            WHERE b2.username = bookmarks.username
+              AND b2.book_id = replace(bookmarks.book_id, char(65533), char(0))
           )
         `).run();
       }

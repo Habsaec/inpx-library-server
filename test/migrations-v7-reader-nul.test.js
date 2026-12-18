@@ -21,15 +21,15 @@ test('migration v7 normalizes legacy U+FFFD reader book ids to NUL ids', () => {
     db.prepare('INSERT INTO read_books(username, book_id) VALUES(?, ?)').run('u', legacy);
     db.prepare('INSERT INTO reading_history(username, book_id) VALUES(?, ?)').run('u', legacy);
     db.prepare('INSERT INTO reading_positions(username, book_id, progress) VALUES(?, ?, 50)').run('u', legacy);
-    db.prepare('INSERT INTO reader_bookmarks(username, book_id, position) VALUES(?, ?, ?)').run('u', legacy, 'pos');
-    db.prepare('INSERT INTO reader_annotations(username, book_id, cfi) VALUES(?, ?, ?)').run('u', legacy, '/cfi');
+    db.prepare('INSERT INTO reader_bookmarks(username, book_id, position, title) VALUES(?, ?, ?, ?)').run('u', legacy, 'pos', 'LEGACY OLD');
+    db.prepare('INSERT INTO reader_annotations(username, book_id, cfi, text, note) VALUES(?, ?, ?, ?, ?)').run('u', legacy, '/cfi', 'LEGACY TEXT', 'LEGACY NOTE');
     db.prepare('INSERT INTO reader_book_revisions(username, book_id, bookmarks_rev) VALUES(?, ?, ?)').run('u', legacy, 'rev');
     db.prepare('INSERT INTO reading_time_daily(username, book_id, day, seconds) VALUES(?, ?, ?, 30)').run('u', legacy, '2026-01-01');
     db.prepare('INSERT INTO bookmarks(username, book_id) VALUES(?, ?)').run('u', legacy);
     // Canonical duplicate: the migration must keep it and drop the old raw row.
     db.prepare('INSERT INTO read_books(username, book_id) VALUES(?, ?)').run('u', canonical);
-    db.prepare('INSERT INTO reader_bookmarks(username, book_id, position) VALUES(?, ?, ?)').run('u', canonical, 'pos');
-    db.prepare('INSERT INTO reader_annotations(username, book_id, cfi) VALUES(?, ?, ?)').run('u', canonical, '/cfi');
+    db.prepare('INSERT INTO reader_bookmarks(username, book_id, position, title) VALUES(?, ?, ?, ?)').run('u', canonical, 'pos', 'CANONICAL NEW');
+    db.prepare('INSERT INTO reader_annotations(username, book_id, cfi, text, note) VALUES(?, ?, ?, ?, ?)').run('u', canonical, '/cfi', 'CANONICAL TEXT', 'CANONICAL NOTE');
     db.prepare('INSERT INTO reading_time_daily(username, book_id, day, seconds) VALUES(?, ?, ?, 60)').run('u', canonical, '2026-01-01');
 
     setSchemaVersion(db, 6);
@@ -43,10 +43,41 @@ test('migration v7 normalizes legacy U+FFFD reader book ids to NUL ids', () => {
     assert.equal(db.prepare('SELECT progress FROM reading_positions WHERE book_id = ?').get(canonical).progress, 50);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM reader_bookmarks WHERE book_id = ? AND position = ?').get(canonical, 'pos').n, 1,
       'legacy + canonical bookmark copies are deduplicated');
+    assert.equal(db.prepare('SELECT title FROM reader_bookmarks WHERE book_id = ? AND position = ?').get(canonical, 'pos').title,
+      'CANONICAL NEW', 'the pre-existing canonical bookmark wins over the stale legacy copy');
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM reader_annotations WHERE book_id = ? AND cfi = ?').get(canonical, '/cfi').n, 1,
       'legacy + canonical annotation copies are deduplicated');
+    assert.equal(db.prepare('SELECT note FROM reader_annotations WHERE book_id = ? AND cfi = ?').get(canonical, '/cfi').note,
+      'CANONICAL NOTE', 'the pre-existing canonical annotation wins over the stale legacy copy');
     assert.equal(db.prepare('SELECT seconds FROM reading_time_daily WHERE username = ? AND book_id = ? AND day = ?').get('u', canonical, '2026-01-01').seconds,
       90, 'legacy and canonical reading time for the same day are summed');
+  } finally {
+    db.close();
+  }
+});
+
+test('migration v7 does not fail on orphan legacy favorites and keeps canonical favorites', () => {
+  const db = new Database(':memory:');
+  try {
+    db.pragma('foreign_keys = OFF');
+    db.exec(`
+      CREATE TABLE books (id TEXT PRIMARY KEY);
+      CREATE TABLE bookmarks (
+        username TEXT NOT NULL, book_id TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (username, book_id), FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      );
+      INSERT INTO books(id) VALUES ('keep' || char(0) || 'id');
+      INSERT INTO bookmarks(username, book_id) VALUES ('u', 'keep' || char(0) || 'id');
+      INSERT INTO bookmarks(username, book_id) VALUES ('u', 'keep' || char(65533) || 'id');
+      INSERT INTO bookmarks(username, book_id) VALUES ('u', 'orphan' || char(65533) || 'id');
+    `);
+    db.pragma('foreign_keys = ON');
+    setSchemaVersion(db, 6);
+    const result = runMigrations(db, MIGRATIONS.filter((migration) => migration.version === 7));
+    assert.ok(result.applied.includes(7));
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM bookmarks WHERE book_id = ?').get('keep\0id').n, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM bookmarks WHERE book_id = ?').get('orphan\uFFFDid').n, 1,
+      'orphan legacy favorite is left untouched instead of breaking startup');
   } finally {
     db.close();
   }

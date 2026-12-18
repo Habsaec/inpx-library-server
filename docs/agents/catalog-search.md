@@ -68,3 +68,5 @@ Plain browse and its worker warmups use the same size-dependent join order descr
 - Admin `/api/admin/duplicates` and `/api/admin/suppressed` use `safePage` and internal page clamps (`1e9`), so `page=1e21` no longer produces an out-of-range SQLite OFFSET (`SQLITE_MISMATCH` → 500). Regression: `test/admin-pagination-clamp.test.js`.
 
 - Duplicate-loser window ranking is restricted to rows already in multi-member title+author groups (pre-grouped join), keeping the same ranking semantics with much less work than numbering the whole active catalog. Multi-source summary remains more expensive than the old uncounted-overlap aggregate; single-source still takes the cheap aggregate.
+
+- `effectiveContentLangs` filters saved languages against admin `excluded_languages` directly, not against languages currently present in `books`; a saved language with zero indexed books stays selected and returns zero results instead of falling back to all languages.

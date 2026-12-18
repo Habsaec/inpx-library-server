@@ -155,11 +155,30 @@ export function createUserPrefsStatsStore({
     return row?.ereader_email || '';
   }
 
+  function assertEreaderEmailAvailable(username, email) {
+    const raw = String(email || '').trim();
+    const normalized = raw ? normalizeLookupEmail(raw) : '';
+    if (raw && !normalized) throw new Error('Invalid email');
+    if (normalized) {
+      const accountOwner = getUserByEmail(normalized);
+      if (accountOwner && accountOwner.username !== username) throw new Error('Email already in use');
+      const ereaderOwner = db.prepare(`
+        SELECT username FROM users
+        WHERE username <> ? AND TRIM(COALESCE(ereader_email, '')) != ''
+          AND LOWER(TRIM(ereader_email)) = ?
+        LIMIT 1
+      `).get(username, normalized);
+      if (ereaderOwner) throw new Error('Email already in use');
+    }
+    return normalized;
+  }
+
   function setUserEreaderEmail(username, email) {
     const user = getUserByUsername(username);
     if (!user) throw new Error('User not found');
+    const normalized = assertEreaderEmailAvailable(username, email);
     _stmtSetEreaderEmail ??= db.prepare('UPDATE users SET ereader_email = ? WHERE username = ?');
-    _stmtSetEreaderEmail.run(String(email || '').trim(), username);
+    _stmtSetEreaderEmail.run(normalized || '', username);
   }
 
   function assertAccountEmailAvailable(username, email) {
@@ -169,6 +188,13 @@ export function createUserPrefsStatsStore({
     if (!normalized) throw new Error('Invalid email');
     const owner = getUserByEmail(normalized);
     if (owner && owner.username !== username) throw new Error('Email already in use');
+    const ereaderOwner = db.prepare(`
+      SELECT username FROM users
+      WHERE username <> ? AND TRIM(COALESCE(ereader_email, '')) != ''
+        AND LOWER(TRIM(ereader_email)) = ?
+      LIMIT 1
+    `).get(username, normalized);
+    if (ereaderOwner) throw new Error('Email already in use');
     return normalized;
   }
 
@@ -682,6 +708,7 @@ export function createUserPrefsStatsStore({
     getEreaderEmail,
     setUserEreaderEmail,
     assertAccountEmailAvailable,
+    assertEreaderEmailAvailable,
     setUserAccountEmail,
     setEreaderEmail,
     recordUserDownload,

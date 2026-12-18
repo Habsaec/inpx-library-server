@@ -169,6 +169,15 @@ export function renderReaderBookmarksPage({ items = [], total = 0, page = 1, pag
 
 const YEAR_TONE_RE = /^#[0-9a-f]{6}$/;
 
+/** SQLite CURRENT_TIMESTAMP is UTC with a space; parse it explicitly before local date formatting. */
+function formatSqliteUtcDate(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const iso = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw) ? `${raw.replace(' ', 'T')}Z` : raw;
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) ? date.toLocaleDateString(getLocale()) : '';
+}
+
 /** One cover of the year mosaic: thumb over its tone, a link to the book. */
 function yearCoverTile(book, extraClass = '') {
   const tone = YEAR_TONE_RE.test(String(book.coverColor || '')) ? `background-color:${book.coverColor};` : '';
@@ -349,7 +358,7 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
     <details class="year-panel" id="downloaded-books" ${downloaded.pages > 1 ? 'open' : ''}>
       <summary><strong>${escapeHtml(t('yearReview.downloaded'))} · ${formatLocaleInt(downloaded.count)}</strong></summary>
       ${downloaded.items.map(b => `<p><a href="${bookPagePath(b.id)}">${escapeHtml(b.title)}</a><br>
-        <span class="muted">${escapeHtml([formatAuthorLabel(b.authors), b.series, String(b.format || '').toUpperCase(), b.downloadedAt ? new Date(b.downloadedAt).toLocaleDateString(getLocale()) : ''].filter(Boolean).join(' · '))}</span></p>`).join('')}
+        <span class="muted">${escapeHtml([formatAuthorLabel(b.authors), b.series, String(b.format || '').toUpperCase(), formatSqliteUtcDate(b.downloadedAt)].filter(Boolean).join(' · '))}</span></p>`).join('')}
       ${downloaded.pages > 1 ? `<nav class="year-switch">${downloadedLink(downloaded.page - 1, 'pagination.prev')} ${downloaded.page} / ${downloaded.pages} ${downloadedLink(downloaded.page + 1, 'pagination.next')}</nav>` : ''}
     </details>` : '';
 

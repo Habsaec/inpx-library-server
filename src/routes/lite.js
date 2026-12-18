@@ -469,7 +469,8 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       setEreaderEmail(user.username, rawEmail);
       res.send(renderLiteProfileSettings(buildLiteSettingsProps(req, t('profile.emailSaved'))));
     } catch (err) {
-      res.status(500).send(renderLiteProfileSettings({ ...buildLiteSettingsProps(req, translateKnownErrorMessage(err.message)), ereaderEmail: rawEmail }));
+      const status = /^(Invalid email|Email already in use)$/.test(err.message) ? 400 : 500;
+      res.status(status).send(renderLiteProfileSettings({ ...buildLiteSettingsProps(req, translateKnownErrorMessage(err.message)), ereaderEmail: rawEmail }));
     }
   });
 

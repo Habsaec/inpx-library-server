@@ -457,7 +457,8 @@ export function registerAuthRoutes(app, deps) {
       setEreaderEmail(req.user.username, rawEmail);
       res.send(renderSettingsPage(req, t('profile.emailSaved'), req.csrfToken || '', 'account'));
     } catch (error) {
-      res.status(500).send(renderSettingsPage(req, translateKnownErrorMessage(error.message), req.csrfToken || '', 'account'));
+      const status = /^(Invalid email|Email already in use)$/.test(error.message) ? 400 : 500;
+      res.status(status).send(renderSettingsPage(req, translateKnownErrorMessage(error.message), req.csrfToken || '', 'account'));
     }
   });
 

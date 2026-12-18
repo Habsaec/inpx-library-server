@@ -71,8 +71,16 @@ export function mergeContentLangFilter(prefs, requestLang = '') {
 export function effectiveContentLangs(username) {
   const saved = username ? getUserContentLangs(username) : [];
   if (!saved.length) return [];
-  const enabled = new Set(listEnabledContentLangs());
-  return saved.filter((code) => enabled.has(code));
+  /* Filter against the admin's exclusion setting directly. `listEnabledContentLangs()` only
+     contains languages currently present in `books`; using it here dropped a saved language
+     while it had no indexed books, turning the filter off and showing every other language. */
+  const excluded = new Set(
+    String(getSetting('excluded_languages') || '')
+      .split(',')
+      .map((code) => code.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  return saved.filter((code) => !excluded.has(code));
 }
 
 export function resolveContentLangFilter(username, requestLang = '') {

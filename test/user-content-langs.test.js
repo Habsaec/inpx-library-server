@@ -304,3 +304,23 @@ test('a personal language the admin turned off does not hide books', () => {
     clearEnabledContentLangCache();
   }
 });
+
+test('a saved content language with no indexed books still filters instead of showing all languages', () => {
+  initDb();
+  const prev = getSetting('excluded_languages') || '';
+  const user = 'langabsentuser';
+  try { createUser({ username: user, password: 'Langabsent1!' }); } catch { /* already exists */ }
+  setSetting('excluded_languages', '');
+  clearEnabledContentLangCache();
+  setUserContentLangs(user, ['zz']);
+  try {
+    assert.deepEqual(effectiveContentLangs(user), ['zz'], 'an absent-but-allowed saved language stays selected');
+    assert.deepEqual(resolveContentLangFilter(user, ''), { lang: 'zz', langs: [] });
+    const result = searchCatalog({ query: '', page: 1, pageSize: 5, langs: effectiveContentLangs(user) });
+    assert.equal(result.items.length, 0, 'the selected absent language must not fall back to all books');
+  } finally {
+    setSetting('excluded_languages', prev);
+    setUserContentLangs(user, []);
+    clearEnabledContentLangCache();
+  }
+});

@@ -3089,6 +3089,7 @@ export const {
   getEreaderEmail,
   setUserEreaderEmail,
   assertAccountEmailAvailable,
+  assertEreaderEmailAvailable,
   setUserAccountEmail,
   setEreaderEmail,
   recordUserDownload,

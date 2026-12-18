@@ -80,3 +80,25 @@ test('sent history keeps unavailable books as text instead of a dead book link',
   assert.match(html, /<span>Sent Away<\/span>/);
   assert.doesNotMatch(html, /href="\/book\/yr-sent-book"/);
 });
+
+test('downloaded dates stored as SQLite UTC render in the local calendar date', async () => {
+  initDb();
+  db.prepare("INSERT OR IGNORE INTO sources (id, name, type, path, enabled) VALUES (77, 'year-src', 'folder', '/year', 1)").run();
+  insertBook('yr-dl-utc-book', 'Downloaded UTC', 'Author');
+  db.prepare("INSERT OR IGNORE INTO users (username, password_hash) VALUES ('yr-dl-utc-user', 'x')").run();
+  db.prepare('INSERT OR REPLACE INTO user_downloads(username, book_id, downloaded_at) VALUES(?, ?, ?)')
+    .run('yr-dl-utc-user', 'yr-dl-utc-book', '2025-12-31 22:30:00');
+  const previousTz = process.env.TZ;
+  process.env.TZ = 'Europe/Minsk';
+  try {
+    const review = getUserYearReview('yr-dl-utc-user', 'all');
+    assert.equal(review.downloaded.items[0].downloadedAt, '2025-12-31 22:30:00');
+    const { getLocale } = await import('../src/i18n.js');
+    const expected = new Date('2025-12-31T22:30:00Z').toLocaleDateString(getLocale());
+    const html = renderYearReviewBody(review);
+    assert.ok(html.includes(expected), 'UTC SQLite timestamp must be parsed as UTC, not local');
+  } finally {
+    if (previousTz === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTz;
+  }
+});

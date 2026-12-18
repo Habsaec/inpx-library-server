@@ -6,7 +6,7 @@ import {
   getUserByUsername, upsertUser, updateUser, deleteUser, blockUser, unblockUser,
   getUserByTelegramId, normalizeTelegramId, setUserTelegramId, setUserTelegramBotAllowed,
   setUserEreaderEmailAllowed, setUserEreaderEmail, getEreaderEmail, setUserAccountEmail,
-  assertAccountEmailAvailable, invalidateReadCache
+  assertAccountEmailAvailable, assertEreaderEmailAvailable, invalidateReadCache
 } from '../../db.js';
 
 function lastFormFieldValue(value) {
@@ -106,6 +106,11 @@ export function registerAdminUsersRoutes(app) {
         assertAccountEmailAvailable(username, rawAccountEmail);
       } catch (error) {
         return usersFieldRedirect(res, scopedField('accountEmail'), translateKnownErrorMessage(error.message));
+      }
+      try {
+        assertEreaderEmailAvailable(username, rawEreaderEmail);
+      } catch (error) {
+        return usersFieldRedirect(res, scopedField('accountEreaderEmail'), translateKnownErrorMessage(error.message));
       }
       if (rawTelegramId !== prevTelegramId && rawTelegramId) {
         const normalizedTg = normalizeTelegramId(rawTelegramId);
