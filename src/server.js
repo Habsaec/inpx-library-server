@@ -24,7 +24,7 @@ import { attachCoverTonesToBody } from './services/cover-tones.js';
 import { registerProfileApiRoutes } from './routes/profile-api.js';
 import { registerOpdsRoutes } from './routes/opds.js';
 import { registerOpdsV2Routes } from './routes/opds-v2.js';
-import { scheduleRecommendationPrewarm, invalidateAllRecommendations } from './services/recommendations.js';
+import { scheduleRecommendationPrewarm, invalidateAllRecommendations, invalidateRecommendationsCache } from './services/recommendations.js';
 import { registerKosyncRoutes } from './routes/kosync.js';
 import { registerSmartShelfRoutes } from './routes/smart-shelves.js';
 import { registerCollectionRoutes } from './routes/collections.js';
@@ -62,7 +62,7 @@ import {
 } from './services/rate-limiter.js';
 import { getOnlineUserCount, pruneOfflineUsers } from './services/online-tracker.js';
 import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests } from './services/perf-metrics.js';
-import { getCachedPageData, clearPageDataCache } from './services/cache.js';
+import { getCachedPageData, clearPageDataCache, invalidateUserPageCaches } from './services/cache.js';
 import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset, bundledAssetUrl } from './services/ui-customization.js';
 import { versionManifestIcons } from './services/pwa-manifest.js';
 import { logSystemEvent } from './services/system-events.js';
@@ -86,7 +86,7 @@ import {
   schedulePeriodicWalCheckpoint,
   runSeriesQualifierMergeDetached
 } from './services/post-index-maintenance.js';
-import { startScanScheduler } from './services/scheduler.js';
+import { startScanScheduler, restartScanScheduler } from './services/scheduler.js';
 import { startPortableBackupSchedule } from './services/portable-backup-store.js';
 import { startFolderWatcher } from './services/folder-watcher.js';
 import { startTelegramBot, stopTelegramBot, restartTelegramBot, isTelegramBotRunning, shouldRunTelegramBotInThisProcess, registerTelegramBotRoutes, announceNewBooksInTelegram, testAnnounceNewBooksInTelegram, syncTelegramBotProfilePhoto } from './services/telegram-bot.js';
@@ -902,6 +902,15 @@ setSettingsChangedNotifier(scheduleSettingsChangedBroadcast);
 
 if (cluster.isWorker) {
   process.on('message', (message) => {
+    if (message?.type === 'user-read-changed') {
+      const username = String(message.username || '').trim();
+      if (username) {
+        invalidateReadCache(username);
+        invalidateUserPageCaches(username);
+        invalidateRecommendationsCache(username);
+      }
+      return;
+    }
     if (message?.type === 'catalog-indexed') return invalidateIndexedCatalog();
     if (message?.type === 'cover-tools-installed' || message?.type === 'cover-cache-invalidated') {
       return invalidateCoverDependentCaches();
@@ -916,6 +925,7 @@ if (cluster.isWorker) {
       markLibraryDedupProjectionStale();
       clearArchiveReadCaches();
       clearWarmSearchBooksPages();
+      restartScanScheduler();
       clearPageDataCache();
       clearCardHtmlCache();
       return;
@@ -933,6 +943,7 @@ if (cluster.isWorker) {
       invalidateReadCache();
       invalidateAllRecommendations();
       invalidateIndexedCatalog();
+      restartScanScheduler();
       return;
     }
     if (message?.type === 'appearance-changed') {
@@ -1050,7 +1061,6 @@ async function bootstrap() {
   });
   onIndexComplete(({ newBooksCount }) => {
     if (newBooksCount <= 0) return;
-    if (!shouldRunTelegramBotInThisProcess()) return;
     announceNewBooksInTelegram(newBooksCount).catch((err) => {
       logSystemEvent('warn', 'telegram-bot', 'ошибка анонса новинок', { error: err.message, count: newBooksCount });
     });

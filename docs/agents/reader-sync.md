@@ -123,3 +123,5 @@ Reading time uses the device calendar. Web and Android send optional `utcOffsetM
 
 - `getFullyReadSeriesNames(username, langs?)` is language-scoped with a per-language cache; `/library/read?type=series`, `/series` and author pages pass the same scope as their lists, so badges agree with the language-scoped series toggle. `getUserStats` reader bookmark/annotation counts use EXISTS rather than materializing active_books; local rows count too. `/api/reader-sync-index` only resolves U+FFFD ids through getBookById (no N+1 for normal Android batches) and echoes the requested legacy id.
 - Lite profile activity and main bookmarks/notes render local-id bookmarks without dead `/lite/read`, `/read`, `/book` or cover-thumb links; local bookmark rows keep an anchor so delete confirmation can read the label.
+
+- `getFullyReadSeriesNames` requires the series to have at least one volume in the language scope (unknown `?lang=` returns an empty set, not every read series); per-user language caches are capped (16 scopes) and scoped statements capped (32), so repeated arbitrary `?lang=` cannot grow memory without bound.

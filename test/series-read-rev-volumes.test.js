@@ -73,6 +73,8 @@ test('language-scoped series toggle targets and removes only volumes in the disp
     'unscoped badges still see the unread en volume');
   assert.equal(getFullyReadSeriesNames(user, ['ru']).has('langseries'), true,
     'language-scoped badges agree with the filtered series page');
+  assert.equal(getFullyReadSeriesNames(user, ['zz']).has('langseries'), false,
+    'an unknown language must not vacuously mark every read series as fully read');
   assert.deepEqual(getAllBookIdsByFacet('series', 'langseries', { langs: ['ru'] }), ['series-lang-ru']);
   const result = removeReadBooksForSeries(user, 'langseries', { langs: ['ru'] });
   assert.equal(result.removed, 1);

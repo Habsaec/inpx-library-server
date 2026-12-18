@@ -55,3 +55,5 @@ Hardening: filename metadata takes a year only from an explicit trailing `[YYYY]
 - ZIP sidecar OPF matching normalizes entry paths with `path.posix.normalize` before building dir/bucket maps; archives created from a directory (`./book.fb2` + `./book.opf`) now find their OPF and read title/author from it. Regression: `test/folder-heuristics.test.js`.
 
 - `folder_attention_<id>` persists error paths hidden beyond the 100-item display cap in `hiddenItems` and incremental scans reconcile them against changed/deleted files, so fixed hidden errors no longer leave a stale total/truncated count. Old reports with only `total > items.length` still preserve their opaque hidden count. Regression: `test/folder-week-fixes.test.js`.
+
+- `folder_attention` stores at most 1000 attention paths (first 100 displayed, next 900 in `hiddenItems`); large noisy folders remain bounded in memory/meta, and old reports whose visible items were all fixed retain their opaque hidden count on subsequent unchanged passes.

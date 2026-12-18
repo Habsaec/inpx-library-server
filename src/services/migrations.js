@@ -220,21 +220,55 @@ export const MIGRATIONS = [
          bookmarks, annotations, history, read state and reading time remain reachable after
          the endpoints switched to canonical ids. */
       const hasTable = (name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
-      const hasBookId = (name) => hasTable(name)
-        && db.prepare(`PRAGMA table_info(${name})`).all().some((column) => column.name === 'book_id');
+      const columnsOf = (name) => new Set(db.prepare(`PRAGMA table_info(${name})`).all().map((column) => column.name));
+      const hasBookId = (name) => hasTable(name) && columnsOf(name).has('book_id');
+      const legacyWhere = "instr(book_id, char(65533)) > 0";
       const tables = [
         'read_books', 'reading_history', 'reading_positions', 'reader_bookmarks',
-        'reader_annotations', 'reader_book_revisions', 'reading_time_daily'
+        'reader_annotations', 'reader_book_revisions', 'bookmarks'
       ];
+      /* reading_time_daily rows for the same user/day merge by summing (same cap as
+         moveUserBookRows); OR IGNORE would silently discard the legacy seconds. */
+      if (hasTable('reading_time_daily') && ['username', 'book_id', 'day', 'seconds', 'updated_at'].every((c) => columnsOf('reading_time_daily').has(c))) {
+        const legacyRows = db.prepare(`SELECT username, book_id, day, seconds, updated_at FROM reading_time_daily WHERE ${legacyWhere}`).all();
+        const merge = db.prepare(`
+          INSERT INTO reading_time_daily(username, book_id, day, seconds, updated_at)
+          VALUES(?, ?, ?, ?, ?)
+          ON CONFLICT(username, book_id, day) DO UPDATE SET
+            seconds = MIN(86400, reading_time_daily.seconds + excluded.seconds),
+            updated_at = CURRENT_TIMESTAMP
+        `);
+        for (const row of legacyRows) {
+          merge.run(row.username, String(row.book_id).replace(/\uFFFD/g, '\0'), row.day,
+            Math.max(0, Number(row.seconds) || 0), row.updated_at);
+        }
+        db.prepare(`DELETE FROM reading_time_daily WHERE ${legacyWhere}`).run();
+      }
       for (const table of tables) {
         if (!hasBookId(table)) continue;
         db.prepare(`
           UPDATE OR IGNORE ${table}
           SET book_id = replace(book_id, char(65533), char(0))
-          WHERE instr(book_id, char(65533)) > 0
+          WHERE ${legacyWhere}
         `).run();
         /* A canonical row already existed: keep it and drop the unmergeable legacy duplicate. */
-        db.prepare(`DELETE FROM ${table} WHERE instr(book_id, char(65533)) > 0`).run();
+        db.prepare(`DELETE FROM ${table} WHERE ${legacyWhere}`).run();
+      }
+      /* Unlike the PK tables, bookmark/annotation tables allow duplicate legacy + canonical
+         copies after book_id normalisation; collapse them by their natural uniqueness key. */
+      if (hasTable('reader_bookmarks') && ['id', 'username', 'book_id', 'position'].every((c) => columnsOf('reader_bookmarks').has(c))) {
+        db.prepare(`
+          DELETE FROM reader_bookmarks WHERE id NOT IN (
+            SELECT MIN(id) FROM reader_bookmarks GROUP BY username, book_id, position
+          )
+        `).run();
+      }
+      if (hasTable('reader_annotations') && ['id', 'username', 'book_id', 'cfi'].every((c) => columnsOf('reader_annotations').has(c))) {
+        db.prepare(`
+          DELETE FROM reader_annotations WHERE id NOT IN (
+            SELECT MIN(id) FROM reader_annotations GROUP BY username, book_id, cfi
+          )
+        `).run();
       }
     }
   },

@@ -291,6 +291,7 @@ export function createUserPrefsStatsStore({
         WHERE NOT EXISTS (
           SELECT 1 FROM volumes v WHERE v.series_id = cs.series_id AND v.is_read = 0
         )
+        AND EXISTS (SELECT 1 FROM volumes v WHERE v.series_id = cs.series_id)
       `;
   }
 
@@ -331,6 +332,8 @@ export function createUserPrefsStatsStore({
     const key = codes.join(',');
     if (!entry.seriesByLang) entry.seriesByLang = new Map();
     if (!entry.seriesByLang.has(key)) {
+      /* A user-controlled ?lang= must not create unbounded per-user caches. */
+      if (entry.seriesByLang.size >= 16) entry.seriesByLang.delete(entry.seriesByLang.keys().next().value);
       let rows;
       if (!key) {
         _ensureReadStmts();
@@ -339,6 +342,7 @@ export function createUserPrefsStatsStore({
         const valid = codes.filter((code) => /^[a-z]{2,8}$/.test(code));
         let stmt = _stmtReadSeriesByLang.get(key);
         if (!stmt) {
+          if (_stmtReadSeriesByLang.size >= 32) _stmtReadSeriesByLang.clear();
           const langWhere = valid.length
             ? ` AND lower(trim(b.lang)) IN (${valid.map(() => '?').join(',')})`
             : ' AND 0';

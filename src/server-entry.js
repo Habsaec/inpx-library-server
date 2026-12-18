@@ -94,6 +94,7 @@ if (numWorkers > 1 && cluster.isPrimary) {
       || msg?.type === 'portable-restore'
       || msg?.type === 'cover-tools-installed'
       || msg?.type === 'cover-cache-invalidated'
+      || msg?.type === 'user-read-changed'
     ) {
       for (const other of Object.values(cluster.workers || {})) {
         if (other.id !== worker.id && other.isConnected()) other.send(msg, () => {});
@@ -105,15 +106,41 @@ if (numWorkers > 1 && cluster.isPrimary) {
   const MAX_RESTARTS_IN_WINDOW = 5;
   let _recentRestarts = [];
   let _shuttingDown = false;
+  let _shutdownTimer = null;
+  let _shutdownPids = new Set();
 
-  process.on('SIGTERM', () => { _shuttingDown = true; });
-  process.on('SIGINT', () => { _shuttingDown = true; });
+  const shutdownCluster = (signal) => {
+    if (_shuttingDown) return;
+    _shuttingDown = true;
+    const workers = Object.values(cluster.workers || {}).filter((w) => w?.process?.pid);
+    if (!workers.length) {
+      process.exit(0);
+      return;
+    }
+    _shutdownPids = new Set(workers.map((w) => w.process.pid));
+    _shutdownTimer = setTimeout(() => {
+      for (const pid of _shutdownPids) {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+      }
+      process.exit(1);
+    }, 10_000);
+    _shutdownTimer.unref?.();
+    for (const worker of workers) {
+      try { worker.process.kill(signal); } catch { /* exited between snapshot and kill */ }
+    }
+  };
+  process.on('SIGTERM', () => shutdownCluster('SIGTERM'));
+  process.on('SIGINT', () => shutdownCluster('SIGINT'));
 
   cluster.on('exit', (worker, code, signal) => {
     const wasLeader = worker === leaderWorker;
     if (wasLeader) leaderWorker = null;
     if (_shuttingDown) {
       console.log(`[cluster] Worker ${worker.process.pid} exited during shutdown, not restarting`);
+      if (_shutdownPids.delete(worker.process.pid) && _shutdownPids.size === 0) {
+        if (_shutdownTimer) clearTimeout(_shutdownTimer);
+        process.exit(0);
+      }
       return;
     }
 

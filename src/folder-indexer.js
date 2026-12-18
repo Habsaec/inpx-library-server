@@ -160,6 +160,7 @@ const SUPPORTED_EXTENSIONS = new Set(['fb2', 'fbz', 'epub', 'mobi', 'azw3']);
 const LOOSE_ONLY_EXTENSIONS = new Set([...DOCUMENT_FORMATS, 'cb7']);
 
 const MAX_ATTENTION_ITEMS = 100;
+const MAX_ATTENTION_STORED = 1000;
 const normalizeAttentionPath = (value) => String(value || '').replace(/\\/g, '/');
 
 function createAttentionCollector() {
@@ -170,8 +171,8 @@ function createAttentionCollector() {
     add(relPath, reason) {
       total += 1;
       const item = { path: normalizeAttentionPath(relPath), reason };
-      items.push(item);
-      allItems.push(item);
+      if (items.length < MAX_ATTENTION_ITEMS) items.push(item);
+      if (allItems.length < MAX_ATTENTION_STORED) allItems.push(item);
     },
     snapshot() {
       const shown = allItems.slice(0, MAX_ATTENTION_ITEMS);
@@ -1338,7 +1339,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       prevTotal = Math.max(prevItems.length, Number(parsed?.total) || 0);
     } catch { /* ignore malformed meta */ }
     const prevAll = [...prevItems, ...prevHiddenItems];
-    if (prevAll.length > 0) {
+    if (prevAll.length > 0 || prevTotal > 0) {
       const stalePaths = new Set();
       for (const f of filesToProcess) stalePaths.add(normalizeAttentionPath(f.relativePath));
       for (const k of deletedKeys) stalePaths.add(normalizeAttentionPath(k));

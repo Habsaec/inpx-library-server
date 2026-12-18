@@ -738,7 +738,7 @@ export function createInpxPersonalStore({
       });
       deleteTx();
     }
-    invalidateReadCache(username);
+    invalidateReadCacheAndBroadcast(username);
     if (removed > 0) touchUserReaderRevision(username, 'read_books_rev');
     return { removed };
   }
@@ -818,6 +818,21 @@ export function createInpxPersonalStore({
   }
 
   /** Добавить в избранное только отсутствующие; bookIds — в порядке запроса, дубликаты пропускаются. */
+  function broadcastUserReadChanged(username) {
+    const name = String(username || '').trim();
+    if (!name) return;
+    try {
+      if (typeof process.send === 'function' && process.connected) {
+        process.send({ type: 'user-read-changed', username: name }, () => {});
+      }
+    } catch { /* non-cluster / disconnected worker */ }
+  }
+
+  function invalidateReadCacheAndBroadcast(username) {
+    invalidateReadCache(username);
+    broadcastUserReadChanged(username);
+  }
+
   function canonicalStorageBookId(raw) {
     const id = String(raw ?? '');
     return getBookById(id)?.id || id;
@@ -850,7 +865,7 @@ export function createInpxPersonalStore({
     if (exists) {
       db.prepare('DELETE FROM read_books WHERE username = ? AND book_id = ?').run(username, bookId);
       touchUserReaderRevision(username, 'read_books_rev');
-      invalidateReadCache(username);
+      invalidateReadCacheAndBroadcast(username);
       return false;
     }
     db.prepare('INSERT OR IGNORE INTO users(username) VALUES(?)').run(username);
@@ -860,7 +875,7 @@ export function createInpxPersonalStore({
     /* Manual mark-read keeps its old progress reset; DELETE history itself keeps the position. */
     db.prepare('DELETE FROM reading_positions WHERE username = ? AND book_id = ?').run(username, bookId);
     touchUserReaderRevision(username, 'read_books_rev');
-    invalidateReadCache(username);
+    invalidateReadCacheAndBroadcast(username);
     return true;
   }
 
@@ -871,7 +886,7 @@ export function createInpxPersonalStore({
     ).run(username, bookId);
     if (result.changes > 0) {
       touchUserReaderRevision(username, 'read_books_rev');
-      invalidateReadCache(username);
+      invalidateReadCacheAndBroadcast(username);
       return true;
     }
     return false;
@@ -898,7 +913,7 @@ export function createInpxPersonalStore({
     }
     if (added > 0) {
       touchUserReaderRevision(username, 'read_books_rev');
-      invalidateReadCache(username);
+      invalidateReadCacheAndBroadcast(username);
     }
     return { added, already, missing };
   }

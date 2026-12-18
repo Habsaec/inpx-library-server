@@ -37,7 +37,7 @@ const LOCAL_READER_BOOK_ID = /^local:[a-f0-9]{64}$/;
 function canonicalReaderBookId(rawId) {
   const raw = String(rawId ?? '');
   const book = getBookById(raw);
-  return book ? book.id : raw;
+  return book ? book.id : raw.replace(/\uFFFD/g, '\0');
 }
 
 function readerBookKnown(bookId) {
