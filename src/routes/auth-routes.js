@@ -263,8 +263,10 @@ export function registerAuthRoutes(app, deps) {
     }
 
     clearLoginAttempts(req, loginName);
+    invalidateSessionUserCache(user.username);
+    const freshUser = getUserByUsername(user.username);
     logSystemEvent('info', 'auth', 'admin login successful', { client: getClientKey(req), username: user.username, role: user.role });
-    res.cookie('session', createSessionValue(user.username, user.sessionGen || 0), sessionCookieOptions(req));
+    res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
     res.redirect('/admin');
   });
 

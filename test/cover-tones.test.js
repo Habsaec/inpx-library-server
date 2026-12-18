@@ -122,3 +122,41 @@ test('a transient cached-thumb miss is cleared when fresh thumb bytes arrive', a
     db.prepare('DELETE FROM books WHERE id = ?').run(id);
   }
 });
+
+test('scheduleCoverTone accepts NUL-scoped INPX ids but still rejects other control characters', async () => {
+  initDb();
+  const id = '28:101\u0000main.inp\u0000book\u0000fb2';
+  db.pragma('foreign_keys = OFF');
+  db.prepare(`
+    INSERT OR IGNORE INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort,
+      series_sort, series_index, title_search, authors_search, series_search,
+      genres_search, keywords_search, file_name, archive_name, size, lib_id, deleted,
+      ext, date, lang, keywords, lib_rate, source_id
+    ) VALUES (?, 'NUL Scoped', 'A', '', '', '', 'nul scoped', 'a', '', 0, 'nul scoped', 'a', '', '', '',
+      'nul.fb2', 'main.inp', 1, ?, 0, 'fb2', '', 'ru', '', 0, 1)
+  `).run(id, id);
+  db.pragma('foreign_keys = ON');
+  const slots = { acquire: async () => {}, release: () => {} };
+  let calls = 0;
+  try {
+    scheduleCoverTone(id, async () => {
+      calls += 1;
+      return sampleCover();
+    }, slots, { skipDbCheck: true });
+    for (let i = 0; i < 200 && !getCoverTones([id]).has(id); i += 1) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls, 1, 'NUL-separated collision-scoped id was queued');
+    const tone = getCoverTones([id]).get(id);
+    assert.match(tone?.color || '', /^#[0-9a-f]{6}$/, 'tone was stored for the NUL id');
+    assert.ok(db.prepare('SELECT 1 FROM cover_tones WHERE book_id = ?').get(id), 'parameterized DB lookup finds the NUL id');
+
+    let badCalls = 0;
+    scheduleCoverTone('tone-bad\u0001id', async () => { badCalls += 1; return sampleCover(); }, slots, { skipDbCheck: true });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(badCalls, 0, 'other C0 control characters remain rejected');
+    assert.equal(getCoverTones(['tone-bad\u0001id']).size, 0);
+  } finally {
+    deleteCoverTone(id);
+    db.prepare('DELETE FROM books WHERE id = ?').run(id);
+  }
+});

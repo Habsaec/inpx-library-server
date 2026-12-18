@@ -180,6 +180,7 @@ export {
   inpEntryChanged
 };
 import { attachCoverTones } from './services/cover-tones.js';
+import { invalidateCoverThumbCachesMany } from './services/cover.js';
 
 /** Уступка циклу событий между тяжёлыми синхронными участками (чтобы HTTP не «замирал»).
  *  Используем setImmediate без фиксированной задержки: на больших библиотеках setTimeout(2) давал
@@ -1519,6 +1520,13 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     ftsBulkEntered = true;
   }
   db.exec('CREATE TEMP TABLE IF NOT EXISTS _prev_created_at (id TEXT PRIMARY KEY, created_at TEXT); DELETE FROM _prev_created_at;');
+  // A full pass removes old rows with foreign keys off: snapshot their ids before the DELETE so
+  // derived cover tones, memory thumbnails and disk thumbnails do not survive a re-read cover.
+  const previousFullBookIds = !incremental
+    ? (sourceId != null && sourceId !== ''
+        ? db.prepare('SELECT id FROM books WHERE source_id = ?').all(sourceId)
+        : db.prepare('SELECT id FROM books').all()).map((row) => row.id)
+    : [];
   if (!incremental) {
     if (sourceId != null && sourceId !== '') {
       db.prepare('INSERT OR REPLACE INTO _prev_created_at (id, created_at) SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').run(sourceId);
@@ -1553,6 +1561,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     /* Без VACUUM: он синхронно переписывает всю library.db (минуты блокировки event loop и ×2 места
        на диске), а освобождённые страницы и так сразу займёт импорт ниже. */
     await yieldEventLoop();
+    invalidateCoverThumbCachesMany(previousFullBookIds);
   }
 
   indexState.totalArchives = inpEntries.length;
@@ -1605,6 +1614,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
   const unlinkSeries = db.prepare('DELETE FROM book_series WHERE book_id = ?');
   const unlinkGenres = db.prepare('DELETE FROM book_genres WHERE book_id = ?');
   const deleteBookDetailsCache = db.prepare('DELETE FROM book_details_cache WHERE book_id = ?');
+  const incrementalRereadBookIds = new Set();
   const deleteBookById = sourceId != null && sourceId !== ''
     ? db.prepare('DELETE FROM books WHERE id = ? AND source_id = ?')
     : db.prepare('DELETE FROM books WHERE id = ?');
@@ -1864,6 +1874,10 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       if (!resolved) continue;
       resolved.sourceId = sourceId;
       resolved.deleted = isDeleted ? 1 : 0;
+      if (incremental && existingBookIds.has(resolved.id)) {
+        deleteBookDetailsCache.run(resolved.id);
+        incrementalRereadBookIds.add(resolved.id);
+      }
       insert.run(resolved);
       if (incremental && !isDeleted && !existingBookIds.has(resolved.id)) bumpIndexNewBooks();
       if (incremental) existingBookIds.add(resolved.id);
@@ -2067,6 +2081,10 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     appendIndexDiaryLine(`INPX диагностика ${archiveName}: ${JSON.stringify(archiveDiagnostics)}`);
     await yieldEventLoop();
     await checkIndexControlPoint();
+    if (incrementalRereadBookIds.size) {
+      invalidateCoverThumbCachesMany([...incrementalRereadBookIds]);
+      incrementalRereadBookIds.clear();
+    }
 
     newSizes[entry.path] = inpEntryFingerprint(entry);
     if (incremental) {
@@ -2394,7 +2412,7 @@ let _stmtGetBookById = null;
 
 /** Заменяет replacement character (вставленный HTML-парсером вместо null byte)
     обратно на оригинальный null byte, чтобы поиск по ID работал корректно. */
-function normalizeBookId(id) {
+export function normalizeBookId(id) {
   return String(id || '').replace(/\uFFFD/g, '\0');
 }
 

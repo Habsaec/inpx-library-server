@@ -2597,6 +2597,7 @@ export const {
   stashMovedFolderBookRef,
   hasMovedFolderBookRefs,
   reattachMovedFolderUserData,
+  finalizeMovedFolderRefsForSource,
   deleteSourceProgressive,
   detachSource,
   forceDetachSourceRowUnsafe,

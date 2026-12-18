@@ -20,14 +20,14 @@ import {
 } from '../../services/cover.js';
 import { scheduleCoverTone, setCoverToneSource, clearCoverToneMissing } from '../../services/cover-tones.js';
 import { config } from '../../config.js';
-import { getSetting } from '../../db.js';
+import { getSetting, isBookInActiveView } from '../../db.js';
 import { t } from '../../i18n.js';
 import { ApiErrorCode, apiFail } from '../../api-errors.js';
 import { requireBrowseAuth, requireBrowseOrOpds } from '../../middleware/auth.js';
 import { invalidateUserPageCaches } from '../../services/cache.js';
 import { apiBookPath } from '../../utils/book-ref.js';
 import { DETAILS_CACHE_MAX } from '../../constants.js';
-import { getBookById, getBooksByIds, getBookDuplicateCandidates, getAuthorFlibustaSourceId, getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook, recordReadingHistory, resolveAuthorName, splitAuthorValues } from '../../inpx.js';
+import { getBookById, getBooksByIds, getBookDuplicateCandidates, getAuthorFlibustaSourceId, getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook, normalizeBookId, recordReadingHistory, resolveAuthorName, splitAuthorValues } from '../../inpx.js';
 import { getOrExtractBookDetails, getStoredBookDetailsCover, bookUsesSevenZipArchive, getBookPublishInfo } from '../../fb2.js';
 import { annotationBbCodeToHtml } from '../../html-sanitize.js';
 import { parseEnvTimeoutMs, promiseWithTimeout } from '../../utils/async-timeout.js';
@@ -333,7 +333,13 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
 
   app.get('/api/books/:id/cover-thumb', requireBrowseOrOpds, async (req, res, next) => {
     try {
-      const bookId = req.params.id;
+      // Check the active catalog BEFORE the memory/disk caches: a deleted, suppressed or hidden
+      // book must not keep serving cached cover bytes. Canonicalize legacy U+FFFD ids to the
+      // NUL-scoped id used by the cache and cover_tones before the lookup.
+      const bookId = normalizeBookId(req.params.id);
+      if (!bookId || !isBookInActiveView(bookId)) {
+        return res.status(404).end();
+      }
       // Additive `hd=1`: twice the configured size, for E-Ink readers (~300 ppi) where
       // the normal thumb is upscaled and looks soft. Cached apart from the normal one.
       const hd = req.query.hd === '1';

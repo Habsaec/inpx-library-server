@@ -19,6 +19,7 @@ import {
   stashMovedFolderBookRef,
   hasMovedFolderBookRefs,
   reattachMovedFolderUserData,
+  finalizeMovedFolderRefsForSource,
   dropBooksFtsTriggers,
   ensureBooksFtsTriggers,
   rebuildBooksFtsFromContent,
@@ -1075,8 +1076,17 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   const previousFullBookIds = !incremental
     ? db.prepare('SELECT id FROM books WHERE source_id = ?').all(source.id).map((r) => r.id)
     : [];
+  const previousFullBookIdSet = new Set(previousFullBookIds);
   if (!incremental) {
-    // Пользовательские данные сохраняем: отпечаток + удаление без FK-каскада + перепривязка в конце.
+    // Полный проход тоже теряет старые id при переименовании/переносе: сначала запоминаем
+    // source-scoped «переездные» отпечатки только для пропавших/переименованных путей; книги,
+    // оставшиеся на месте (тот же id), не должны становиться кандидатами на «переезд».
+    const currentBookIds = new Set(Object.keys(currentFiles).map((key) => makeBookId(source.id, key)));
+    db.transaction(() => {
+      for (const bookId of previousFullBookIds) {
+        if (!currentBookIds.has(bookId)) stashMovedFolderBookRef(bookId, source.id);
+      }
+    })();
     stashUserDataRefsForSource(source.id);
     runWithForeignKeysOff(() => db.transaction(() => {
       db.prepare('DELETE FROM book_details_cache WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(source.id);
@@ -1137,7 +1147,9 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     }
   }
   // Книги, появившиеся в этом проходе, — кандидаты на «переезд» пропавших файлов (только если такие есть).
-  const newBookIds = incremental && hasMovedFolderBookRefs(source.id) ? [] : null;
+  const newBookIds = incremental
+    ? (hasMovedFolderBookRefs(source.id) ? [] : null)
+    : [];
 
   /** Меньший batch = короче одна db.transaction(); в bulk — уступка после каждого batch. */
   const BATCH_SIZE = ftsBulkMode ? 350 : 120;
@@ -1223,6 +1235,9 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         const row = enrichBookRow(rawRow);
         if (!row || suppressedIds.has(row.id)) continue;
         row.sourceId = source.id;
+        const isNewBook = incremental
+          ? !existingBookIds.has(row.id)
+          : !previousFullBookIdSet.has(row.id);
         // Перечитанная книга (сменился файл или OPF рядом): аннотация / обложка в кэше устарели.
         if (incremental && existingBookIds.has(row.id)) {
           deleteDetailsCache.run(row.id);
@@ -1231,9 +1246,9 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
           rereadIds.push(row.id);
         }
         writer.upsertBook(row);
-        if (incremental && !existingBookIds.has(row.id)) {
-          bumpIndexNewBooks();
-          newBookIds?.push(row.id);
+        if (isNewBook && newBookIds) {
+          if (incremental) bumpIndexNewBooks();
+          newBookIds.push(row.id);
         }
         if (incremental) existingBookIds.add(row.id);
 
@@ -1408,7 +1423,8 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   updateSourceBookCount(source.id);
   updateSourceIndexedAt(source.id);
   reattachDetachedUserData(source.id);
-  if (incremental) reattachMovedFolderUserData(source.id, newBookIds || []);
+  reattachMovedFolderUserData(source.id, newBookIds || []);
+  if (!incremental) finalizeMovedFolderRefsForSource(source.id);
   resolvePendingFavorites();
 
   const resolvedSidecarRoot = path.resolve(source.path);

@@ -20,6 +20,7 @@ import {
   runWithForeignKeysOff,
   stashMovedFolderBookRef,
   reattachMovedFolderUserData,
+  finalizeMovedFolderRefsForSource,
   dropBooksFtsTriggers,
   ensureBooksFtsTriggers,
   rebuildBooksFtsFromContent,
@@ -375,10 +376,25 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       const previousFullBookIds = !incremental
         ? db.prepare('SELECT id FROM books WHERE source_id = ?').all(source.id).map((r) => r.id)
         : [];
+      const previousFullBookIdSet = new Set(previousFullBookIds);
       let convertCreatedAt = null;
 
       if (!incremental) {
         // Пользовательские данные: отпечаток → удаление без FK-каскада → перепривязка в конце (id те же).
+        // Для обычного полного прохода source-scoped «переездные» отпечатки нужны только старым
+        // id, которых нет в новом снимке (удалённые / пересозданные с новым uuid). Книги с тем же
+        // uuid (id) и конвертация папки в Calibre не должны получать «переездные» refs.
+        if (!converting) {
+          const nextFullBookIds = new Set();
+          for (const row of snap.prepare('SELECT uuid FROM books').iterate()) {
+            if (row?.uuid) nextFullBookIds.add(makeCalibreBookId(source.id, row.uuid));
+          }
+          db.transaction(() => {
+            for (const bookId of previousFullBookIds) {
+              if (!nextFullBookIds.has(bookId)) stashMovedFolderBookRef(bookId, source.id);
+            }
+          })();
+        }
         stashUserDataRefsForSource(source.id);
         if (converting) {
           const fileKey = (fileName, ext) => `${String(fileName || '').toLowerCase()}|${String(ext || '').toLowerCase()}`;
@@ -469,7 +485,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
               changedBookIds.push(row.id);
             } else {
               if (incremental) bumpIndexNewBooks();
-              newBookIds.push(row.id);
+              if (!previousFullBookIdSet.has(row.id)) newBookIds.push(row.id);
             }
             writer.linkFacets(row);
             dropFiles.run(row.id);
@@ -513,7 +529,8 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
         logSystemEvent('info', 'index', 'folder source converted to Calibre library', { sourceId: source.id, name: sourceLabel, ...result });
       }
       reattachDetachedUserData(source.id);
-      if (incremental) reattachMovedFolderUserData(source.id, newBookIds);
+      reattachMovedFolderUserData(source.id, newBookIds);
+      if (!incremental) finalizeMovedFolderRefsForSource(source.id);
       resolvePendingFavorites();
       repairBookJunctionLinks();
       try {

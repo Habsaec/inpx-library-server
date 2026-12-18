@@ -467,7 +467,11 @@ export function registerReaderRoutes(app) {
     }
     const lastOpenedAt = String(req.body?.lastOpenedAt || '').trim();
     const openCountRaw = req.body?.openCount;
-    const openCount = Number.isFinite(Number(openCountRaw)) ? Math.max(0, Math.floor(Number(openCountRaw))) : undefined;
+    // Omitted openCount is an idempotent touch (Android posts on open and close); explicit replaces
+    // the counter for web Undo.
+    const openCount = openCountRaw === undefined
+      ? undefined
+      : (Number.isFinite(Number(openCountRaw)) ? Math.max(1, Math.floor(Number(openCountRaw))) : 1);
     upsertReadingHistoryEntry(req.user.username, bookId, lastOpenedAt, openCount);
     invalidateUserPageCaches(req.user.username);
     res.json({ ok: true });

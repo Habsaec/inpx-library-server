@@ -417,11 +417,21 @@ export function createSourcesStore({
   function stashMovedFolderBookRef(bookId, sourceId) {
     // Лениво: books и reader_* создаются позже загрузки модуля.
     stashMovedRefStmt ||= db.prepare(`
-      INSERT OR IGNORE INTO detached_book_refs(old_book_id, lib_id, archive_name, file_name, ext, source_id, size, title_key, created_at)
+      INSERT INTO detached_book_refs(old_book_id, lib_id, archive_name, file_name, ext, source_id, size, title_key, created_at)
       SELECT b.id, COALESCE(b.lib_id, ''), COALESCE(b.archive_name, ''), COALESCE(b.file_name, ''), COALESCE(b.ext, ''),
              b.source_id, COALESCE(b.size, 0), ${TITLE_KEY_SQL}, COALESCE(b.created_at, '')
       FROM books b
       WHERE b.id = ? AND b.source_id = ?
+      ON CONFLICT(old_book_id) DO UPDATE SET
+        lib_id = excluded.lib_id,
+        archive_name = excluded.archive_name,
+        file_name = excluded.file_name,
+        ext = excluded.ext,
+        source_id = excluded.source_id,
+        size = excluded.size,
+        title_key = excluded.title_key,
+        created_at = CASE WHEN detached_book_refs.created_at != '' THEN detached_book_refs.created_at ELSE excluded.created_at END,
+        detached_at = CURRENT_TIMESTAMP
     `);
     return stashMovedRefStmt.run(bookId, Number(sourceId)).changes > 0;
   }
@@ -522,6 +532,39 @@ export function createSourcesStore({
       })();
     }
     return moved;
+  }
+
+  /**
+   * After a full pass's moved matching, remaining source-scoped refs belong to vanished/unmatched
+   * old ids. A ref whose old id still exists is redundant (user data is already on that id). For a
+   * vanished old id with user data, restore exact (source_id NULL) semantics so a later source
+   * delete -> re-add matches by fingerprint; data-less refs are dropped. Called only after full
+   * passes — incremental passes keep unmatched source-scoped refs for the next scan / 30-day TTL.
+   */
+  function finalizeMovedFolderRefsForSource(sourceId) {
+    const sid = Number(sourceId);
+    if (!Number.isFinite(sid)) return 0;
+    return db.transaction(() => {
+      db.prepare('DELETE FROM detached_book_refs WHERE source_id = ? AND old_book_id IN (SELECT id FROM books)').run(sid);
+      if (!db.prepare('SELECT 1 FROM detached_book_refs WHERE source_id = ? LIMIT 1').get(sid)) return 0;
+      db.exec('CREATE TEMP TABLE IF NOT EXISTS _moved_ref_user_books (book_id TEXT PRIMARY KEY); DELETE FROM _moved_ref_user_books;');
+      for (const table of USER_BOOK_TABLES) {
+        db.prepare(`
+          INSERT OR IGNORE INTO _moved_ref_user_books(book_id)
+          SELECT DISTINCT t.book_id
+          FROM ${table} t
+          JOIN detached_book_refs d ON d.old_book_id = t.book_id
+          WHERE d.source_id = ?
+        `).run(sid);
+      }
+      const demoted = db.prepare(`
+        UPDATE detached_book_refs SET source_id = NULL
+        WHERE source_id = ? AND old_book_id IN (SELECT book_id FROM _moved_ref_user_books)
+      `).run(sid).changes;
+      db.prepare('DELETE FROM detached_book_refs WHERE source_id = ?').run(sid);
+      db.exec('DELETE FROM _moved_ref_user_books');
+      return demoted;
+    })();
   }
 
   async function deleteSourceProgressive(
@@ -711,7 +754,7 @@ export function createSourcesStore({
    * Если удаление книг не удаётся (повреждённый FTS/индексы) — удаляем только строку источника.
    * Книги-сироты скрыты через active_books (view проверяет существование источника).
    */
-  function forceDetachSourceRowUnsafe(id) {
+  async function forceDetachSourceRowUnsafe(id) {
     const sid = Number(id);
     if (!Number.isFinite(sid)) {
       throw new Error('Некорректный id источника');
@@ -725,28 +768,43 @@ export function createSourcesStore({
       dropBooksFtsTriggers();
       try {
         db.pragma('foreign_keys = OFF'); // не каскадить удаление пользовательских данных
-        db.prepare('DELETE FROM books WHERE source_id = ?').run(sid);
-      } catch {
-        // книги останутся сиротами, но будут скрыты через active_books
+        try {
+          /* Зеркало deleteSourceProgressive: без FK-каскада производные строки удаляем явно. */
+          try { db.prepare('DELETE FROM book_reviews WHERE source_id = ?').run(sid); } catch { /* best-effort */ }
+          try { db.prepare('DELETE FROM book_details_cache WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid); } catch { /* best-effort */ }
+          try {
+            if (db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cover_tones'`).get()) {
+              db.prepare('DELETE FROM cover_tones WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid);
+            }
+          } catch { /* best-effort */ }
+          try { db.prepare('DELETE FROM book_authors WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid); } catch { /* best-effort */ }
+          try { db.prepare('DELETE FROM book_series WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid); } catch { /* best-effort */ }
+          try { db.prepare('DELETE FROM book_genres WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid); } catch { /* best-effort */ }
+          try { db.prepare('DELETE FROM books WHERE source_id = ?').run(sid); } catch { /* книги останутся сиротами, но будут скрыты через active_books */ }
+        } finally {
+          db.pragma('foreign_keys = ON');
+        }
       } finally {
-        db.pragma('foreign_keys = ON');
         ensureBooksFtsTriggers();
       }
-
-      try { cleanupOrphanedCatalogs().catch(() => {}); } catch {}
     } catch {
       // при любой ошибке всё равно удаляем строку источника
     }
 
     const fkPrev = db.pragma('foreign_keys', { simple: true });
+    let result = 0;
     try {
       db.pragma('foreign_keys = OFF');
-      const result = db.prepare('DELETE FROM sources WHERE id = ?').run(sid).changes;
+      result = db.prepare('DELETE FROM sources WHERE id = ?').run(sid).changes;
       try { rebuildBooksFtsFromContentSync(); } catch {}
-      return result;
     } finally {
       db.pragma(`foreign_keys = ${Number(fkPrev) ? 'ON' : 'OFF'}`);
     }
+    try { await cleanupOrphanedCatalogs(); } catch { /* best-effort */ }
+    try { await refreshCatalogBookCounts(); } catch (err) {
+      console.warn('[db] catalog recount after forced source detach failed:', err?.message || err);
+    }
+    return result;
   }
 
   function updateSourceBookCount(id) {
@@ -912,6 +970,7 @@ export function createSourcesStore({
     stashMovedFolderBookRef,
     hasMovedFolderBookRefs,
     reattachMovedFolderUserData,
+    finalizeMovedFolderRefsForSource,
     deleteSourceProgressive,
     detachSource,
     forceDetachSourceRowUnsafe,

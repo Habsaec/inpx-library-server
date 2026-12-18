@@ -280,7 +280,9 @@ async function drain(acquire, release) {
  */
 export function scheduleCoverTone(bookId, load, { acquire, release }, { skipDbCheck = false } = {}) {
   const id = String(bookId || '');
-  if (!id || /[\u0000-\u001f]/.test(id) || _known.has(id) || _missing.has(id) || _queue.has(id) || _queue.size >= QUEUE_MAX) return;
+  // Collision-scoped INPX ids legitimately contain NUL separators (buildScopedBookId); only other
+  // C0 control chars are rejected (they are unsafe in paths/log lines). Queries stay parameterized.
+  if (!id || /[\u0001-\u001f]/.test(id) || _known.has(id) || _missing.has(id) || _queue.has(id) || _queue.size >= QUEUE_MAX) return;
   if (!skipDbCheck) {
     try {
       if (hasCoverTone(id)) return;

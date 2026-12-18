@@ -53,7 +53,7 @@ The web reader keeps a pending position when the session becomes idle during the
 
 - `GET /api/reader-activity-sync-meta` — read-state and reading-history revs
 - `DELETE /api/read/:id` — idempotent unmark (`{ read: false }` even when the book was not marked); `POST /api/read/batch` marks, `POST /api/read/:id` still toggles
-- `POST /api/reading-history/:id` — record `lastOpenedAt` when a book is opened
+- `POST /api/reading-history/:id` — record or touch `lastOpenedAt` in reading history. An **omitted** `openCount` is an idempotent touch: it updates `last_opened_at` and preserves the existing `open_count` (1 when inserting a row). Android posts the same `{ lastOpenedAt }` payload on both open and close (and on Undo), so it must not increment or reset the count; web/lite book opens bump it once via `recordReadingHistory()`. An explicit `openCount` replaces the counter (web profile Undo sends back the previously shown count). Regression: `test/reading-history-open-count.test.js`.
 - `DELETE /api/reading-history/:id` — remove a reading-history entry
 - «Читаю» / «Продолжить чтение» (`reading_history`) не показывают книги из `read_books`; при снятии «Прочитано» (в т.ч. при progress ниже 95%) снова появляются там. Раздел «Прочитано» отдельный. Android follows the same rule (home «Читаю», «Мои книги → Читаю» from `/api/library/continue`) and hides a downloaded book removed from the server history after it was last opened (`readingHistoryRev` of `/api/reader-activity-sync-meta`).
 

@@ -275,3 +275,71 @@ test('missing metadata.db or an emptied library aborts without touching books', 
   await assert.rejects(indexCalibre({ ...moved, path: path.join(lib.dir, 'missing') }, { incremental: true }), /metadata\.db/);
   assert.ok(bookRow(source.id, a.uuid), 'book kept');
 }));
+
+test('full Calibre reindex moves user data to a re-added book with a new UUID', () => withLibrary('calibre-full-move-', async (lib, add) => {
+  const a = lib.addBook({
+    title: 'Solaris', authors: [['Stanisław Lem', 'Lem, Stanisław']],
+    formats: [{ format: 'EPUB', content: Buffer.from('x'.repeat(111)) }]
+  });
+  const source = add();
+  await reindex(source, false);
+  const oldId = makeCalibreBookId(source.id, a.uuid);
+  db.prepare('INSERT INTO read_books(username, book_id) VALUES(?, ?)').run(USER, oldId);
+  db.prepare('INSERT INTO reading_positions(username, book_id, position, progress) VALUES(?, ?, ?, ?)').run(USER, oldId, 'p', 44);
+  const originalCreated = '2019-04-05 06:07:08';
+  db.prepare('UPDATE books SET created_at = ? WHERE id = ?').run(originalCreated, oldId);
+
+  // Calibre delete + re-add (same metadata) gives a new UUID/id; a FULL pass must still match by fingerprint.
+  lib.removeBook(a.id);
+  const replacement = lib.addBook({
+    title: 'Solaris', authors: [['Stanisław Lem', 'Lem, Stanisław']],
+    formats: [{ format: 'EPUB', content: Buffer.from('x'.repeat(111)) }]
+  });
+  await reindex(source, false);
+
+  const newId = makeCalibreBookId(source.id, replacement.uuid);
+  assert.notEqual(newId, oldId);
+  assert.ok(bookRow(source.id, replacement.uuid), 'replacement book indexed');
+  for (const table of ['read_books', 'reading_positions']) {
+    assert.equal(count(table, oldId), 0, `${table} left the old Calibre id`);
+    assert.equal(count(table, newId), 1, `${table} followed the replacement on a full pass`);
+  }
+  assert.equal(db.prepare('SELECT created_at FROM books WHERE id = ?').get(newId).created_at, originalCreated,
+    'full Calibre reindex carries the first-added timestamp');
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM detached_book_refs WHERE source_id = ?').get(source.id).c, 0,
+    'moved refs are consumed');
+}));
+
+test('full Calibre reindex never attaches a deleted same-size book to an unchanged book', () => withLibrary('calibre-full-delete-beta-', async (lib, add) => {
+  const content = Buffer.from('x'.repeat(128));
+  const alpha = lib.addBook({
+    title: 'Alpha', authors: [['Same Author', 'Author, Same']],
+    formats: [{ format: 'EPUB', content }]
+  });
+  const beta = lib.addBook({
+    title: 'Beta', authors: [['Same Author', 'Author, Same']],
+    formats: [{ format: 'EPUB', content }]
+  });
+  const source = add();
+  await reindex(source, false);
+  const alphaId = makeCalibreBookId(source.id, alpha.uuid);
+  const betaId = makeCalibreBookId(source.id, beta.uuid);
+  db.prepare('INSERT INTO read_books(username, book_id) VALUES(?, ?)').run(USER, alphaId);
+  db.prepare('INSERT INTO reading_positions(username, book_id, position, progress) VALUES(?, ?, ?, ?)').run(USER, alphaId, 'p', 44);
+  db.prepare('UPDATE books SET created_at = ? WHERE id = ?').run('2017-02-03 04:05:06', alphaId);
+  db.prepare('UPDATE books SET created_at = ? WHERE id = ?').run('2021-05-06 07:08:09', betaId);
+
+  lib.removeBook(alpha.id);
+  await reindex(source, false);
+
+  assert.equal(db.prepare('SELECT 1 FROM books WHERE id = ?').get(alphaId), undefined, 'deleted Calibre book is gone');
+  assert.ok(bookRow(source.id, beta.uuid), 'unchanged same-size Calibre book stays');
+  for (const table of ['read_books', 'reading_positions']) {
+    assert.equal(count(table, alphaId), 1, `${table} stays orphaned on the old id`);
+    assert.equal(count(table, betaId), 0, `${table} did not attach to the unchanged same-size book`);
+  }
+  assert.equal(db.prepare('SELECT created_at FROM books WHERE id = ?').get(betaId).created_at, '2021-05-06 07:08:09',
+    'unchanged book does not inherit the deleted book timestamp');
+  assert.equal(db.prepare('SELECT source_id AS sourceId FROM detached_book_refs WHERE old_book_id = ?').get(alphaId)?.sourceId,
+    null, 'unmatched vanished Calibre ref is restored to exact semantics');
+}));

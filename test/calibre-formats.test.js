@@ -140,3 +140,35 @@ test('folder source → Calibre library: user data moves to Calibre books by fil
   assert.equal(getMeta(`calibre_convert_${folder.id}`), null, 'marker cleared');
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM detached_book_refs').get().c, 0, 'refs consumed');
 }));
+
+test('folder → Calibre conversion does not move rows for zero-data old books', () => withLibrary('calibre-convert-nodata-', async (lib) => {
+  lib.addBook({ title: 'Alpha', authors: [['A Author', 'Author, A']], formats: [{ format: 'EPUB' }] });
+  lib.addBook({ title: 'Beta', authors: [['B Author', 'Author, B']], formats: [{ format: 'FB2' }] });
+  lib.addBook({ title: 'Gamma', authors: [['C Author', 'Author, C']], formats: [{ format: 'EPUB' }] });
+  const folder = addSource({ name: 'Was a folder without data', type: 'folder', path: lib.dir, fastScan: true });
+  await indexFolder(folder, { incremental: false });
+  const oldBooks = db.prepare('SELECT id, file_name AS fileName FROM books WHERE source_id = ? ORDER BY id').all(folder.id);
+  assert.equal(oldBooks.length, 3, 'three zero-data folder books indexed');
+  const dates = ['2018-01-02 03:04:05', '2019-02-03 04:05:06', '2020-03-04 05:06:07'];
+  oldBooks.forEach((book, i) => db.prepare('UPDATE books SET created_at = ? WHERE id = ?').run(dates[i], book.id));
+
+  convertFolderSourceToCalibre(folder.id);
+  const originalPrepare = db.prepare;
+  const moveUpdates = [];
+  db.prepare = function (sql) {
+    if (/^\s*UPDATE OR IGNORE \w+ SET book_id = \? WHERE book_id = \?$/i.test(sql)) moveUpdates.push(sql);
+    return originalPrepare.call(this, sql);
+  };
+  try {
+    await indexCalibre(getSourceById(folder.id), { incremental: true }); // the marker forces a full pass
+  } finally {
+    db.prepare = originalPrepare;
+  }
+
+  assert.deepEqual(moveUpdates, [], 'zero-data old books trigger no per-table user-data UPDATEs');
+  const converted = db.prepare('SELECT id, created_at AS createdAt FROM books WHERE source_id = ? ORDER BY created_at').all(folder.id);
+  assert.equal(converted.length, 3);
+  assert.deepEqual(converted.map((b) => b.createdAt), dates, 'timestamps still carry over without user-data moves');
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM detached_book_refs').get().c, 0, 'conversion leaves no refs');
+  assert.equal(getMeta(`calibre_convert_${folder.id}`), null, 'conversion marker cleared');
+}));

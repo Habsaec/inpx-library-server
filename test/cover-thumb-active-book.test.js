@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import { initDb, db } from '../src/db.js';
+import { registerBookMediaRoutes } from '../src/routes/library/book-media.js';
+import {
+  coverThumbCacheKey, setCachedCoverThumb, getCachedCoverThumb,
+  setDiskCachedCoverThumb, getDiskCachedCoverThumb,
+  clearCoverThumbMemoryCache, clearCoverThumbDiskCache, invalidateCoverThumbCaches
+} from '../src/services/cover.js';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const BOOKS = [];
+const SOURCES = [8801, 8802, 8803, 8804];
+
+function insertBook(id, sourceId, { enabled = 1, deleted = 0 } = {}) {
+  db.prepare('INSERT OR REPLACE INTO sources (id, name, type, path, enabled) VALUES (?, ?, ?, ?, ?)')
+    .run(sourceId, `cover-thumb-28-source-${sourceId}`, 'folder', `/tmp/cover-thumb-28-${sourceId}`, enabled);
+  db.prepare(`INSERT OR REPLACE INTO books (
+      id, title, authors, file_name, archive_name, size, lib_id, deleted, ext, lang, source_id
+    ) VALUES (?, ?, '', ?, '', 10, ?, ?, 'fb2', 'en', ?)`)
+    .run(id, `Cover ${id}`, `cover-${sourceId}.fb2`, id, deleted, sourceId);
+  BOOKS.push(id);
+}
+
+async function seedCaches(bookId, memoryBytes = 'memory-thumb') {
+  const key = coverThumbCacheKey(bookId);
+  setCachedCoverThumb(key, 'image/webp', Buffer.from(memoryBytes));
+  setDiskCachedCoverThumb(key, 'image/webp', Buffer.from('disk-thumb'));
+  for (let i = 0; i < 100; i += 1) {
+    if ((await getDiskCachedCoverThumb(key))?.data?.length) break;
+    await sleep(10);
+  }
+  assert.equal((await getDiskCachedCoverThumb(key))?.data?.toString(), 'disk-thumb', 'disk cache seeded');
+  return key;
+}
+
+test('cover-thumb checks canonical active book before serving cached memory/disk bytes', async (t) => {
+  initDb();
+  const app = express();
+  app.use((req, _res, next) => { req.user = { username: 'admin', role: 'admin' }; next(); });
+  registerBookMediaRoutes(app, { renderReader: () => '<html></html>', resolveAuthorNameLoose: () => null });
+  app.use((err, _req, res, _next) => res.status(500).send(String(err?.stack || err)));
+  const server = await new Promise((resolve) => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    for (const id of BOOKS) invalidateCoverThumbCaches(id);
+    for (const id of BOOKS) db.prepare('DELETE FROM books WHERE id = ?').run(id);
+    for (const id of SOURCES) db.prepare('DELETE FROM sources WHERE id = ?').run(id);
+    clearCoverThumbMemoryCache();
+    await clearCoverThumbDiskCache();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const thumbUrl = (id) => `${base}/api/books/${encodeURIComponent(id)}/cover-thumb`;
+
+  try {
+    // 1. Deleted book: memory cache then cleared memory + existing disk cache must both be bypassed.
+    const goneId = 'cover28-gone';
+    insertBook(goneId, SOURCES[0]);
+    await seedCaches(goneId);
+    let res = await fetch(thumbUrl(goneId));
+    assert.equal(res.status, 200, 'existing book serves the cached thumb');
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString(), 'memory-thumb');
+    db.prepare('DELETE FROM books WHERE id = ?').run(goneId);
+    res = await fetch(thumbUrl(goneId));
+    assert.equal(res.status, 404, 'deleted book must not be served from the memory thumbnail cache');
+    await res.arrayBuffer();
+    clearCoverThumbMemoryCache();
+    res = await fetch(thumbUrl(goneId));
+    assert.equal(res.status, 404, 'deleted book must not be served from the disk thumbnail cache');
+    await res.arrayBuffer();
+
+    // 2. Disabled source hides the book from active_books even though caches are warm.
+    const hiddenId = 'cover28-hidden';
+    insertBook(hiddenId, SOURCES[1]);
+    await seedCaches(hiddenId);
+    res = await fetch(thumbUrl(hiddenId));
+    assert.equal(res.status, 200);
+    await res.arrayBuffer();
+    db.prepare('UPDATE sources SET enabled = 0 WHERE id = ?').run(SOURCES[1]);
+    res = await fetch(thumbUrl(hiddenId));
+    assert.equal(res.status, 404, 'disabled-source book must not be served from the memory cache');
+    await res.arrayBuffer();
+    clearCoverThumbMemoryCache();
+    res = await fetch(thumbUrl(hiddenId));
+    assert.equal(res.status, 404, 'disabled-source book must not be served from the disk cache');
+    await res.arrayBuffer();
+
+    // 3. Soft-deleted book (deleted=1) is hidden by active_books.
+    const deletedId = 'cover28-deleted';
+    insertBook(deletedId, SOURCES[2], { deleted: 1 });
+    await seedCaches(deletedId);
+    res = await fetch(thumbUrl(deletedId));
+    assert.equal(res.status, 404, 'deleted=1 book is not served from cache');
+    await res.arrayBuffer();
+
+    // 4. Legacy U+FFFD URL for a NUL-scoped book canonicalizes before the cache lookup.
+    const canonicalId = 'cover28\u0000scoped';
+    insertBook(canonicalId, SOURCES[3]);
+    const canonicalKey = await seedCaches(canonicalId, 'canonical-memory-thumb');
+    const legacyId = canonicalId.replace(/\0/g, '\uFFFD');
+    res = await fetch(thumbUrl(legacyId));
+    assert.equal(res.status, 200, 'legacy U+FFFD URL reaches the canonical cached book');
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString(), 'canonical-memory-thumb');
+    assert.ok(getCachedCoverThumb(canonicalKey)?.data?.length, 'canonical key still cached');
+  } finally {
+    for (const id of BOOKS) invalidateCoverThumbCaches(id);
+  }
+});

@@ -218,7 +218,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
       } catch (error) {
         const message = String(error?.message || error);
         if (/database disk image is malformed|SQLITE_CORRUPT|malformed/i.test(message)) {
-          const detached = forceDetachSourceRowUnsafe(id);
+          const detached = await forceDetachSourceRowUnsafe(id);
           if (detached > 0) {
             logSystemEvent('warn', 'settings', 'source detached after delete failure', {
               actor: req.user.username, source: source.name, sourceId: id,

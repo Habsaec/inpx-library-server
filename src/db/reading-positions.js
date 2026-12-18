@@ -425,6 +425,7 @@ export function createReadingPositionsStore({ db }) {
 
   /** Восстановление строки истории (для отмены удаления в профиле). */
   let _stmtUpsertReadHistory = null;
+  let _stmtTouchReadHistory = null;
 
   /**
    * The history index sorts timestamp text. Store UTC with a space, as SQLite's CURRENT_TIMESTAMP does,
@@ -441,15 +442,29 @@ export function createReadingPositionsStore({ db }) {
 
   function upsertReadingHistoryEntry(username, bookId, lastOpenedAt, openCount) {
     const opened = normalizeReadingHistoryTimestamp(lastOpenedAt);
-    const count = Math.max(1, Number(openCount) || 1);
-    _stmtUpsertReadHistory ??= db.prepare(`
-      INSERT INTO reading_history(username, book_id, last_opened_at, open_count)
-      VALUES(?, ?, ?, ?)
-      ON CONFLICT(username, book_id) DO UPDATE SET
-        last_opened_at = excluded.last_opened_at,
-        open_count = excluded.open_count
-    `);
-    _stmtUpsertReadHistory.run(username, bookId, opened, count);
+    if (openCount === undefined) {
+      // Omitted openCount is a touch: Android posts it on BOTH open and close (and for Undo),
+      // so it must only move lastOpenedAt and preserve the existing counter (1 for a new row).
+      // Web/lite book opens bump the counter once via recordReadingHistory().
+      _stmtTouchReadHistory ??= db.prepare(`
+        INSERT INTO reading_history(username, book_id, last_opened_at, open_count)
+        VALUES(?, ?, ?, 1)
+        ON CONFLICT(username, book_id) DO UPDATE SET
+          last_opened_at = excluded.last_opened_at
+      `);
+      _stmtTouchReadHistory.run(username, bookId, opened);
+    } else {
+      // Explicit openCount replaces the counter (web Undo posts the previously shown value).
+      const count = Math.max(1, Number(openCount) || 1);
+      _stmtUpsertReadHistory ??= db.prepare(`
+        INSERT INTO reading_history(username, book_id, last_opened_at, open_count)
+        VALUES(?, ?, ?, ?)
+        ON CONFLICT(username, book_id) DO UPDATE SET
+          last_opened_at = excluded.last_opened_at,
+          open_count = excluded.open_count
+      `);
+      _stmtUpsertReadHistory.run(username, bookId, opened, count);
+    }
     // An opened book leaves «Хочу прочитать» (Android reports opens through this path).
     db.prepare('DELETE FROM want_to_read WHERE username = ? AND book_id = ?').run(username, bookId);
     touchUserReaderRevision(username, 'reading_history_rev');
@@ -463,6 +478,7 @@ export function createReadingPositionsStore({ db }) {
     _stmtSetReadPosIdleSteal = null;
     _stmtDeleteReadHistory = null;
     _stmtUpsertReadHistory = null;
+    _stmtTouchReadHistory = null;
   }
 
   return {
