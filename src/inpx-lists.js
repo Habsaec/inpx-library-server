@@ -187,27 +187,35 @@ export function createInpxListsStore({
 
   function countLinkedBooksInLangs(items, langClause, { link, key, langs = null }) {
     if (!langClause || !items?.length) return items || [];
-    const names = items.map((item) => item.name);
+    const names = [...new Set(items.map((item) => item.name))];
     const parentTable = link === 'book_authors' ? 'authors' : link === 'book_series' ? 'series_catalog' : 'genres_catalog';
     const kind = link === 'book_authors' ? CATALOG_LANG_KIND.authors : link === 'book_series' ? CATALOG_LANG_KIND.series : CATALOG_LANG_KIND.genres;
     const countClause = langs && catalogLangCountsReady() ? languageFilterClause('c.lang', '', langs) : null;
-    const rows = countClause ? db.prepare(`
-      SELECT parent.name AS name, SUM(c.book_count) AS bookCount
-      FROM ${parentTable} parent
-      JOIN catalog_lang_counts c ON c.kind = ${Number(kind)} AND c.id = parent.id
-      WHERE parent.name IN (${names.map(() => '?').join(',')})
-        AND ${countClause.where}
-      GROUP BY parent.name
-    `).all(...names, ...countClause.params) : db.prepare(`
-      SELECT parent.name AS name, COUNT(DISTINCT b.id) AS bookCount
-      FROM ${link === 'book_authors' ? 'authors' : link === 'book_series' ? 'series_catalog' : 'genres_catalog'} parent
-      JOIN ${link} link_row ON link_row.${key} = parent.id
-      JOIN active_books b ON b.id = link_row.book_id
-      WHERE parent.name IN (${names.map(() => '?').join(',')})
-        AND ${langClause.where}
-      GROUP BY parent.name
-    `).all(...names, ...langClause.params);
-    const counts = new Map(rows.map((row) => [row.name, Number(row.bookCount) || 0]));
+    const counts = new Map();
+    /* Early initial/token matches can contain thousands of names; chunk the IN list to stay below
+       SQLite's variable limit (the old 1000-row page cap accidentally hid this). */
+    const CHUNK = 400;
+    for (let offset = 0; offset < names.length; offset += CHUNK) {
+      const chunk = names.slice(offset, offset + CHUNK);
+      const marks = chunk.map(() => '?').join(',');
+      const rows = countClause ? db.prepare(`
+        SELECT parent.name AS name, SUM(c.book_count) AS bookCount
+        FROM ${parentTable} parent
+        JOIN catalog_lang_counts c ON c.kind = ${Number(kind)} AND c.id = parent.id
+        WHERE parent.name IN (${marks})
+          AND ${countClause.where}
+        GROUP BY parent.name
+      `).all(...chunk, ...countClause.params) : db.prepare(`
+        SELECT parent.name AS name, COUNT(DISTINCT b.id) AS bookCount
+        FROM ${parentTable} parent
+        JOIN ${link} link_row ON link_row.${key} = parent.id
+        JOIN active_books b ON b.id = link_row.book_id
+        WHERE parent.name IN (${marks})
+          AND ${langClause.where}
+        GROUP BY parent.name
+      `).all(...chunk, ...langClause.params);
+      for (const row of rows) counts.set(row.name, Number(row.bookCount) || 0);
+    }
     return items
       .map((item) => ({ ...item, bookCount: counts.get(item.name) || 0 }))
       .filter((item) => item.bookCount > 0);
@@ -224,10 +232,9 @@ export function createInpxListsStore({
     if (parsed.operator !== '=') {
       const initialPattern = parseAuthorInitialPattern(parsed.value || query);
       if (initialPattern) {
-        return withLangEntityCounts(paginateAuthorSearchMatches(
-          findAuthorsMatchingInitialPattern(initialPattern),
-          { offset, pageSize, sort, order, letterNorm, scoreKey: 'initialScore' }
-        ), langClause, { link: 'book_authors', key: 'author_id', langs });
+        let matches = collapsePreferredAuthorRows(findAuthorsMatchingInitialPattern(initialPattern));
+        if (langClause) matches = countLinkedBooksInLangs(matches, langClause, { link: 'book_authors', key: 'author_id', langs });
+        return paginateAuthorSearchMatches(matches, { offset, pageSize, sort, order, letterNorm, scoreKey: 'initialScore' });
       }
 
       /* Typeahead must not COUNT or ORDER BY a correlated book-count sum:
@@ -242,10 +249,9 @@ export function createInpxListsStore({
       const tokenLookup = catalogNameTokensReady()
         && authorQueryTokensForSubset(parsed.value || query).length >= 2;
       if (subsetMatches.length || tokenLookup) {
-        return withLangEntityCounts(paginateAuthorSearchMatches(
-          subsetMatches,
-          { offset, pageSize, sort, order, letterNorm, scoreKey: 'subsetScore' }
-        ), langClause, { link: 'book_authors', key: 'author_id', langs });
+        let matches = collapsePreferredAuthorRows(subsetMatches);
+        if (langClause) matches = countLinkedBooksInLangs(matches, langClause, { link: 'book_authors', key: 'author_id', langs });
+        return paginateAuthorSearchMatches(matches, { offset, pageSize, sort, order, letterNorm, scoreKey: 'subsetScore' });
       }
     }
 

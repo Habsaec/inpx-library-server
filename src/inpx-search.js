@@ -1877,8 +1877,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     const langFilterActive = Boolean(String(lang || '').trim()) || (Array.isArray(langs) && langs.length > 0);
     /* listAuthors/listSeries take language sets; a single explicit/saved language arrives as `lang`. */
     const entityLangs = Array.isArray(langs) && langs.length ? langs : (lang ? [String(lang).trim()] : langs);
-    const entityPageSize = langFilterActive ? 1000 : 1;
-    const tOverview = Date.now();
+      const tOverview = Date.now();
     if (booksPrecomputed) {
       bookTotal = Math.max(0, Math.floor(Number(booksTotalIn) || 0));
       booksCapped = Boolean(booksCappedIn);
@@ -1897,9 +1896,9 @@ function invalidateBrowseTotalMemoForUser(username) {
       booksCapped = Boolean(books.capped);
     }
     const tBooks = Date.now();
-    const authors = listAuthors({ query: q, page: 1, pageSize: entityPageSize, sort: 'count', langs: entityLangs, overview: true });
+    const authors = listAuthors({ query: q, page: 1, pageSize: 1, sort: 'count', langs: entityLangs, overview: true });
     const tAuthors = Date.now();
-    const series = listSeries({ query: q, page: 1, pageSize: langFilterActive ? 1000 : 3, sort: 'count', nameOnly: true, langs: entityLangs, overview: true });
+    const series = listSeries({ query: q, page: 1, pageSize: 3, sort: 'count', nameOnly: true, langs: entityLangs, overview: true });
     logSlowSearchSteps('overview', q, [['books', tBooks - tOverview], ['authors', tAuthors - tBooks], ['series', Date.now() - tAuthors]]);
     const authorsTotal = Math.max(0, Math.floor(Number(authors.total) || 0));
     const seriesTotal = Math.max(0, Math.floor(Number(series.total) || 0));

@@ -98,3 +98,36 @@ test('language-filtered author/series pages filter before LIMIT/OFFSET and repor
   assert.equal(seriesOverview.total, 40, 'overview totals stay exact when fetching only three series samples');
   assert.equal(seriesOverview.items.length, 3);
 });
+
+test('language-filtered overview counts early initials and token-subset author branches exactly with one-row pages', () => {
+  initDb();
+  db.prepare("INSERT INTO sources (id, name, type, path, enabled) VALUES (9603, 'overview-early', 'folder', '/tmp/overview-early', 1)").run();
+  const insertAuthor = db.prepare(`INSERT INTO authors (name, display_name, sort_name, search_name, book_count) VALUES (?, ?, ?, ?, 1)`);
+  const insertBook = db.prepare(`INSERT INTO books (id, title, authors, genres, series, series_no, title_sort, author_sort,
+    series_sort, series_index, title_search, authors_search, series_search, genres_search, keywords_search,
+    file_name, archive_name, size, lib_id, deleted, ext, date, lang, keywords, lib_rate, source_id)
+    VALUES (?, ?, ?, '', '', '', ?, '', '', 0, ?, '', '', '', '', ?, 'a.zip', 100, ?, 0, 'fb2', '2026-01-01', ?, '', 4, 9603)`);
+  function addAuthorBook({ name, display, sort, search, lang, id }) {
+    const authorId = Number(insertAuthor.run(name, display, sort, search).lastInsertRowid);
+    insertBook.run(id, `Book ${id}`, display, sort, sort, `${id}.fb2`, id, lang);
+    db.prepare('INSERT INTO book_authors (book_id, author_id) VALUES (?, ?)').run(id, authorId);
+  }
+  addAuthorBook({
+    name: 'роулинг,джоан,к.', display: 'Роулинг, Дж. К.', sort: 'роулинг джоан к',
+    search: 'роулинг джоан к', lang: 'ru', id: 'overview-early-ru'
+  });
+  addAuthorBook({
+    name: 'роулинг,джоан', display: 'Роулинг, Джоан', sort: 'роулинг джоан',
+    search: 'роулинг джоан', lang: 'en', id: 'overview-early-en'
+  });
+
+  const initials = listAuthors({ query: 'Дж. К. Роулинг', langs: ['ru'], page: 1, pageSize: 1, sort: 'count', overview: true });
+  assert.equal(initials.total, 1, 'initials branch reports the language-filtered total even with a one-row page');
+  assert.equal(initials.items.length, 1);
+  assert.equal(initials.items[0].bookCount, 1);
+
+  const subset = listAuthors({ query: 'роулинг джоан', langs: ['ru'], page: 1, pageSize: 1, sort: 'count', overview: true });
+  assert.equal(subset.total, 1, 'token-subset branch reports the language-filtered total even with a one-row page');
+  assert.equal(subset.items.length, 1);
+  assert.equal(subset.items[0].bookCount, 1);
+});
