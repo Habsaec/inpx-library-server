@@ -93,6 +93,34 @@ async function cleanupConversionCache() {
 }
 
 const STALE_TEMP_SESSION_MAX_AGE_MS = 60 * 60 * 1000; // 1 hour
+/* Every production writer in data/tmp fits one of these prefixes; stray restore archives are
+   files. `.restore-*` in DATA_DIR is intentionally not matched (may be kept for rollback). */
+const STALE_TEMP_DIR_PREFIX_RE = /^(?:job-|email-batch-|inpx-zip-|inpx-cover-|fbc-update-|cssdump-|cfgcheck-|cfgcur-)/;
+const STALE_TEMP_RESTORE_FILE_RE = /^portable-restore-.*\.gz$/;
+
+function isStaleTempCleanupEntry(entry) {
+  return (entry.isDirectory() && STALE_TEMP_DIR_PREFIX_RE.test(entry.name))
+    || (entry.isFile() && STALE_TEMP_RESTORE_FILE_RE.test(entry.name));
+}
+
+/** Exported for tests: remove old owned data/tmp entries, leave unknown/foreign entries alone. */
+export function cleanupStaleTempEntriesSync(tempBase, { now = Date.now(), maxAgeMs = STALE_TEMP_SESSION_MAX_AGE_MS } = {}) {
+  if (!tempBase || !fs.existsSync(tempBase)) return 0;
+  let cleaned = 0;
+  for (const entry of fs.readdirSync(tempBase, { withFileTypes: true })) {
+    if (!isStaleTempCleanupEntry(entry)) continue;
+    try {
+      const entryPath = path.join(tempBase, entry.name);
+      const stat = fs.statSync(entryPath);
+      if (now - stat.mtimeMs > maxAgeMs) {
+        if (entry.isDirectory()) fs.rmSync(entryPath, { recursive: true, force: true });
+        else fs.unlinkSync(entryPath);
+        cleaned += 1;
+      }
+    } catch { /* ignore individual cleanup failures */ }
+  }
+  return cleaned;
+}
 
 async function cleanupStaleTempSessions() {
   try {
@@ -107,17 +135,18 @@ async function cleanupStaleTempSessions() {
     const now = Date.now();
     let removed = 0;
     for (const entry of entries) {
-      if (!entry.isDirectory() || (!entry.name.startsWith('job-') && !entry.name.startsWith('email-batch-'))) continue;
+      if (!isStaleTempCleanupEntry(entry)) continue;
       try {
         const dirPath = path.join(dir, entry.name);
         const stat = await fs.promises.stat(dirPath);
         if (now - stat.mtimeMs > STALE_TEMP_SESSION_MAX_AGE_MS) {
-          await fs.promises.rm(dirPath, { recursive: true, force: true });
+          if (entry.isDirectory()) await fs.promises.rm(dirPath, { recursive: true, force: true });
+          else await fs.promises.unlink(dirPath);
           removed++;
         }
       } catch { /* ignore per-dir errors */ }
     }
-    if (removed > 0) console.log(`[conversion] temp session cleanup: removed ${removed} stale dir(s)`);
+    if (removed > 0) console.log(`[conversion] temp session cleanup: removed ${removed} stale temp entr${removed === 1 ? 'y' : 'ies'}`);
   } catch (err) {
     console.warn('[conversion] temp session cleanup error:', err.message);
   }
@@ -127,29 +156,9 @@ async function cleanupStaleTempSessions() {
 function cleanupStaleTempDirsSync() {
   try {
     const tempBase = config.conversionTempDir;
-    if (!tempBase || !fs.existsSync(tempBase)) return;
-
-    const now = Date.now();
-    const ONE_HOUR = 60 * 60 * 1000;
-    const entries = fs.readdirSync(tempBase, { withFileTypes: true });
-    let cleaned = 0;
-
-    for (const entry of entries) {
-      if (!entry.isDirectory() || (!entry.name.startsWith('job-') && !entry.name.startsWith('email-batch-'))) continue;
-      try {
-        const dirPath = path.join(tempBase, entry.name);
-        const stat = fs.statSync(dirPath);
-        if (now - stat.mtimeMs > ONE_HOUR) {
-          fs.rmSync(dirPath, { recursive: true, force: true });
-          cleaned++;
-        }
-      } catch (e) {
-        // Ignore individual cleanup failures
-      }
-    }
-
+    const cleaned = cleanupStaleTempEntriesSync(tempBase);
     if (cleaned > 0) {
-      console.log(`[conversion] startup cleanup: removed ${cleaned} stale temp directories`);
+      console.log(`[conversion] startup cleanup: removed ${cleaned} stale temp entr${cleaned === 1 ? 'y' : 'ies'}`);
     }
   } catch (err) {
     console.warn('[conversion] startup cleanup failed:', err.message);

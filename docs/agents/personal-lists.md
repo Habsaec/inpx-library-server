@@ -78,3 +78,5 @@ A SQLite write lock when saving a reading goal or creating or editing a shelf pr
 - SQLite UTC timestamps (`YYYY-MM-DD HH:MM:SS`) are normalized to ISO UTC before `formatLocaleDate*`; profile member-since, Telegram-linked dates, admin-created dates, note dates (local `formatLocaleDateShort` instead of raw slice), and scan-schedule `ranAt` (normalized in `getScheduleLog`) now render in local time correctly. Regression: `test/sqlite-utc-dates.test.js`.
 
 - Recommendation pools are invalidated by admin duplicate mutation routes (delete/auto-clean/unsuppress/unsuppress-all) and by `updateBookMetadata`; mutation routes and book edit broadcast `settings-changed` so peer workers drop their pools too. A read-only duplicate scan must NOT invalidate recommendation pools or schedule prewarm. Regression: `test/recommendations-admin-invalidation.test.js`.
+
+- Reading-time `recordReadingTime` clamps each heartbeat against the whole user/day sum (24 h cap), not just the same book row; extra books cannot store hidden seconds or report nonzero `addedSeconds` once the day is full. Regression: `test/reading-time.test.js`.

@@ -74,16 +74,24 @@ export function createReadingTimeStore({ db }) {
     const beforeSeconds = Math.max(0, Math.floor(Number(db.prepare(
       'SELECT seconds FROM reading_time_daily WHERE username = ? AND book_id = ? AND day = ?'
     ).get(cleanUser, cleanBook, cleanDay)?.seconds) || 0));
+    /* The 24 h limit belongs to the user's calendar day, not to one book row: clamp against the
+       sum of all that day's rows so a second book cannot add time after the day is full. */
+    const dayTotal = Math.max(0, Number(db.prepare(
+      'SELECT COALESCE(SUM(seconds), 0) AS total FROM reading_time_daily WHERE username = ? AND day = ?'
+    ).get(cleanUser, cleanDay)?.total) || 0);
+    const remainingDay = Math.max(0, MAX_READING_TIME_DAY_SEC - dayTotal);
+    const addSeconds = Math.min(sec, remainingDay);
+    if (addSeconds <= 0) return 0;
     db.prepare(`
       INSERT INTO reading_time_daily(username, book_id, day, seconds, updated_at)
       VALUES(?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(username, book_id, day) DO UPDATE SET
         seconds = MIN(86400, seconds + excluded.seconds),
         updated_at = CURRENT_TIMESTAMP
-    `).run(cleanUser, cleanBook, cleanDay, sec);
+    `).run(cleanUser, cleanBook, cleanDay, addSeconds);
     // The daily cap may swallow part (or all) of this heartbeat — report what was stored.
     const storedBefore = Math.min(MAX_READING_TIME_DAY_SEC, beforeSeconds);
-    const storedAfter = Math.min(MAX_READING_TIME_DAY_SEC, beforeSeconds + sec);
+    const storedAfter = Math.min(MAX_READING_TIME_DAY_SEC, beforeSeconds + addSeconds);
     return Math.max(0, storedAfter - storedBefore);
   }
 

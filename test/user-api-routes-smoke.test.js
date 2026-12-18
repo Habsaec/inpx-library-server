@@ -13,6 +13,7 @@ import nodemailer from 'nodemailer';
 import { renderYearReviewBody } from '../src/templates/library/profile.js';
 import { initDb, db, setSmtpSettings, getUserYearReview, getUserStats } from '../src/db.js';
 import { registerUserApiRoutes } from '../src/routes/user-api.js';
+import { setDisabledDownloadFormats } from '../src/download-formats.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 
 const AUTHOR_NAME = 'пелевин,виктор,олегович';
@@ -211,6 +212,18 @@ test('user-api mutation, shelf, favorites, pairing and validation routes work en
   assert.equal(sentBatch.spoolText, 'first volume');
   for (let i = 0; i < 100 && fs.existsSync(sentBatch.spoolPath); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(fs.existsSync(sentBatch.spoolPath), false, 'the temp attachment is removed after the send');
+  sentMails.length = 0;
+  setDisabledDownloadFormats(['epub2']);
+  try {
+    const fallbackBatch = await (await reqJson('POST', '/api/send-to-ereader/batch', { ids: ['s1:1'] })).json();
+    assert.equal(fallbackBatch.attached, 1, JSON.stringify(fallbackBatch));
+    const fallbackMail = sentMails[0];
+    assert.match(fallbackMail.mail.text, /\bTXT\b/i, 'mail body reports the actual fallback format');
+    assert.doesNotMatch(fallbackMail.mail.text, /EPUB2/i, 'mail body must not report the unavailable requested format');
+    assert.match(fallbackMail.mail.attachments[0].filename, /\.txt$/i);
+  } finally {
+    setDisabledDownloadFormats([]);
+  }
   assert.ok((await options()).sentAt);
   assert.equal((await send()).status, 200);
   assert.equal(

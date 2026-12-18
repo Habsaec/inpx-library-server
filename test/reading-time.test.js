@@ -191,3 +191,28 @@ test('device calendar handles midnight, fractional offsets and legacy requests',
     assert.equal(readingDay({ body: { utcOffsetMinutes } }, now), localDayString(now));
   }
 });
+
+test('reading time day cap applies across books of one user/day', () => {
+  initDb();
+  if (!db.prepare('SELECT 1 FROM users WHERE username = ?').get('rt_multi_cap')) {
+    createUser({ username: 'rt_multi_cap', password: 'Password1!', role: 'user' });
+  }
+  db.prepare('DELETE FROM reading_time_daily WHERE username = ?').run('rt_multi_cap');
+  const day = '2026-12-05';
+  for (let i = 0; i < 48; i += 1) recordReadingTime('rt_multi_cap', 'rt-multi-a', 1800, day);
+  assert.equal(getReadingTimeSummary('rt_multi_cap', { today: day }).todaySeconds, 86400);
+  assert.equal(recordReadingTime('rt_multi_cap', 'rt-multi-b', 600, day), 0,
+    'another book cannot add time after the user/day is already at 24 h');
+  assert.equal(recordReadingTime('rt_multi_cap', 'rt-multi-c', 1800, day), 0);
+  assert.equal(
+    Number(db.prepare('SELECT COALESCE(SUM(seconds), 0) AS total FROM reading_time_daily WHERE username = ? AND day = ?').get('rt_multi_cap', day).total),
+    86400,
+    'extra book rows must not store hidden seconds past the shared day cap'
+  );
+  const day2 = '2026-12-06';
+  for (let i = 0; i < 47; i += 1) recordReadingTime('rt_multi_cap', 'rt-multi-a', 1800, day2);
+  assert.equal(recordReadingTime('rt_multi_cap', 'rt-multi-b', 1800, day2), 1800);
+  assert.equal(recordReadingTime('rt_multi_cap', 'rt-multi-c', 1800, day2), 0,
+    'remaining cap after the second book is zero');
+  assert.equal(getReadingTimeSummary('rt_multi_cap', { today: day2 }).todaySeconds, 86400);
+});

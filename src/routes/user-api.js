@@ -790,13 +790,19 @@ export function registerUserApiRoutes(app, deps) {
 
         const { transporter, senderEmail } = createSmtpTransport();
         const safeName = String(archiveName || 'books').replace(/[\\/:*?"<>|]+/g, '_').trim().slice(0, 100) || 'books';
+        /* resolveDownload may fall back per book (disabled/unavailable requested format, mixed
+           native formats); the mail body must describe the attachment that was actually sent. */
+        const actualFormats = [...new Set(attachedBooks
+          .map((item) => String(item.format || '').trim().toLowerCase())
+          .filter(Boolean))];
+        const attachmentFormat = actualFormats.map((value) => value.toUpperCase()).join(', ') || format.toUpperCase();
 
         try {
           await transporter.sendMail({
             from: senderEmail,
             to: ereaderEmail,
             subject: tp('api.email.batchSubject', { name: safeName, books: countLabel('book', attachments.length) }),
-            text: tp('api.email.batchBody', { name: safeName, count: attachments.length, format: format.toUpperCase() }),
+            text: tp('api.email.batchBody', { name: safeName, count: attachments.length, format: attachmentFormat }),
             attachments
           });
         } finally {
@@ -815,7 +821,8 @@ export function registerUserApiRoutes(app, deps) {
           requested,
           skipped,
           to: ereaderEmail,
-          format
+          format: actualFormats.join(', ') || format,
+          requestedFormat: format
         });
         res.json({
           ok: true,

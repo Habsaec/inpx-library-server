@@ -35,3 +35,6 @@ Scope: turning a catalog book into a downloadable or mailed file
 - Batch ZIP downloads record each successfully appended book via `recordUserDownload` and invalidate recommendations once after the archive finalizes; missing/skipped books are not recorded. Regression: `test/download-routes-smoke.test.js`.
 
 - Batch history is derived from actual archiver `entry` events (book id mapped by entry name), so lazily skipped/missing files are never recorded; the per-batch inserts run in one SQLite transaction and recommendation invalidation still runs if that transaction fails.
+
+- Batch send-to-ereader mail body/log use the actual attached format(s) from `attachedBooks` (e.g. fallback `FB2`/mixed `FB2, EPUB2`), not the requested format when `resolveDownload` falls back; the log also carries `requestedFormat`.
+- Startup/periodic data/tmp cleanup covers all owned prefixes (`job-`, `email-batch-`, `inpx-zip-`, `inpx-cover-`, `fbc-update-`, `cssdump-`, `cfgcheck-`, `cfgcur-`) and stale `portable-restore-*.gz` files; unknown entries and `.restore-*` rollback dirs are left alone. Exported `cleanupStaleTempEntriesSync` is unit-tested in `test/temp-cleanup-prefixes.test.js`.
