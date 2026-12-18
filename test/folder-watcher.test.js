@@ -34,6 +34,8 @@ test('isRelevantWatchName keeps books, archives and directories, drops temp/cove
   assert.equal(isRelevantWatchName('J.R.R. Tolkien', { isDirectory: true, eventType: 'change' }), false,
     'a parent-directory change caused by a child cover write must not trigger a full scan');
   assert.equal(isRelevantWatchName('J.R.R. Tolkien', { isMissing: true }), true, 'removal of a dotted directory is relevant');
+  assert.equal(isRelevantWatchName('Author.md', { isMissing: true }), true, 'a removed directory named like a markdown file is still relevant');
+  assert.equal(isRelevantWatchName('Author.json', { isMissing: true }), true, 'extension alone must not classify a missing directory as metadata');
   assert.equal(isRelevantWatchName('x.part', { isMissing: true }), false, 'temporary files stay irrelevant when missing');
   for (const name of ['Thumbs.db', 'desktop.ini', 'readme.md', 'metadata.json', 'book.fb2~']) {
     assert.equal(isRelevantWatchName(name, { isMissing: true }), false, `routine metadata deletion stays ignored: ${name}`);

@@ -182,6 +182,11 @@ test('folder watcher reacts to cover.jpg with lightweight invalidation and no fu
     assert.equal(coverEvents[0].count, 1);
     assert.equal(db.prepare('SELECT 1 FROM book_details_cache WHERE book_id = ?').get(bookId), undefined);
     assert.deepEqual(reindexCalls, [], 'cover change must not trigger full reindex');
+
+    fs.unlinkSync(path.join(watched, 'cover.jpg'));
+    assert.ok(await waitFor(() => coverEvents.length > 1, 8000), 'cover deletion invalidation fires');
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    assert.deepEqual(reindexCalls, [], 'cover deletion must not trigger full reindex');
   } finally {
     stopFolderWatcher();
     if (bookId) {

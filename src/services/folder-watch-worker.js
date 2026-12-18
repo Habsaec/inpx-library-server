@@ -17,7 +17,9 @@ const BOOK_EXTENSIONS = new Set([
 const COVER_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp']);
 /* Extensions that stay irrelevant when a missing path cannot be stat'ed (e.g. its deletion event). */
 const IGNORED_MISSING_EXTENSIONS = new Set(['part', 'tmp', 'temp', 'crdownload', 'download', 'swp', 'swo', 'bak', 'lock', '~']);
-const NON_BOOK_METADATA_EXTENSIONS = new Set(['db', 'sqlite', 'ini', 'md', 'json', 'log', 'yml', 'yaml', 'xml', 'nfo', 'url', 'lnk', 'cfg', 'conf', 'csv', 'html', 'htm', 'js', 'css', 'map']);
+/* Only exact routine companion names are noise: a directory like `Author.md` must still be
+   recognized when it is moved out and only a missing rename event remains. */
+const NON_BOOK_METADATA_BASENAMES = new Set(['thumbs.db', 'desktop.ini', 'readme.md', 'metadata.json', 'metadata.db', 'metadata.db-journal', '.ds_store']);
 const COALESCE_MS = 1000;
 
 const CALIBRE_DB_NAMES = new Set(['metadata.db', 'metadata.db-journal']);
@@ -40,7 +42,7 @@ export function isRelevantWatchName(filename, { isDirectory = false, isMissing =
   if (dot === 0) return false;
   const ext = name.slice(dot + 1).toLowerCase();
   if (BOOK_EXTENSIONS.has(ext)) return true;
-  if (!isMissing || IGNORED_MISSING_EXTENSIONS.has(ext) || NON_BOOK_METADATA_EXTENSIONS.has(ext) || name.endsWith('~')) return false;
+  if (!isMissing || IGNORED_MISSING_EXTENSIONS.has(ext) || NON_BOOK_METADATA_BASENAMES.has(name.toLowerCase()) || name.endsWith('~')) return false;
   /* A removed/renamed dotted directory has no stat and an unknown "extension": treat it as a
      possible directory unless it is a known temp/metadata file (guarded above). */
   return true;
@@ -68,7 +70,6 @@ if (!isMainThread && parentPort) {
       const eventType = String(_eventType || '');
       let isDirectory = false;
       let isMissing = false;
-      let coverEvent = false;
       if (!calibre) {
         const rel = String(filename ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
         if (rel) {
@@ -79,7 +80,6 @@ if (!isMainThread && parentPort) {
           } catch { isMissing = true; }
         }
         if (!isDirectory && isRelevantCoverWatchName(filename)) {
-          coverEvent = true;
           if (rel) pendingCoverFiles.add(rel);
           if (!coverPending) {
             coverPending = true;
@@ -90,10 +90,10 @@ if (!isMainThread && parentPort) {
               if (files.length) post({ type: 'cover', files });
             }, COALESCE_MS);
           }
-          if (!(isMissing && eventType === 'rename')) return;
+          return;
         }
       }
-      if ((!coverEvent && !relevant(filename, { isDirectory, isMissing, eventType })) || pending) return;
+      if (!relevant(filename, { isDirectory, isMissing, eventType }) || pending) return;
       pending = true;
       setTimeout(() => {
         pending = false;
