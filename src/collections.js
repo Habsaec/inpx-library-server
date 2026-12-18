@@ -17,6 +17,10 @@ import { createSortKey, getBooksByIds } from './inpx.js';
 import { getUserHomeLayout, orderCollections } from './home-layout.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+db.function('collection_author_matches', { deterministic: true }, (authors, keysText) => {
+  const keys = String(keysText || '').split('\u0001').filter(Boolean);
+  return authorMatches(keys, authors) ? 1 : 0;
+});
 const BUNDLED_DIR = path.join(__dirname, '..', 'collections');
 
 export const COLLECTION_ITEMS_MAX = 1000;
@@ -382,14 +386,22 @@ function authorMatches(keys, bookAuthors) {
 
 const TITLE_PREFIX_FALLBACK_CAP = 300;
 const TITLE_PREFIX_PAGE = 300;
-const TITLE_CLEAN_CANDIDATE_CAP = 1000;
+const TITLE_EXACT_CANDIDATE_CAP = 100;
 let _titleStmts = new Map();
 
 function authorFilterSql(keys, prefix = '') {
-  const authors = `${prefix}authors`;
-  return keys.length
-    ? ` AND (${keys.map(() => `instr(REPLACE(REPLACE(lower_unicode(${authors}), 'ё', 'е'), 'х', 'г'), ?) > 0`).join(' OR ')})`
-    : '';
+  return keys.length ? ` AND collection_author_matches(${prefix}authors, ?) = 1` : '';
+}
+
+function authorParams(keys) {
+  return keys.length ? [keys.join('\u0001')] : [];
+}
+
+function scoreOrderSql(cyrillic) {
+  return `ORDER BY ${cyrillic ? "(CASE WHEN lower(COALESCE(lang, '')) IN ('ru', 'rus') THEN 1 ELSE 0 END) DESC," : ''}
+    CAST(COALESCE(lib_rate, 0) AS REAL) DESC,
+    (CASE WHEN lower(COALESCE(ext, '')) = 'fb2' THEN 1 ELSE 0 END) DESC,
+    length(title) ASC`;
 }
 
 function cachedTitleStmt(cacheKey, sql) {
@@ -403,37 +415,40 @@ function cachedTitleStmt(cacheKey, sql) {
 }
 
 /**
- * Full exact-title candidates via the title_sort index. Independent of title_search stems, so
- * exact targets are found even behind thousands of prefix/exact decoys; the SQL author condition
- * is a superset of authorMatches and is re-checked in JS.
+ * Full exact-title candidates via title_sort. The SQL author function has the same surname-stem
+ * semantics as authorMatches (no first-name false positives), and candidates are score-ordered
+ * with a small cap: the best plain/clean candidates are always included without loading 1000s.
  */
-function findExactTitleCandidates(cleanedTitle, keys) {
+function findExactTitleCandidates(cleanedTitle, keys, cyrillic) {
   const key = createSortKey(cleanedTitle);
   if (!key) return [];
   const authorFilter = authorFilterSql(keys);
   const stmt = cachedTitleStmt(
-    `exact:${keys.length}`,
+    `exact:${keys.length}:${cyrillic ? 'c' : 'n'}`,
     `SELECT id, title, authors, lang, lib_rate AS libRate, ext
      FROM active_books
-     WHERE title_sort = ?${authorFilter}`,
+     WHERE title_sort = ?${authorFilter}
+     ${scoreOrderSql(cyrillic)}
+     LIMIT ${TITLE_EXACT_CANDIDATE_CAP}`,
   );
-  return stmt.all(key, ...keys);
+  return stmt.all(key, ...authorParams(keys));
 }
 
 /** Exact by cleanTitle(book title), e.g. list "Дюна" vs book "Дюна: роман". */
-function findCleanTitleCandidates(cleanedTitle, keys) {
+function findCleanTitleCandidates(cleanedTitle, keys, cyrillic) {
   const key = createSortKey(cleanedTitle);
   if (!key) return [];
   const authorFilter = authorFilterSql(keys);
   const stmt = cachedTitleStmt(
-    `clean:${keys.length}`,
+    `clean:${keys.length}:${cyrillic ? 'c' : 'n'}`,
     `SELECT id, title, authors, lang, lib_rate AS libRate, ext
      FROM active_books
      WHERE title_sort >= ? AND title_sort < ?
        AND (instr(title, ':') > 0 OR instr(title, '(') > 0 OR instr(title, '[') > 0)${authorFilter}
-     LIMIT ${TITLE_CLEAN_CANDIDATE_CAP}`,
+     ${scoreOrderSql(cyrillic)}
+     LIMIT ${TITLE_EXACT_CANDIDATE_CAP}`,
   );
-  return stmt.all(`${key} `, `${key} \uFFFF`, ...keys);
+  return stmt.all(`${key} `, `${key} \uFFFF`, ...authorParams(keys));
 }
 
 /** Old first-page prefix fallback: first 300 same-title books in indexed title_search order. */
@@ -449,7 +464,7 @@ function findPrefixCandidatePage(cleanedTitle, keys) {
      ORDER BY title_search
      LIMIT ${TITLE_PREFIX_PAGE}`,
   );
-  return stmt.all(key, `${key}\uFFFF`, ...keys);
+  return stmt.all(key, `${key}\uFFFF`, ...authorParams(keys));
 }
 
 /** The list title is cleaned ("Дюна: роман" → "Дюна"), the book title is not: "Мастер и Маргарита": статья ≠ the novel. */
@@ -488,8 +503,8 @@ export function matchCollectionItem(author, title) {
     }
   };
   try {
-    collect(findExactTitleCandidates(cleaned, keys), false);
-    collect(findCleanTitleCandidates(cleaned, keys), false);
+    collect(findExactTitleCandidates(cleaned, keys, cyrillic), false);
+    collect(findCleanTitleCandidates(cleaned, keys, cyrillic), false);
     if (exactMatches.length) return best(exactMatches);
     collect(findPrefixCandidatePage(cleaned, keys), true);
     return exactMatches.length ? best(exactMatches) : (prefixFallback.length ? best(prefixFallback) : null);
