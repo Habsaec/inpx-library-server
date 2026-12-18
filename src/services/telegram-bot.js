@@ -42,7 +42,7 @@ import {
   setCachedCoverThumb,
   getDiskCachedCoverThumb,
   setDiskCachedCoverThumb,
-  coverThumbCacheKey,
+  coverTelegramCacheKey,
   normalizeBookImageForClient,
 } from './cover.js';
 import { logSystemEvent } from './system-events.js';
@@ -824,7 +824,7 @@ function withPresentationLimit(fn) {
 }
 
 async function loadBookPresentation(book) {
-  const thumbKey = coverThumbCacheKey(book.id);
+  const thumbKey = coverTelegramCacheKey(book.id);
   let cover = getCachedCoverThumb(thumbKey);
   if (!cover?.data?.length) {
     cover = await getDiskCachedCoverThumb(thumbKey);

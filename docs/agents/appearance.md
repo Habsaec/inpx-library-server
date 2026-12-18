@@ -64,4 +64,4 @@ Catalog edition counts and the sent flag are part of the HTML card cache key. Fu
 
 - `clearCoverThumbDiskCache()` also clears the `_createdThumbDirs` memo; peer workers reset thumbnail memory and directory memo on `settings-changed`, so later disk writes recreate directories instead of silently failing after an admin cover-settings save.
 
-- Telegram `loadBookPresentation` reads/writes cover thumbnails through `coverThumbCacheKey(book.id)` like the web route and tone loader, so the settings-versioned memory/disk cache stays shared.
+- Telegram `loadBookPresentation` keeps full-size normalized covers under its own `coverTelegramCacheKey` (`id#tg`): it must not share the settings-versioned web thumbnail key (which holds 220×320 resized thumbs). `invalidateCoverThumbCaches` clears raw, versioned and Telegram keys.

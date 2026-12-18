@@ -309,7 +309,6 @@ export function invalidateDuplicatesCache() {
   _duplicatesStore.clearCache();
   _searchStore.clearBrowseTotalMemo();
   _listsStore.clearAuthorsTotalMemo();
-  invalidateAllRecommendations();
 }
 
 /**

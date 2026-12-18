@@ -12,9 +12,13 @@ import {
 } from '../../inpx.js';
 import { asyncHandler } from '../../utils/async-handler.js';
 import { safePage } from '../../utils/safe-int.js';
+import { invalidateAllRecommendations } from '../../services/recommendations.js';
 
 export function registerAdminDuplicatesRoutes(app, { operationsState, getCachedStats, renderAdminDuplicates, broadcastSettingsChanged = null }) {
-  const broadcastInvalidation = () => { try { broadcastSettingsChanged?.(); } catch { /* peers refresh lazily */ } };
+  const broadcastInvalidation = () => {
+    invalidateAllRecommendations();
+    try { broadcastSettingsChanged?.(); } catch { /* peers refresh lazily */ }
+  };
   function serializeDupCleanProgress() {
     const running = Boolean(operationsState.dupCleanRunning);
     const p = operationsState.dupCleanProgress || {};

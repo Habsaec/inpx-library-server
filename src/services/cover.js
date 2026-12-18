@@ -247,13 +247,19 @@ export function coverThumbCacheKey(bookId, hd = false) {
   return `${key}${hd ? '#hd' : ''}#v${getCoverWidth()}x${getCoverHeight()}q${getCoverQuality()}`;
 }
 
+/** Telegram sends full-size normalized covers, not resized thumbnails — keep its cache separate. */
+export function coverTelegramCacheKey(bookId) {
+  const key = String(bookId || '').trim();
+  return key ? `${key}#tg` : '';
+}
+
 export function invalidateCoverThumbCaches(bookId) {
   const key = String(bookId || '').trim();
   if (!key) return;
   deleteCoverTone(key); // the color / placeholder came from this cover
 
   /* Legacy raw keys (tests/manual cache writes) plus current and in-memory old settings variants. */
-  const keys = new Set([key, `${key}#hd`, coverThumbCacheKey(key, false), coverThumbCacheKey(key, true)]);
+  const keys = new Set([key, `${key}#hd`, coverThumbCacheKey(key, false), coverThumbCacheKey(key, true), coverTelegramCacheKey(key)]);
   for (const k of [...coverThumbCache.keys()]) {
     if (k.startsWith(`${key}#v`) || k.startsWith(`${key}#hd#v`)) keys.add(k);
   }

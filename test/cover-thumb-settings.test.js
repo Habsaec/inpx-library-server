@@ -12,7 +12,8 @@ import { stopQueryWorker } from '../src/services/query-pool.js';
 import { getSharp } from '../src/services/sharp-loader.js';
 import {
   coverThumbCacheKey, clearCoverThumbMemoryCache, invalidateCoverThumbCaches,
-  clearCoverThumbDiskCache, setDiskCachedCoverThumb, getDiskCachedCoverThumb
+  clearCoverThumbDiskCache, setDiskCachedCoverThumb, getDiskCachedCoverThumb,
+  coverTelegramCacheKey, getCachedCoverThumb, setCachedCoverThumb
 } from '../src/services/cover.js';
 
 const BOOK_ID = 'cover-settings-book-1';
@@ -139,4 +140,17 @@ test('clearCoverThumbDiskCache forgets created directory memo so later disk writ
   setDiskCachedCoverThumb(key, 'image/webp', Buffer.from('second-write'));
   assert.ok(await poll(true), 'a write after clearing the whole disk cache still works');
   await clearCoverThumbDiskCache();
+});
+
+test('Telegram full-size cover cache uses a separate key from web thumbnails and is invalidated', () => {
+  initDb();
+  const bookId = 'cover-tg-separate-key';
+  const webKey = coverThumbCacheKey(bookId);
+  const tgKey = coverTelegramCacheKey(bookId);
+  assert.notEqual(tgKey, webKey, 'Telegram must not read or overwrite resized web thumbnails');
+  setCachedCoverThumb(tgKey, 'image/webp', Buffer.from('full-size-cover'));
+  assert.equal(getCachedCoverThumb(webKey), null);
+  assert.equal(getCachedCoverThumb(tgKey)?.data.toString(), 'full-size-cover');
+  invalidateCoverThumbCaches(bookId);
+  assert.equal(getCachedCoverThumb(tgKey), null, 'book invalidation also drops the Telegram cover cache');
 });
