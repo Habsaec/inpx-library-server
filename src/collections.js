@@ -382,6 +382,9 @@ function authorMatches(keys, bookAuthors) {
 
 const TITLE_CANDIDATE_PAGE = 300;
 const TITLE_PREFIX_FALLBACK_CAP = 300;
+/* Exact-title candidates behind decoys need a few pages, but a huge prefix-title range must not
+   be scanned end-to-end (old behaviour was one 300-row window; this is a bounded 4x improvement). */
+const TITLE_CANDIDATE_MAX_PAGES = 4;
 let _stmtTitleCandidatesByAuthorCount = new Map();
 
 /**
@@ -405,7 +408,7 @@ function findTitleCandidatePage(cleanedTitle, keys, offset) {
       SELECT id, title, authors, lang, lib_rate AS libRate, ext
       FROM active_books
       WHERE title_search >= ? AND title_search < ?${authorFilter}
-      ORDER BY title_search, id
+      ORDER BY title_search
       LIMIT ? OFFSET ?
     `);
     if (_stmtTitleCandidatesByAuthorCount.size > 16) _stmtTitleCandidatesByAuthorCount = new Map();
@@ -442,6 +445,7 @@ export function matchCollectionItem(author, title) {
 
   const prefixFallback = [];
   let offset = 0;
+  let pageIndex = 0;
   for (;;) {
     let rows = [];
     try {
@@ -451,23 +455,17 @@ export function matchCollectionItem(author, title) {
     }
     if (!rows.length) break;
     const exactMatches = [];
-    let pageHasExactTitles = false;
     for (const book of rows) {
       const kind = titleMatchKind(wanted, book.title);
-      if (!kind) continue;
-      if (kind === 'exact') pageHasExactTitles = true;
-      if (!authorMatches(keys, book.authors)) continue;
+      if (!kind || !authorMatches(keys, book.authors)) continue;
       if (kind === 'exact') exactMatches.push({ book, kind });
       else if (offset < TITLE_PREFIX_FALLBACK_CAP) prefixFallback.push({ book, kind });
     }
     // An exact author match wins over every prefix candidate; stop before paging the rest.
     if (exactMatches.length) return best(exactMatches);
-    /* Exact titles sort at the start of the title_search range; once a page contains only
-       prefix matches (or no title match at all) later pages are prefix fallback too — never
-       page through a 20k "Дюна. Том N" range just to keep the first-page fallback. */
-    if (!pageHasExactTitles) break;
     offset += rows.length;
-    if (rows.length < TITLE_CANDIDATE_PAGE) break;
+    pageIndex += 1;
+    if (rows.length < TITLE_CANDIDATE_PAGE || pageIndex >= TITLE_CANDIDATE_MAX_PAGES) break;
   }
   return prefixFallback.length ? best(prefixFallback) : null;
 }

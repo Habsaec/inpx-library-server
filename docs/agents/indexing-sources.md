@@ -69,3 +69,5 @@ Hardening: filename metadata takes a year only from an explicit trailing `[YYYY]
 - Full (non-incremental) folder and Calibre reindex snapshot the old source book ids before the FK-off delete and call `invalidateCoverThumbCaches(id)` for each, so stale disk cover thumbnails, in-memory thumbnails and `cover_tones` rows are dropped when a book/cover was re-read (folder ids by path and Calibre ids by uuid usually stay the same). Regression: `test/full-reindex-cover-cache.test.js`.
 
 - Full folder/Calibre reindex invalidates old cover caches in bulk (`invalidateCoverThumbCachesMany`): one chunked `cover_tones` delete, one memory sweep, cached settings; `invalidateIndexedCatalog`/`invalidateCoverDependentCaches` clear process-local cover-tone `_known/_missing` state on all cluster workers so tones regenerate after a reindex handled by a peer.
+
+- `invalidateCoverThumbCachesMany` wipes the derived disk thumb cache directory once and sweeps only affected memory entries when a full reindex has >1000 old ids, avoiding 5*N unlink promises (hundreds of MB / seconds); small batches keep per-key unlink.

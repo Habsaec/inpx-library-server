@@ -54,3 +54,38 @@ test('admin users JSON backup round-trips favorites waiting for an unindexed cat
     db.prepare('DELETE FROM series_catalog WHERE name = ?').run(series);
   }
 });
+
+test('pending favorite names resolve via author display name and canonical series key', () => {
+  initDb();
+  const user = 'ubufav_display_user';
+  const authorName = 'ubufavcanonical,author';
+  const authorDisplay = 'Ubufav Display Author';
+  const seriesCanonical = 'ubufav война и мир';
+  const seriesPending = 'Ubufav Война и мир';
+  try { deleteUser(user); } catch { /* absent */ }
+  db.prepare('DELETE FROM authors WHERE name = ?').run(authorName);
+  db.prepare('DELETE FROM series_catalog WHERE name = ?').run(seriesCanonical);
+  try {
+    importUsersBackup({
+      version: 1,
+      users: [{
+        username: user,
+        passwordHash: hashPassword('UbufavPass1!'),
+        role: 'user',
+        favoriteAuthors: [authorDisplay],
+        favoriteSeries: [seriesPending],
+      }],
+    });
+    db.prepare('INSERT INTO authors (name, display_name, sort_name, search_name, book_count) VALUES (?, ?, ?, ?, 1)')
+      .run(authorName, authorDisplay, 'ubufav display author', 'ubufav display author');
+    db.prepare('INSERT INTO series_catalog (name, display_name, sort_name, search_name, book_count) VALUES (?, ?, ?, ?, 1)')
+      .run(seriesCanonical, seriesPending, seriesCanonical, seriesCanonical);
+    resolvePendingFavorites(user);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM favorite_authors fa JOIN authors a ON a.id = fa.author_id WHERE fa.username = ? AND a.name = ?').get(user, authorName).n, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM favorite_series fs JOIN series_catalog s ON s.id = fs.series_id WHERE fs.username = ? AND s.name = ?').get(user, seriesCanonical).n, 1);
+  } finally {
+    deleteUser(user);
+    db.prepare('DELETE FROM authors WHERE name = ?').run(authorName);
+    db.prepare('DELETE FROM series_catalog WHERE name = ?').run(seriesCanonical);
+  }
+});

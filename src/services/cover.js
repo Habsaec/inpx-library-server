@@ -251,6 +251,17 @@ function coverThumbVariant() {
   return `v${getCoverWidth()}x${getCoverHeight()}q${getCoverQuality()}`;
 }
 
+function coverThumbKeyBelongsTo(k, idSet) {
+  let base = k;
+  if (base.endsWith('#tg')) base = base.slice(0, -3);
+  else {
+    const versioned = /^(.*?)(?:#hd)?#v\d+x\d+q\d+$/.exec(base);
+    if (versioned) base = versioned[1];
+    else if (base.endsWith('#hd')) base = base.slice(0, -3);
+  }
+  return idSet.has(base);
+}
+
 /** Telegram sends full-size normalized covers, not resized thumbnails — keep its cache separate. */
 export function coverTelegramCacheKey(bookId) {
   const key = String(bookId || '').trim();
@@ -266,6 +277,22 @@ export function invalidateCoverThumbCachesMany(bookIds) {
   const ids = [...new Set((bookIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
   if (!ids.length) return;
   deleteCoverTones(ids);
+  const idSet = new Set(ids);
+  /* A full source reindex can pass 100k+ ids. Per-key unlink promises would create 5*N fs
+     operations and hundreds of MB of pending promises; wipe the derived disk cache once and
+     sweep memory by id instead. */
+  if (ids.length > 1000) {
+    for (const k of [...coverThumbCache.keys()]) {
+      if (!coverThumbKeyBelongsTo(k, idSet)) continue;
+      const cached = coverThumbCache.get(k);
+      if (cached) coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (cached.bytes || 0));
+      coverThumbCache.delete(k);
+    }
+    _createdThumbDirs.clear();
+    try { fs.rmSync(COVER_THUMB_DISK_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
+    coverThumbDiskReady = false;
+    return;
+  }
   const variant = coverThumbVariant();
   const keys = new Set();
   for (const key of ids) {
@@ -275,17 +302,9 @@ export function invalidateCoverThumbCachesMany(bookIds) {
     keys.add(`${key}#hd#${variant}`);
     keys.add(coverTelegramCacheKey(key));
   }
-  const idSet = new Set(ids);
   for (const k of [...coverThumbCache.keys()]) {
     if (keys.has(k)) continue;
-    let base = k;
-    if (base.endsWith('#tg')) base = base.slice(0, -3);
-    else {
-      const versioned = /^(.*?)(?:#hd)?#v\d+x\d+q\d+$/.exec(base);
-      if (versioned) base = versioned[1];
-      else if (base.endsWith('#hd')) base = base.slice(0, -3);
-    }
-    if (idSet.has(base)) keys.add(k);
+    if (coverThumbKeyBelongsTo(k, idSet)) keys.add(k);
   }
   let diskDirReady = false;
   for (const k of keys) {

@@ -43,3 +43,5 @@ Scope: the user's own ordering of the catalog
 - Collection matching (`matchCollectionItem`) no longer loses an exact author + title behind >300 same-title books: `findTitleCandidatePage` filters candidates by a SQL author-key superset (same lower-case / ё→е / х≈г normalisation, still verified in JS by `authorMatches`) and pages until an exact match is found; the 300 cap applies only to the prefix (non-exact) fallback. Regression: `test/curated-collections.test.js`: «matching resolves an exact author/title behind more than 300 same-title books».
 
 - Collection title matching pages exact-title candidates by author superset until the real author match, but stops paging once a page has no exact-title rows (prefix fallback stays capped to the first page) — no full scan of huge prefix-title ranges.
+
+- Collection candidate paging keeps the indexed `ORDER BY title_search` order (no id tie-break that forced a TEMP B-TREE) and is bounded to at most 4 pages (1200 rows): exact-title matches behind a few hundred decoys are found, while multi-thousand prefix-title ranges are not scanned end-to-end.
