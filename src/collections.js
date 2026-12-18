@@ -382,6 +382,7 @@ function authorMatches(keys, bookAuthors) {
 
 const TITLE_PREFIX_FALLBACK_CAP = 300;
 const TITLE_PREFIX_PAGE = 300;
+const TITLE_CLEAN_CANDIDATE_CAP = 1000;
 let _titleStmts = new Map();
 
 function authorFilterSql(keys, prefix = '') {
@@ -423,15 +424,14 @@ function findExactTitleCandidates(cleanedTitle, keys) {
 function findCleanTitleCandidates(cleanedTitle, keys) {
   const key = createSortKey(cleanedTitle);
   if (!key) return [];
-  const authorFilter = authorFilterSql(keys, 'b.');
+  const authorFilter = authorFilterSql(keys);
   const stmt = cachedTitleStmt(
     `clean:${keys.length}`,
-    `SELECT b.id, b.title, b.authors, b.lang, b.lib_rate AS libRate, b.ext
-     FROM books b
-     LEFT JOIN sources s ON s.id = b.source_id
-     WHERE b.title_sort >= ? AND b.title_sort < ? AND b.deleted = 0
-       AND (b.source_id IS NULL OR s.enabled = 1)
-       AND (instr(b.title, ':') > 0 OR instr(b.title, '(') > 0 OR instr(b.title, '[') > 0)${authorFilter}`,
+    `SELECT id, title, authors, lang, lib_rate AS libRate, ext
+     FROM active_books
+     WHERE title_sort >= ? AND title_sort < ?
+       AND (instr(title, ':') > 0 OR instr(title, '(') > 0 OR instr(title, '[') > 0)${authorFilter}
+     LIMIT ${TITLE_CLEAN_CANDIDATE_CAP}`,
   );
   return stmt.all(`${key} `, `${key} \uFFFF`, ...keys);
 }
