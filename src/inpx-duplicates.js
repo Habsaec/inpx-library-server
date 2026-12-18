@@ -96,6 +96,64 @@ const DUP_LOSER_ROWS_SQL = `
 
 /* Every active book that belongs to at least one duplicate category (winners included).
    Used together with DUP_LOSER_ROWS_SQL: totalBooks - willDelete = number of logical groups. */
+/* One ranked pass over all three duplicate categories for the exact summary. Counting distinct
+   members and distinct rows with rn>1 yields the same totalBooks/willDelete as the separate
+   member + loser UNIONs, but runs each window scan once instead of twice. */
+const DUP_RANKED_SUMMARY_ROWS_SQL = `
+  SELECT id, CASE WHEN rn > 1 THEN 1 ELSE 0 END AS loser
+  FROM (
+    SELECT b.id, ROW_NUMBER() OVER (
+             PARTITION BY b.title_sort, COALESCE(b.author_sort, '')
+             ORDER BY ${DUP_RANK_ORDER_SQL}
+           ) AS rn
+    FROM active_books b
+    JOIN (
+      SELECT title_sort, COALESCE(author_sort, '') AS author_sort
+      FROM active_books
+      WHERE title_sort IS NOT NULL AND title_sort != ''
+      GROUP BY title_sort, COALESCE(author_sort, '')
+      HAVING COUNT(*) > 1
+    ) k ON k.title_sort = b.title_sort AND k.author_sort = COALESCE(b.author_sort, '')
+    WHERE b.title_sort IS NOT NULL AND b.title_sort != ''
+  ) ranked
+  UNION ALL
+  SELECT id, CASE WHEN rn > 1 THEN 1 ELSE 0 END AS loser
+  FROM (
+    SELECT b.id, ROW_NUMBER() OVER (
+             PARTITION BY b.lib_id, archive_stem(b.archive_name)
+             ORDER BY ${DUP_FORMAT_RANK_SQL.replace(/\bext\b/g, 'b.ext')} ASC,
+                      COALESCE(b.source_id, 0) DESC, COALESCE(b.size, 0) DESC, b.id DESC
+           ) AS rn
+    FROM active_books b
+    JOIN (
+      SELECT lib_id, archive_stem(archive_name) AS stem
+      FROM active_books
+      WHERE lib_id IS NOT NULL AND TRIM(lib_id) != ''
+      GROUP BY lib_id, stem
+      HAVING COUNT(*) > 1 AND COUNT(DISTINCT source_id) > 1
+    ) k ON k.lib_id = b.lib_id AND k.stem = archive_stem(b.archive_name)
+  ) ranked_lib
+  UNION ALL
+  SELECT id, CASE WHEN rn > 1 THEN 1 ELSE 0 END AS loser
+  FROM (
+    SELECT b.id, ROW_NUMBER() OVER (
+             PARTITION BY b.title_sort
+             ORDER BY ${DUP_FORMAT_RANK_SQL.replace(/\bext\b/g, 'b.ext')} ASC,
+                      COALESCE(b.source_id, 0) DESC, COALESCE(b.size, 0) DESC, b.id DESC
+           ) AS rn
+    FROM active_books b
+    JOIN (
+      SELECT title_sort
+      FROM active_books
+      WHERE title_sort IS NOT NULL AND title_sort != ''
+      GROUP BY title_sort
+      HAVING COUNT(*) = 2
+         AND COUNT(DISTINCT source_id) = 2
+         AND COUNT(DISTINCT COALESCE(author_sort, '')) > 1
+    ) k ON k.title_sort = b.title_sort
+  ) ranked_title
+`;
+
 const DUP_GROUP_MEMBER_ROWS_SQL = `
   SELECT a.id FROM active_books a
   JOIN (
@@ -183,8 +241,9 @@ export function createInpxDuplicatesStore({ readTimedCache, writeTimedCache }) {
       return value;
     }
     _stmtDupSummary ??= db.prepare(`
-      SELECT (SELECT COUNT(*) FROM (${DUP_GROUP_MEMBER_ROWS_SQL})) AS totalBooks,
-             (SELECT COUNT(*) FROM (${DUP_LOSER_ROWS_SQL})) AS willDelete
+      SELECT COUNT(DISTINCT id) AS totalBooks,
+             COUNT(DISTINCT CASE WHEN loser = 1 THEN id END) AS willDelete
+      FROM (${DUP_RANKED_SUMMARY_ROWS_SQL})
     `);
     /* Count exactly the rows autoCleanDuplicates will hide (the three categories UNION-deduped);
        totalBooks counts distinct books in those groups (winners included), so groups = books - losers. */
