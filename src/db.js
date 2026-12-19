@@ -2494,7 +2494,7 @@ export function ensureSchemaIndexes({ sync = false } = {}) {
         .catch((err) => console.warn('[boot] ANALYZE после индексов не удался:', err.message));
     } else if (booksIndexStatsMissing()) {
       console.log('[boot] Нет статистики индексов books — ANALYZE по индексам в фоне…');
-      analyzeBooksIndexesYielding()
+      analyzeDatabaseInMaintenanceWorker()
         .catch((err) => console.warn('[boot] ANALYZE индексов books не удался:', err.message));
     }
   };

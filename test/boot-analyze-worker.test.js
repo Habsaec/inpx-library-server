@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { initDb, db, ensureSchemaIndexes } from '../src/db.js';
+import { initDb, db, ensureSchemaIndexes, booksIndexStatsMissing } from '../src/db.js';
 import { runDbMaintenance, stopDbMaintenance } from '../src/services/db-maintenance.js';
 
 const hasAuthorsIndexStat = () => {
@@ -19,6 +19,32 @@ async function waitFor(check, timeoutMs = 10_000) {
   }
   return true;
 }
+
+test('boot ANALYZE of missing books planner stats also runs in the maintenance worker', async () => {
+  initDb();
+  ensureSchemaIndexes({ sync: true });
+  db.prepare("INSERT INTO books (id, title, deleted, source_id) VALUES ('boot-stats-book', 'Boot stats', 0, NULL)").run();
+  db.exec('ANALYZE');
+  db.prepare("DELETE FROM sqlite_stat1 WHERE tbl = 'books'").run();
+  assert.equal(booksIndexStatsMissing(), true);
+
+  const originalExec = db.exec.bind(db);
+  const blockingSqlOnMainThread = [];
+  db.exec = (sql) => {
+    if (/^\s*ANALYZE\b/i.test(String(sql))) blockingSqlOnMainThread.push(String(sql).slice(0, 80));
+    return originalExec(sql);
+  };
+  try {
+    ensureSchemaIndexes();
+    const analyzed = await waitFor(() => !booksIndexStatsMissing());
+    await runDbMaintenance('stats');
+    assert.equal(analyzed, true, 'missing books planner stats were rebuilt');
+    assert.deepEqual(blockingSqlOnMainThread, [],
+      'missing-stats ANALYZE must not run on the request-thread connection');
+  } finally {
+    db.exec = originalExec;
+  }
+});
 
 test('boot ANALYZE after creating schema indexes runs in the maintenance worker', async () => {
   initDb();
