@@ -50,6 +50,7 @@ export function opdsAcquisitions(book, meta = null) {
   const ext = String(book?.ext || 'fb2').toLowerCase();
   const dl = downloadBookPath(book.id, 'opds=1');
   const links = [];
+  const emittedFormats = new Set();
   const available = getAvailableDownloadFormats(book);
   const availableSet = new Set(available);
   if (ext === 'fb2') {
@@ -57,13 +58,18 @@ export function opdsAcquisitions(book, meta = null) {
        KOReader/FBReader trust the MIME and failed to open it. Keep the title, fix the payload. */
     if (availableSet.has('fb2zip')) {
       links.push({ href: `${dl}&format=fb2zip`, type: 'application/fb2+zip', title: 'FB2+ZIP' });
+      emittedFormats.add('fb2zip');
     }
-    if (availableSet.has('epub2')) links.push({ href: `${dl}&format=epub2`, type: 'application/epub+zip', title: 'EPUB' });
+    if (availableSet.has('epub2')) {
+      links.push({ href: `${dl}&format=epub2`, type: 'application/epub+zip', title: 'EPUB' });
+      emittedFormats.add('epub2');
+    }
     for (const format of available) {
       if (format === 'fb2zip' || format === 'epub2') continue;
       const type = OPDS_MIME_FOR_CONVERSION[format];
       if (!type) continue;
       links.push({ href: `${dl}&format=${format}`, type, title: FORMAT_LABELS[format] || format.toUpperCase() });
+      emittedFormats.add(format);
     }
   } else {
     const size = Number(meta?.size) || 0;
@@ -74,10 +80,13 @@ export function opdsAcquisitions(book, meta = null) {
         title: FORMAT_LABELS[ext] || ext.toUpperCase(),
         ...(size > 0 ? { length: size } : {}),
       });
+      emittedFormats.add(ext);
     }
   }
   for (const extra of getBookExtraAcquisitions(book)) {
+    if (emittedFormats.has(extra.format)) continue;
     links.push({ href: `${dl}&format=${extra.format}`, type: extra.mime, title: extra.label });
+    emittedFormats.add(extra.format);
   }
   return links;
 }

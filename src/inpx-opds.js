@@ -294,6 +294,7 @@ export function createInpxOpdsStore({
     if (!conf || !genre) return null;
     const prefixCond = prefixKey ? 'AND c.search_name >= ? AND c.search_name < ?' : '';
     const prefixParams = prefixKey ? [prefixKey, prefixKey + '\uffff'] : [];
+    const preferred = facet === 'authors' ? ` AND c.book_count > 0 AND ${preferredAuthorRowSql('c')}` : '';
     return {
       sql: `SELECT SUBSTR(c.search_name, 1, ?) AS prefix_val, COUNT(DISTINCT c.id) AS cnt
              FROM ${conf.table} c
@@ -301,7 +302,7 @@ export function createInpxOpdsStore({
              JOIN active_books b ON b.id = j.book_id
              JOIN book_genres bg ON bg.book_id = b.id
              JOIN genres_catalog gc ON gc.id = bg.genre_id AND gc.name IN (${genre.split(',').map(() => '?').join(',')})
-             WHERE c.search_name IS NOT NULL AND c.search_name <> '' ${prefixCond}
+             WHERE c.search_name IS NOT NULL AND c.search_name <> '' ${prefixCond}${preferred}
              GROUP BY prefix_val
              ORDER BY prefix_val`,
       params: [effectiveDepth, ...genre.split(',').map((g) => g.trim()), ...prefixParams]
@@ -387,7 +388,7 @@ export function createInpxOpdsStore({
          Cyrillic-first sorter below crashed with «Cannot read properties of null (reading 'charAt')». */
       sql = `SELECT SUBSTR(c.search_name, 1, ?) AS prefix_val, COUNT(*) AS cnt
              FROM ${conf.table} c
-             WHERE c.book_count > 0 AND c.search_name IS NOT NULL AND c.search_name <> '' ${prefixCond}
+             WHERE c.book_count > 0 AND c.search_name IS NOT NULL AND c.search_name <> '' ${prefixCond}${facet === 'authors' ? ` AND ${preferredAuthorRowSql('c')}` : ''}
              GROUP BY prefix_val
              ORDER BY prefix_val`;
       params = [effectiveDepth, ...prefixParams];

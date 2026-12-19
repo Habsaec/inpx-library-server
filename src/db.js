@@ -2648,6 +2648,7 @@ export const {
   removeBookFromShelf,
   getShelfBooks,
   getVisibleShelfBooks,
+  getVisibleShelfBooksCount,
   getBookShelves
 } = _shelvesStore;
 

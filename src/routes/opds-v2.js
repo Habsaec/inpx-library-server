@@ -16,7 +16,7 @@ import {
   getSeriesBooksOpds,
   opdsSearchAuthors,
   searchCatalog,
-  getBookmarks,
+  getBookmarksPage,
   getFavoriteAuthorsLight,
   getFavoriteSeriesLight,
   warmOpdsTitleQuery,
@@ -37,7 +37,7 @@ function opdsAuthorKey(name) {
   return resolveAuthorName(name) || name;
 }
 import {
-  getUserShelves, getSharedShelves, getVisibleShelfById, getVisibleShelfBooks
+  getUserShelves, getSharedShelves, getVisibleShelfById, getVisibleShelfBooks, getVisibleShelfBooksCount
 } from '../db.js';
 import { listSmartShelves, getSmartShelf, getSmartShelfBooks, warmSmartShelfTotals, warmSmartShelfPage } from '../smart-shelves.js';
 import { opdsPaging } from '../opds-common.js';
@@ -156,14 +156,17 @@ export function registerOpdsV2Routes(app, deps) {
   app.get('/opds/v2/user/bookmarks', requireOpdsAuth, asyncHandler(async (req, res) => {
     const username = req.user?.username;
     if (!username) return res.status(401).type(OPDS_JSON).send(JSON.stringify({ error: t('api.auth.unauthorized') }));
-    const items = getBookmarks(username, 'date');
+    const page = safePage(req.query.page);
+    const limit = 100;
+    const result = getBookmarksPage(username, { sort: 'date', page, pageSize: limit });
+    const items = result.items;
     await attachFlibustaAnnotationsFromShards(items);
     res.type(OPDS_JSON);
     res.send(renderOpds2PublicationsFeed(baseUrl(req), {
       title: t('opds.user.bookmarks'),
-      selfPath: '/opds/v2/user/bookmarks',
+      selfPath: req.originalUrl,
       items,
-      total: items.length
+      paging: opdsPaging(req.originalUrl, result.total, page, limit)
     }));
   }));
 
@@ -207,14 +210,17 @@ export function registerOpdsV2Routes(app, deps) {
     if (!Number.isFinite(shelfId) || shelfId < 1) return res.status(404).type(OPDS_JSON).send(JSON.stringify({ error: t('shelf.notFound') }));
     const shelf = getVisibleShelfById(shelfId, username);
     if (!shelf) return res.status(404).type(OPDS_JSON).send(JSON.stringify({ error: t('shelf.notFound') }));
-    const items = getVisibleShelfBooks(shelf.id, username);
+    const page = safePage(req.query.page);
+    const limit = 100;
+    const total = getVisibleShelfBooksCount(shelf.id, username);
+    const items = getVisibleShelfBooks(shelf.id, username, { limit, offset: (page - 1) * limit });
     await attachFlibustaAnnotationsFromShards(items);
     res.type(OPDS_JSON);
     res.send(renderOpds2PublicationsFeed(baseUrl(req), {
       title: shelf.name,
       selfPath: req.originalUrl,
       items,
-      total: items.length
+      paging: opdsPaging(req.originalUrl, total, page, limit)
     }));
   }));
 

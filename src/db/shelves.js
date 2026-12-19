@@ -30,6 +30,7 @@ export function createShelvesStore({ db }) {
   let _stmtRemoveBookFromShelf = null;
   let _stmtGetShelfBooks = null;
   let _stmtGetVisibleShelfBooks = null;
+  let _stmtGetVisibleShelfBooksCount = null;
 
   function getUserShelves(username) {
     _stmtGetUserShelves ??= db.prepare(`
@@ -154,7 +155,7 @@ export function createShelvesStore({ db }) {
     return _stmtGetShelfBooks.all(username, shelfId);
   }
 
-  function getVisibleShelfBooks(shelfId, username) {
+  function getVisibleShelfBooks(shelfId, username, { limit = 0, offset = 0 } = {}) {
     _stmtGetVisibleShelfBooks ??= db.prepare(`
       SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
              b.archive_name AS archiveName, sb.added_at AS addedAt
@@ -165,8 +166,24 @@ export function createShelvesStore({ db }) {
       )
       WHERE sb.shelf_id = ?
       ORDER BY sb.added_at DESC
+      LIMIT ? OFFSET ?
     `);
-    return _stmtGetVisibleShelfBooks.all(username, shelfId);
+    const safeLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : -1;
+    const safeOffset = Number.isFinite(Number(offset)) && Number(offset) > 0 ? Math.floor(Number(offset)) : 0;
+    return _stmtGetVisibleShelfBooks.all(username, shelfId, safeLimit, safeOffset);
+  }
+
+  function getVisibleShelfBooksCount(shelfId, username) {
+    _stmtGetVisibleShelfBooksCount ??= db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM shelf_books sb
+      JOIN active_books b ON b.id = sb.book_id
+      JOIN shelves s ON s.id = sb.shelf_id AND (
+        s.username = ? OR (s.is_shared = 1 AND EXISTS (SELECT 1 FROM users u WHERE u.username = s.username AND COALESCE(u.blocked, 0) = 0))
+      )
+      WHERE sb.shelf_id = ?
+    `);
+    return Number(_stmtGetVisibleShelfBooksCount.get(username, shelfId)?.count) || 0;
   }
 
   function getBookShelves(username, bookId) {
@@ -184,6 +201,7 @@ export function createShelvesStore({ db }) {
     _stmtGetSharedShelves = null;
     _stmtGetShelfBooks = null;
     _stmtGetVisibleShelfBooks = null;
+    _stmtGetVisibleShelfBooksCount = null;
   }
 
   return {
@@ -200,6 +218,7 @@ export function createShelvesStore({ db }) {
     removeBookFromShelf,
     getShelfBooks,
     getVisibleShelfBooks,
+    getVisibleShelfBooksCount,
     getBookShelves,
     resetStatements
   };
