@@ -272,15 +272,27 @@ export function invalidateCoverThumbCaches(bookId) {
   invalidateCoverThumbCachesMany([bookId]);
 }
 
+const ASYNC_UNLINK_CHUNK_SIZE = 64;
+
+async function unlinkCoverThumbKeysAsync(keys) {
+  for (let i = 0; i < keys.length; i += ASYNC_UNLINK_CHUNK_SIZE) {
+    const chunk = keys.slice(i, i + ASYNC_UNLINK_CHUNK_SIZE);
+    await Promise.all(chunk.map((key) => fs.promises.unlink(coverThumbDiskPath(key)).catch(() => {})));
+    if (i + ASYNC_UNLINK_CHUNK_SIZE < keys.length) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+}
+
 /** Bulk version for full-source reindex: one tone DELETE batch, one memory sweep, cached settings once. */
 export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = true } = {}) {
   const ids = [...new Set((bookIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
-  if (!ids.length) return;
+  if (!ids.length) return Promise.resolve();
   deleteCoverTones(ids);
   const idSet = new Set(ids);
   /* A full source reindex can pass 100k+ ids. Per-key unlink promises would create 5*N fs
-     operations and hundreds of MB of pending promises; wipe the derived disk cache once and
-     sweep memory by id instead. */
+     operations and hundreds of MB of pending promises; swap the derived disk cache directory
+     out of the way and remove it asynchronously so the event loop is never stalled. */
   if (ids.length > 1000 && clearGlobalDiskDir) {
     for (const k of [...coverThumbCache.keys()]) {
       if (!coverThumbKeyBelongsTo(k, idSet)) continue;
@@ -288,44 +300,43 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
       if (cached) coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (cached.bytes || 0));
       coverThumbCache.delete(k);
     }
-    try { fs.rmSync(COVER_THUMB_DISK_DIR, { recursive: true, force: true }); } catch { /* ignore */ }
     resetCoverThumbDiskDirState();
-    return;
+    const staleDir = `${COVER_THUMB_DISK_DIR}.stale-${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      fs.renameSync(COVER_THUMB_DISK_DIR, staleDir);
+      return fs.promises.rm(staleDir, { recursive: true, force: true }).catch(() => {});
+    } catch (err) {
+      if (err?.code === 'ENOENT') return Promise.resolve();
+      return fs.promises.rm(COVER_THUMB_DISK_DIR, { recursive: true, force: true }).catch(() => {});
+    }
   }
   if (ids.length > 1000) {
     /* Incremental INPX re-read of a large .inp: remove only this archive's thumbnails instead of
-       wiping the shared disk cache for other sources. A memory sweep plus synchronous existence
-       checks avoid hundreds of thousands of pending unlink promises. */
+       wiping the shared disk cache for other sources. Memory sweep is synchronous; disk unlinks
+       run in bounded async chunks yielding between batches so the event loop stays responsive. */
     const variant = coverThumbVariant();
-    const oldVariantKeys = [];
+    const keys = [];
+    const seenKeys = new Set();
+    const addKey = (key) => {
+      if (!key || seenKeys.has(key)) return;
+      seenKeys.add(key);
+      keys.push(key);
+    };
     for (const k of [...coverThumbCache.keys()]) {
       if (!coverThumbKeyBelongsTo(k, idSet)) continue;
-      oldVariantKeys.push(k);
+      addKey(k);
       const cached = coverThumbCache.get(k);
       if (cached) coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (cached.bytes || 0));
       coverThumbCache.delete(k);
     }
-    let diskDirReady = false;
-    const unlinkIfPresent = (key) => {
-      try {
-        if (!diskDirReady) {
-          ensureCoverThumbDiskDir();
-          diskDirReady = true;
-        }
-        const diskPath = coverThumbDiskPath(key);
-        if (fs.existsSync(diskPath)) fs.unlinkSync(diskPath);
-      } catch { /* ignore */ }
-    };
-    for (const key of oldVariantKeys) unlinkIfPresent(key);
     for (const id of ids) {
-      unlinkIfPresent(id);
-      unlinkIfPresent(`${id}#hd`);
-      unlinkIfPresent(`${id}#${variant}`);
-      unlinkIfPresent(`${id}#hd#${variant}`);
-      const telegramKey = coverTelegramCacheKey(id);
-      if (telegramKey) unlinkIfPresent(telegramKey);
+      addKey(id);
+      addKey(`${id}#hd`);
+      addKey(`${id}#${variant}`);
+      addKey(`${id}#hd#${variant}`);
+      addKey(coverTelegramCacheKey(id));
     }
-    return;
+    return unlinkCoverThumbKeysAsync(keys).catch(() => {});
   }
   const variant = coverThumbVariant();
   const keys = new Set();

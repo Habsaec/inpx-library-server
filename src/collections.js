@@ -388,7 +388,6 @@ function authorMatches(keys, bookAuthors) {
   return keys.some((key) => words.some((w) => (key.length >= 5 ? w.startsWith(key) : w === key)));
 }
 
-const TITLE_PREFIX_FALLBACK_CAP = 300;
 const TITLE_PREFIX_PAGE = 300;
 const TITLE_EXACT_CANDIDATE_CAP = 100;
 let _titleStmts = new Map();

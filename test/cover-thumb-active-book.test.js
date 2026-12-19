@@ -126,7 +126,40 @@ test('large non-global cover invalidation removes only supplied ids from disk ca
   }
   assert.equal((await getDiskCachedCoverThumb(keepKey))?.data?.toString(), 'keep-thumb');
   const ids = Array.from({ length: 1001 }, (_, i) => `cover86-drop-${i}`);
-  invalidateCoverThumbCachesMany(ids, { clearGlobalDiskDir: false });
+  setCachedCoverThumb(dropKey, 'image/webp', Buffer.from('drop-mem'));
+  const done = invalidateCoverThumbCachesMany(ids, { clearGlobalDiskDir: false });
+  assert.equal(getCachedCoverThumb(dropKey), null, 'supplied id memory thumb removed synchronously');
+  await done;
   assert.equal(await getDiskCachedCoverThumb(dropKey), null, 'supplied id disk thumb removed');
   assert.equal((await getDiskCachedCoverThumb(keepKey))?.data?.toString(), 'keep-thumb', 'unrelated source thumb survives');
+});
+
+test('large global cover invalidation clears disk cache asynchronously and allows new writes', async (t) => {
+  initDb();
+  t.after(async () => {
+    clearCoverThumbMemoryCache();
+    await clearCoverThumbDiskCache();
+  });
+  const oldKey = coverThumbCacheKey('cover87-old-0');
+  setDiskCachedCoverThumb(oldKey, 'image/webp', Buffer.from('old-thumb'));
+  for (let i = 0; i < 100; i += 1) {
+    if ((await getDiskCachedCoverThumb(oldKey))?.data?.length) break;
+    await sleep(10);
+  }
+  assert.equal((await getDiskCachedCoverThumb(oldKey))?.data?.toString(), 'old-thumb');
+
+  const ids = Array.from({ length: 1001 }, (_, i) => `cover87-old-${i}`);
+  setCachedCoverThumb(oldKey, 'image/webp', Buffer.from('old-mem'));
+  const done = invalidateCoverThumbCachesMany(ids, { clearGlobalDiskDir: true });
+  assert.equal(getCachedCoverThumb(oldKey), null, 'memory thumb cleared synchronously');
+  await done;
+  assert.equal(await getDiskCachedCoverThumb(oldKey), null, 'old disk thumb removed');
+
+  const freshKey = coverThumbCacheKey('cover87-fresh');
+  setDiskCachedCoverThumb(freshKey, 'image/webp', Buffer.from('fresh-thumb'));
+  for (let i = 0; i < 100; i += 1) {
+    if ((await getDiskCachedCoverThumb(freshKey))?.data?.length) break;
+    await sleep(10);
+  }
+  assert.equal((await getDiskCachedCoverThumb(freshKey))?.data?.toString(), 'fresh-thumb', 'new writes succeed after global invalidation');
 });
