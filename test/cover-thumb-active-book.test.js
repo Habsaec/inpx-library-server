@@ -195,3 +195,36 @@ test('large global cover invalidation clears disk cache asynchronously and allow
   }
   assert.equal((await getDiskCachedCoverThumb(freshKey))?.data?.toString(), 'fresh-thumb', 'new writes succeed after global invalidation');
 });
+
+test('deferred cover thumb writes are dropped if a subsequent invalidation or clear runs before flush', async (t) => {
+  initDb();
+  t.after(async () => {
+    clearCoverThumbMemoryCache();
+    await clearCoverThumbDiskCache();
+  });
+
+  const bookId = 'cover-deferred-purge-1';
+  const key = coverThumbCacheKey(bookId);
+
+  const inv1 = invalidateCoverThumbCachesMany([bookId]);
+  setDiskCachedCoverThumb(key, 'image/webp', Buffer.from('stale-deferred-1'));
+  const inv2 = invalidateCoverThumbCachesMany([bookId]);
+  await Promise.all([inv1, inv2]);
+  await sleep(25);
+  assert.equal(
+    await getDiskCachedCoverThumb(key),
+    null,
+    'deferred write queued before second invalidation must not be flushed to disk'
+  );
+
+  const inv3 = invalidateCoverThumbCachesMany([bookId]);
+  setDiskCachedCoverThumb(key, 'image/webp', Buffer.from('stale-deferred-2'));
+  const cleared = clearCoverThumbDiskCache();
+  await Promise.all([inv3, cleared]);
+  await sleep(25);
+  assert.equal(
+    await getDiskCachedCoverThumb(key),
+    null,
+    'deferred write queued before clearCoverThumbDiskCache must not be flushed to disk'
+  );
+});

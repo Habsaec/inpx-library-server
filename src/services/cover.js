@@ -348,6 +348,12 @@ async function unlinkCoverThumbKeysAsync(keys) {
   }
 }
 
+function purgeDeferredCoverThumbWrites(idSet) {
+  for (const k of _deferredCoverThumbWrites.keys()) {
+    if (coverThumbKeyBelongsTo(k, idSet)) _deferredCoverThumbWrites.delete(k);
+  }
+}
+
 /** Bulk version for full-source reindex: one tone DELETE batch, one memory sweep, cached settings once. */
 export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = true } = {}) {
   const ids = [...new Set((bookIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
@@ -359,6 +365,7 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
      operations and hundreds of MB of pending promises; swap the derived disk cache directory
      out of the way and remove it asynchronously so the event loop is never stalled. */
   if (ids.length > 1000 && clearGlobalDiskDir) {
+    _deferredCoverThumbWrites.clear();
     for (const k of [...coverThumbCache.keys()]) {
       if (!coverThumbKeyBelongsTo(k, idSet)) continue;
       const cached = coverThumbCache.get(k);
@@ -407,6 +414,7 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
       addKey(`${id}#hd#${variant}`);
       addKey(coverTelegramCacheKey(id));
     }
+    purgeDeferredCoverThumbWrites(idSet);
     markCoverThumbInvalidation(ids);
     return unlinkCoverThumbKeysAsync(keys)
       .catch(() => {})
@@ -426,6 +434,7 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
     if (coverThumbKeyBelongsTo(k, idSet)) keys.add(k);
   }
   let diskDirReady = false;
+  purgeDeferredCoverThumbWrites(idSet);
   markCoverThumbInvalidation(ids);
   const removals = [];
   for (const k of keys) {
@@ -449,6 +458,7 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
 export async function clearCoverThumbDiskCache() {
   _coverThumbInvalidationVersion += 1;
   _coverThumbDiskResetCount += 1;
+  _deferredCoverThumbWrites.clear();
   resetCoverThumbDiskDirState();
   try {
     await fs.promises.rm(COVER_THUMB_DISK_DIR, { recursive: true, force: true });
