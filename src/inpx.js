@@ -52,7 +52,11 @@ import {
   CATALOG_LANG_KIND,
 } from './db.js';
 import { languageFilterClause, resolveContentLangFilter } from './user-content-langs.js';
-import { resolvePendingFavorites } from './services/pending-favorites.js';
+import {
+  resolvePendingFavorites,
+  resolvePendingFavoritesForAuthors,
+  resolvePendingFavoritesForSeries
+} from './services/pending-favorites.js';
 import { queryAsync } from './services/query-pool.js';
 import { appendStemmedSearchTokens, expandSearchTokenVariants } from './search-stem.js';
 import { filterSearchContentTokens, normalizeLookalikeSortKey } from './search-normalize.js';
@@ -2507,6 +2511,8 @@ export function updateBookMetadata(bookId, { title, authors, series, seriesNo, g
   const keywordsSearchVal = createSortKey(keywordsNorm);
 
   const doUpdate = db.transaction(() => {
+    const touchedAuthorRows = [];
+    let touchedSeriesRow = null;
     // 1. Update books table
     db.prepare(`
       UPDATE books SET
@@ -2543,7 +2549,7 @@ export function updateBookMetadata(bookId, { title, authors, series, seriesNo, g
         sort_name = excluded.sort_name,
         search_name = excluded.search_name
     `);
-    const selectAuthorId = db.prepare('SELECT id FROM authors WHERE name = ?');
+    const selectAuthorRow = db.prepare('SELECT id, name, display_name FROM authors WHERE name = ?');
     const linkBookAuthor = db.prepare('INSERT OR IGNORE INTO book_authors(book_id, author_id) VALUES(?, ?)');
     for (const token of authorTokens) {
       const key = token.toLowerCase();
@@ -2551,8 +2557,9 @@ export function updateBookMetadata(bookId, { title, authors, series, seriesNo, g
       const sortName = createSortKey(authorSortKey(token));
       const searchName = authorSearchName(token);
       upsertAuthor.run(key, displayName, sortName, searchName);
-      const authorRow = selectAuthorId.get(key);
+      const authorRow = selectAuthorRow.get(key);
       if (authorRow) {
+        touchedAuthorRows.push(authorRow);
         linkBookAuthor.run(String(bookId), authorRow.id);
       }
     }
@@ -2569,8 +2576,9 @@ export function updateBookMetadata(bookId, { title, authors, series, seriesNo, g
         VALUES(?, ?, ?, ?)
         ON CONFLICT(name) DO NOTHING
       `).run(seriesKey, displayName, sortName, searchName);
-      const seriesRow = db.prepare('SELECT id FROM series_catalog WHERE name = ?').get(seriesKey);
+      const seriesRow = db.prepare('SELECT id, name, display_name FROM series_catalog WHERE name = ?').get(seriesKey);
       if (seriesRow) {
+        touchedSeriesRow = seriesRow;
         db.prepare('INSERT OR IGNORE INTO book_series(book_id, series_id, series_no) VALUES(?, ?, ?)').run(String(bookId), seriesRow.id, seriesNoNorm);
       }
     }
@@ -2615,11 +2623,14 @@ export function updateBookMetadata(bookId, { title, authors, series, seriesNo, g
         series_index = excluded.series_index,
         sort_date = excluded.sort_date
     `).run(dedupKey, String(bookId), titleSortVal, authorSortVal, seriesSortVal, seriesIndexVal, String(bookId));
+    return { touchedAuthorRows, touchedSeriesRow };
   });
 
-  doUpdate();
+  const { touchedAuthorRows, touchedSeriesRow } = doUpdate();
   // A metadata edit may have just created the author / series row a pending favorite waits for.
-  resolvePendingFavorites();
+  // Resolve only those touched catalog rows instead of scanning the whole catalog on every edit.
+  resolvePendingFavoritesForAuthors(touchedAuthorRows);
+  if (touchedSeriesRow) resolvePendingFavoritesForSeries([touchedSeriesRow]);
   /* Инвалидируем in-memory runtime-кеши (facetBooksCache, authorGroupedCache, etc.) —
      иначе админ после edit видит на странице автора/серии прежнюю выборку
      из кеша TTL=60s и думает, что edit ничего не изменил. clearPageDataCache()
