@@ -45,6 +45,8 @@ before(async () => {
   add('col-kill', 'Убить пересмешника', 'Ли,Харпер,:');
   add('col-kill-wrong', 'Убить пересмешника', 'Лившиц,Иван,:');
   add('col-chairs', 'Двенадцать стульев', 'Петров,Евгений,Петрович:Ильф,Илья,Арнольдович:');
+  add('col-punct-hyphen', 'A-B', 'Херберт,Фрэнк,:');
+  add('col-punct-bracket', 'A [B] C', 'Херберт,Фрэнк,:');
 
   const app = express();
   app.use(express.json());
@@ -84,6 +86,13 @@ test('matchCollectionItem: exact title, surname stem, no first-name / patronymic
   assert.equal(matchCollectionItem('Илья Ильф, Евгений Петров', 'Двенадцать стульев')?.id, 'col-chairs');
   assert.equal(matchCollectionItem('Лев Толстой', 'Мастер и Маргарита'), null, 'author must match');
   assert.equal(matchCollectionItem('Кто-то', 'Нет такой книги'), null);
+});
+
+test('matchCollectionItem finds exact titles across punctuation and removed bracketed words', () => {
+  assert.equal(matchCollectionItem('Фрэнк Герберт', 'A B')?.id, 'col-punct-hyphen');
+  assert.equal(matchCollectionItem('Фрэнк Герберт', 'A-B')?.id, 'col-punct-hyphen');
+  assert.equal(matchCollectionItem('Фрэнк Герберт', 'A [B] C')?.id, 'col-punct-bracket');
+  assert.equal(matchCollectionItem('Фрэнк Герберт', 'A C')?.id, 'col-punct-bracket');
 });
 
 test('import → match → list / get with read counts; disable and delete', async () => {

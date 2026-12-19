@@ -455,6 +455,35 @@ function findCleanTitleCandidates(cleanedTitle, wanted, keys, cyrillic) {
   return stmt.all(`${key} `, `${key} \uFFFF`, wanted, ...authorParams(keys));
 }
 
+/**
+ * Last exact-title lookup when createSortKey(title) is not a prefix of createSortKey(cleanedTitle):
+ * e.g. a hyphen (`A-B` vs `A B`) or a bracketed middle word removed by cleanTitle
+ * (`A [B] C` → `A C`). FTS tokenizes punctuation the same way normalizeText does, then the
+ * deterministic SQL function applies the exact same predicate as titleMatchKind.
+ */
+function findFtsExactTitleCandidates(wanted, keys, cyrillic) {
+  const tokens = wanted.split(' ').filter(Boolean);
+  if (!tokens.length) return [];
+  const match = `title_search : (${tokens.map((token) => `"${token.replace(/"/g, '""')}"`).join(' AND ')})`;
+  const authorFilter = authorFilterSql(keys, 'b.');
+  const stmt = cachedTitleStmt(
+    `fts-exact:${keys.length}:${cyrillic ? 'c' : 'n'}`,
+    `SELECT b.id, b.title, b.authors, b.lang, b.lib_rate AS libRate, b.ext
+     FROM books_fts
+     JOIN active_books b ON b.id = books_fts.id
+     WHERE books_fts MATCH ?
+       AND collection_title_exact(b.title, ?) = 1${authorFilter}
+     ${scoreOrderSql(cyrillic)}
+     LIMIT ${TITLE_EXACT_CANDIDATE_CAP}`,
+  );
+  try {
+    return stmt.all(match, wanted, ...authorParams(keys));
+  } catch {
+    /* FTS can be dirty/rebuilding: keep the indexed lookup fallback available. */
+    return [];
+  }
+}
+
 /** Old first-page prefix fallback: first 300 same-title books in indexed title_search order. */
 function findPrefixCandidatePage(cleanedTitle, keys) {
   const key = createSortKey(cleanedTitle);
@@ -509,6 +538,9 @@ export function matchCollectionItem(author, title) {
   try {
     collect(findExactTitleCandidates(cleaned, keys, cyrillic), false);
     collect(findCleanTitleCandidates(cleaned, wanted, keys, cyrillic), false);
+    if (!exactMatches.length) {
+      collect(findFtsExactTitleCandidates(wanted, keys, cyrillic), false);
+    }
     if (exactMatches.length) return best(exactMatches);
     collect(findPrefixCandidatePage(cleaned, keys), true);
     return exactMatches.length ? best(exactMatches) : (prefixFallback.length ? best(prefixFallback) : null);
