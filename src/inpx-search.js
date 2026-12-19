@@ -1114,19 +1114,29 @@ function invalidateBrowseTotalMemoForUser(username) {
       }
 
       const tBrowseItems = Date.now();
-      const pageQuery = browsePageQuery({
-        pageFrom, listOrderBy, lang, langs, pageSize, offset,
-        pageWhere: groupEditions ? `${pageWhere} ${pageWhere ? 'AND' : 'WHERE'} ${editionLeader(projectionFresh, whereSql)}` : pageWhere,
-        pageParams: groupEditions ? [...pageParams, ...gfParams] : pageParams
-      });
-      // a page prepared on the query worker (`warmBrowsePage`) is taken once, otherwise it is read here
-      const items = (takeBrowsePageMemo(pageQuery.key) || db.prepare(pageQuery.sql).all(...pageQuery.params))
-        .map(mapBookListRow);
-
-      attachSeriesListsToBooks(items);
+      const canFlip = mode === 'exact' && !memoStale && total >= 0;
+      const flip = resolveTailFlip(offset, pageSize, total, canFlip);
+      let items;
+      if (flip.empty) {
+        items = [];
+      } else {
+        const pageQuery = browsePageQuery({
+          pageFrom,
+          listOrderBy: flip.reversed ? reverseOrderSql(listOrderBy) : listOrderBy,
+          lang, langs,
+          pageSize: flip.limit,
+          offset: flip.offset,
+          pageWhere: groupEditions ? `${pageWhere} ${pageWhere ? 'AND' : 'WHERE'} ${editionLeader(projectionFresh, whereSql)}` : pageWhere,
+          pageParams: groupEditions ? [...pageParams, ...gfParams] : pageParams
+        });
+        // a page prepared on the query worker (`warmBrowsePage`) is taken once, otherwise it is read here
+        const rawRows = takeBrowsePageMemo(pageQuery.key) || db.prepare(pageQuery.sql).all(...pageQuery.params);
+        items = (flip.reversed ? rawRows.slice().reverse() : rawRows).map(mapBookListRow);
+        attachSeriesListsToBooks(items);
+      }
       const tBrowseEnd = Date.now();
       if (tBrowseEnd - tBrowse >= SLOW_SEARCH_LOG_MS) {
-        logSlowSearchSteps('browse', `${browseBooksView}${memoHit ? ' memo' : ''}${whereSql ? ' ' + whereSql.replace(/\s+/g, ' ').slice(0, 120) : ''}`,
+        logSlowSearchSteps('browse', `${browseBooksView}${memoHit ? ' memo' : ''} sort=${sort} offset=${offset}${groupEditions ? ' ed' : ''}${flip.reversed ? ' rev' : ''}${whereSql ? ' ' + whereSql.replace(/\s+/g, ' ').slice(0, 120) : ''}`,
           [['total', tBrowseItems - tBrowse], ['items', tBrowseEnd - tBrowseItems]]);
       }
       return { total: mode === 'omit' ? items.length : total, items };
@@ -2088,6 +2098,29 @@ function invalidateBrowseTotalMemoForUser(username) {
   }
   const _browseTotalInflight = new Map();
 
+  /** Flip every ASC/DESC in a total-order expression so SQLite walks the same B-tree index backwards. */
+  function reverseOrderSql(orderSql) {
+    return String(orderSql || '').replace(/\b(ASC|DESC)\b/gi, (m) => (m.toUpperCase() === 'ASC' ? 'DESC' : 'ASC'));
+  }
+
+  /**
+   * When total is exact and offset is in the second half of the result set, walk from the tail
+   * of the same index with reversed ORDER BY and reverse the 24 rows in JS.
+   */
+  function resolveTailFlip(offset, pageSize, total, canFlip) {
+    if (!canFlip || total < 0) return { empty: false, reversed: false, limit: pageSize, offset };
+    if (offset >= total) return { empty: true, reversed: false, limit: 0, offset: 0 };
+    if (total > 0 && offset > Math.floor(total / 2)) {
+      return {
+        empty: false,
+        reversed: true,
+        limit: Math.min(pageSize, total - offset),
+        offset: Math.max(0, total - offset - pageSize)
+      };
+    }
+    return { empty: false, reversed: false, limit: pageSize, offset };
+  }
+
   /** ORDER BY of a plain browse page (see the sidecar note in `searchBooks`). */
   function browseListOrderBy(sort, order) {
     return sort === 'recent' && enabledSourcesHaveMixedSidecarFlag()
@@ -2131,23 +2164,32 @@ function invalidateBrowseTotalMemoForUser(username) {
   async function warmBrowsePage({
     query = '', genre = '', genreMode = 'or', letter = '', lang = '', langs = null,
     format = '', year = 0, minRate = 0, hasSeries = null, hideReadUser = '',
-    sort = 'title', order = '', page = 1, pageSize = 24
+    sort = 'title', order = '', page = 1, pageSize = 24, groupEditions = false
   } = {}) {
     try {
       if (String(prepareSearchQueryInput(query) || '').trim()) return;
       const projectionFresh = isActiveBooksProjectionFresh();
+      const browseBooksView = projectionFresh ? 'catalog_active_books' : 'active_books';
       const letterNorm = String(letter || '').trim().toLowerCase();
       const extraFilters = buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser });
       const genreFilter = buildGenreFilterSql(genre, genreMode);
       const offset = (Math.max(1, Math.floor(Number(page) || 1)) - 1) * pageSize;
       const { whereSql, params } = browseWhere(genreFilter, letterNorm, extraFilters);
+      const memoKey = `${groupEditions ? 'ed:' : ''}${browseBooksView}|${whereSql}|${JSON.stringify(params)}`;
+      const memoHit = _browseTotalMemo.get(memoKey);
+      const memoFresh = Boolean(memoHit) && (Date.now() - memoHit.at) < PAGE_CACHE_TTL_MS;
+      const flip = resolveTailFlip(offset, pageSize, memoHit?.total ?? -1, memoFresh);
+      if (flip.empty) return;
       const driven = genreFilter ? genreDrivenBrowse(genre, genreMode, projectionFresh, letterNorm, extraFilters, offset) : null;
+      const baseWhere = driven ? driven.whereSql : whereSql;
+      const baseParams = driven ? driven.params : params;
+      const listOrderBy = browseListOrderBy(sort, order);
       const pageQuery = browsePageQuery({
         pageFrom: driven ? driven.from : browseSource(projectionFresh),
-        pageWhere: driven ? driven.whereSql : whereSql,
-        pageParams: driven ? driven.params : params,
-        listOrderBy: browseListOrderBy(sort, order),
-        lang, langs, pageSize, offset
+        pageWhere: groupEditions ? `${baseWhere} ${baseWhere ? 'AND' : 'WHERE'} ${editionLeader(projectionFresh, whereSql)}` : baseWhere,
+        pageParams: groupEditions ? [...baseParams, ...params] : baseParams,
+        listOrderBy: flip.reversed ? reverseOrderSql(listOrderBy) : listOrderBy,
+        lang, langs, pageSize: flip.limit, offset: flip.offset
       });
       const hit = _browsePageMemo.get(pageQuery.key);
       if (hit && Date.now() - hit.at < BROWSE_PAGE_MEMO_TTL_MS) return;

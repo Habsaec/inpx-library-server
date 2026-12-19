@@ -29,6 +29,7 @@ import {
   resolveSeriesCatalogName,
   searchCatalog,
   warmBrowseTotal,
+  warmBrowsePage,
   listSearchGenresAsync,
   searchOverview,
   listSearchGenres,
@@ -202,6 +203,9 @@ export function registerBrowseApiRoutes(app) {
     const cacheKey = `api:catalog:v4:${field}:${sort}:${order}:${genre}:${genreMode}:${letter}:${lang}:${contentLangCacheKey(effectiveContentLangs(username))}:${format}:${year}:${minRate}:${hasSeries}:${query}:p${page}:s${pageSize}:r:${hideReadUser}`;
     if (isBookField) {
       await warmBrowseTotal({ groupEditions: true, query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser });
+      if ((page - 1) * pageSize >= 2400) {
+        await warmBrowsePage({ groupEditions: true, query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser, sort, order, page, pageSize });
+      }
     }
     const result = getCachedPageData(
       cacheKey,

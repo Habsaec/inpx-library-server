@@ -69,6 +69,7 @@ import {
   recordReadingHistory,
   searchCatalog,
   warmBrowseTotal,
+  warmBrowsePage,
   getAlphaIndex,
   ALPHA_INDEX_MAX_DEPTH,
   listEntitiesByGenreAsync,
@@ -335,6 +336,9 @@ export function registerLibraryRoutes(app, deps) {
     // the filtered total is counted on the query worker, not on the event loop
     if (isBookField) {
       await warmBrowseTotal({ groupEditions: true, query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser });
+      if ((page - 1) * pageSize >= 2400) {
+        await warmBrowsePage({ groupEditions: true, query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser, sort, order, page, pageSize });
+      }
     }
     const cachedCatalog = getCachedPageData(cacheKey, () => searchCatalog({
       groupEditions: true,
