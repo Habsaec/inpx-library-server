@@ -56,6 +56,17 @@ test('book-level library routes work against a real FB2 in a folder source', asy
     ) VALUES (?, 'Route Book', 'Tester,Route', 'sf', '', '', 'route book', 'tester route', '', 0,
       'route book', 'tester route', '', 'sf', '', 'route-book', '', ?, 'rb1', 0, 'fb2', '2026-11-01', 'en', '', 0, ?)
   `).run(BOOK_ID, Buffer.byteLength(FB2), SOURCE_ID);
+  const scopedBookId = `${SOURCE_ID}:legacy\u0000main.inp\u0000book\u0000fb2`;
+  const legacyScopedId = `${SOURCE_ID}:legacy\uFFFDmain.inp\uFFFDbook\uFFFDfb2`;
+  db.prepare('DELETE FROM books WHERE id = ?').run(scopedBookId);
+  db.prepare(`
+    INSERT INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort, series_sort, series_index,
+      title_search, authors_search, series_search, genres_search, keywords_search,
+      file_name, archive_name, size, lib_id, deleted, ext, date, lang, keywords, lib_rate, source_id
+    ) VALUES (?, 'Route Book Legacy', 'Tester,Route', 'sf', '', '', 'route book legacy', 'tester route', '', 0,
+      'route book legacy', 'tester route', '', 'sf', '', 'route-book', '', ?, 'rb-legacy', 0, 'fb2', '2026-11-01', 'en', '', 0, ?)
+  `).run(scopedBookId, Buffer.byteLength(FB2), SOURCE_ID);
 
   const app = express();
   app.use(express.json());
@@ -79,6 +90,7 @@ test('book-level library routes work against a real FB2 in a folder source', asy
     server.close();
     stopQueryWorker();
     db.prepare('DELETE FROM books WHERE id = ?').run(BOOK_ID);
+    db.prepare('DELETE FROM books WHERE id = ?').run(scopedBookId);
     db.prepare('DELETE FROM sources WHERE id = ?').run(SOURCE_ID);
     fs.rmSync(folder, { recursive: true, force: true });
   });
@@ -108,6 +120,15 @@ test('book-level library routes work against a real FB2 in a folder source', asy
     body: JSON.stringify({ ids: [BOOK_ID, 'missing-book-id'] })
   });
   assert.equal(batch.status, 200);
+  const batchLegacy = await fetch(`${base}/api/books/details-batch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: [legacyScopedId] })
+  });
+  assert.equal(batchLegacy.status, 200);
+  const legacyItems = (await batchLegacy.json()).items;
+  assert.match(String(legacyItems[legacyScopedId]?.annotation || ''), /An annotation for the route test/);
+  assert.equal(legacyItems[legacyScopedId]?.coverAvailable, true);
 
   // Raw content streams the original file
   const content = await fetch(`${base}/api/books/${id}/content`);

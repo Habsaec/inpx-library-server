@@ -263,11 +263,12 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
         return apiFail(res, 400, ApiErrorCode.VALIDATION, 'too many ids (max 200)');
       }
 
-      const booksMap = getBooksByIds(ids);
+      const canonicalById = new Map(ids.map((id) => [id, normalizeBookId(id)]));
+      const booksMap = getBooksByIds([...new Set(canonicalById.values())]);
       const items = {};
       await asyncMapLimit(ids, 6, async (id) => {
         try {
-          const book = booksMap.get(id);
+          const book = booksMap.get(canonicalById.get(id));
           if (!book) return;
           const details = await getDetails(book);
           items[id] = {

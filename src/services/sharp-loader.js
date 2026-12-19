@@ -14,8 +14,8 @@ import { config } from '../config.js';
  */
 
 let _sharp = null;
-let _loadAttempted = false;
 let _available = false;
+let _loadPromise = null;
 
 /**
  * Возвращает функцию sharp либо null, если обработка обложек отключена
@@ -23,23 +23,18 @@ let _available = false;
  * @returns {Promise<Function|null>}
  */
 export async function getSharp() {
-  if (_loadAttempted) {
+  if (_loadPromise) return _loadPromise;
+  _loadPromise = (async () => {
+    if (!config.coverProcessingEnabled) return null;
+    try {
+      const mod = await import('sharp');
+      _sharp = mod.default;
+      _available = true;
+    } catch (err) {
+      _available = false;
+      console.warn('[cover] sharp недоступен — обработка обложек отключена:', err.message);
+    }
     return _available ? _sharp : null;
-  }
-  _loadAttempted = true;
-
-  if (!config.coverProcessingEnabled) {
-    return null;
-  }
-
-  try {
-    const mod = await import('sharp');
-    _sharp = mod.default;
-    _available = true;
-  } catch (err) {
-    _available = false;
-    console.warn('[cover] sharp недоступен — обработка обложек отключена:', err.message);
-  }
-
-  return _available ? _sharp : null;
+  })();
+  return _loadPromise;
 }
