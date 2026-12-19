@@ -138,6 +138,10 @@ export function listEnabledContentLangs() {
 
 /** Raw spellings of lower-case codes, for an index-friendly `lang IN (...)`. */
 function expandLangSpellings(codes) {
+  /* An empty selection cannot expand to any spelling. Avoid loading the cache: its
+     GROUP BY over the whole books table is expensive and used to run at boot merely
+     to warm the unfiltered home sections. */
+  if (!codes.length) return [];
   let raws;
   try {
     raws = enabledRawLangs();

@@ -47,6 +47,29 @@ test('languageFilterClause builds SQL and matches nothing outside the saved set'
   assert.deepEqual(languageFilterClause('b.lang', 'de', ['ru']), { where: '0', params: [] });
 });
 
+test('an empty language filter does not scan all book languages', () => {
+  initDb();
+  clearEnabledContentLangCache();
+  const originalPrepare = db.prepare;
+  const preparedSql = [];
+  db.prepare = function (sql) {
+    preparedSql.push(String(sql));
+    return originalPrepare.call(this, sql);
+  };
+  try {
+    assert.equal(languageFilterClause('b.lang', '', []), null);
+    assert.equal(languageFilterClause('b.lang', '', null), null);
+  } finally {
+    db.prepare = originalPrepare;
+    clearEnabledContentLangCache();
+  }
+  assert.equal(
+    preparedSql.some((sql) => /\bFROM\s+books\b/i.test(sql)),
+    false,
+    'no language filter must not prepare the full books GROUP BY language scan'
+  );
+});
+
 test('content language preference is stored per user', () => {
   initDb();
   try { createUser({ username: USER, password: 'Contentlang1' }); } catch { /* already created */ }
