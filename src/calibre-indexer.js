@@ -358,6 +358,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       dropBulkImportIndexes();
     }
     try {
+      const deletedBookIds = [];
       const deleteBookRow = (bookId) => {
         db.prepare('DELETE FROM book_files WHERE book_id = ?').run(bookId);
         db.prepare('DELETE FROM book_details_cache WHERE book_id = ?').run(bookId);
@@ -426,6 +427,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
         const dropState = db.prepare('DELETE FROM calibre_book_state WHERE source_id = ? AND calibre_id = ?');
         for (let i = 0; i < deletedStates.length; i += 100) {
           const slice = deletedStates.slice(i, i + 100);
+          for (const { bookId } of slice) deletedBookIds.push(bookId);
           runWithForeignKeysOff(() => db.transaction(() => {
             for (const { calibreId, bookId } of slice) {
               stashMovedFolderBookRef(bookId, source.id);
@@ -468,6 +470,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
               // Остались только форматы вне CALIBRE_PRIMARY_FORMATS (LIT, HTMLZ…): книгу убираем, как удалённую.
               skippedNoFormat += 1;
               if (existed) {
+                deletedBookIds.push(bookId);
                 stashMovedFolderBookRef(bookId, source.id);
                 deleteBookRow(bookId);
               }
@@ -503,6 +506,7 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       }
 
       for (const id of changedBookIds) invalidateCoverThumbCaches(id);
+      if (deletedBookIds.length) invalidateCoverThumbCachesMany(deletedBookIds, { clearGlobalDiskDir: false });
       if (changedBookIds.length) clearReviewLinksForBooks(db, changedBookIds);
       commitCalibreSnapshot(source.id, snapshotFile, fingerprint);
       committed = true;

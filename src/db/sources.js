@@ -293,6 +293,17 @@ export function createSourcesStore({
   }
 
   /**
+   * A source row is being removed: moved-file refs that were scoped to its old numeric id
+   * must become exact fingerprints (source_id NULL) so a later re-added source (new id)
+   * can still reattach the waiting user data instead of leaving it stranded forever.
+   */
+  function detachSourceScopedBookRefs(sourceId) {
+    const sid = Number(sourceId);
+    if (!Number.isFinite(sid)) return 0;
+    return db.prepare('UPDATE detached_book_refs SET source_id = NULL WHERE source_id = ?').run(sid).changes;
+  }
+
+  /**
    * Удаляет книги без каскада ON DELETE CASCADE на пользовательские таблицы. PRAGMA foreign_keys
    * не меняется внутри транзакции, поэтому fn (обычно db.transaction(...)()) должна быть синхронной
    * и без yield — FK возвращается в ON сразу после неё.
@@ -603,6 +614,7 @@ export function createSourcesStore({
       // Пользовательские данные (позиции, закладки, «прочитано» и т.д.) не удаляем:
       // запоминаем отпечаток книг и перепривязываем после повторной индексации.
       stashUserDataRefsForSource(sid);
+      detachSourceScopedBookRefs(sid);
       await new Promise((r) => setImmediate(r));
 
       // Bulk-путь (сброс 46 индексов + полная пересборка FTS по всей БД) окупается только когда удаляется заметная
@@ -761,7 +773,7 @@ export function createSourcesStore({
     }
 
     try {
-      try { stashUserDataRefsForSource(sid); } catch { /* best-effort */ }
+      try { stashUserDataRefsForSource(sid); detachSourceScopedBookRefs(sid); } catch { /* best-effort */ }
       try { db.prepare('DELETE FROM calibre_book_state WHERE source_id = ?').run(sid); } catch { /* best-effort */ }
       try { db.prepare('DELETE FROM book_files WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(sid); } catch { /* best-effort */ }
 

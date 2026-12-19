@@ -1612,7 +1612,10 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
   const selectSeries = db.prepare('SELECT id FROM series_catalog WHERE name = ?');
   const selectGenre = db.prepare('SELECT id FROM genres_catalog WHERE name = ?');
   const linkAuthor = db.prepare('INSERT OR IGNORE INTO book_authors(book_id, author_id) VALUES(?, ?)');
-  const linkSeries = db.prepare('INSERT OR IGNORE INTO book_series(book_id, series_id, series_no) VALUES(?, ?, ?)');
+  const linkSeries = db.prepare(`
+    INSERT INTO book_series(book_id, series_id, series_no) VALUES(?, ?, ?)
+    ON CONFLICT(book_id, series_id) DO UPDATE SET series_no = excluded.series_no
+  `);
   const linkGenre = db.prepare('INSERT OR IGNORE INTO book_genres(book_id, genre_id) VALUES(?, ?)');
   const unlinkAuthors = db.prepare('DELETE FROM book_authors WHERE book_id = ?');
   const unlinkSeries = db.prepare('DELETE FROM book_series WHERE book_id = ?');
@@ -1892,11 +1895,11 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       diagnostics.importedRows += 1;
       const firstInArchive = !archiveSeenIds.has(resolved.id);
       archiveSeenIds.add(resolved.id);
-      // Авторы/жанры при инкременте пересобираем при первом появлении book_id в .inp.
-      // Серии не сбрасываем: несколько серий на одну книгу — через повторные строки INP
-      // с тем же lib_id и разным SERIES (авторская + издательская и т.п.).
+      // Авторы/серии/жанры при инкременте пересобираем при первом появлении book_id в .inp.
+      // Несколько серий на книгу придут повторными строками того же .inp и добавятся после сброса.
       if (incremental && firstInArchive) {
         unlinkAuthors.run(resolved.id);
+        unlinkSeries.run(resolved.id);
         unlinkGenres.run(resolved.id);
       }
       for (const authorName of splitAuthorValues(resolved.authors)) {

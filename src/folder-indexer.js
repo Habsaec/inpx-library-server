@@ -1105,6 +1105,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       );
     } else if (deletedKeys.length > 0) {
       console.log(`[folder-indexer] Removing ${deletedKeys.length} deleted files from index`);
+      const deletedBookIds = [];
       const deleteBook = db.prepare('DELETE FROM books WHERE id = ? AND source_id = ?');
       const deleteBookAuthors = db.prepare('DELETE FROM book_authors WHERE book_id = ?');
       const deleteBookSeries = db.prepare('DELETE FROM book_series WHERE book_id = ?');
@@ -1119,6 +1120,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         runWithForeignKeysOff(() => db.transaction(() => {
           for (const key of slice) {
             const bookId = makeBookId(source.id, key);
+            deletedBookIds.push(bookId);
             stashMovedFolderBookRef(bookId, source.id);
             deleteBookCache.run(bookId);
             deleteBookReviews.run(bookId);
@@ -1129,6 +1131,10 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
           }
         })());
         await yieldEventLoop();
+      }
+      if (deletedBookIds.length) {
+        invalidateCoverThumbCachesMany(deletedBookIds, { clearGlobalDiskDir: false });
+        clearKosyncXmlCache();
       }
     }
     // Incremental with few changes: FTS triggers stay on (cheap per-row updates).
