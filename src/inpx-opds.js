@@ -294,11 +294,29 @@ export function createInpxOpdsStore({
     if (!conf || !genre) return null;
     const prefixCond = prefixKey ? 'AND c.search_name >= ? AND c.search_name < ?' : '';
     const prefixParams = prefixKey ? [prefixKey, prefixKey + '\uffff'] : [];
-    const genreAuthorCount = facet === 'authors'
-      ? `COUNT(DISTINCT CASE WHEN TRIM(COALESCE(c.search_name, '')) <> '' THEN 'k:' || c.search_name ELSE 'i:' || c.id END)`
-      : 'COUNT(DISTINCT c.id)';
+    const genreParams = genre.split(',').map((g) => g.trim());
+    if (facet === 'authors') {
+      /* Same rows as opdsSearchFacetSql: `c` is one preferred alias row with book_count > 0,
+         `x` brings every spelling of that author key. This keeps the prefix and leaf counts
+         equal both when another alias owns the only genre book and while counts are refreshing. */
+      return {
+        sql: `SELECT SUBSTR(c.search_name, 1, ?) AS prefix_val,
+                 COUNT(DISTINCT CASE WHEN TRIM(COALESCE(c.search_name, '')) <> '' THEN 'k:' || c.search_name ELSE 'i:' || c.id END) AS cnt
+               FROM authors c
+               JOIN authors x ON x.id = c.id OR (TRIM(COALESCE(c.search_name, '')) != '' AND x.search_name = c.search_name)
+               JOIN book_authors j ON j.author_id = x.id
+               JOIN active_books b ON b.id = j.book_id
+               JOIN book_genres bg ON bg.book_id = b.id
+               JOIN genres_catalog gc ON gc.id = bg.genre_id AND gc.name IN (${genreParams.map(() => '?').join(',')})
+               WHERE c.book_count > 0 AND c.search_name IS NOT NULL AND c.search_name <> '' ${prefixCond}
+                 AND ${preferredAuthorRowSql('c')}
+               GROUP BY prefix_val
+               ORDER BY prefix_val`,
+        params: [effectiveDepth, ...genreParams, ...prefixParams]
+      };
+    }
     return {
-      sql: `SELECT SUBSTR(c.search_name, 1, ?) AS prefix_val, ${genreAuthorCount} AS cnt
+      sql: `SELECT SUBSTR(c.search_name, 1, ?) AS prefix_val, COUNT(DISTINCT c.id) AS cnt
              FROM ${conf.table} c
              JOIN ${conf.join} j ON j.${conf.joinCol} = c.id
              JOIN active_books b ON b.id = j.book_id
@@ -307,7 +325,7 @@ export function createInpxOpdsStore({
              WHERE c.search_name IS NOT NULL AND c.search_name <> '' ${prefixCond}
              GROUP BY prefix_val
              ORDER BY prefix_val`,
-      params: [effectiveDepth, ...genre.split(',').map((g) => g.trim()), ...prefixParams]
+      params: [effectiveDepth, ...genreParams, ...prefixParams]
     };
   }
 

@@ -178,6 +178,42 @@ test('send-to-telegram/batch sends a card per selected book and reports skipped 
   }
 });
 
+test('send-to-telegram/batch counts a canonical NUL id and its legacy U+FFFD spelling as one requested book', async () => {
+  setSetting('telegram_bot_token', '123456:test-token');
+  setSetting('telegram_enabled', '1');
+  setSetting('telegram_configured', '1');
+  setUserTelegramBotAllowed(USER, true);
+  setUserTelegramId(USER, '424242');
+  const canonical = 'tg-legacy\u0000scope\u0000book\u0000fb2';
+  const legacy = canonical.replace(/\u0000/g, '\uFFFD');
+  db.prepare(`INSERT OR REPLACE INTO books
+    (id, title, authors, genres, ext, deleted, source_id, file_name)
+    VALUES (?, 'Telegram Legacy', 'Author', 'sf', 'fb2', 0, NULL, 'telegram-legacy')`).run(canonical);
+  const realFetch = globalThis.fetch;
+  const chats = [];
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith('https://api.telegram.org/')) return realFetch(url, init);
+    chats.push(JSON.parse(init.body).chat_id);
+    return { json: async () => ({ ok: true, result: { message_id: 1 } }) };
+  };
+  try {
+    const res = await fetch(`${baseUrl}/api/send-to-telegram/batch`, {
+      method: 'POST', headers: authHeaders(), body: JSON.stringify({ ids: [canonical, legacy] }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.requested, 1);
+    assert.equal(body.sent, 1);
+    assert.equal(body.skipped, 0);
+    assert.equal(body.partial, false);
+    assert.deepEqual(chats, ['424242']);
+  } finally {
+    globalThis.fetch = realFetch;
+    setUserTelegramId(USER, '');
+    db.prepare('DELETE FROM books WHERE id = ?').run(canonical);
+  }
+});
+
 test('list rows and the selection toolbar merge email and Telegram into one «Отправить» menu', async () => {
   setSetting('telegram_bot_token', '123456:test-token');
   setSetting('telegram_enabled', '1');

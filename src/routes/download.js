@@ -11,7 +11,7 @@ import { requireDownloadAuth } from '../middleware/auth.js';
 import { BATCH_ZIP_MAX } from '../constants.js';
 import { db, getVisibleShelfById, getVisibleShelfBooks, recordUserDownload } from '../db.js';
 import { invalidateRecommendationsCache } from '../services/recommendations.js';
-import { getBookById, getBooksByIds, getAllBookIdsByFacet } from '../inpx.js';
+import { getBookById, getBooksByIds, normalizeBookId, getAllBookIdsByFacet } from '../inpx.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { resolveDownload, getAvailableDownloadFormats } from '../conversion.js';
 import { contentDispositionAttachment } from '../download-filename.js';
@@ -27,16 +27,29 @@ export function normalizeBatchIdsParam(raw) {
   return parts.map((s) => s.trim()).filter(Boolean).map(String);
 }
 
+/** Unique requested ids after legacy U+FFFD → NUL canonicalization (keeps first spelling). */
+export function normalizeAdhocBookRequestIds(rawIds) {
+  const seen = new Set();
+  const ids = [];
+  for (const id of rawIds) {
+    const sid = String(id).trim();
+    if (!sid) continue;
+    const canonical = normalizeBookId(sid);
+    if (!canonical || seen.has(canonical)) continue;
+    seen.add(canonical);
+    ids.push(canonical);
+  }
+  return ids;
+}
+
 /** Порядок как в запросе; только существующие книги, без дубликатов, лимит BATCH_ZIP_MAX. */
 export function resolveAdhocBookIdsFromClientList(rawIds) {
   const seen = new Set();
   const bookIds = [];
-  for (const id of rawIds) {
-    const sid = String(id).trim();
-    if (!sid) continue;
+  for (const sid of normalizeAdhocBookRequestIds(rawIds)) {
+    if (bookIds.length >= BATCH_ZIP_MAX) break;
     const book = getBookById(sid);
     if (!book || seen.has(book.id)) continue;
-    if (bookIds.length >= BATCH_ZIP_MAX) break;
     seen.add(book.id);
     bookIds.push(book.id);
   }

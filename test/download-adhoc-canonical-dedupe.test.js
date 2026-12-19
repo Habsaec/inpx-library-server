@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initDb, db } from '../src/db.js';
-import { resolveAdhocBookIdsFromClientList } from '../src/routes/download.js';
+import { normalizeAdhocBookRequestIds, resolveAdhocBookIdsFromClientList } from '../src/routes/download.js';
 
 test('batch download id list deduplicates canonical and legacy U+FFFD spellings of the same scoped book', () => {
   initDb();
@@ -12,4 +12,6 @@ test('batch download id list deduplicates canonical and legacy U+FFFD spellings 
   const legacy = canonical.replace(/\u0000/g, '\uFFFD');
   db.prepare("INSERT INTO books (id, title, deleted, source_id, ext) VALUES (?, 'Adhoc', 0, 7, 'fb2')").run(canonical);
   assert.deepEqual(resolveAdhocBookIdsFromClientList([canonical, legacy]), [canonical]);
+  assert.equal(normalizeAdhocBookRequestIds([canonical, legacy, canonical, ` ${legacy} `]).length, 1, 'all duplicate spellings collapse before any book lookup');
+  assert.deepEqual(resolveAdhocBookIdsFromClientList(Array(1500).fill(canonical)), [canonical]);
 });

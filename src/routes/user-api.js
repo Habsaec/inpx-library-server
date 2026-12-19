@@ -40,7 +40,7 @@ import { isBookFileMissingError } from '../fb2.js';
 import { formatAuthorLabel } from '../genre-map.js';
 import { BATCH_DOWNLOAD_MAX, BATCH_ZIP_MAX, TELEGRAM_BATCH_MAX } from '../constants.js';
 import { getUserHomeLayout, orderShelves } from '../home-layout.js';
-import { normalizeBatchIdsParam, resolveAdhocBookIdsFromClientList, resolveBatchScopeBookIds, uniqueAttachmentName } from './download.js';
+import { normalizeBatchIdsParam, normalizeAdhocBookRequestIds, resolveAdhocBookIdsFromClientList, resolveBatchScopeBookIds, uniqueAttachmentName } from './download.js';
 import { decodeBookRef } from '../utils/book-ref.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { attachCoverTones } from '../services/cover-tones.js';
@@ -967,10 +967,11 @@ export function registerUserApiRoutes(app, deps) {
       if (!rawIds || !rawIds.length) {
         return apiFail(res, 400, ApiErrorCode.BATCH_NO_BOOKS, t('api.batch.noBooks'));
       }
-      if (rawIds.length > TELEGRAM_BATCH_MAX) {
+      const requestedIds = normalizeAdhocBookRequestIds(rawIds);
+      if (requestedIds.length > TELEGRAM_BATCH_MAX) {
         return apiFail(res, 400, ApiErrorCode.BATCH_MAX_SEND, tp('telegram.batchMax', { n: TELEGRAM_BATCH_MAX }));
       }
-      const bookIds = resolveAdhocBookIdsFromClientList(rawIds);
+      const bookIds = resolveAdhocBookIdsFromClientList(requestedIds);
       if (!bookIds.length) {
         return apiFail(res, 400, ApiErrorCode.BATCH_NO_MATCHING, t('api.batch.noMatchingBooks'));
       }
@@ -991,7 +992,7 @@ export function registerUserApiRoutes(app, deps) {
             // skip books the bot could not send; reported as `skipped`
           }
         }
-        const requested = rawIds.length;
+        const requested = requestedIds.length;
         if (!sent) {
           return apiFail(res, 500, ApiErrorCode.TELEGRAM_SEND_FAILED, t('telegram.sendFailed'));
         }

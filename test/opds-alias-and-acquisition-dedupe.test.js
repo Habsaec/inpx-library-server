@@ -77,6 +77,21 @@ test('OPDS genre author prefix counts an alias group when only a non-preferred s
   assert.equal(opdsQuery('authors', 'alias', 0, 'sf').length, 1);
 });
 
+test('OPDS genre author prefix stays consistent with the leaf while book_count is refreshing', () => {
+  resetCatalog();
+  const insertAuthor = db.prepare('INSERT INTO authors (name, display_name, sort_name, search_name, book_count) VALUES (?, ?, ?, ?, 0)');
+  const insertBookAuthor = db.prepare('INSERT INTO book_authors (book_id, author_id) VALUES (?, ?)');
+  const insertBookGenre = db.prepare('INSERT INTO book_genres (book_id, genre_id) VALUES (?, ?)');
+  const sfId = Number(db.prepare("INSERT INTO genres_catalog (name, display_name, sort_name, search_name) VALUES ('sf','SF','sf','sf')").run().lastInsertRowid);
+  for (let i = 0; i < 55; i += 1) {
+    const aid = Number(insertAuthor.run(`refresh,${i}`, `Refresh ${i}`, `refresh ${i}`, `refresh ${i}`).lastInsertRowid);
+    insertBook(`refresh-${i}`, `Refresh Work ${i}`, `Refresh,${i}`);
+    insertBookAuthor.run(`refresh-${i}`, aid);
+    insertBookGenre.run(`refresh-${i}`, sfId);
+  }
+  assert.deepEqual(opdsQuery('authors', '', 0, 'sf'), [], 'zero-count rows are omitted by both the leaf and its prefix tree');
+});
+
 test('OPDS acquisitions do not duplicate stored PDF/TXT extras already in available formats', () => {
   resetCatalog();
   insertBook('fb2-extra', 'Extra formats', 'Author,One', 'fb2');
