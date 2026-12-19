@@ -34,6 +34,7 @@ const XML_MAX_CHARS = 40 * 1024 * 1024;
 
 const xmlCache = new Map();
 const xmlInflight = new Map();
+let xmlCacheGeneration = 0;
 
 /** First <body> of the book's FB2 (cached a few books for 10 min; KOReader pushes every few pages). */
 async function loadFb2Body(book) {
@@ -45,21 +46,29 @@ async function loadFb2Body(book) {
     return hit.xml;
   }
   if (xmlInflight.has(key)) return xmlInflight.get(key);
-  const job = (async () => {
+  const generation = xmlCacheGeneration;
+  let job;
+  job = (async () => {
     let buffer = await readBookBuffer(book);
     if (String(book?.ext || '').toLowerCase() === 'fbz') buffer = await readFbzFb2Buffer(buffer);
     let xml = truncateFb2AfterFirstBody(decodeFb2LikeReader(buffer));
     if (xml.length > XML_MAX_CHARS) xml = null;
-    xmlCache.set(key, { xml, at: Date.now() });
-    while (xmlCache.size > XML_CACHE_MAX) xmlCache.delete(xmlCache.keys().next().value);
+    if (generation === xmlCacheGeneration) {
+      xmlCache.set(key, { xml, at: Date.now() });
+      while (xmlCache.size > XML_CACHE_MAX) xmlCache.delete(xmlCache.keys().next().value);
+    }
     return xml;
-  })().finally(() => xmlInflight.delete(key));
+  })().finally(() => {
+    if (xmlInflight.get(key) === job) xmlInflight.delete(key);
+  });
   xmlInflight.set(key, job);
   return job;
 }
 
 export function clearKosyncXmlCache() {
+  xmlCacheGeneration += 1;
   xmlCache.clear();
+  xmlInflight.clear();
 }
 
 /** The KOReader file is the book's own FB2 (not a converted EPUB): xpointers follow its tree. */

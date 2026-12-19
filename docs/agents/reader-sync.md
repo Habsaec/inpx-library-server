@@ -127,3 +127,5 @@ Reading time uses the device calendar. Web and Android send optional `utcOffsetM
 - `getFullyReadSeriesNames` requires the series to have at least one volume in the language scope (unknown `?lang=` returns an empty set, not every read series); per-user language caches are capped (16 scopes) and scoped statements capped (32), so repeated arbitrary `?lang=` cannot grow memory without bound.
 
 - KOSync FB2 body cache (10 min, max 4 books) is cleared by `invalidateIndexedCatalog()` (all workers on reindex/catalog-indexed) and by folder reread invalidation, so a rewritten/reindexed FB2 resolves xpointers against the new text instead of a stale cached body. Regression: `test/kosync-reindex-cache.test.js`.
+
+- KOSync FB2 XML cache carries an invalidation generation; `clearKosyncXmlCache()` clears in-flight entries and a pre-invalidation load cannot write its old XML into the cache afterwards; its stale finally does not delete a newer in-flight job. Regression: `test/kosync-xml-cache-invalidation-race.test.js`.

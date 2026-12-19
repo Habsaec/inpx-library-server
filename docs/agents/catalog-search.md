@@ -84,3 +84,5 @@ Plain browse and its worker warmups use the same size-dependent join order descr
 - The wide `preferredField` series-sample fallback runs only when `seriesTotal` exceeds the already fetched items, avoiding a duplicate full series query for one-to-three-result searches.
 
 - `updateBookMetadata` mirrors `enrichBookRow`'s indexed search recipe: stemmed title/authors fields and raw+localized genre-label tokens. Editing a book no longer drops it from genre-label or stem search. Regression: `test/book-edit-search-fields.test.js`.
+
+- Fast FTS paging now falls back to the SQL path whenever the visible hits in the 1600-row FTS window are shorter than the requested page, for ungrouped searches too (deleted/suppressed/disabled-source FTS rows can consume the window). Regression: `test/fts-fast-page-partial-visibility.test.js`.

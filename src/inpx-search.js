@@ -920,7 +920,10 @@ function invalidateBrowseTotalMemoForUser(username) {
     hits = mergeExactTitlePins(hits, needleKey, filterParts, filterParams);
     if (!hits.length) return null;
     const page = sliceRankedFtsHits(hits, { groupEditions, needleKey, contentTokens, sort, order, pageSize, offset });
-    return groupEditions && !exhausted && page.length < pageSize ? null : page;
+    /* The ranked FTS window contains deleted/suppressed/disabled-source rows too. If the
+       visible hits end before a full page while more FTS rows remain unscanned, the SQL
+       path must finish the page for ungrouped searches as well as grouped ones. */
+    return !exhausted && page.length < pageSize ? null : page;
   }
 
   function queryLegacyFtsPage({
