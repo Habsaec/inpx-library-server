@@ -40,3 +40,5 @@ Scope: turning a catalog book into a downloadable or mailed file
 - Startup/periodic data/tmp cleanup covers all owned prefixes (`job-`, `email-batch-`, `inpx-zip-`, `inpx-cover-`, `fbc-update-`, `cssdump-`, `cfgcheck-`, `cfgcur-`) and stale `portable-restore-*.gz` files; unknown entries and `.restore-*` rollback dirs are left alone. Exported `cleanupStaleTempEntriesSync` is unit-tested in `test/temp-cleanup-prefixes.test.js`.
 
 - `gcVignetteImages` always runs font GC even when `data/converter/vignettes` does not exist (missing directory yields an empty list instead of early return); unreferenced `.ttf/.otf/.json` older than an hour are removed. Regression: `test/font-gc-without-vignettes.test.js`.
+
+- Batch download/send-to-ereader/send-to-Telegram ID resolution canonicalizes each requested id before deduplication (getBookById(sid).id), so a canonical NUL scoped id and its legacy U+FFFD spelling yield one entry, one archive member/attachment/card and honest counts. Regression: 	est/download-adhoc-canonical-dedupe.test.js.

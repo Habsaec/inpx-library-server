@@ -33,11 +33,12 @@ export function resolveAdhocBookIdsFromClientList(rawIds) {
   const bookIds = [];
   for (const id of rawIds) {
     const sid = String(id).trim();
-    if (!sid || seen.has(sid)) continue;
-    seen.add(sid);
-    if (bookIds.length >= BATCH_ZIP_MAX) break;
+    if (!sid) continue;
     const book = getBookById(sid);
-    if (book) bookIds.push(book.id);
+    if (!book || seen.has(book.id)) continue;
+    if (bookIds.length >= BATCH_ZIP_MAX) break;
+    seen.add(book.id);
+    bookIds.push(book.id);
   }
   return bookIds;
 }

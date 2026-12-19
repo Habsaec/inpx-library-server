@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initDb, db } from '../src/db.js';
-import { opdsQuery } from '../src/inpx.js';
+import { opdsQuery, rebuildLibraryDedupProjection } from '../src/inpx.js';
 import { opdsAcquisitions } from '../src/opds-common.js';
 import { resetBookFilesProbe } from '../src/download-formats.js';
 
@@ -13,6 +13,7 @@ function resetCatalog() {
   db.exec('DELETE FROM sources WHERE id = 1');
   db.prepare("INSERT INTO sources (id, name, type, path, enabled) VALUES (1, 'opds-audit', 'folder', '/nonexistent-opds-src', 1)").run();
   resetBookFilesProbe();
+  rebuildLibraryDedupProjection();
 }
 
 function insertBook(id, title, authors, ext = 'fb2') {
@@ -48,6 +49,32 @@ test('OPDS author prefix counters count preferred author keys once', () => {
   const plainRoot = opdsQuery('authors', '', 0, '');
   assert.equal(plainRoot.find((x) => x.prefix === 'a')?.count, 56, 'plain author prefix counter also counts preferred rows once');
   assert.equal(opdsQuery('authors', 'alias', 0, 'sf').length, 1, 'author leaf feed still merges aliases');
+});
+
+test('OPDS genre author prefix counts an alias group when only a non-preferred spelling has a genre book', () => {
+  resetCatalog();
+  const insertAuthor = db.prepare('INSERT INTO authors (name, display_name, sort_name, search_name, book_count) VALUES (?, ?, ?, ?, ?)');
+  const insertBookAuthor = db.prepare('INSERT INTO book_authors (book_id, author_id) VALUES (?, ?)');
+  const insertBookGenre = db.prepare('INSERT INTO book_genres (book_id, genre_id) VALUES (?, ?)');
+  const sfId = Number(db.prepare("INSERT INTO genres_catalog (name, display_name, sort_name, search_name) VALUES ('sf','SF','sf','sf')").run().lastInsertRowid);
+  const preferred = Number(insertAuthor.run('alias,one', 'Alias One', 'alias one', 'alias one', 5).lastInsertRowid);
+  const secondary = Number(insertAuthor.run('alias,1', 'Alias One', 'alias one', 'alias one', 1).lastInsertRowid);
+  for (let i = 0; i < 5; i += 1) {
+    insertBook(`pref${i}`, `Preferred Book ${i}`, 'Alias,One');
+    insertBookAuthor.run(`pref${i}`, preferred);
+  }
+  insertBook('secondary-sf', 'Secondary SF', 'Alias,1');
+  insertBookAuthor.run('secondary-sf', secondary);
+  insertBookGenre.run('secondary-sf', sfId);
+  for (let i = 0; i < 51; i += 1) {
+    const aid = Number(insertAuthor.run(`alpine,${i}`, `Alpine ${i}`, `alpine ${i}`, `alpine ${i}`, 1).lastInsertRowid);
+    insertBook(`ap${i}`, `Alpine Work ${i}`, `Alpine,${i}`);
+    insertBookAuthor.run(`ap${i}`, aid);
+    insertBookGenre.run(`ap${i}`, sfId);
+  }
+  const root = opdsQuery('authors', '', 0, 'sf');
+  assert.equal(root.find((x) => x.prefix === 'a')?.count, 52, 'alias group counts once even when only the secondary alias has the genre book');
+  assert.equal(opdsQuery('authors', 'alias', 0, 'sf').length, 1);
 });
 
 test('OPDS acquisitions do not duplicate stored PDF/TXT extras already in available formats', () => {
