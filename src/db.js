@@ -2493,14 +2493,15 @@ export function ensureSchemaIndexes({ sync = false } = {}) {
   const finishIndexSetup = (createdCount) => {
     if (createdCount > 0) {
       console.log(`[boot] Создано индексов: ${createdCount} — запускаем ANALYZE в фоне…`);
-      analyzeDatabaseInMaintenanceWorker()
+      return analyzeDatabaseInMaintenanceWorker()
         .then(() => console.log('[boot] ANALYZE завершён после создания индексов.'))
         .catch((err) => console.warn('[boot] ANALYZE после индексов не удался:', err.message));
     } else if (booksIndexStatsMissing()) {
       console.log('[boot] Нет статистики индексов books — ANALYZE по индексам в фоне…');
-      analyzeDatabaseInMaintenanceWorker()
+      return analyzeDatabaseInMaintenanceWorker()
         .catch((err) => console.warn('[boot] ANALYZE индексов books не удался:', err.message));
     }
+    return Promise.resolve();
   };
 
   // CREATE INDEX itself is one blocking statement (13.5 s on a 664k-row books table in the
@@ -2527,7 +2528,7 @@ export function ensureSchemaIndexes({ sync = false } = {}) {
         console.warn('[boot] индексы: часть не создана в worker:',
           result.errors.slice(0, 3).map((item) => item.error).join('; '));
       }
-      finishIndexSetup(Number(result?.created) || 0);
+      return finishIndexSetup(Number(result?.created) || 0);
     })
     .catch((err) => {
       console.warn('[boot] создание индексов в worker не удалось, выполняем в процессе:', err.message);

@@ -1099,7 +1099,8 @@ async function bootstrap() {
   // Индексы создаём в фоне — на большой БД это секунды-минуты блокировки event loop.
   bootSchemaIndexesReady = new Promise((resolve) => {
     setImmediate(() => {
-      Promise.resolve(ensureSchemaIndexes())
+      Promise.resolve()
+        .then(() => ensureSchemaIndexes())
         .catch((err) => console.warn('[boot] schema indexes:', err.message))
         .finally(resolve);
     });
@@ -1187,6 +1188,10 @@ async function bootstrap() {
   app.use('/opds', extendedTimeout(120_000));  // 2 min for OPDS
 
   setTimeout(async () => {
+    /* New schema indexes/ANALYZE run in the worker with a write lock; startup writers
+       (Telegram init, watchers, filter rebuild) must wait instead of failing with SQLITE_BUSY
+       while the 50 ms HTTP busy_timeout is exceeded. */
+    await bootSchemaIndexesReady;
     try {
       // Full catalog recount is multi-second on huge libraries — only when filters changed.
       const fingerprint = `v2\n${getSetting('excluded_languages') || ''}\n${getSetting('excluded_genres') || ''}\n${getSetting('show_deleted_books') === '1' ? '1' : '0'}`;
@@ -1211,6 +1216,7 @@ async function bootstrap() {
   }, 5_000);
 
   setTimeout(async () => {
+    await bootSchemaIndexesReady;
     try {
       refreshGenreSearchNames();
     } catch (error) {

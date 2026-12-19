@@ -35,10 +35,8 @@ test('boot ANALYZE of missing books planner stats also runs in the maintenance w
     return originalExec(sql);
   };
   try {
-    ensureSchemaIndexes();
-    const analyzed = await waitFor(() => !booksIndexStatsMissing());
-    await runDbMaintenance('stats');
-    assert.equal(analyzed, true, 'missing books planner stats were rebuilt');
+    await ensureSchemaIndexes();
+    assert.equal(booksIndexStatsMissing(), false, 'missing books planner stats were rebuilt before the boot promise resolves');
     assert.deepEqual(blockingSqlOnMainThread, [],
       'missing-stats ANALYZE must not run on the request-thread connection');
   } finally {
