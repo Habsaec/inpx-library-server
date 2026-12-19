@@ -8,8 +8,8 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import express from 'express';
-import { initDb, db, createShelf, addBookToShelf } from '../src/db.js';
-import { toggleFavoriteAuthor, toggleFavoriteSeries } from '../src/inpx.js';
+import { initDb, db, createShelf, addBookToShelf, unsuppressBook, adjustCatalogCountsForBook } from '../src/db.js';
+import { toggleFavoriteAuthor, toggleFavoriteSeries, getAlphaIndex, invalidateDuplicatesCache, softDeleteBook } from '../src/inpx.js';
 import { createSmartShelf } from '../src/smart-shelves.js';
 import { registerOpdsRoutes } from '../src/routes/opds.js';
 import { registerOpdsV2Routes } from '../src/routes/opds-v2.js';
@@ -183,4 +183,23 @@ test('OPDS v1 / v2 feeds answer 200 with well-formed output', async (t) => {
 
   const unauthorized = await fetch(base + '/opds/new');
   assert.equal(unauthorized.status, 401);
+
+  const checkVisibility = async (visible) => {
+    for (const route of ['/opds/title', '/opds/v2/titles']) {
+      const response = await fetch(base + route, { headers: auth });
+      assert.equal(response.status, 200);
+      const body = await response.text();
+      assert.ok(body.includes('Вторая'), route);
+      assert.equal(body.includes('Первая'), visible, route);
+    }
+    assert.equal((await getAlphaIndex('series')).total, Number(visible));
+  };
+  await checkVisibility(true);
+  assert.equal(softDeleteBook('s1:1'), 1);
+  invalidateDuplicatesCache();
+  await checkVisibility(false);
+  assert.equal(unsuppressBook('s1:1'), 1);
+  adjustCatalogCountsForBook('s1:1', 1);
+  invalidateDuplicatesCache();
+  await checkVisibility(true);
 });

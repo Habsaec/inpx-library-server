@@ -93,3 +93,5 @@ Mobile table card view: the base `.acg-table`/`.admin-table` rules use `display:
 `@media (max-width: 768px)` block must also use `display:block!important` — otherwise the header hides but
 the columns stay a table. Verify with a real narrow viewport (`matchMedia` plus `getComputedStyle` on the
 table), not by reading CSS alone.
+
+The diagnostics download counts all configured sources, including disabled ones, at export time. The runtime log tail keeps a complete first line when the byte limit falls exactly on its start.

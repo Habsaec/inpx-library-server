@@ -134,6 +134,9 @@ test('admin pages render on a minimal install', async (t) => {
     assert.ok(!body.includes('Cannot read propert'), `${path}: leaked internals`);
   }
 
+  const diagnostics = await fetch(`${base}/admin/diagnostics/download`);
+  assert.equal(diagnostics.status, 200);
+  assert.match(await diagnostics.text(), /^Sources: 1$/m);
   const sources = await (await fetch(`${base}/admin/sources`)).text();
   assert.ok(sources.includes('/library'), 'the source row shows its path');
   assert.match(sources, /data-source-scan-report/);

@@ -1,11 +1,14 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { isRunningInDocker } from '../src/services/self-update.js';
 import {
   isDebugLoggingEnabled,
   setDebugLoggingEnabled,
   debugLog,
   getRecentRuntimeLogs,
+  getRuntimeLogFilePath,
+  readRuntimeLogTail,
 } from '../src/services/runtime-logs.js';
 import { redactDiagnosticText, buildDiagnosticReport } from '../src/services/diagnostics.js';
 import { renderAdminUpdate } from '../src/templates/admin/operations.js';
@@ -13,6 +16,20 @@ import { renderAdminEvents } from '../src/templates/admin/users-events.js';
 
 describe('Docker self-update guard & admin diagnostics', () => {
   const prevDockerEnv = process.env.INPX_IN_DOCKER;
+
+  it('diagnostics keep a full first line at the byte boundary and skip a cut line', () => {
+    const file = getRuntimeLogFilePath();
+    const line = 'я'.repeat(510) + 'ab\n';
+    const tail = line + '\n';
+    fs.writeFileSync(file, 'older\n' + tail, { flag: 'wx' });
+    try {
+      assert.equal(readRuntimeLogTail(1024), tail);
+      fs.appendFileSync(file, 'last\n');
+      assert.equal(readRuntimeLogTail(1024), '\nlast\n');
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
 
   afterEach(() => {
     if (prevDockerEnv === undefined) delete process.env.INPX_IN_DOCKER;

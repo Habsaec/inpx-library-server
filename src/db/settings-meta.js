@@ -154,18 +154,29 @@ export function createSettingsMetaStore({
       db.prepare(`UPDATE genres_catalog SET book_count = MAX(0, COALESCE(book_count, 0) + ?)
         WHERE id IN (SELECT genre_id FROM book_genres WHERE book_id = ?)`).run(delta, id);
       const lang = db.prepare("SELECT COALESCE(lang, '') AS lang FROM books WHERE id = ?").get(id)?.lang ?? '';
+      // Older databases may have per-entity counters but no language totals yet.
+      if (db.prepare('SELECT 1 FROM catalog_lang_counts WHERE kind = 0 LIMIT 1').get()) {
+        db.prepare(`INSERT INTO catalog_lang_counts(kind, id, lang, book_count)
+          VALUES (0, 0, ?, MAX(0, ?))
+          ON CONFLICT(kind, id, lang) DO UPDATE SET book_count = MAX(0, book_count + ?)`).run(lang, delta, delta);
+      }
       for (const [kind, link, key] of [[kindMap.authors, 'book_authors', 'author_id'], [kindMap.series, 'book_series', 'series_id'], [kindMap.genres, 'book_genres', 'genre_id']]) {
         db.prepare(`INSERT OR IGNORE INTO catalog_lang_counts (kind, id, lang, book_count)
           SELECT ?, ${key}, ?, 0 FROM ${link} WHERE book_id = ?`).run(kind, lang, id);
         db.prepare(`UPDATE catalog_lang_counts SET book_count = MAX(0, book_count + ?)
           WHERE kind = ? AND lang = ? AND id IN (SELECT ${key} FROM ${link} WHERE book_id = ?)`).run(delta, kind, lang, id);
       }
+      const snapshot = getLibraryStatsSnapshot();
+      if (snapshot) {
+        snapshot.totalBooks = Math.max(0, snapshot.totalBooks + delta);
+        if (lang && !db.prepare(`SELECT 1 FROM books b LEFT JOIN sources s ON s.id = b.source_id
+          WHERE b.lang = ? AND b.id <> ? AND b.deleted = 0
+            AND (b.source_id IS NULL OR s.enabled = 1) LIMIT 1`).get(lang, id)) {
+          snapshot.totalLanguages = Math.max(0, snapshot.totalLanguages + delta);
+        }
+        setMeta(LIBRARY_STATS_META_KEY, JSON.stringify(snapshot));
+      }
     })();
-    const snapshot = getLibraryStatsSnapshot();
-    if (snapshot) {
-      snapshot.totalBooks = Math.max(0, snapshot.totalBooks + delta);
-      setMeta(LIBRARY_STATS_META_KEY, JSON.stringify(snapshot));
-    }
   }
 
   function isBookInActiveView(bookId) {

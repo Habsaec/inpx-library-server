@@ -195,21 +195,17 @@ export function readRuntimeLogTail(maxBytes = 256 * 1024) {
   const limit = Math.max(1024, Math.min(2 * 1024 * 1024, Math.floor(Number(maxBytes) || 256 * 1024)));
   try {
     if (fs.existsSync(runtimeLogPath)) {
-      const stat = fs.statSync(runtimeLogPath);
-      const size = stat.size;
-      if (size <= 0) return '';
-      const start = Math.max(0, size - limit);
-      const len = size - start;
       const fd = fs.openSync(runtimeLogPath, 'r');
       try {
-        const buf = Buffer.alloc(len);
-        fs.readSync(fd, buf, 0, len, start);
-        const text = buf.toString('utf8');
-        if (start > 0) {
-          const firstNl = text.indexOf('\n');
-          return firstNl >= 0 ? text.slice(firstNl + 1) : text;
-        }
-        return text;
+        const size = fs.fstatSync(fd).size;
+        if (!size) return '';
+        // Include the preceding byte to distinguish a complete line from a partial one.
+        const start = Math.max(0, size - limit - 1);
+        const buf = Buffer.alloc(size - start);
+        const read = fs.readSync(fd, buf, 0, buf.length, start);
+        if (size <= limit) return buf.toString('utf8', 0, read);
+        const newline = buf.indexOf(10);
+        return buf.toString('utf8', newline < 0 ? 1 : newline + 1, read);
       } finally {
         fs.closeSync(fd);
       }

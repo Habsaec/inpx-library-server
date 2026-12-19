@@ -310,11 +310,8 @@ export function markLibraryDedupProjectionStale() {
 
 /** Сбросить кеши, связанные с дедупликацией (вызывается после soft-delete / auto-clean). */
 export function invalidateDuplicatesCache() {
-  runtimeQueryCacheGeneration += 1;
-  _facetsStore.clearDuplicateCaches();
-  _duplicatesStore.clearCache();
-  _searchStore.clearBrowseTotalMemo();
-  _listsStore.clearAuthorsTotalMemo();
+  // Suppression changes catalog visibility, including OPDS and warmed result pages.
+  clearRuntimeQueryCaches();
 }
 
 /**

@@ -124,6 +124,7 @@ export function createInpxOpdsStore({
 
   /** Fills the title-prefix memo for `opdsQuery('title', prefix, 0, genre)` on the query worker (follows the same deepening). */
   async function warmOpdsTitleQuery(prefix = '', genre = '') {
+    const cacheVersion = _opdsCacheVersion;
     try {
       const prefixKey = prefix ? createSortKey(prefix) : '';
       let depth = prefixKey.length + 1;
@@ -133,6 +134,7 @@ export function createInpxOpdsStore({
         if (!rows || Date.now() - _opdsTitleRowsMemo.get(key).at >= OPDS_QUERY_MEMO_TTL_MS) {
           const { sql, params } = opdsTitleRowsSql(prefixKey, depth, genre);
           rows = await queryAsync(sql, params);
+          if (cacheVersion !== _opdsCacheVersion) return;
           if (_opdsTitleRowsMemo.size >= 400) _opdsTitleRowsMemo.delete(_opdsTitleRowsMemo.keys().next().value);
           _opdsTitleRowsMemo.set(key, { rows, at: Date.now() });
         }
@@ -441,6 +443,7 @@ export function createInpxOpdsStore({
   }
 
   async function getAlphaIndex(kind, prefix = '', { langs = null } = {}) {
+    const cacheVersion = _opdsCacheVersion;
     const isSeries = kind === 'series';
     const table = isSeries ? 'series_catalog' : 'authors';
     const rawPrefix = String(prefix || '');
@@ -499,6 +502,7 @@ export function createInpxOpdsStore({
       groups: groups.filter((g) => String(g.prefix || '').trim() && g.prefix !== key).map((g) => ({ prefix: g.prefix, count: g.count })),
       items: items.map((r) => ({ name: r.name, displayName: r.displayName, bookCount: Number(r.bookCount) || 0 }))
     };
+    if (cacheVersion !== _opdsCacheVersion) return value;
     if (_alphaIndexMemo.size >= 500) _alphaIndexMemo.delete(_alphaIndexMemo.keys().next().value);
     _alphaIndexMemo.set(memoKey, { value, at: Date.now() });
     return value;

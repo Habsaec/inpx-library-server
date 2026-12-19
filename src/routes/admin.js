@@ -603,7 +603,7 @@ export function registerAdminRoutes(app, deps) {
       appVersion: ops.appVersion || '?',
       inDocker: isRunningInDocker(),
       debugLogging: isDebugLoggingEnabled(),
-      stats,
+      stats: { ...stats, totalSources: getSources().length },
       recentEvents: eventsResult.items || [],
       runtimeLogTail: readRuntimeLogTail(256 * 1024),
     });

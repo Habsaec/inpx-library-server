@@ -39,11 +39,13 @@ async function flush(filePath, q) {
 
 export function appendLineAsync(filePath, text) {
   if (!filePath || !text) return;
-  const q = getQueue(filePath);
   /* Диск завис — не растим память бесконечно, теряем новые строки. */
-  if (q.bytes > MAX_PENDING_BYTES) return;
+  const bytes = Buffer.byteLength(text, 'utf8');
+  if (bytes > MAX_PENDING_BYTES) return;
+  const q = getQueue(filePath);
+  if (q.bytes + bytes > MAX_PENDING_BYTES) return;
   q.chunks.push(text);
-  q.bytes += text.length;
+  q.bytes += bytes;
   q.pending ??= new Promise(resolve => setImmediate(resolve)).then(() => flush(filePath, q));
 }
 

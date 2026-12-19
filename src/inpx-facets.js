@@ -189,12 +189,6 @@ export function createInpxFacetsStore({
     _facetStmtCache.clear();
   }
 
-  function clearDuplicateCaches() {
-    facetDedupTotalCache.clear();
-    facetBooksCache.clear();
-    facetSummaryCache.clear();
-  }
-
   function _getFacetStmts(facet, sort, order = '', author = '') {
     const key = `${facet}|${sort}|${order}|${author ? 'a' : ''}`;
     let entry = _facetStmtCache.get(key);
@@ -997,7 +991,6 @@ export function createInpxFacetsStore({
   return {
     resetStatements,
     clearCaches,
-    clearDuplicateCaches,
     getBooksByFacetLight,
     getBooksByFacet,
     getBooksByFacetCoalesced,

@@ -4,9 +4,33 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { appendLineAsync } from '../src/utils/async-log-append.js';
+import { appendLineAsync, drainAsyncLogs } from '../src/utils/async-log-append.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('log backlog counts UTF-8 bytes and rejects entire lines over the per-file limit', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'async-log-'));
+  const file = path.join(dir, 'limit.log');
+  const other = path.join(dir, 'other.log');
+  const limit = 8 * 1024 * 1024;
+  try {
+    const line = 'я'.repeat(4095) + 'a\n';
+    for (let i = 0; i < 1023; i++) appendLineAsync(file, line);
+    appendLineAsync(file, line + 'x');
+    appendLineAsync(file, line);
+    appendLineAsync(file, 'x');
+    appendLineAsync(other, 'x'.repeat(limit + 1));
+    appendLineAsync(other, 'ok');
+    await drainAsyncLogs();
+    assert.equal(fs.statSync(file).size, limit);
+    assert.equal(fs.readFileSync(other, 'utf8'), 'ok');
+    appendLineAsync(file, 'end');
+    await drainAsyncLogs();
+    assert.equal(fs.statSync(file).size, limit + 3);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('graceful exit waits for an active file append and the batch behind it', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'async-log-'));

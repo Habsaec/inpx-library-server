@@ -1127,7 +1127,7 @@ export function createInpxListsStore({
   let _languageTotalsReadyAt = 0;
   let _languageTotalsReady = false;
   function languageTotalsReady() {
-    if (_languageTotalsReady) return true;
+    if (_languageTotalsReady) return catalogLangCountsReady();
     if (Date.now() - _languageTotalsReadyAt < 30_000) return false;
     _languageTotalsReadyAt = Date.now();
     try {
@@ -1198,7 +1198,7 @@ export function createInpxListsStore({
              SUM(book_count) AS bookCount,
              CASE WHEN NULLIF(lang, '') IS NULL THEN 'Не указан' ELSE UPPER(lang) END AS displayName
       FROM catalog_lang_counts
-      WHERE kind = 0${langClause ? ` AND ${langClause.where}` : ''}
+      WHERE kind = 0 AND book_count > 0${langClause ? ` AND ${langClause.where}` : ''}
       GROUP BY CASE WHEN NULLIF(lang, '') IS NULL THEN 'unknown' ELSE lang END
       ${whereClause}
     ` : `

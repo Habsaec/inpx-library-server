@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   initDb, createUser, db, rebuildActiveBooksView, getSetting, setSetting, setMeta,
-  catalogLangCountsReady, adjustCatalogCountsForBook
+  catalogLangCountsReady, adjustCatalogCountsForBook, unsuppressBook, writeLibraryStatsSnapshot, getLibraryStatsSnapshot
 } from '../src/db.js';
-import { searchCatalog, searchOverview, getAuthorBooksGrouped, listAuthors, listSeries, listGenres } from '../src/inpx.js';
+import { searchCatalog, searchOverview, getAuthorBooksGrouped, listAuthors, listSeries, listGenres, listLanguages, softDeleteBook } from '../src/inpx.js';
 import {
   getUserContentLangs,
   setUserContentLangs,
@@ -187,10 +187,25 @@ test('precomputed language counts match counting the books and follow single-boo
 
   const enCount = () => listAuthors({ page: 1, pageSize: 50, sort: 'count', langs: ['en'] })
     .items.find((row) => row.name === 'pref,author')?.bookCount;
-  adjustCatalogCountsForBook('pref-en', -1);
+  const languages = () => listLanguages({}).items.map(row => [row.name, row.bookCount]);
+  assert.equal(writeLibraryStatsSnapshot().totalLanguages, 2);
+  assert.deepEqual(languages(), [['en', 1], ['ru', 1]]);
+  assert.equal(softDeleteBook('pref-en'), 1);
   assert.equal(enCount(), undefined);
+  assert.deepEqual(languages(), [['ru', 1]]);
+  assert.equal(getLibraryStatsSnapshot().totalLanguages, 1);
+  assert.equal(unsuppressBook('pref-en'), 1);
   adjustCatalogCountsForBook('pref-en', 1);
   assert.equal(enCount(), 1);
+  assert.equal(getLibraryStatsSnapshot().totalLanguages, 2);
+  assert.deepEqual(languages(), [['en', 1], ['ru', 1]]);
+  db.transaction(() => {
+    setMeta('catalog_lang_counts_ready', '0');
+    db.prepare('UPDATE catalog_lang_counts SET book_count = 100 WHERE kind = 0').run();
+    assert.deepEqual(languages(), [['en', 1], ['ru', 1]]);
+    db.prepare('UPDATE catalog_lang_counts SET book_count = 1 WHERE kind = 0').run();
+    setMeta('catalog_lang_counts_ready', '1');
+  })();
 });
 
 test('book cards and list rows show the language code', () => {
