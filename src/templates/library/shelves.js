@@ -71,6 +71,7 @@ function renderShelfListRow(shelf, { sortable, csrfToken }) {
                 </form>`
     : `${renderShelfSharedForm(`/shelves/${shelf.id}/shared`, shelf.isShared, csrfToken)}
                 ${renderShelfHomeForm(`/shelves/${shelf.id}/home`, shelf.onHome, csrfToken)}
+                ${typeof shelf.id === 'number' ? `<a class="button shelf-export-inpx" href="/api/shelves/${shelf.id}/export-inpx" download title="${escapeHtml(t('shelves.exportInpx'))}" aria-label="${escapeHtml(t('shelves.exportInpx'))}">${escapeHtml(t('shelves.exportInpx'))}</a>` : ''}
                 ${renderListRemoveBtn({
                   titleKey: 'shelves.delete',
                   extraAttrs: `data-shelf-delete="${shelf.id}" data-shelf-name="${escapeHtml(shelf.name)}" data-shelf-description="${escapeHtml(shelf.description || '')}"`
@@ -262,6 +263,7 @@ export function renderShelfDetail({ shelf, books = [], user, stats, indexStatus,
   const ownerLine = !isOwner && (shelf.owner || shelf.username)
     ? `<p class="muted">${escapeHtml(tp('shelves.sharedBy', { owner: shelf.owner || shelf.username }))}</p>`
     : '';
+  const exportInpxAction = `<a class="button batch-fab-btn shelf-export-inpx" href="/api/shelves/${shelf.id}/export-inpx" download>${escapeHtml(t('shelves.exportInpx'))}</a>`;
   const content = `
     ${shelfBatch ? '<div class="batch-select-scope">' : ''}
     <section class="page-intro page-intro-slim">
@@ -272,7 +274,7 @@ export function renderShelfDetail({ shelf, books = [], user, stats, indexStatus,
       </div>
       ${isOwner ? `<div class="page-intro-actions">${renderShelfSharedForm(`/shelves/${shelf.id}/shared`, shelf.isShared, csrfToken, `/shelves/${shelf.id}`)}</div>` : ''}
     </section>
-    ${shelfBatch ? renderBatchDownloadToolbar({ shelf: shelf.id }, { user }) : ''}
+    ${shelfBatch ? renderBatchDownloadToolbar({ shelf: shelf.id }, { user, extraActions: exportInpxAction }) : ''}
     ${uniqueBooks.length ? `
       <h2 class="visually-hidden">${escapeHtml(t('catalog.booksHeading'))}</h2>
       <div class="grid">

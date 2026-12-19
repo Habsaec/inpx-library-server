@@ -1,6 +1,6 @@
 import { resolveIndexImportMode } from '../index-import-mode.js';
 
-export const SOURCE_TYPES = new Set(['inpx', 'folder', 'calibre']);
+export const SOURCE_TYPES = new Set(['inpx', 'folder', 'calibre', 'metabib']);
 export const CALIBRE_TAG_MODES = new Set(['genres', 'keywords', 'ignore']);
 
 export function normalizeCalibreTagsMode(value) {

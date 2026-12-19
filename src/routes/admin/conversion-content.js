@@ -1,5 +1,5 @@
 import express from 'express';
-import { getConfiguredDownloadFormats, getFb2cngConvertibleFormats, setDisabledDownloadFormats } from '../../download-formats.js';
+import { getConfiguredDownloadFormats, getFb2cngConvertibleFormats, setDisabledDownloadFormats, normalizeDownloadFilenameTemplate } from '../../download-formats.js';
 import { normalizeDownloadFilenameStyle, setDownloadFilenameStyle } from '../../download-filename.js';
 import { normalizeFb2WebpMode, setFb2WebpMode } from '../../fb2-webp-images.js';
 import {
@@ -72,6 +72,8 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
         ),
         downloadFilenameStyle: normalizeDownloadFilenameStyle(getSetting('download_filename_style')),
         fb2WebpMode: normalizeFb2WebpMode(getSetting('fb2_webp_images')),
+        overwriteFb2Info: getSetting('overwrite_fb2_info') === '1',
+        downloadFilenameTemplate: getSetting('download_filename_template') || '',
         csrfToken: req.csrfToken || ''
       }),
       cardHtml: renderAdminConversionCard({
@@ -226,15 +228,21 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
     const filenameStyle = normalizeDownloadFilenameStyle(req.body.download_filename_style);
     setSetting('download_filename_style', filenameStyle);
     setDownloadFilenameStyle(filenameStyle);
+    const filenameTemplate = normalizeDownloadFilenameTemplate(req.body.download_filename_template);
+    setSetting('download_filename_template', filenameTemplate);
     const fb2WebpMode = normalizeFb2WebpMode(req.body.fb2_webp_images);
     setSetting('fb2_webp_images', fb2WebpMode);
     setFb2WebpMode(fb2WebpMode);
+    const overwriteFb2Info = ['1', 'true', 'on', 'yes'].includes(String(req.body.overwrite_fb2_info ?? '').trim().toLowerCase());
+    setSetting('overwrite_fb2_info', overwriteFb2Info ? '1' : '0');
     clearPageDataCache();
     logSystemEvent('info', 'admin', 'download settings updated', {
       admin: req.user.username,
       disabledFormats: disabledFmt.join(','),
       downloadFilenameStyle: filenameStyle,
-      fb2WebpMode
+      downloadFilenameTemplate: filenameTemplate,
+      fb2WebpMode,
+      overwriteFb2Info
     });
     res.redirect('/admin/conversion?flash=' + encodeURIComponent(t('admin.conv.deliverySaved')));
   });

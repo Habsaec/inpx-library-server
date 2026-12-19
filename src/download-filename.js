@@ -51,7 +51,7 @@ function sanitizeBaseName(value = '') {
   return safe.slice(0, 200);
 }
 
-function formatAuthorFileName(value = '') {
+export function formatAuthorFileName(value = '') {
   const raw = String(value || '').trim();
   if (!raw) return '';
   const authors = raw

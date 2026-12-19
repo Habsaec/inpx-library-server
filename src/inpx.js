@@ -484,7 +484,7 @@ export function enrichBookRow(row) {
 const FIELD_SEPARATOR = String.fromCharCode(4);
 const TEXT_ENCODING = 'win1251';
 
-function buildScopedBookId({ rawId, sourceId = null, archiveName = '', fileName = '', ext = '' }) {
+export function buildScopedBookId({ rawId, sourceId = null, archiveName = '', fileName = '', ext = '' }) {
   const baseId = String(rawId || '').trim();
   if (!baseId) {
     return '';
@@ -1220,6 +1220,9 @@ async function scanSource(source, force, incremental, baseImported = 0) {
       } else if (source.type === 'folder') {
         const { indexFolder } = await import('./folder-indexer.js');
         result = await indexFolder(source, options);
+      } else if (source.type === 'metabib') {
+        const { indexMetabib } = await import('./metabib-indexer.js');
+        result = await indexMetabib(source, options);
       }
     }
     const scannedAt = new Date().toISOString();
@@ -1383,7 +1386,7 @@ export function getSourceRoot(sourceId) {
   if (!sourceId) return getLibraryRoot();
   const source = getSourceById(sourceId);
   if (!source) return getLibraryRoot();
-  if (source.type === 'inpx') return path.dirname(source.path);
+  if (source.type === 'inpx' || source.type === 'metabib') return path.dirname(source.path);
   return source.path;
 }
 

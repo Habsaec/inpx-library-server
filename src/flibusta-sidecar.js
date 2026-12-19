@@ -1437,7 +1437,7 @@ export function syncAllSourcesFlibustaFlag() {
   flibustaLayoutDetectCache.clear();
   for (const s of getSources()) {
     if (!s.path) continue;
-    if (s.type === 'inpx') {
+    if (s.type === 'inpx' || s.type === 'metabib') {
       const root = path.dirname(path.resolve(String(s.path)));
       updateSourceFlibustaSidecar(s.id, detectFlibustaSidecarLayout(root));
     } else if (s.type === 'folder') {
@@ -1452,7 +1452,7 @@ export function getSidecarRootForBook(book) {
   if (!book?.sourceId) return null;
   const src = getSourceById(book.sourceId);
   if (!src?.path || !Number(src.flibustaSidecar)) return null;
-  if (src.type === 'inpx') return path.dirname(path.resolve(String(src.path)));
+  if (src.type === 'inpx' || src.type === 'metabib') return path.dirname(path.resolve(String(src.path)));
   if (src.type === 'folder') return path.resolve(String(src.path));
   return null;
 }

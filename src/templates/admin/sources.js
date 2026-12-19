@@ -315,9 +315,12 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
 }
 
 export function renderAdminSources({ user, stats, indexStatus, sources = [], flash = '', csrfToken = '', scanIntervalHours = 0, scanSchedule = null, scanScheduleNextRunAt = null, scanScheduleLog = [], folderWatch = null, coverToolsStatus = null, coverWidth = 220, coverHeight = 320, coverQuality = 86 }) {
-  const typeBadge = (stype) => stype === 'inpx'
-    ? '<span class="admin-chip admin-compact-btn">INPX</span>'
-    : `<span class="admin-chip admin-compact-btn">${escapeHtml(t(stype === 'calibre' ? 'admin.sources.typeCalibre' : 'admin.sources.typeFolder'))}</span>`;
+  const typeBadge = (stype) => {
+    if (stype === 'inpx') return '<span class="admin-chip admin-compact-btn">INPX</span>';
+    const labelKey = stype === 'calibre' ? 'admin.sources.typeCalibre'
+      : stype === 'metabib' ? 'admin.sources.typeMetabib' : 'admin.sources.typeFolder';
+    return `<span class="admin-chip admin-compact-btn">${escapeHtml(t(labelKey))}</span>`;
+  };
   const calibreTagOptions = (s) => ['genres', 'keywords', 'ignore'].map((mode) => `<option value="${mode}"${(s?.calibreTags || 'genres') === mode ? ' selected' : ''}>${escapeHtml(t(`admin.sources.calibreTags${mode[0].toUpperCase()}${mode.slice(1)}`))}</option>`).join('');
   const fmtDate = (d) => formatLocaleDateTimeShort(d);
 
@@ -476,6 +479,17 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
           <div class="admin-field-group">
             <label for="source-name">${escapeHtml(t('admin.sources.name'))}</label>
             <input id="source-name" name="name" placeholder="${escapeHtml(t('admin.sources.placeholderName'))}" autocomplete="off" required>
+          </div>
+          <div class="admin-field-group">
+            <label for="source-type">${escapeHtml(t('admin.sources.typeLabel'))}</label>
+            <select id="source-type" name="type">
+              <option value="auto">${escapeHtml(t('admin.sources.typeAuto'))}</option>
+              <option value="folder">${escapeHtml(t('admin.sources.typeFolder'))}</option>
+              <option value="inpx">INPX</option>
+              <option value="calibre">${escapeHtml(t('admin.sources.typeCalibre'))}</option>
+              <option value="metabib">${escapeHtml(t('admin.sources.typeMetabib'))}</option>
+            </select>
+            <span class="admin-field-hint">${escapeHtml(t('admin.sources.typeHint'))}</span>
           </div>
           <div class="admin-field-group">
             <label for="source-path">${escapeHtml(t('admin.sources.path'))}</label>

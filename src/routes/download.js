@@ -6,16 +6,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ZipArchive } from 'archiver';
 import { t, tp } from '../i18n.js';
-import { ApiErrorCode } from '../api-errors.js';
-import { requireDownloadAuth } from '../middleware/auth.js';
+import { ApiErrorCode, apiFail } from '../api-errors.js';
+import { requireDownloadAuth, requireApiAuth } from '../middleware/auth.js';
 import { BATCH_ZIP_MAX } from '../constants.js';
 import { db, getVisibleShelfById, getVisibleShelfBooks, recordUserDownload } from '../db.js';
 import { invalidateRecommendationsCache } from '../services/recommendations.js';
 import { getBookById, getBooksByIds, normalizeBookId, getAllBookIdsByFacet } from '../inpx.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { resolveDownload, getAvailableDownloadFormats } from '../conversion.js';
+import { uniqueTemplateArchivePath } from '../download-formats.js';
 import { contentDispositionAttachment } from '../download-filename.js';
 import { rememberKosyncDocument, kosyncFormatFromFileName } from '../kosync.js';
+import { streamShelfInpxExport, shelfInpxExportHeaders } from '../shelf-inpx-export.js';
 
 const batchDownloadLocks = new Set();
 
@@ -199,6 +201,8 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     const perBookZip = parsePerBookZip(req);
     const usedNames = new Map();
     const usedOuterZipBase = new Map();
+    const usedTemplatePaths = new Set();
+    const usedOuterTemplatePaths = new Set();
     let includedCount = 0;
     const entryBookIds = new Map();
     const actualDownloadedIds = new Set();
@@ -308,10 +312,20 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
           if (aborted) return;
           if (fatalError) { releaseSlot(); return; }
 
-          const folder = zipSeriesFolderName(book);
-          let fileName = sanitizeZipEntryName(download.fileName, `book-${bookId}.${download.format || 'fb2'}`);
-          fileName = uniqueNameInFolder(usedNames, folder, fileName);
-          const entryName = `${folder}/${fileName}`;
+          let folder;
+          let fileName;
+          let entryName;
+          if (download.relativePath) {
+            entryName = uniqueTemplateArchivePath(usedTemplatePaths, download.relativePath);
+            const slash = entryName.lastIndexOf('/');
+            folder = slash >= 0 ? entryName.slice(0, slash) : '';
+            fileName = slash >= 0 ? entryName.slice(slash + 1) : entryName;
+          } else {
+            folder = zipSeriesFolderName(book);
+            fileName = sanitizeZipEntryName(download.fileName, `book-${bookId}.${download.format || 'fb2'}`);
+            fileName = uniqueNameInFolder(usedNames, folder, fileName);
+            entryName = `${folder}/${fileName}`;
+          }
 
           if (perBookZip && download.format !== 'fb2zip') {
             const tRead = Date.now();
@@ -327,12 +341,18 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
             totalPackMs += Date.now() - tPack;
             const ext = path.extname(fileName);
             const stem = fileName.slice(0, fileName.length - ext.length) || 'book';
-            const outerName = uniqueNameInFolder(
-              usedOuterZipBase,
-              folder,
-              sanitizeZipEntryName(`${stem}.zip`, `book-${bookId}.zip`)
-            );
-            const outerEntryName = `${folder}/${outerName}`;
+            let outerEntryName;
+            if (download.relativePath) {
+              const candidate = `${folder ? `${folder}/` : ''}${sanitizeZipEntryName(`${stem}.zip`, `book-${bookId}.zip`)}`;
+              outerEntryName = uniqueTemplateArchivePath(usedOuterTemplatePaths, candidate);
+            } else {
+              const outerName = uniqueNameInFolder(
+                usedOuterZipBase,
+                folder,
+                sanitizeZipEntryName(`${stem}.zip`, `book-${bookId}.zip`)
+              );
+              outerEntryName = `${folder}/${outerName}`;
+            }
             entryBookIds.set(outerEntryName, bookId);
             archive.append(innerBuf, { name: outerEntryName });
           } else if (download.filePath) {
@@ -552,6 +572,27 @@ export function registerDownloadRoutes(app) {
         return res.status(400).send(t('api.download.formatDisabled'));
       }
       next(error);
+    }
+  });
+
+  /** Экспорт полки одним ZIP-пакетом: books*.zip + валидный <slug>.inpx. */
+  app.get('/api/shelves/:id/export-inpx', requireApiAuth, async (req, res, next) => {
+    try {
+      const shelf = getVisibleShelfById(Number(req.params.id), req.user.username);
+      if (!shelf) {
+        return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
+      }
+      const bookIds = getVisibleShelfBooks(shelf.id, req.user.username).map((book) => book.id);
+      const booksMap = getBooksByIds(bookIds);
+      const books = bookIds.map((id) => booksMap.get(id)).filter(Boolean);
+      const headers = shelfInpxExportHeaders(shelf);
+      res.setHeader('Content-Disposition', headers.disposition);
+      res.setHeader('X-Export-Books-Requested', String(books.length));
+      res.type('application/zip');
+      await streamShelfInpxExport(shelf, books, res, { username: req.user.username });
+    } catch (error) {
+      if (!res.headersSent) return next(error);
+      try { res.destroy(error); } catch { /* client gone */ }
     }
   });
 }

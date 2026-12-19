@@ -63,6 +63,8 @@ Selection dictionary and spoiler-safe previous mentions share public/reader-shar
 
 Book-scoped bookmark and annotation mutations require the matching book id. An already absent row returns 404, which both clients treat as a completed deletion.
 
+Shelf INPX export (`GET /api/shelves/:id/export-inpx`) is paired: Web `/shelves` and `/shelves/:id` buttons plus Android `fetchShelfInpxExport` + `ShelfCard`/`LibraryCollections`/open-shelf actions; see `docs/agents/shelves-collections.md`. Magic-byte format sniffing, `.fbd` sidecars, `overwrite_fb2_info`, `download_filename_template` and `metabib` indexing are server/admin-only features (no Android client changes required).
+
 TTS player/voice selection and speech errors are shared by web and Android in `public/reader-shared/reader-tts.js`. Android screen-off playback, media volume keys and foreground-service lifecycle are native-only; see `docs/agents/android-app.md`. These require no server API.
 
 ---

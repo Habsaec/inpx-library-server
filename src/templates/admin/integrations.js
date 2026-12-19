@@ -461,7 +461,7 @@ export function renderAdminConversion({ user, stats, indexStatus, deliveryHtml =
 }
 
 /** «Конвертация» → «Скачивание»: какие форматы предлагать, как называть файлы, что делать с WebP в FB2. */
-export function renderAdminDeliveryCard({ disabledDownloadFormatSet = new Set(), downloadFilenameStyle = 'translit-full', fb2WebpMode = 'keep', csrfToken = '' }) {
+export function renderAdminDeliveryCard({ disabledDownloadFormatSet = new Set(), downloadFilenameStyle = 'translit-full', downloadFilenameTemplate = '', fb2WebpMode = 'keep', overwriteFb2Info = false, csrfToken = '' }) {
   const downloadFormatChips = getConfiguredDownloadFormats().map((code) => {
     const checked = !disabledDownloadFormatSet.has(code);
     const label = FORMAT_LABELS[code] || code.toUpperCase();
@@ -501,6 +501,12 @@ export function renderAdminDeliveryCard({ disabledDownloadFormatSet = new Set(),
               `).join('')}
             </select>
           </div>
+          <div class="admin-field-group">
+            <label for="download-filename-template">${escapeHtml(t('admin.content.filenameTemplateLabel'))}</label>
+            <input type="text" id="download-filename-template" name="download_filename_template" value="${escapeHtml(downloadFilenameTemplate)}" maxlength="500" autocomplete="off" placeholder="[%Series%/][%SeriesNo% - ]%Author% - %Title% (%Year%)">
+            <span class="admin-field-hint">${escapeHtml(t('admin.content.filenameTemplateHint'))}</span>
+            <span class="admin-field-hint" id="download-filename-template-preview" aria-live="polite"></span>
+          </div>
         </div>
         <div class="admin-subsection">
           <div class="admin-subsection-title">${escapeHtml(t('admin.content.webpSection'))}</div>
@@ -512,6 +518,16 @@ export function renderAdminDeliveryCard({ disabledDownloadFormatSet = new Set(),
                 <option value="${escapeHtml(mode)}" ${fb2WebpMode === mode ? 'selected' : ''}>${escapeHtml(t(`admin.content.webp.${mode}`))}</option>
               `).join('')}
             </select>
+          </div>
+        </div>
+        <div class="admin-subsection">
+          <div class="admin-subsection-title">${escapeHtml(t('admin.content.fb2InfoSection'))}</div>
+          <p class="muted admin-compact-btn" style="margin:4px 0 12px;">${escapeHtml(t('admin.content.fb2InfoHint'))}</p>
+          <div class="admin-field-group">
+            <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;">
+              <input type="checkbox" id="overwrite-fb2-info" name="overwrite_fb2_info" value="1"${overwriteFb2Info ? ' checked' : ''} style="accent-color:var(--accent);width:16px;height:16px;">
+              ${escapeHtml(t('admin.content.fb2InfoLabel'))}
+            </label>
           </div>
         </div>
         <div class="admin-actions-row">
@@ -536,5 +552,52 @@ export function renderAdminDeliveryCard({ disabledDownloadFormatSet = new Set(),
         }
       }
       updateGlobalDownloadFormatToggle();
+      (function initFilenameTemplatePreview() {
+        const input = document.getElementById('download-filename-template');
+        const out = document.getElementById('download-filename-template-preview');
+        if (!input || !out) return;
+        const sample = { Author: 'Asimov Isaac', Title: 'Foundation', Series: 'Foundation', SeriesNo: '2', Year: '1951', Lang: 'en', Id: '42', Ext: 'fb2' };
+        function valueOf(name, width) {
+          const key = String(name || '').toLowerCase();
+          const map = { author: 'Author', title: 'Title', series: 'Series', seriesno: 'SeriesNo', year: 'Year', lang: 'Lang', id: 'Id', ext: 'Ext' };
+          if (!map[key]) return null;
+          let value = sample[map[key]];
+          if (key === 'seriesno' && width && value) value = value.padStart(Number(width) || 0, '0');
+          return String(value).replace(/[\\\\/]+/g, '_');
+        }
+        function renderTemplate(tpl) {
+          let text = String(tpl || '');
+          for (let pass = 0; pass < 16; pass += 1) {
+            const next = text.replace(/\\[([^\\[\\]]*)\\]/g, function(_whole, inner) {
+              let hasKnown = false;
+              let hasEmpty = false;
+              inner.replace(/%([A-Za-z]+)(\\d+)?%/g, function(_m, name, width) {
+                const value = valueOf(name, width);
+                if (value === null) return _m;
+                hasKnown = true;
+                if (value === '') hasEmpty = true;
+                return _m;
+              });
+              return hasEmpty ? '' : inner;
+            });
+            if (next === text) break;
+            text = next;
+          }
+          text = text.replace(/%([A-Za-z]+)(\\d+)?%/g, function(whole, name, width) {
+            const value = valueOf(name, width);
+            return value === null ? whole : value;
+          });
+          const parts = text.split(/[\\\\/]/).map(function(part) {
+            return part.replace(/[<>:\"|?*\\x00-\\x1F]/g, '_').replace(/\\s+/g, ' ').trim().replace(/[. ]+$/g, '').replace(/\\.{2,}/g, '.');
+          }).filter(function(part) { return part && part !== '.' && part !== '..'; });
+          return parts.length ? parts.join('/') : 'book';
+        }
+        function updatePreview() {
+          const tpl = input.value.trim();
+          out.textContent = tpl ? '${escapeHtml(t('admin.content.filenameTemplatePreview'))} ' + renderTemplate(tpl) : '';
+        }
+        input.addEventListener('input', updatePreview);
+        updatePreview();
+      })();
     </script>`;
 }

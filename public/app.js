@@ -8705,6 +8705,7 @@ function attachAddSourceForm() {
 
   const nameInput = form.querySelector('#source-name');
   const pathInput = form.querySelector('#source-path');
+  const typeSelect = form.querySelector('#source-type');
   const fastScanInput = form.querySelector('#source-fast-scan');
   const folderSeriesInput = form.querySelector('#source-folder-series');
   const submitBtn = form.querySelector('#add-source-btn');
@@ -8771,6 +8772,32 @@ function attachAddSourceForm() {
     submitBtn.innerHTML = '<span class="btn-spinner"></span>' + escapeHtml(uiT('app.adminProbeRunning'));
 
     try {
+      const chosenType = typeSelect?.value || 'auto';
+      if (chosenType === 'metabib') {
+        const probe = await fetch('/api/sources/probe', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ path: sourcePath })
+        }).then((r) => {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        });
+        if (!probe.ok || !probe.exists) {
+          showToast(probe.error || uiT('app.adminPathMissing'), 'error');
+          return;
+        }
+        const result = await addSource(name, 'metabib', sourcePath);
+        if (result.ok) { window.location.reload(); return; }
+        showToast(result.error || uiT('app.adminAddFail'), 'error');
+        return;
+      }
+      if (chosenType !== 'auto') {
+        const result = await addSource(name, chosenType, sourcePath, fastScanInput ? fastScanInput.checked : false);
+        if (result.ok) { window.location.reload(); return; }
+        showToast(result.error || uiT('app.adminAddFail'), 'error');
+        return;
+      }
       if (sourcePath.toLowerCase().endsWith('.inpx')) {
         const result = await addSource(name, 'inpx', sourcePath);
         if (result.ok) { window.location.reload(); return; }
@@ -8795,6 +8822,13 @@ function attachAddSourceForm() {
 
       if (probe.isFile && probe.isInpx) {
         const result = await addSource(name, 'inpx', sourcePath);
+        if (result.ok) { window.location.reload(); return; }
+        showToast(result.error || uiT('app.adminAddFail'), 'error');
+        return;
+      }
+
+      if (probe.isMetabib) {
+        const result = await addSource(name, 'metabib', sourcePath);
         if (result.ok) { window.location.reload(); return; }
         showToast(result.error || uiT('app.adminAddFail'), 'error');
         return;

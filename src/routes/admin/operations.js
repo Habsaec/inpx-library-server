@@ -345,7 +345,7 @@ export function registerAdminOperationsRoutes(app, {
       const failures = [];
       try {
         for (const source of sources) {
-          const root = source.type === 'inpx'
+          const root = source.type === 'inpx' || source.type === 'metabib'
             ? path.dirname(path.resolve(String(source.path || '')))
             : path.resolve(String(source.path || ''));
           try {

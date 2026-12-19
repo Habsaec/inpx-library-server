@@ -280,7 +280,7 @@ export function registerAdminRoutes(app, deps) {
     res.json({ sources: getSources() });
   });
 
-  app.post('/api/sources/probe', requireAdminApi, (req, res) => {
+  app.post('/api/sources/probe', requireAdminApi, asyncHandler(async (req, res) => {
     const probePath = String(req.body.path || '').trim();
     if (!probePath) {
       return res.json({ ok: false, code: ApiErrorCode.PROBE_PATH_REQUIRED, error: t('admin.probe.pathRequired') });
@@ -291,6 +291,15 @@ export function registerAdminRoutes(app, deps) {
       const stat = fs.statSync(resolvedPath);
       if (stat.isFile() && resolvedPath.toLowerCase().endsWith('.inpx')) {
         return res.json({ ok: true, exists: true, isFile: true, isInpx: true, inpxFiles: [path.basename(resolvedPath)] });
+      }
+      if (stat.isFile()) {
+        const { isMetabibFilePath } = await import('../metabib-indexer.js');
+        if (await isMetabibFilePath(resolvedPath)) {
+          return res.json({
+            ok: true, exists: true, isFile: true, isInpx: false, isMetabib: true,
+            inpxFiles: []
+          });
+        }
       }
       if (!stat.isDirectory()) {
         return res.json({ ok: false, code: ApiErrorCode.PROBE_PATH_INVALID, error: t('admin.probe.pathInvalid') });
@@ -310,7 +319,7 @@ export function registerAdminRoutes(app, deps) {
     } catch {
       return res.json({ ok: false, code: ApiErrorCode.PROBE_PATH_UNREADABLE, error: t('admin.probe.pathUnreadable') });
     }
-  });
+  }));
 
   // --- Sidecar diagnostics ---
 

@@ -42,16 +42,19 @@ import {
 import { getOrExtractBookDetails, detectDjvuMetadataTool, readDjvuMetadata, readFbzFb2Buffer } from './fb2.js';
 import { prepareBookCatalogWriter } from './index-book-writer.js';
 import { DOCUMENT_FORMATS } from './utils/book-format.js';
+import { detectFormatFromFile, normalizeFormatExt } from './format-sniff.js';
 import {
   folderSeriesMetadata,
   isGarbageOpfTitle,
   isZipComicFile,
   mergeBookMetadata,
   parseSidecarOpf,
+  pickSidecarFbdName,
   pickSidecarOpfName,
   readComicInfo,
   decodeXmlBuffer,
   readPdfMetadata,
+  readSidecarFbd,
   readSidecarOpf
 } from './folder-sidecar-meta.js';
 import { invalidateCoverThumbCaches, invalidateCoverThumbCachesMany } from './services/cover.js';
@@ -162,6 +165,23 @@ const SUPPORTED_EXTENSIONS = new Set(['fb2', 'fbz', 'epub', 'mobi', 'azw3']);
  * засорили бы каталог); метаданные — только из имени файла, файл не открывается.
  */
 const LOOSE_ONLY_EXTENSIONS = new Set([...DOCUMENT_FORMATS, 'cb7']);
+/** Файлы, которые заведомо не являются книгой по содержимому: не открываем их при сканировании. */
+const NON_BOOK_SCAN_EXTENSIONS = new Set([
+  'opf', 'fbd', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'svg', 'ico',
+  'db', 'sqlite', 'log', 'tmp', 'part', 'bak', 'nfo', 'url', 'lnk'
+]);
+
+/** Каноническое расширение для индекса по реальной сигнатуре; null — файл не книга. */
+async function sniffIndexedFormat(fullPath, physicalExt) {
+  const detected = normalizeFormatExt(await detectFormatFromFile(fullPath, physicalExt));
+  if (detected === 'rar' && physicalExt === 'cbr') return 'cbr';
+  if (detected === '7z' && physicalExt === 'cb7') return 'cb7';
+  if (physicalExt === 'cbr' && (detected === 'cbz' || detected === 'zip')) return 'cbr';
+  if (SUPPORTED_EXTENSIONS.has(detected) || LOOSE_ONLY_EXTENSIONS.has(detected)) return detected;
+  // Preserve the old behavior for a known book extension whose archive is unreadable or corrupt.
+  if (SUPPORTED_EXTENSIONS.has(physicalExt) || LOOSE_ONLY_EXTENSIONS.has(physicalExt)) return physicalExt;
+  return null;
+}
 
 const MAX_ATTENTION_ITEMS = 100;
 const MAX_ATTENTION_STORED = 10_000;
@@ -265,15 +285,35 @@ async function scanDirectory(rootPath, onScanTick = null, control = null, attent
       } else if (entry.isFile()) {
         fileNames.push(entry.name);
         const ext = path.extname(entry.name).slice(1).toLowerCase();
-        if (SUPPORTED_EXTENSIONS.has(ext) || LOOSE_ONLY_EXTENSIONS.has(ext)) {
-          const file = { fullPath, relativePath: path.relative(rootPath, fullPath), ext, zipPath: null, zipEntry: null, sidecarOpf: null };
+        if (NON_BOOK_SCAN_EXTENSIONS.has(ext)) continue;
+        let detected = null;
+        try {
+          detected = await sniffIndexedFormat(fullPath, ext);
+        } catch {
+          detected = null;
+        }
+        // Known book extension with an unreadable/short body keeps its old meaning; unknown
+        // extensions and archives are indexed only when their bytes prove a supported format.
+        // A physical .zip that looks like FB2.ZIP stays a container archive for folder
+        // sources: its inner .fb2 entry keeps archive_name/file_name semantics as before.
+        const keepAsContainer = (ext === 'zip' || ext === '7z') && detected === 'fbz';
+        if (detected && !keepAsContainer && (SUPPORTED_EXTENSIONS.has(ext) || LOOSE_ONLY_EXTENSIONS.has(ext) || detected !== ext)) {
+          const file = {
+            fullPath,
+            relativePath: path.relative(rootPath, fullPath),
+            ext: detected,
+            physicalExt: ext,
+            zipPath: null,
+            zipEntry: null,
+            sidecarOpf: null
+          };
           results.push(file);
           bookFiles.push(file);
-        } else if (ext === 'zip' || ext === '7z') {
+        } else if (detected === 'zip' || detected === '7z' || ext === 'zip' || ext === '7z') {
           containerArchives.push({
             fullPath,
             relativePath: path.relative(rootPath, fullPath),
-            ext
+            ext: detected === '7z' || detected === 'zip' ? detected : ext
           });
         }
       }
@@ -283,6 +323,12 @@ async function scanDirectory(rootPath, onScanTick = null, control = null, attent
       for (const file of bookFiles) {
         const opf = pickSidecarOpfName(fileNames, path.basename(file.fullPath), bookNames);
         if (opf) file.sidecarOpf = path.join(dir, opf);
+      }
+    }
+    if (bookFiles.length && fileNames.some((name) => name.toLowerCase().endsWith('.fbd'))) {
+      for (const file of bookFiles) {
+        const fbd = pickSidecarFbdName(fileNames, path.basename(file.fullPath));
+        if (fbd) file.sidecarFbd = path.join(dir, fbd);
       }
     }
   }
@@ -692,7 +738,7 @@ function parseFb2FromBuffer(raw) {
  * тома, которых нет ни в одном слое, берутся из папки и имени файла. Быстрое сканирование книгу
  * не открывает, но OPF рядом читает (маленький файл, найден ещё при обходе папок).
  */
-async function extractMetadata(filePath, relativePath, ext, { zipEntry = null, zipPath = null, fastScan = false, sidecarOpf = null, sidecarOpfEntry = null, folderSeries = false, attention = null } = {}) {
+async function extractMetadata(filePath, relativePath, ext, { zipEntry = null, zipPath = null, fastScan = false, sidecarOpf = null, sidecarOpfEntry = null, sidecarFbd = null, folderSeries = false, attention = null } = {}) {
   const nameForParsing = zipEntry || relativePath;
   const loose = !zipEntry;
   let opf = null;
@@ -715,8 +761,9 @@ async function extractMetadata(filePath, relativePath, ext, { zipEntry = null, z
   }
   const comic = loose && !fastScan && await isZipComicFile(filePath, ext) ? await readComicInfo(filePath) : null;
   const pdf = loose && !fastScan && ext === 'pdf' ? await readPdfMetadata(filePath) : null;
+  const fbd = loose && sidecarFbd ? await readSidecarFbd(sidecarFbd) : null;
   const embedded = fastScan ? null : await extractEmbeddedMetadata(filePath, relativePath, ext, zipEntry);
-  const layers = [comic, opf, embedded, pdf];
+  const layers = [fbd, comic, opf, embedded, pdf];
   const hadMetadataTitle = layers.some((layer) => layer?.title);
   // Имя файла — когда больше нечего взять (как раньше), а для документов (PDF, CBZ…) всегда: прежде у них
   // были только имя файла, и автор «Автор - Название.pdf» не должен пропасть из-за названия из PDF.
@@ -984,6 +1031,8 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         if (!statCache.has(p)) pending.add(p);
         const opf = allFiles[j].sidecarOpf;
         if (opf && !statCache.has(opf)) pending.add(opf);
+        const fbd = allFiles[j].sidecarFbd;
+        if (fbd && !statCache.has(fbd)) pending.add(fbd);
       }
       await asyncMapLimit([...pending], STAT_CONCURRENCY, async (p) => {
         try {
@@ -1023,10 +1072,16 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       const opf = opfStat ? `${opfStat.mtimeMs}:${opfStat.size}` : prev?.opf;
       if (opf) currentFiles[key].opf = opf;
     }
+    if (file.sidecarFbd) {
+      const fbdStat = statCache.get(file.sidecarFbd);
+      const fbd = fbdStat ? `${fbdStat.mtimeMs}:${fbdStat.size}` : prev?.fbd;
+      if (fbd) currentFiles[key].fbd = fbd;
+    }
 
     if (incremental && prev && prev.nameVersion === currentFiles[key].nameVersion &&
         (!currentFiles[key].documentVersion || prev.documentVersion === currentFiles[key].documentVersion) &&
-        prev.mtimeMs === mtimeMs && prev.size === size && (prev.opf || '') === (currentFiles[key].opf || '')) {
+        prev.mtimeMs === mtimeMs && prev.size === size && (prev.opf || '') === (currentFiles[key].opf || '') &&
+        (prev.fbd || '') === (currentFiles[key].fbd || '')) {
       if (prev.documentVersion) currentFiles[key].documentVersion = prev.documentVersion;
       continue;
     }
@@ -1181,6 +1236,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
           fastScan,
           sidecarOpf: file.sidecarOpf,
           sidecarOpfEntry: file.sidecarOpfEntry,
+          sidecarFbd: file.sidecarFbd,
           folderSeries,
           attention
         });
@@ -1194,7 +1250,13 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         archiveName = file.zipPath.replace(/\\/g, '/');
         fileName = file.zipEntry.replace(/\.[^.]+$/, '');
       } else {
-        fileName = file.relativePath.replace(/\.[^.]+$/, '').replace(/\\/g, '/');
+        const relativePosix = file.relativePath.replace(/\\/g, '/');
+        const physicalExt = path.extname(relativePosix).slice(1).toLowerCase();
+        // When the extension is wrong/missing, keep the real on-disk name in file_name:
+        // the canonical ext lives in `ext`, and fb2.js resolves the plain file_name fallback.
+        fileName = physicalExt !== file.ext
+          ? relativePosix
+          : relativePosix.replace(/\.[^.]+$/, '');
       }
 
       const displayName = file.zipEntry

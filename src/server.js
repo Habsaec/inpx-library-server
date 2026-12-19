@@ -355,7 +355,9 @@ function buildPublicSettingsExport() {
       allowAnonymousOpds: getSetting('allow_anonymous_opds') === '1',
       disabledDownloadFormats: getSetting('disabled_download_formats') || '',
       downloadFilenameStyle: getSetting('download_filename_style') || '',
+      downloadFilenameTemplate: getSetting('download_filename_template') || '',
       fb2WebpImages: getSetting('fb2_webp_images') || '',
+      overwriteFb2Info: getSetting('overwrite_fb2_info') === '1',
       recaptchaSiteKey: getSetting('recaptcha_site_key') || '',
       recaptchaSecretConfigured: Boolean(recaptchaSecretStored)
     },

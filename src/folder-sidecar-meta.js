@@ -46,6 +46,7 @@ export function decodeXmlBuffer(raw) {
 }
 
 const MAX_OPF_BYTES = 2 * 1024 * 1024;
+const MAX_FBD_BYTES = 24 * 1024 * 1024;
 const MAX_COMIC_INFO_BYTES = 1024 * 1024;
 const MAX_COVER_BYTES = 15 * 1024 * 1024;
 const PDF_PROBE_BYTES = 256 * 1024;
@@ -285,6 +286,146 @@ export async function readSidecarOpf(opfPath) {
     const stat = await fs.promises.stat(opfPath);
     if (!stat.isFile() || stat.size === 0 || stat.size > MAX_OPF_BYTES) return null;
     return parseSidecarOpf(decodeXmlBuffer(await fs.promises.readFile(opfPath)));
+  } catch {
+    return null;
+  }
+}
+
+/* ---------- .fbd (FB2-описание рядом с PDF/DJVU/EPUB/DOC и т.д.) ---------- */
+
+/** `<basename>.fbd` рядом с книгой, регистронезависимо (fileNames — листинг папки). */
+export function pickSidecarFbdName(fileNames, bookFileName) {
+  const base = path.parse(String(bookFileName || '')).name.toLowerCase();
+  if (!base) return null;
+  for (const name of fileNames || []) {
+    if (!/\.fbd$/i.test(name)) continue;
+    if (name.slice(0, -4).toLowerCase() === base) return name;
+  }
+  return null;
+}
+
+/** Найти `<basename>.fbd` для пути книги; прямые варианты без листинга, иначе readdir. */
+export async function findSidecarFbdPath(bookPath) {
+  const dir = path.dirname(bookPath);
+  const base = path.parse(bookPath).name;
+  for (const suffix of ['.fbd', '.FBD', '.Fbd']) {
+    const candidate = path.join(dir, base + suffix);
+    if (await isFile(candidate)) return candidate;
+  }
+  try {
+    const names = await fs.promises.readdir(dir);
+    const picked = pickSidecarFbdName(names, path.basename(bookPath));
+    return picked ? path.join(dir, picked) : null;
+  } catch {
+    return null;
+  }
+}
+
+function findLooseTags(xml, localName) {
+  const re = new RegExp(`<(?:[\\w.-]+:)?${localName}\\b([^>]*?)\\/?\\s*>`, 'gi');
+  return [...String(xml || '').matchAll(re)];
+}
+
+function extractFbdCover(text) {
+  const coverBlock = findElements(text, 'coverpage')[0]?.inner || '';
+  let coverRef = '';
+  if (coverBlock) {
+    for (const m of findLooseTags(coverBlock, 'image')) {
+      const attrs = parseAttrs(m[1] || '');
+      coverRef = String(attrs.get('href') || '').trim().replace(/^#/, '');
+      if (coverRef) break;
+    }
+  }
+  const binaries = findElements(text, 'binary');
+  if (!binaries.length) return null;
+  let picked = coverRef
+    ? binaries.find((b) => String(b.attrs.get('id') || '') === coverRef)
+    : null;
+  if (!picked) {
+    picked = binaries.find((b) => /^image\//i.test(String(b.attrs.get('content-type') || '')))
+      || (coverRef ? null : binaries[0]);
+  }
+  if (!picked) return null;
+  const base64 = String(picked.inner || '').replace(/\s+/g, '');
+  if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
+  let data;
+  try { data = Buffer.from(base64, 'base64'); } catch { return null; }
+  if (!data.length || data.length > MAX_COVER_BYTES) return null;
+  const contentType = String(picked.attrs.get('content-type') || '').trim()
+    || detectImageMimeFromBuffer(data) || 'application/octet-stream';
+  return { contentType, data };
+}
+
+/**
+ * Разбор `<FictionBook><description><title-info>…` из .fbd-сайдкара.
+ * Возвращает поля в форме слоёв folder-indexer (авторы через `:`, жанры через `:`)
+ * плюс год/аннотацию и встроенную обложку `<binary>` (если есть).
+ */
+export function parseSidecarFbd(xml) {
+  const text = sanitizeOpfXml(xml);
+  if (!/<(?:[\w.-]+:)?FictionBook\b/i.test(text)
+      || !/<\/(?:[\w.-]+:)?FictionBook\s*>/i.test(text)
+      || !/<(?:[\w.-]+:)?title-info\b/i.test(text)) return null;
+  const description = findElements(text, 'description')[0]?.inner || text;
+  const titleInfo = findElements(description, 'title-info')[0]?.inner || description;
+  const firstText = (scope, tag) => xmlText(findElements(scope, tag)[0]?.inner);
+
+  const title = firstText(titleInfo, 'book-title');
+  const authors = [];
+  for (const author of findElements(titleInfo, 'author')) {
+    const last = firstText(author.inner, 'last-name');
+    const firstName = firstText(author.inner, 'first-name');
+    const middle = firstText(author.inner, 'middle-name');
+    const nickname = firstText(author.inner, 'nickname');
+    const name = [last, firstName, middle].filter(Boolean).join(' ')
+      || nickname || xmlText(author.inner);
+    if (name && !authors.includes(name)) authors.push(name);
+  }
+  const genres = [];
+  for (const genre of findElements(titleInfo, 'genre')) {
+    const value = xmlText(genre.inner);
+    if (value && !genres.includes(value)) genres.push(value);
+  }
+  let series = '';
+  let seriesNo = '';
+  for (const m of findLooseTags(titleInfo, 'sequence')) {
+    const attrs = parseAttrs(m[1] || '');
+    const name = String(attrs.get('name') || '').trim();
+    if (!name) continue;
+    series = name;
+    seriesNo = String(attrs.get('number') || '').trim();
+    break;
+  }
+  const lang = firstText(titleInfo, 'lang').toLowerCase();
+  const dateEl = findElements(titleInfo, 'date')[0];
+  const dateRaw = String(dateEl?.attrs.get('value') || xmlText(dateEl?.inner) || '').trim();
+  const yearMatch = dateRaw.match(/\b(1[0-9]{3}|20[0-9]{2})\b/) || firstText(titleInfo, 'date').match(/\b(1[0-9]{3}|20[0-9]{2})\b/);
+  const year = yearMatch ? Number(yearMatch[1]) : null;
+  const annotation = xmlText(findElements(titleInfo, 'annotation')[0]?.inner || '');
+  const cover = extractFbdCover(text);
+  return {
+    title,
+    authors: authors.join(':'),
+    genres: genres.join(':'),
+    series,
+    seriesNo,
+    lang,
+    date: dateRaw || (year ? String(year) : ''),
+    year,
+    publishYear: year,
+    annotation,
+    annotationIsHtml: false,
+    cover,
+    isbn: '',
+    keywords: ''
+  };
+}
+
+export async function readSidecarFbd(fbdPath) {
+  try {
+    const stat = await fs.promises.stat(fbdPath);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_FBD_BYTES) return null;
+    return parseSidecarFbd(decodeXmlBuffer(await fs.promises.readFile(fbdPath)));
   } catch {
     return null;
   }
@@ -700,12 +841,15 @@ export const isFolderBookFileName = (name) => FOLDER_BOOK_EXTS.has(path.extname(
 export async function readFolderBookSidecarDetails(bookPath, ext) {
   const kind = String(ext || '').toLowerCase();
   const layers = [];
+  const fbdPath = await findSidecarFbdPath(bookPath);
+  const fbd = fbdPath ? await readSidecarFbd(fbdPath) : null;
+  if (fbd) layers.push(fbd);
   const opfPath = await findSidecarOpfPath(bookPath, isFolderBookFileName);
   if (opfPath) layers.push(await readSidecarOpf(opfPath));
   const zipComic = await isZipComicFile(bookPath, kind);
   if (zipComic) layers.push(await readComicInfo(bookPath));
   if (kind === 'pdf') layers.push(await readPdfMetadata(bookPath));
-  const cover = zipComic ? await readCbzCover(bookPath) : null;
+  const cover = fbd?.cover || (zipComic ? await readCbzCover(bookPath) : null);
   const found = layers.filter(Boolean);
   if (!found.length && !cover) return null;
   const withAnnotation = found.find((layer) => String(layer.annotation || '').trim());

@@ -1,6 +1,8 @@
 import { config } from './config.js';
 import { db } from './db.js';
 import { fb2cngSupports } from './fb2cng-options.js';
+import path from 'node:path';
+import { formatAuthorFileName } from './download-filename.js';
 
 /** Formats fb2cng can produce from FB2 (when configured). */
 export const FB2_CONVERTIBLE_FORMATS = ['epub2', 'epub3', 'kepub', 'kepub3', 'kfx', 'azw8', 'azw3', 'pdf', 'txt', 'md'];
@@ -146,6 +148,155 @@ export function getBookExtraAcquisitions(book) {
 export function getBookExtraFile(book, format) {
   const code = String(format || '').toLowerCase();
   return getBookExtraFiles(book).find((f) => f.ext === code) || null;
+}
+
+/* ---------- Гибкие шаблоны имён/путей при экспорте ---------- */
+
+export const MAX_DOWNLOAD_TEMPLATE_SEGMENT_LENGTH = 120;
+export const MAX_DOWNLOAD_TEMPLATE_LENGTH = 500;
+const WIN_RESERVED_TEMPLATE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+const TEMPLATE_PLACEHOLDER_RE = /%([A-Za-z]+)(\d+)?%/g;
+
+export function normalizeDownloadFilenameTemplate(value) {
+  return String(value ?? '').trim().slice(0, MAX_DOWNLOAD_TEMPLATE_LENGTH);
+}
+
+function templateYear(book) {
+  if (book?.year !== undefined && book?.year !== null && String(book.year).trim()) {
+    return String(book.year).trim();
+  }
+  if (book?.publishYear !== undefined && book?.publishYear !== null && String(book.publishYear).trim()) {
+    return String(book.publishYear).trim();
+  }
+  const m = String(book?.date ?? '').match(/\b(1[0-9]{3}|20[0-9]{2})\b/);
+  return m ? m[1] : '';
+}
+
+function templateAuthor(book) {
+  const raw = Array.isArray(book?.authors) ? book.authors.join(':') : String(book?.authors ?? '');
+  return formatAuthorFileName(raw);
+}
+
+function templateValue(book, name, width, options) {
+  const key = String(name || '').toLowerCase();
+  let value = '';
+  switch (key) {
+    case 'author': value = templateAuthor(book); break;
+    case 'title': value = String(book?.title ?? ''); break;
+    case 'series': value = String(book?.series ?? ''); break;
+    case 'seriesno': {
+      value = String(book?.seriesNo ?? book?.series_no ?? '').trim();
+      const padWidth = Number.parseInt(width || '', 10);
+      if (value && Number.isFinite(padWidth) && padWidth > 0) {
+        const sign = value.startsWith('-') ? '-' : '';
+        const digits = sign ? value.slice(1) : value;
+        value = `${sign}${digits.padStart(Math.min(20, padWidth), '0')}`;
+      }
+      break;
+    }
+    case 'year': value = templateYear(book); break;
+    case 'lang': value = String(book?.lang ?? book?.language ?? ''); break;
+    case 'id': value = String(book?.id ?? book?.bookId ?? ''); break;
+    case 'ext': value = String(options?.ext ?? book?.ext ?? '').replace(/^\.+/, ''); break;
+    default: return null; // unknown placeholder: leave literal
+  }
+  // A placeholder value is data, never path structure: separators and control characters
+  // are neutralized before substitution so a title like "../../etc/passwd" cannot escape.
+  value = String(value ?? '').normalize('NFC').replace(/[\\/]+/g, '_')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1F\x7F]/g, ' ').trim();
+  return value;
+}
+
+/** Evaluate one `[...]` block against the actual book: omit it if any known placeholder is empty. */
+function resolveTemplateBlocks(template, book, options) {
+  let out = String(template || '');
+  for (let pass = 0; pass < 16; pass += 1) {
+    const next = out.replace(/\[([^\[\]]*)\]/g, (whole, inner) => {
+      let hasKnown = false;
+      let hasEmpty = false;
+      for (const m of inner.matchAll(TEMPLATE_PLACEHOLDER_RE)) {
+        const value = templateValue(book, m[1], m[2], options);
+        if (value === null) continue;
+        hasKnown = true;
+        if (value === '') hasEmpty = true;
+      }
+      if (hasEmpty) return '';
+      return hasKnown ? inner : inner; // literal-only blocks are kept (just drop brackets)
+    });
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+/** Санитизация одного сегмента пути: без .., абсолютных путей, управляющих и запрещённых Windows символов. */
+export function sanitizeTemplateSegment(raw, { fallback = '' } = {}) {
+  let segment = String(raw ?? '').normalize('NFC')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1F\x7F<>:"|?*]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^\.+/, '');
+  if (!segment || segment === '.' || segment === '..') return fallback;
+  if (WIN_RESERVED_TEMPLATE.test(segment)) segment = `${segment}_`;
+  if (segment.length > MAX_DOWNLOAD_TEMPLATE_SEGMENT_LENGTH) {
+    const ext = path.posix.extname(segment);
+    const keepExt = ext && ext.length <= 20 ? ext : '';
+    const base = keepExt ? segment.slice(0, segment.length - keepExt.length) : segment;
+    segment = `${base.slice(0, MAX_DOWNLOAD_TEMPLATE_SEGMENT_LENGTH - keepExt.length)}${keepExt}`
+      .replace(/[. ]+$/g, '');
+  }
+  return segment;
+}
+
+/**
+ * Отрендерить путь по шаблону. Возвращает относительный POSIX-путь из
+ * санитизированных сегментов; `[...]` опускается, если хоть одно поле внутри пусто.
+ * @param {string} template
+ * @param {object} book
+ * @param {{ ext?: string }} [options]
+ */
+export function renderDownloadTemplate(template, book, options = {}) {
+  if (!template || !String(template).trim()) return '';
+  let rendered = resolveTemplateBlocks(String(template), book || {}, options);
+  rendered = rendered.replace(TEMPLATE_PLACEHOLDER_RE, (whole, name, width) => {
+    const value = templateValue(book || {}, name, width, options);
+    return value === null ? whole : value;
+  });
+  rendered = rendered.replace(/\\/g, '/');
+  const segments = [];
+  for (const raw of rendered.split('/')) {
+    const segment = sanitizeTemplateSegment(raw);
+    if (segment) segments.push(segment);
+  }
+  return segments.join('/');
+}
+
+/**
+ * Зарезервировать путь в ZIP с дедупликацией коллизий `(2)`, `(3)`, …
+ * `used` может быть Set (или Map) с уже занятыми путями (ключи без ведущего `/`).
+ */
+export function uniqueTemplateArchivePath(used, relativePath) {
+  const normalized = String(relativePath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const slash = normalized.lastIndexOf('/');
+  const dir = slash >= 0 ? normalized.slice(0, slash) : '';
+  const fileName = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+  const ext = path.posix.extname(fileName);
+  const base = ext ? fileName.slice(0, fileName.length - ext.length) : fileName;
+  const key = (name) => (dir ? `${dir}/${name}` : name);
+  let candidate = fileName;
+  let n = 2;
+  while (used.has(key(candidate))) {
+    candidate = `${base} (${n})${ext}`;
+    n += 1;
+  }
+  const full = key(candidate);
+  if (typeof used.add === 'function') used.add(full);
+  else if (typeof used.set === 'function') used.set(full, 1);
+  return full;
 }
 
 function getBookNativeDownloadFormats(book) {

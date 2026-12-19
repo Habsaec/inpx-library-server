@@ -4,15 +4,19 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { config } from './config.js';
+import { getSetting } from './db.js';
 import { logSystemEvent } from './services/system-events.js';
-import { readBookBuffer, readBookBufferForDelivery } from './fb2.js';
+import { readBookBuffer, readBookBufferForDelivery, patchFb2TitleInfo, getStoredBookAnnotation } from './fb2.js';
 import { ZipArchive } from 'archiver';
 import {
   DOWNLOAD_FORMATS,
   FB2_ZIP_FORMAT,
   FORMAT_LABELS,
   getAvailableDownloadFormats,
-  getBookExtraFile
+  getBookExtraFile,
+  normalizeDownloadFilenameTemplate,
+  renderDownloadTemplate,
+  sanitizeTemplateSegment
 } from './download-formats.js';
 import { buildDownloadBaseName } from './download-filename.js';
 import { getFb2WebpMode, convertFb2WebpBinariesToPng } from './fb2-webp-images.js';
@@ -220,6 +224,25 @@ function getBookFormatFileName(book, format, style = null) {
   return `${baseName}.${getFormatExtension(format)}`;
 }
 
+function getDownloadFileNames(book, format, style = null) {
+  let template = '';
+  if (!style) {
+    try { template = normalizeDownloadFilenameTemplate(getSetting('download_filename_template')); } catch { template = ''; }
+  }
+  if (!template) {
+    return { fileName: getBookFormatFileName(book, format, style) };
+  }
+  const extension = getFormatExtension(format);
+  let rendered = renderDownloadTemplate(template, book, { ext: extension });
+  if (!rendered) rendered = 'book';
+  if (!rendered.toLowerCase().endsWith(`.${extension}`.toLowerCase())) rendered += `.${extension}`;
+  const segments = rendered.split('/');
+  const last = sanitizeTemplateSegment(segments.pop(), { fallback: `book.${extension}` }) || `book.${extension}`;
+  segments.push(last);
+  rendered = segments.join('/');
+  return { fileName: last, relativePath: rendered };
+}
+
 function zipSingleFile(content, entryName) {
   return new Promise((resolve, reject) => {
     const archive = new ZipArchive({ zlib: { level: 6 }, forceLocalTime: true });
@@ -241,6 +264,38 @@ function isFb2cngFormat(format) {
   return format !== 'fb2' && format !== FB2_ZIP_FORMAT;
 }
 
+/** Admin → Конвертация → Скачивание: patch delivered FB2 <title-info> from SQLite metadata. */
+export function isOverwriteFb2InfoEnabled() {
+  try {
+    return getSetting('overwrite_fb2_info') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function fb2MetaForBook(book) {
+  const meta = { ...book };
+  if (!meta.annotation && book?.id) {
+    try { meta.annotation = getStoredBookAnnotation(book.id); } catch { /* optional cache */ }
+  }
+  return meta;
+}
+
+function fb2OverwriteCacheTag(book) {
+  if (!isOverwriteFb2InfoEnabled()) return [];
+  const meta = fb2MetaForBook(book);
+  const hash = crypto.createHash('sha1')
+    .update([meta.title, meta.authors, meta.series, meta.seriesNo, meta.genres, meta.lang, meta.annotation]
+      .map((v) => String(v ?? '')).join('\u0000'))
+    .digest('hex');
+  return ['overwrite-fb2-info-v1', hash];
+}
+
+function applyFb2InfoOverwrite(book, buffer) {
+  if (!isOverwriteFb2InfoEnabled()) return buffer;
+  return patchFb2TitleInfo(buffer, fb2MetaForBook(book));
+}
+
 function getBookCacheKey(book, format) {
   return crypto.createHash('sha1')
     .update(
@@ -254,6 +309,7 @@ function getBookCacheKey(book, format) {
         String(book.importedAt ?? ''),
         'sidecar-images-v1',
         ...(getFb2WebpMode() === 'png' ? ['webp-png'] : []),
+        ...fb2OverwriteCacheTag(book),
         ...(isFb2cngFormat(format) && getFb2cngOptionsHash() ? [`opts-${getFb2cngOptionsHash()}`] : []),
         ...(isFb2cngFormat(format) ? [`fbc-${getFb2cngVersion() || '0'}`] : [])
       ].join(':')
@@ -384,7 +440,7 @@ async function convertFb2Book(book, format) {
         const sourcePath = path.join(sessionDir, 'source.fb2');
         const outputDir = path.join(sessionDir, 'out');
         ensureDir(outputDir);
-        const rawBuffer = await applyFb2WebpMode(await readBookBufferForDelivery(book));
+        const rawBuffer = applyFb2InfoOverwrite(book, await applyFb2WebpMode(await readBookBufferForDelivery(book)));
         await fs.promises.writeFile(sourcePath, rawBuffer);
         const convertArgs = ['convert', '--to', format, '--ow', '--nd'];
         if (KINDLE_EBOOK_FORMATS.has(format)) {
@@ -493,12 +549,13 @@ async function resolveDownloadNow(book, requestedFormat, options = {}) {
   const extraFile = format !== sourceFormat ? getBookExtraFile(book, format) : null;
   if (extraFile) {
     const extraBook = { ...book, ext: extraFile.ext, fileName: extraFile.fileName, size: extraFile.size };
-    const content = extraFile.ext === 'fb2'
+    let content = extraFile.ext === 'fb2'
       ? await applyFb2WebpMode(await readBookBufferForDelivery(extraBook))
       : await readBookBufferForDelivery(extraBook);
+    if (extraFile.ext === 'fb2') content = applyFb2InfoOverwrite(book, content);
     return {
       format,
-      fileName: getBookFormatFileName(book, extraFile.ext, style),
+      ...getDownloadFileNames(book, extraFile.ext, style),
       mimeType: getFormatMimeType(extraFile.ext),
       content
     };
@@ -507,23 +564,29 @@ async function resolveDownloadNow(book, requestedFormat, options = {}) {
     const content = await readBookBufferForDelivery(book);
     return {
       format,
-      fileName: getBookFormatFileName(book, sourceFormat, style),
+      ...getDownloadFileNames(book, sourceFormat, style),
       mimeType: getFormatMimeType(sourceFormat),
       content
     };
   }
   if (format === 'fb2' || format === FB2_ZIP_FORMAT) {
-    const content = await applyFb2WebpMode(
+    let content = await applyFb2WebpMode(
       skipFb2DeliveryProcessing
         ? await readBookBuffer(book)
         : await readBookBufferForDelivery(book)
     );
-    const fb2Name = getBookFormatFileName(book, 'fb2', style);
+    content = applyFb2InfoOverwrite(book, content);
+    const templateNames = getDownloadFileNames(book, format, style);
+    const fb2InnerName = format === FB2_ZIP_FORMAT
+      ? getDownloadFileNames(book, 'fb2', style).fileName
+      : templateNames.fileName;
     return {
       format,
-      fileName: getBookFormatFileName(book, format, style),
+      ...templateNames,
       mimeType: getFormatMimeType(format),
-      content: format === FB2_ZIP_FORMAT ? await zipSingleFile(content, fb2Name) : content
+      content: format === FB2_ZIP_FORMAT
+        ? await zipSingleFile(content, fb2InnerName)
+        : content
     };
   }
   if (!config.fb2cngPath) {
@@ -534,7 +597,7 @@ async function resolveDownloadNow(book, requestedFormat, options = {}) {
   const filePath = await convertFb2Book(book, format);
   return {
     format,
-    fileName: getBookFormatFileName(book, format, style),
+    ...getDownloadFileNames(book, format, style),
     mimeType: getFormatMimeType(format),
     filePath
   };

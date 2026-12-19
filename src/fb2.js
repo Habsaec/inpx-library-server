@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import unzipper from 'unzipper';
+import iconv from 'iconv-lite';
 import { config } from './config.js';
 import { db, getSourceById } from './db.js';
 import { statSyncCached } from './utils/fs-probe.js';
@@ -32,6 +33,7 @@ import { decodeXmlEntitiesOnce, normalizeCachedAnnotation, unwrapEscapedMarkup }
 import { isCalibreBook, readCalibreBookDetails } from './calibre.js';
 import { isDocumentFormat } from './utils/book-format.js';
 import { readFolderBookSidecarDetails, parseDjvuMetadata } from './folder-sidecar-meta.js';
+import { detectFormatFromBuffer } from './format-sniff.js';
 
 /** Кэш по корню источника: есть ли на диске covers|images (без обхода при каждой книге). */
 const coverImageMediaRootCache = new Map();
@@ -72,6 +74,294 @@ function decodeXml(value) {
 
 function escapeRegExp(value = '') {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/* ---------- OverwriteFB2Info: in-memory <title-info> patching ---------- */
+
+function escapeXmlValue(value) {
+  return String(value ?? '')
+    // XML 1.0 forbids most C0 controls even inside escaped text.
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function findXmlTagEnd(xml, from) {
+  let quote = '';
+  for (let i = from; i < xml.length; i += 1) {
+    const ch = xml[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Conservative well-formedness check (no external XML parser needed): balanced
+ * tags, quoted attributes, comments/CDATA/PI/DOCTYPE skipped properly. It is
+ * deliberately strict enough to reject broken FB2 before any string surgery.
+ */
+function isWellFormedXmlFragment(xml) {
+  let pos = 0;
+  const stack = [];
+  let sawRoot = false;
+  const len = xml.length;
+  while (pos < len) {
+    const lt = xml.indexOf('<', pos);
+    const text = lt < 0 ? xml.slice(pos) : xml.slice(pos, lt);
+    if (text.trim() && !stack.length) return false;
+    if (lt < 0) break;
+    if (xml.startsWith('<!--', lt)) {
+      const end = xml.indexOf('-->', lt + 4);
+      if (end < 0) return false;
+      pos = end + 3;
+      continue;
+    }
+    if (xml.startsWith('<![CDATA[', lt)) {
+      if (!stack.length) return false;
+      const end = xml.indexOf(']]>', lt + 9);
+      if (end < 0) return false;
+      pos = end + 3;
+      continue;
+    }
+    if (xml.startsWith('<?', lt)) {
+      const end = xml.indexOf('?>', lt + 2);
+      if (end < 0) return false;
+      pos = end + 2;
+      continue;
+    }
+    if (xml.startsWith('<!', lt)) {
+      let depth = 0;
+      let quote = '';
+      let end = -1;
+      for (let i = lt + 2; i < len; i += 1) {
+        const ch = xml[i];
+        if (quote) {
+          if (ch === quote) quote = '';
+          continue;
+        }
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '[') depth += 1;
+        else if (ch === ']') depth = Math.max(0, depth - 1);
+        else if (ch === '>' && depth === 0) { end = i; break; }
+      }
+      if (end < 0) return false;
+      pos = end + 1;
+      continue;
+    }
+    const gt = findXmlTagEnd(xml, lt + 1);
+    if (gt < 0) return false;
+    const raw = xml.slice(lt + 1, gt).trim();
+    if (!raw) return false;
+    if (raw.startsWith('/')) {
+      const name = raw.slice(1).trim();
+      if (!/^[A-Za-z_][\w:.-]*$/.test(name) || stack.pop() !== name) return false;
+    } else {
+      const selfClosing = raw.endsWith('/');
+      const body = (selfClosing ? raw.slice(0, -1) : raw).trim();
+      const nameMatch = body.match(/^([A-Za-z_][\w:.-]*)/);
+      if (!nameMatch) return false;
+      const name = nameMatch[1];
+      let rest = body.slice(name.length);
+      for (;;) {
+        rest = rest.replace(/^\s+/, '');
+        if (!rest) break;
+        const attr = rest.match(/^([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/);
+        if (!attr) return false;
+        rest = rest.slice(attr[0].length);
+      }
+      if (!stack.length) {
+        if (sawRoot) return false; // second root element
+        sawRoot = true;
+      }
+      if (!selfClosing) stack.push(name);
+    }
+    pos = gt + 1;
+  }
+  return sawRoot && stack.length === 0;
+}
+
+function decodeFb2ForPatch(buffer) {
+  const raw = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer ?? '');
+  let buf = raw;
+  let bom = Buffer.alloc(0);
+  if (raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) {
+    bom = raw.subarray(0, 3);
+    buf = raw.subarray(3);
+  } else if (raw.length >= 2 && raw[0] === 0xff && raw[1] === 0xfe) {
+    bom = raw.subarray(0, 2);
+    buf = raw.subarray(2);
+  } else if (raw.length >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
+    bom = raw.subarray(0, 2);
+    buf = raw.subarray(2);
+  }
+  const head = buf.subarray(0, 300).toString('latin1');
+  const declared = (head.match(/encoding\s*=\s*["']([^"']+)["']/i)?.[1] || '').toLowerCase().replace(/[_\s]/g, '');
+  let encoding = 'utf8';
+  if (bom[0] === 0xff && bom[1] === 0xfe) encoding = 'utf16le';
+  else if (bom[0] === 0xfe && bom[1] === 0xff) encoding = 'utf16be';
+  else if (['windows-1251', 'cp1251', 'win-1251', 'win1251'].includes(declared)) encoding = 'win1251';
+  else if (declared.startsWith('utf16')) encoding = 'utf8'; // handled by BOM only; keep conservative
+  let text;
+  if (encoding === 'utf16le') {
+    try { text = new TextDecoder('utf-16le').decode(buf); } catch { encoding = 'utf8'; }
+  } else if (encoding === 'utf16be') {
+    try { text = new TextDecoder('utf-16be').decode(buf); } catch { encoding = 'utf8'; }
+  }
+  if (text === undefined) {
+    text = buf.toString('utf8');
+    if (encoding === 'utf8' && text.includes('\uFFFD')) {
+      const cp = iconv.decode(buf, 'win1251');
+      if (!cp.includes('\uFFFD')) { text = cp; encoding = 'win1251'; }
+    } else if (encoding === 'win1251') {
+      text = iconv.decode(buf, 'win1251');
+    }
+  }
+  return {
+    text,
+    encode(nextText) {
+      let out;
+      if (encoding === 'win1251') out = iconv.encode(nextText, 'win1251');
+      else if (encoding === 'utf16le') out = Buffer.from(nextText, 'utf16le');
+      else if (encoding === 'utf16be') out = Buffer.from(nextText, 'utf16le').swap16();
+      else out = Buffer.from(nextText, 'utf8');
+      return bom.length ? Buffer.concat([bom, out]) : out;
+    }
+  };
+}
+
+function splitFb2AuthorXml(authorRaw) {
+  const author = String(authorRaw || '').trim();
+  if (!author) return '';
+  const comma = author.split(',').map((part) => part.trim()).filter(Boolean);
+  let last = '';
+  let first = '';
+  let middle = '';
+  if (comma.length >= 2) {
+    last = comma[0];
+    first = comma[1];
+    middle = comma.slice(2).join(' ');
+  } else {
+    const words = author.split(/\s+/).filter(Boolean);
+    if (words.length >= 3) {
+      last = words[0];
+      first = words[1];
+      middle = words.slice(2).join(' ');
+    } else if (words.length === 2) {
+      last = words[0];
+      first = words[1];
+    } else {
+      last = words[0] || '';
+    }
+  }
+  const parts = [];
+  if (last) parts.push(`<last-name>${escapeXmlValue(last)}</last-name>`);
+  if (first) parts.push(`<first-name>${escapeXmlValue(first)}</first-name>`);
+  if (middle) parts.push(`<middle-name>${escapeXmlValue(middle)}</middle-name>`);
+  if (!last && !first && !middle) return '';
+  return `<author>${parts.join('')}</author>`;
+}
+
+/**
+ * OverwriteFB2Info: replace only the metadata fields present in bookMeta inside
+ * `<description><title-info>`, preserving encoding (UTF-8 / Windows-1251 / UTF-16
+ * BOM), the rest of the book (`body`, `binary`) and returning the original buffer
+ * unchanged for malformed XML or a missing title-info. Never throws.
+ * @param {Buffer} fb2Buffer
+ * @param {object} bookMeta
+ * @returns {Buffer}
+ */
+export function patchFb2TitleInfo(fb2Buffer, bookMeta) {
+  const original = Buffer.isBuffer(fb2Buffer) ? fb2Buffer : Buffer.from(fb2Buffer ?? '');
+  try {
+    if (!original.length || !bookMeta || typeof bookMeta !== 'object') return original;
+    const { text, encode } = decodeFb2ForPatch(original);
+    const xml = text.replace(/^\uFEFF/, '');
+    if (!isWellFormedXmlFragment(xml)) return original;
+    const descMatch = /<(?:[\w.-]+:)?description\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?description\s*>/i.exec(xml);
+    if (!descMatch) return original;
+    const descStart = descMatch.index;
+    const descXml = descMatch[0];
+    const infoMatch = /<(?:[\w.-]+:)?title-info\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?title-info\s*>/i.exec(descXml);
+    if (!infoMatch) return original;
+    const innerStartAbs = descStart + infoMatch.index + infoMatch[0].indexOf('>') + 1;
+    const innerEndAbs = innerStartAbs + infoMatch[1].length;
+    let inner = infoMatch[1];
+
+    const has = (v) => Array.isArray(v) ? v.some((x) => String(x ?? '').trim()) : String(v ?? '').trim() !== '';
+    const textValue = (v) => Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean).join(':') : String(v ?? '').trim();
+
+    const replaceOrInsert = (source, tagName, replacementXml, { replaceAll = false } = {}) => {
+      const re = new RegExp(`<(?:[\\w.-]+:)?${tagName}\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/(?:[\\w.-]+:)?${tagName}\\s*>)`, 'gi');
+      const matches = [...source.matchAll(re)];
+      if (!matches.length) return `${source}${replacementXml ? `\n${replacementXml}` : ''}`;
+      if (!replacementXml) {
+        return source.replace(re, '');
+      }
+      let out = '';
+      let cursor = 0;
+      let replacedFirst = false;
+      for (const m of matches) {
+        out += source.slice(cursor, m.index);
+        if (!replacedFirst) {
+          out += replacementXml;
+          replacedFirst = true;
+        } else if (!replaceAll) {
+          // Drop duplicate author/genre/sequence elements when we replace the list wholly.
+        }
+        cursor = m.index + m[0].length;
+      }
+      out += source.slice(cursor);
+      return out;
+    };
+
+    const replacements = [];
+    if (has(bookMeta.title)) {
+      replacements.push(['book-title', `<book-title>${escapeXmlValue(textValue(bookMeta.title))}</book-title>`]);
+    }
+    if (has(bookMeta.authors)) {
+      const raw = textValue(bookMeta.authors);
+      const authors = raw.split(':').map((a) => a.trim()).filter(Boolean)
+        .map(splitFb2AuthorXml).filter(Boolean);
+      if (authors.length) replacements.push(['author', authors.join('')]);
+    }
+    if (has(bookMeta.genres)) {
+      const genres = [...new Set(textValue(bookMeta.genres).split(/[:,;]/).map((g) => g.trim()).filter(Boolean))];
+      if (genres.length) {
+        replacements.push(['genre', genres.map((g) => `<genre>${escapeXmlValue(g)}</genre>`).join('')]);
+      }
+    }
+    if (has(bookMeta.series)) {
+      const name = escapeXmlValue(textValue(bookMeta.series));
+      const number = String(bookMeta.seriesNo ?? '').trim();
+      replacements.push(['sequence', `<sequence name="${name}"${number ? ` number="${escapeXmlValue(number)}"` : ''}/>`]);
+    }
+    if (has(bookMeta.lang)) {
+      replacements.push(['lang', `<lang>${escapeXmlValue(textValue(bookMeta.lang))}</lang>`]);
+    }
+    if (has(bookMeta.annotation)) {
+      const annotation = escapeXmlValue(String(bookMeta.annotation).trim());
+      replacements.push(['annotation', `<annotation><p>${annotation}</p></annotation>`]);
+    }
+    if (!replacements.length) return original;
+    for (const [tag, replacement] of replacements) {
+      inner = replaceOrInsert(inner, tag, replacement);
+    }
+    const next = `${xml.slice(0, innerStartAbs)}${inner}${xml.slice(innerEndAbs)}`;
+    if (next === xml) return original;
+    return encode(next);
+  } catch {
+    return original;
+  }
 }
 
 function extractCover(xml) {
@@ -119,23 +409,53 @@ function extractCover(xml) {
 }
 
 /** Fallback-обложка из файла рядом с книгой (для книг без archiveName). */
+/**
+ * Кандидаты пути отдельного файла: обычный `<file_name>.<ext>` и исходное имя
+ * `<file_name>` (для книг папки с подменённым/отсутствующим расширением, где в
+ * file_name сохранено физическое имя). Оба обязаны оставаться внутри root.
+ */
+function looseBookPathCandidates(root, book, extOverride = null) {
+  const resolvedRoot = path.resolve(String(root || ''));
+  const ext = extOverride || book?.ext || 'fb2';
+  const fileName = String(book?.fileName || '');
+  if (!resolvedRoot || !fileName) return [];
+  const names = [`${fileName}.${ext}`, fileName];
+  const out = [];
+  for (const name of names) {
+    const candidate = path.resolve(resolvedRoot, name);
+    if ((candidate === resolvedRoot || candidate.startsWith(resolvedRoot + path.sep)) && !out.includes(candidate)) {
+      out.push(candidate);
+    }
+  }
+  return out;
+}
+
+function resolveLooseBookFilePathSync(root, book, extOverride = null) {
+  const candidates = looseBookPathCandidates(root, book, extOverride);
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch { /* try next */ }
+  }
+  return candidates[0] || '';
+}
+
 /** Полный путь отдельного файла книги папочного источника (не запись архива, не Calibre, не INPX) или null. */
 function looseFolderBookPath(book) {
   if (!book?.sourceId || book.archiveName || !book.fileName || isCalibreBook(book)) return null;
   const source = getSourceById(Number(book.sourceId));
   if (source?.type !== 'folder' || !source.path) return null;
-  const root = path.resolve(source.path);
-  const full = path.resolve(root, `${book.fileName}.${book.ext}`);
-  return full.startsWith(root + path.sep) ? full : null;
+  return resolveLooseBookFilePathSync(source.path, book) || null;
 }
 
 function findNearFileCover(book) {
   if (book.archiveName) return null;
   try {
     const sourceRoot = getSourceRoot(book.sourceId);
-    const bookPath = path.resolve(sourceRoot, `${book.fileName}.${book.ext}`);
+    const bookPath = resolveLooseBookFilePathSync(sourceRoot, book);
+    if (!bookPath) return null;
     const dir = path.dirname(bookPath);
-    const base = path.basename(bookPath, `.${book.ext}`);
+    const base = path.parse(bookPath).name;
     const exts = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'];
     const candidates = [
       ...exts.map((e) => path.join(dir, base + e)),
@@ -596,20 +916,25 @@ async function readNestedArchiveBookBuffer(archivePath, book) {
 
 async function readDirectFile(book) {
   const sourceRoot = getSourceRoot(book.sourceId);
-  const filePath = path.resolve(sourceRoot, `${book.fileName}.${book.ext}`);
-  const resolvedRoot = path.resolve(sourceRoot);
-  if (!filePath.startsWith(resolvedRoot + path.sep) && filePath !== resolvedRoot) {
+  const candidates = looseBookPathCandidates(sourceRoot, book);
+  if (!candidates.length) {
     throw new Error('Invalid file path');
   }
   const MAX_BOOK_SIZE = 100 * 1024 * 1024;
-  let stat;
-  try {
-    stat = await fs.promises.stat(filePath);
-  } catch (err) {
-    // Deleted / moved outside the catalog (e.g. a format removed by hand from a Calibre book folder).
-    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') throw bookFileMissingError(filePath, err);
-    throw err;
+  let stat = null;
+  let filePath = candidates[0];
+  let lastError = null;
+  for (const candidate of candidates) {
+    try {
+      stat = await fs.promises.stat(candidate);
+      filePath = candidate;
+      break;
+    } catch (err) {
+      if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') throw err;
+      lastError = err;
+    }
   }
+  if (!stat) throw bookFileMissingError(filePath, lastError);
   if (stat.size > MAX_BOOK_SIZE) {
     throw new Error(`Book file too large: ${(stat.size / 1024 / 1024).toFixed(1)} MB`);
   }
@@ -632,7 +957,9 @@ export async function readFbzFb2Buffer(buffer) {
 
 export async function readBookXml(book) {
   const buffer = await readBookBuffer(book);
-  const ext = String(book?.ext || '').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
+  const declaredExt = String(book?.ext || '').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
+  const sniffed = detectFormatFromBuffer(buffer.subarray(0, 4096), declaredExt);
+  const ext = sniffed === 'fbz' || sniffed === 'fb2' ? sniffed : declaredExt;
   if (ext === 'fbz') {
     return decodeFb2BufferToString(await readFbzFb2Buffer(buffer));
   }
@@ -955,7 +1282,7 @@ function bookFilePresent(book) {
       return Boolean(resolveLibraryArchiveFile(root, book.archiveName));
     }
     const root = getSourceRoot(book.sourceId);
-    return fs.existsSync(path.resolve(root, `${book.fileName}.${book.ext || 'fb2'}`));
+    return looseBookPathCandidates(root, book).some((candidate) => fs.existsSync(candidate));
   } catch {
     return false;
   }

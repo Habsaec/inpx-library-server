@@ -75,7 +75,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
     const isJson = req.headers.accept?.includes('application/json');
     try {
       const name = String(req.body.name || '').trim();
-      const type = ['inpx', 'calibre'].includes(req.body.type) ? req.body.type : 'folder';
+      const type = ['inpx', 'calibre', 'metabib'].includes(req.body.type) ? req.body.type : 'folder';
       const sourcePath = String(req.body.path || '').trim();
       if (!name || !sourcePath) {
         if (isJson) return apiFail(res, 400, ApiErrorCode.ADMIN_SOURCE_NAME_PATH, t('admin.sources.errorNamePath'));
