@@ -82,4 +82,4 @@ Hardening: filename metadata takes a year only from an explicit trailing `[YYYY]
 
 - Incremental folder indexing always calls `bumpIndexNewBooks()` for newly inserted rows, independent of whether a moved-ref candidate list exists (so scan reports/Telegram announcements count new folder books); only the candidate-id push is gated by `newBookIds`.
 
-- Incremental INPX re-read of a changed archive calls `invalidateCoverThumbCachesMany(ids, { clearGlobalDiskDir: false })`: for >1000 ids it removes only those ids' disk thumbnails (existing disk paths checked synchronously) instead of wiping the shared disk cache used by other sources.
+- Incremental INPX re-read of a changed archive calls `invalidateCoverThumbCachesMany(ids, { clearGlobalDiskDir: false })`: for >1000 ids it removes only those ids' disk thumbnails instead of wiping the shared disk cache used by other sources. The unlinks yield between bounded chunks; until they settle, affected ids are cache misses so a concurrent request cannot serve and re-cache the stale disk thumbnail. Regression: `test/cover-thumb-active-book.test.js`.

@@ -77,6 +77,10 @@ const COVER_THUMB_CACHE_MAX_BYTES = Math.max(
 const coverThumbCache = new Map();
 let coverThumbCacheBytes = 0;
 let coverThumbDiskReady = false;
+const _pendingCoverThumbInvalidations = new Map();
+const _deferredCoverThumbWrites = new Map();
+let _coverThumbDiskResetCount = 0;
+let _coverThumbInvalidationVersion = 0;
 
 export function detectImageMimeFromBuffer(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 4) return null;
@@ -204,15 +208,20 @@ function coverThumbDiskPath(bookId) {
 }
 
 export async function getDiskCachedCoverThumb(bookId) {
+  const key = String(bookId || '').trim();
+  if (!key) return null;
+  const version = _coverThumbInvalidationVersion;
+  if (isCoverThumbInvalidationPending(key)) return null;
   try {
     ensureCoverThumbDiskDir();
-    const diskPath = coverThumbDiskPath(bookId);
+    const diskPath = coverThumbDiskPath(key);
     const stat = await fs.promises.stat(diskPath);
     if (Date.now() - stat.mtimeMs > COVER_THUMB_DISK_TTL_MS) {
       void fs.promises.unlink(diskPath).catch(() => {});
       return null;
     }
     const data = await fs.promises.readFile(diskPath);
+    if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return null;
     return data?.length ? { contentType: detectImageMimeFromBuffer(data) || 'image/webp', data } : null;
   } catch {
     return null;
@@ -222,16 +231,29 @@ export async function getDiskCachedCoverThumb(bookId) {
 const _createdThumbDirs = new Set();
 
 export function setDiskCachedCoverThumb(bookId, contentType, data) {
-  if (!data?.length) return;
+  const key = String(bookId || '').trim();
+  if (!key || !data?.length) return;
+  if (isCoverThumbInvalidationPending(key)) {
+    deferCoverThumbWrite(key, contentType, data);
+    return;
+  }
+  const version = _coverThumbInvalidationVersion;
   try {
-    const diskPath = coverThumbDiskPath(bookId);
+    const diskPath = coverThumbDiskPath(key);
     const dir = path.dirname(diskPath);
-    const write = () => fs.promises.writeFile(diskPath, data).catch(() => {});
+    const write = () => {
+      if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return Promise.resolve();
+      return fs.promises.writeFile(diskPath, data).catch(() => {});
+    };
     if (_createdThumbDirs.has(dir)) {
       write();
     } else {
       fs.promises.mkdir(dir, { recursive: true })
-        .then(() => { _createdThumbDirs.add(dir); return write(); })
+        .then(() => {
+          if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return;
+          _createdThumbDirs.add(dir);
+          return write();
+        })
         .catch(() => {});
     }
   } catch {
@@ -251,7 +273,7 @@ function coverThumbVariant() {
   return `v${getCoverWidth()}x${getCoverHeight()}q${getCoverQuality()}`;
 }
 
-function coverThumbKeyBelongsTo(k, idSet) {
+function coverThumbBaseKey(k) {
   let base = k;
   if (base.endsWith('#tg')) base = base.slice(0, -3);
   else {
@@ -259,7 +281,49 @@ function coverThumbKeyBelongsTo(k, idSet) {
     if (versioned) base = versioned[1];
     else if (base.endsWith('#hd')) base = base.slice(0, -3);
   }
-  return idSet.has(base);
+  return base;
+}
+
+function coverThumbKeyBelongsTo(k, idSet) {
+  return idSet.has(coverThumbBaseKey(k));
+}
+
+function isCoverThumbInvalidationPending(key) {
+  return _coverThumbDiskResetCount > 0 || _pendingCoverThumbInvalidations.has(coverThumbBaseKey(key));
+}
+
+function markCoverThumbInvalidation(ids) {
+  for (const id of ids) {
+    _pendingCoverThumbInvalidations.set(id, (_pendingCoverThumbInvalidations.get(id) || 0) + 1);
+  }
+}
+
+function releaseCoverThumbInvalidation(ids) {
+  for (const id of ids) {
+    const remaining = (_pendingCoverThumbInvalidations.get(id) || 0) - 1;
+    if (remaining > 0) _pendingCoverThumbInvalidations.set(id, remaining);
+    else _pendingCoverThumbInvalidations.delete(id);
+  }
+  flushDeferredCoverThumbWrites();
+}
+
+function deferCoverThumbWrite(key, contentType, data) {
+  _deferredCoverThumbWrites.delete(key);
+  _deferredCoverThumbWrites.set(key, { contentType, data });
+  while (_deferredCoverThumbWrites.size > 1000) {
+    const oldest = _deferredCoverThumbWrites.keys().next().value;
+    if (oldest === undefined) break;
+    _deferredCoverThumbWrites.delete(oldest);
+  }
+}
+
+function flushDeferredCoverThumbWrites() {
+  if (_coverThumbDiskResetCount > 0) return;
+  for (const [key, item] of [..._deferredCoverThumbWrites]) {
+    if (isCoverThumbInvalidationPending(key)) continue;
+    _deferredCoverThumbWrites.delete(key);
+    setDiskCachedCoverThumb(key, item.contentType, item.data);
+  }
 }
 
 /** Telegram sends full-size normalized covers, not resized thumbnails — keep its cache separate. */
@@ -269,7 +333,7 @@ export function coverTelegramCacheKey(bookId) {
 }
 
 export function invalidateCoverThumbCaches(bookId) {
-  invalidateCoverThumbCachesMany([bookId]);
+  return invalidateCoverThumbCachesMany([bookId]);
 }
 
 const ASYNC_UNLINK_CHUNK_SIZE = 64;
@@ -288,6 +352,7 @@ async function unlinkCoverThumbKeysAsync(keys) {
 export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = true } = {}) {
   const ids = [...new Set((bookIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
   if (!ids.length) return Promise.resolve();
+  _coverThumbInvalidationVersion += 1;
   deleteCoverTones(ids);
   const idSet = new Set(ids);
   /* A full source reindex can pass 100k+ ids. Per-key unlink promises would create 5*N fs
@@ -307,7 +372,13 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
       return fs.promises.rm(staleDir, { recursive: true, force: true }).catch(() => {});
     } catch (err) {
       if (err?.code === 'ENOENT') return Promise.resolve();
-      return fs.promises.rm(COVER_THUMB_DISK_DIR, { recursive: true, force: true }).catch(() => {});
+      _coverThumbDiskResetCount += 1;
+      return fs.promises.rm(COVER_THUMB_DISK_DIR, { recursive: true, force: true })
+        .catch(() => {})
+        .finally(() => {
+          _coverThumbDiskResetCount -= 1;
+          flushDeferredCoverThumbWrites();
+        });
     }
   }
   if (ids.length > 1000) {
@@ -336,7 +407,10 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
       addKey(`${id}#hd#${variant}`);
       addKey(coverTelegramCacheKey(id));
     }
-    return unlinkCoverThumbKeysAsync(keys).catch(() => {});
+    markCoverThumbInvalidation(ids);
+    return unlinkCoverThumbKeysAsync(keys)
+      .catch(() => {})
+      .finally(() => releaseCoverThumbInvalidation(ids));
   }
   const variant = coverThumbVariant();
   const keys = new Set();
@@ -352,6 +426,8 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
     if (coverThumbKeyBelongsTo(k, idSet)) keys.add(k);
   }
   let diskDirReady = false;
+  markCoverThumbInvalidation(ids);
+  const removals = [];
   for (const k of keys) {
     const cached = coverThumbCache.get(k);
     if (cached) coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (cached.bytes || 0));
@@ -361,19 +437,26 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
         ensureCoverThumbDiskDir();
         diskDirReady = true;
       }
-      void fs.promises.unlink(coverThumbDiskPath(k)).catch(() => {});
+      removals.push(fs.promises.unlink(coverThumbDiskPath(k)).catch(() => {}));
     } catch {
       /* ignore */
     }
   }
+  return Promise.all(removals).finally(() => releaseCoverThumbInvalidation(ids));
 }
 
 /** Drop every persisted cover thumbnail (used after changing cover size/quality settings). */
 export async function clearCoverThumbDiskCache() {
+  _coverThumbInvalidationVersion += 1;
+  _coverThumbDiskResetCount += 1;
   resetCoverThumbDiskDirState();
   try {
     await fs.promises.rm(COVER_THUMB_DISK_DIR, { recursive: true, force: true });
   } catch { /* ignore */ }
+  finally {
+    _coverThumbDiskResetCount -= 1;
+    flushDeferredCoverThumbWrites();
+  }
 }
 
 /** Peer workers did not delete the directory themselves; forget cached mkdir state after a shared wipe. */

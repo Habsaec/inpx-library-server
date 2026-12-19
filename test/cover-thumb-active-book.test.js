@@ -134,6 +134,38 @@ test('large non-global cover invalidation removes only supplied ids from disk ca
   assert.equal((await getDiskCachedCoverThumb(keepKey))?.data?.toString(), 'keep-thumb', 'unrelated source thumb survives');
 });
 
+test('large non-global cover invalidation hides stale disk thumbs while async removal is in flight', async (t) => {
+  initDb();
+  t.after(async () => {
+    clearCoverThumbMemoryCache();
+    await clearCoverThumbDiskCache();
+  });
+  const ids = Array.from({ length: 1001 }, (_, i) => `cover88-drop-${i}`);
+  const staleKey = coverThumbCacheKey(ids[ids.length - 1]);
+  setDiskCachedCoverThumb(staleKey, 'image/webp', Buffer.from('stale-thumb'));
+  for (let i = 0; i < 100; i += 1) {
+    if ((await getDiskCachedCoverThumb(staleKey))?.data?.length) break;
+    await sleep(10);
+  }
+  assert.equal((await getDiskCachedCoverThumb(staleKey))?.data?.toString(), 'stale-thumb');
+
+  const done = invalidateCoverThumbCachesMany(ids, { clearGlobalDiskDir: false });
+  assert.equal(
+    await getDiskCachedCoverThumb(staleKey),
+    null,
+    'a read after invalidation must not repopulate memory from the old disk thumbnail while unlink is pending'
+  );
+  await done;
+  assert.equal(await getDiskCachedCoverThumb(staleKey), null, 'stale disk thumbnail is removed after invalidation completes');
+
+  setDiskCachedCoverThumb(staleKey, 'image/webp', Buffer.from('fresh-thumb'));
+  for (let i = 0; i < 100; i += 1) {
+    if ((await getDiskCachedCoverThumb(staleKey))?.data?.length) break;
+    await sleep(10);
+  }
+  assert.equal((await getDiskCachedCoverThumb(staleKey))?.data?.toString(), 'fresh-thumb', 'new writes succeed after invalidation');
+});
+
 test('large global cover invalidation clears disk cache asynchronously and allows new writes', async (t) => {
   initDb();
   t.after(async () => {
