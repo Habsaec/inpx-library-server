@@ -30,16 +30,18 @@ let _nextRunAt = null; // ISO string или null
 const COVER_THUMB_DISK_TTL_MS = config.coverThumbDiskTtlDays * 24 * 60 * 60_000;
 const COVER_THUMB_DISK_MAX_BYTES = config.coverThumbDiskCacheMb * 1024 * 1024;
 const COVER_THUMB_GC_INTERVAL_MS = 24 * 60 * 60_000; // раз в сутки
+const STALE_COVER_THUMB_DIR_GRACE_MS = 60 * 60_000;
 
 export async function gcCoverThumbDiskCache() {
   const root = path.join(config.dataDir, 'cover-thumb-cache');
   let removed = 0;
   let removedBytes = 0;
   let scanned = 0;
+  let removedStaleDirs = 0;
   const live = [];
+  const now = Date.now();
   try {
     const subDirs = await fs.promises.readdir(root).catch(() => []);
-    const now = Date.now();
     for (const sub of subDirs) {
       const subAbs = path.join(root, sub);
       let files;
@@ -65,6 +67,24 @@ export async function gcCoverThumbDiskCache() {
         }
       }
     }
+    /* A bulk invalidation renames the live cache to a sibling `.stale-*` directory and removes it
+       asynchronously. A crash or failed rm must not leak that directory forever: reclaim old
+       siblings here, keeping a grace period for an rm that may still be in flight. */
+    const parentDir = path.dirname(root);
+    const stalePrefix = `${path.basename(root)}.stale-`;
+    const siblings = await fs.promises.readdir(parentDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of siblings) {
+      if (!entry.isDirectory() || !entry.name.startsWith(stalePrefix)) continue;
+      const abs = path.join(parentDir, entry.name);
+      try {
+        const st = await fs.promises.stat(abs);
+        if (now - st.mtimeMs < STALE_COVER_THUMB_DIR_GRACE_MS) continue;
+        await fs.promises.rm(abs, { recursive: true, force: true });
+        removedStaleDirs += 1;
+      } catch {
+        /* ignore */
+      }
+    }
     let liveBytes = live.reduce((sum, item) => sum + item.size, 0);
     if (liveBytes > COVER_THUMB_DISK_MAX_BYTES) {
       live.sort((a, b) => a.mtimeMs - b.mtimeMs);
@@ -80,11 +100,12 @@ export async function gcCoverThumbDiskCache() {
         }
       }
     }
-    if (removed > 0 || scanned > 0) {
+    if (removed > 0 || scanned > 0 || removedStaleDirs > 0) {
       logSystemEvent('info', 'scheduler', 'cover-thumb disk GC', {
         scanned,
         removed,
         removedBytes,
+        removedStaleDirs,
         liveBytes,
         maxBytes: COVER_THUMB_DISK_MAX_BYTES,
         ttlDays: config.coverThumbDiskTtlDays

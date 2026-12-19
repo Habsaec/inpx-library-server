@@ -35,6 +35,27 @@ test('gcCoverThumbDiskCache removes expired thumbnails and preserves fresh ones'
   assert.equal(fs.existsSync(freshFile), true, 'fresh thumbnail should be kept');
 });
 
+test('cover-thumb GC removes abandoned stale sibling directories and keeps recent ones', async () => {
+  initDb();
+  const parent = config.dataDir;
+  const oldStale = path.join(parent, 'cover-thumb-cache.stale-old-1');
+  const freshStale = path.join(parent, 'cover-thumb-cache.stale-fresh-1');
+  fs.mkdirSync(oldStale, { recursive: true });
+  fs.mkdirSync(freshStale, { recursive: true });
+  fs.writeFileSync(path.join(oldStale, 'thumb.webp'), Buffer.alloc(32, 1));
+  fs.writeFileSync(path.join(freshStale, 'thumb.webp'), Buffer.alloc(32, 2));
+  const old = new Date(Date.now() - 2 * 60 * 60_000);
+  fs.utimesSync(oldStale, old, old);
+  try {
+    await gcCoverThumbDiskCache();
+    assert.equal(fs.existsSync(oldStale), false, 'abandoned stale cache directory is reclaimed');
+    assert.equal(fs.existsSync(freshStale), true, 'a recent rename may still be waiting for its async removal');
+  } finally {
+    fs.rmSync(oldStale, { recursive: true, force: true });
+    fs.rmSync(freshStale, { recursive: true, force: true });
+  }
+});
+
 test('scan scheduler starts, restarts across modes, and stops cleanly', (t) => {
   initDb();
   t.after(() => {
