@@ -96,9 +96,10 @@ export function createSettingsMetaStore({
         (SELECT COUNT(*) FROM authors) AS totalAuthors,
         (SELECT COUNT(*) FROM series_catalog) AS totalSeries,
         (SELECT COUNT(*) FROM genres_catalog) AS totalGenres,
-        (SELECT COUNT(*) FROM (
-          SELECT 1 FROM books WHERE deleted = 0 GROUP BY COALESCE(NULLIF(lang, ''), 'unknown')
-        )) AS totalLanguages
+        (SELECT COUNT(DISTINCT NULLIF(b.lang, '')) FROM books b
+          LEFT JOIN sources s ON s.id = b.source_id
+          WHERE b.deleted = 0 AND (b.source_id IS NULL OR s.enabled = 1)
+        ) AS totalLanguages
     `);
     const row = _stmtLibraryStats.get();
     const snapshot = {

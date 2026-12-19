@@ -94,6 +94,61 @@ test('runDbMaintenance stats completes while the idle worker stays unrefed', asy
   }
 });
 
+test('stats snapshot counts languages only from visible, non-deleted books', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-maint-langs-'));
+  const dbPath = path.join(dir, 'library.db');
+  const setup = new Database(dbPath);
+  setup.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE sources (id INTEGER PRIMARY KEY, enabled INTEGER);
+    CREATE TABLE books (
+      id INTEGER PRIMARY KEY,
+      deleted INTEGER,
+      source_id INTEGER,
+      lang TEXT
+    );
+    CREATE TABLE authors (id INTEGER PRIMARY KEY);
+    CREATE TABLE series_catalog (id INTEGER PRIMARY KEY);
+    CREATE TABLE genres_catalog (id INTEGER PRIMARY KEY);
+    INSERT INTO sources (id, enabled) VALUES (1, 1), (2, 0);
+    INSERT INTO books (id, deleted, source_id, lang) VALUES
+      (1, 0, 1, 'ru'), (2, 0, 2, 'en'), (3, 1, 1, 'de'),
+      (4, 0, 1, ''), (5, 0, 1, NULL), (6, 0, NULL, 'fr');
+  `);
+  setup.close();
+
+  const worker = new Worker(WORKER_URL, { workerData: { dbPath }, execArgv: [] });
+  try {
+    const stats = await request(worker, 1, 'stats');
+    assert.equal(stats.totalBooks, 4);
+    assert.equal(stats.totalLanguages, 2, 'disabled-source, deleted and empty languages are not visible languages');
+  } finally {
+    await worker.terminate();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('inline stats snapshot uses the same visible non-empty language scope', async () => {
+  const { initDb, db, writeLibraryStatsSnapshot } = await import('../src/db.js');
+  initDb();
+  const before = writeLibraryStatsSnapshot().totalLanguages;
+  db.prepare("INSERT INTO sources (id, name, type, path, enabled) VALUES (987001, 'stats-enabled', 'folder', '/stats-enabled', 1)").run();
+  db.prepare("INSERT INTO sources (id, name, type, path, enabled) VALUES (987002, 'stats-disabled', 'folder', '/stats-disabled', 0)").run();
+  const insertBook = db.prepare('INSERT INTO books (id, title, deleted, source_id, lang) VALUES (?, ?, ?, ?, ?)');
+  insertBook.run('stats-visible-lang', 'stats visible', 0, 987001, 'zz-visible');
+  insertBook.run('stats-disabled-lang', 'stats disabled', 0, 987002, 'zz-hidden');
+  insertBook.run('stats-deleted-lang', 'stats deleted', 1, 987001, 'zz-deleted');
+  insertBook.run('stats-empty-lang', 'stats empty', 0, 987001, '');
+  try {
+    const stats = writeLibraryStatsSnapshot();
+    assert.equal(stats.totalLanguages, before + 1, 'only the new visible non-empty language is counted');
+  } finally {
+    db.prepare("DELETE FROM books WHERE id IN ('stats-visible-lang', 'stats-disabled-lang', 'stats-deleted-lang', 'stats-empty-lang')").run();
+    db.prepare('DELETE FROM sources WHERE id IN (987001, 987002)').run();
+    writeLibraryStatsSnapshot();
+  }
+});
+
 test('shouldRefreshDbBreakdown: only on idle, stale cache and outside the retry cooldown', async () => {
   const { shouldRefreshDbBreakdown } = await import('../src/services/db-maintenance.js');
   const now = 5_000_000;
