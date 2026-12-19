@@ -13,7 +13,7 @@ const queues = new Map();
 function getQueue(filePath) {
   let q = queues.get(filePath);
   if (!q) {
-    q = { chunks: [], bytes: 0, busy: false };
+    q = { chunks: [], bytes: 0, pending: null };
     queues.set(filePath, q);
   }
   return q;
@@ -26,18 +26,15 @@ function takeAll(q) {
   return data;
 }
 
-function flush(filePath, q) {
-  const data = takeAll(q);
-  if (!data) {
-    q.busy = false;
-    return;
+async function flush(filePath, q) {
+  try {
+    while (q.chunks.length) {
+      const data = takeAll(q);
+      try { await fs.promises.appendFile(filePath, data, 'utf8'); } catch { /* best-effort */ }
+    }
+  } finally {
+    queues.delete(filePath);
   }
-  fs.promises.appendFile(filePath, data, 'utf8')
-    .catch(() => { /* нет места, файл занят и т.п. — лог best-effort */ })
-    .finally(() => {
-      if (q.chunks.length) flush(filePath, q);
-      else q.busy = false;
-    });
 }
 
 export function appendLineAsync(filePath, text) {
@@ -47,10 +44,11 @@ export function appendLineAsync(filePath, text) {
   if (q.bytes > MAX_PENDING_BYTES) return;
   q.chunks.push(text);
   q.bytes += text.length;
-  if (!q.busy) {
-    q.busy = true;
-    setImmediate(() => flush(filePath, q));
-  }
+  q.pending ??= new Promise(resolve => setImmediate(resolve)).then(() => flush(filePath, q));
+}
+
+export async function drainAsyncLogs() {
+  while (queues.size) await Promise.all(Array.from(queues.values(), q => q.pending));
 }
 
 /** Синхронно дописывает всё, что ещё не ушло на диск (вызывается на выходе процесса). */

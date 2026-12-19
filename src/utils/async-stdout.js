@@ -42,7 +42,6 @@ function normalizeChunk(chunk, encoding) {
   if (typeof chunk === 'string') {
     return Buffer.from(chunk, encoding && encoding !== 'buffer' ? encoding : 'utf8');
   }
-  if (Buffer.isBuffer(chunk)) return chunk;
   if (ArrayBuffer.isView(chunk)) {
     return Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
   }
@@ -101,7 +100,7 @@ function scheduleFlush() {
   });
 }
 
-function enqueue(record) {
+function enqueue(record, copyBytes) {
   if (!record.buffer.length) return;
   if (pendingBytes + record.buffer.length > MAX_PENDING_BYTES || pending.length >= MAX_PENDING_RECORDS) {
     if (writing) {
@@ -117,6 +116,8 @@ function enqueue(record) {
     }
     return;
   }
+  // The callback allows reuse before fs.write runs. Copy only accepted binary chunks.
+  if (copyBytes) record.buffer = Buffer.from(record.buffer);
   pending.push(record);
   pendingBytes += record.buffer.length;
   scheduleFlush();
@@ -147,7 +148,7 @@ export function installAsyncStream(stream, fd) {
       encoding = undefined;
     }
     if (chunk !== null && chunk !== undefined) {
-      enqueue({ fd, buffer: normalizeChunk(chunk, encoding), origWrite });
+      enqueue({ fd, buffer: normalizeChunk(chunk, encoding), origWrite }, ArrayBuffer.isView(chunk));
     }
     if (typeof callback === 'function') process.nextTick(callback);
     /* Синхронный stdout всегда возвращал true; контракт Writable сохраняем. */

@@ -5,6 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { initDb, db, setMeta, deleteMeta } from '../src/db.js';
@@ -57,6 +58,38 @@ test('the series merge respects the cluster index lock', async (t) => {
   setMeta('series_qualifier_merge_pid', String(process.pid));
   assert.match(runChild(), /"merged":0/, 'the boot process respects a running merge');
   deleteMeta('series_qualifier_merge_pid');
+  // A second connection starts indexing just after the last base lookup.
+  const peer = new Database(db.name);
+  const prepare = db.prepare.bind(db);
+  const hook = t.mock.method(db, 'prepare', (sql) => {
+    const stmt = prepare(sql);
+    if (!sql.includes('search_name AS searchName FROM series_catalog WHERE name = ?')) return stmt;
+    const get = stmt.get.bind(stmt);
+    stmt.get = (name) => {
+      const row = get(name);
+      if (name === BASE) {
+        const put = peer.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)');
+        peer.transaction(() => {
+          put.run('index_pid', String(process.pid));
+          put.run('index_heartbeat', new Date().toISOString());
+          put.run('index_active', '1');
+        }).immediate();
+      }
+      return row;
+    };
+    return stmt;
+  });
+  try {
+    assert.equal(await mergeSeriesQualifierDuplicates(), 0, 'index started before the first write');
+    assert.ok(prepare('SELECT 1 FROM series_catalog WHERE name = ?').get(SUFFIXED));
+    assert.equal(prepare("SELECT 1 FROM meta WHERE key = 'series_qualifier_merge_fp'").get(), undefined);
+  } finally {
+    hook.mock.restore();
+    peer.close();
+    setMeta('index_active', '');
+    setMeta('index_pid', '');
+    setMeta('index_heartbeat', '');
+  }
   const output = runChild();
   assert.match(output, /"merged":1/, 'the boot process merges once the lock is gone');
   assert.equal((output.match(/\[index\] catalog: пересчёт/g) || []).length, 1, 'a successful merge refreshes counts once');

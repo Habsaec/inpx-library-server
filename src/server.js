@@ -52,6 +52,7 @@ import { browseLimiter } from './middleware/rate-limiter-browse.js';
 import { bookRefUrlRewrite } from './middleware/book-ref-rewrite.js';
 import { sendClientRequestError } from './middleware/request-errors.js';
 import { drainAsyncStdout } from './utils/async-stdout.js';
+import { drainAsyncLogs } from './utils/async-log-append.js';
 import {
   attachSessionUser, csrfGuard,
   requireAdminWeb, clearSessionUserCache
@@ -203,7 +204,7 @@ export function gracefulExit(code = 0) {
     if (closing) return;
     closing = true;
     closeDb();
-    drainAsyncStdout().then(() => {
+    Promise.all([drainAsyncStdout(), drainAsyncLogs()]).then(() => {
       clearTimeout(deadline);
       process.exit(code);
     });

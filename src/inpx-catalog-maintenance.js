@@ -187,6 +187,11 @@ export function createInpxCatalogMaintenanceStore({
     if (!claimQualifierMerge()) return 0;
     _qualifierMergeRunning = true;
     try {
+      const indexedAt = getMeta('indexed_at');
+      const indexChanged = () => indexRunActive() || getMeta('indexed_at') !== indexedAt;
+      const markComplete = db.transaction(() => {
+        if (!indexChanged()) setMeta(QUALIFIER_MERGE_FP_KEY, qualifierMergeFingerprint());
+      });
       const candidates = [];
       for (const row of db.prepare(`
         SELECT id, name, display_name AS displayName, search_name AS searchName FROM series_catalog
@@ -196,7 +201,7 @@ export function createInpxCatalogMaintenanceStore({
         if (parts && parts.base !== row.name) candidates.push({ ...row, ...parts });
       }
       if (!candidates.length) {
-        setMeta(QUALIFIER_MERGE_FP_KEY, qualifierMergeFingerprint());
+        markComplete.immediate();
         return 0;
       }
       const selectBase = db.prepare('SELECT id, search_name AS searchName FROM series_catalog WHERE name = ?');
@@ -226,6 +231,8 @@ export function createInpxCatalogMaintenanceStore({
       const dropSeries = db.prepare('DELETE FROM series_catalog WHERE id = ?');
       const setSearch = db.prepare('UPDATE series_catalog SET search_name = ? WHERE id = ?');
       const mergeInto = db.transaction((base, loser) => {
+        // Check under the same SQLite write lock used to claim index_active.
+        if (indexChanged()) return false;
         repointLinks.run(base.id, loser.id);
         dropLinks.run(loser.id);
         repointFavs.run(base.id, loser.id);
@@ -234,6 +241,7 @@ export function createInpxCatalogMaintenanceStore({
         const names = new Set(String(base.searchName || '').split(' | ').filter(Boolean));
         for (const part of String(loser.searchName || '').split(' | ')) if (part) names.add(part);
         setSearch.run([...names].join(' | '), base.id);
+        return true;
       });
       let merged = 0;
       let interrupted = false;
@@ -259,11 +267,11 @@ export function createInpxCatalogMaintenanceStore({
           if (!base || base.id === loser.id) continue;
         }
         if (!ok) continue;
-        mergeInto(base, loser);
+        if (!mergeInto.immediate(base, loser)) { interrupted = true; break; }
         forgetSurnames(base.id); // it now has the loser's authors too
         merged += 1;
       }
-      if (!interrupted) setMeta(QUALIFIER_MERGE_FP_KEY, qualifierMergeFingerprint());
+      if (!interrupted) markComplete.immediate();
       if (merged) {
         clearRuntimeQueryCaches();
         await refreshCatalogBookCounts();

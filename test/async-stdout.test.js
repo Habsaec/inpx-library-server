@@ -73,6 +73,23 @@ test('installAsyncStream: file-backed write is deferred, ordered and complete', 
   }
 });
 
+test('redirected stdout and stderr preserve bytes when callers reuse memory after callbacks', () => {
+  const dir = makeTempDir();
+  const file = path.join(dir, 'reuse.log');
+  try {
+    const result = runWithFileRedirect(`${CHILD_PRELUDE}
+  m.installAsyncStdout();
+  const bytes = Buffer.from('123456');
+  process.stdout.write(bytes.subarray(0, 3), () => bytes.fill(65, 0, 3));
+  process.stderr.write(new DataView(bytes.buffer, bytes.byteOffset + 3, 3), () => bytes.fill(66, 3));
+});`, { file, marker: file });
+    assert.equal(result.status, 0);
+    assert.equal(fs.readFileSync(file, 'utf8'), '123456');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('installAsyncStream: keeps the order of many queued chunks', async () => {
   const dir = makeTempDir();
   const file = path.join(dir, 'many.log');
