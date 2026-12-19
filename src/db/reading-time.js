@@ -140,8 +140,21 @@ export function createReadingTimeStore({ db }) {
     };
   }
 
+  function getBookReadingTimeSeconds(username, bookId) {
+    const cleanUser = String(username || '').trim();
+    const cleanBook = String(bookId || '').trim();
+    if (!cleanUser || !cleanBook) return 0;
+    const row = db.prepare(`
+      SELECT COALESCE(SUM(seconds), 0) AS total
+      FROM reading_time_daily
+      WHERE username = ? AND book_id = ?
+    `).get(cleanUser, cleanBook);
+    return Math.max(0, Math.floor(Number(row?.total) || 0));
+  }
+
   return {
     recordReadingTime,
-    getReadingTimeSummary
+    getReadingTimeSummary,
+    getBookReadingTimeSeconds
   };
 }

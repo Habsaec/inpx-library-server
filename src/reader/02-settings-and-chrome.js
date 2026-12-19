@@ -424,6 +424,7 @@
 
     const globalScreen0 = sumScreensUpTo(index) + screenInSection;
     const totalScreens = totalScreensBook();
+    lastBookTotalPages = S.layout === 'dual' ? Math.max(1, totalScreens * 2) : totalScreens;
 
     bookPagesEl.classList.remove('is-hidden');
     const rtl = view.language?.direction === 'rtl';

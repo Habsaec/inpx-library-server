@@ -801,6 +801,7 @@
         setProgressFromFraction(payload.fraction, loc.tocItem ?? detail.tocItem);
       }
       updateBookPageDisplay(loc);
+      updateFinishCue();
       if (
         !seekBarUserActive
         && (
@@ -828,6 +829,7 @@
       const restoreTarget = await resolveCrossDevicePositionOnOpen(saved, urlPos);
       await restoreReadingPosition(restoreTarget, urlPos);
       await waitForLayoutSettled(2000);
+      updateFinishCue();
       await maybeShowDeferredCrossDevicePrompt();
     });
     clearTimeout(chromeTimer);
@@ -845,6 +847,7 @@
         applyRendererLayout();
         if (view.lastLocation) updateBookPageDisplay(view.lastLocation);
         await waitForLayoutSettled(1500);
+        updateFinishCue();
       });
     }, 120);
   }

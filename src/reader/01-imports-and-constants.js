@@ -291,6 +291,7 @@ import {
   let tocData = [];
   let bookmarksData = [];
   let annotationsData = [];
+  let lastBookTotalPages = 0;
   let searchSeq = 0;
   let searchDebounce = null;
   const docIndexMap = new WeakMap();

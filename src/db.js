@@ -2629,7 +2629,8 @@ export { SHELF_NAME_MAX_LENGTH, SHELF_DESCRIPTION_MAX_LENGTH, MAX_READING_TIME_B
 const _readingTimeStore = createReadingTimeStore({ db });
 export const {
   recordReadingTime,
-  getReadingTimeSummary
+  getReadingTimeSummary,
+  getBookReadingTimeSeconds
 } = _readingTimeStore;
 
 const _shelvesStore = createShelvesStore({ db });

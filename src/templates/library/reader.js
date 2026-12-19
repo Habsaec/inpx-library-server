@@ -391,6 +391,11 @@ ${renderInlineDomBootScript()}
   </div>
 </div>
 
+<button type="button" class="finish-cue" id="finish-cue" aria-label="${escapeHtml(t('reader.finish.cueAria'))}" hidden>
+  <span class="finish-cue-label">${escapeHtml(t('reader.finish.cueLabel'))}</span>
+  <span class="finish-cue-arrow" aria-hidden="true">→</span>
+</button>
+
 <div class="finish-overlay" id="finish-overlay" role="dialog" aria-modal="true" aria-labelledby="finish-dialog-title" hidden>
   <div class="finish-backdrop" id="finish-backdrop"></div>
   <div class="finish-card">
@@ -402,6 +407,7 @@ ${renderInlineDomBootScript()}
       </div>
       <button type="button" class="panel-close" id="finish-close-x" aria-label="${escapeHtml(t('reader.finish.close'))}">&times;</button>
     </div>
+    <div class="finish-stats" id="finish-stats" hidden></div>
     ${readerAuth ? `
     <div class="finish-rate-section" id="finish-rate-section">
       <div class="finish-rate-label">${escapeHtml(t('reader.finish.rateLabel'))}</div>

@@ -560,6 +560,7 @@
   function closeFinishDialog() {
     const overlay = $('finish-overlay');
     if (overlay) overlay.hidden = true;
+    updateFinishCue();
   }
 
   async function saveFinishRating(nextRating) {
@@ -599,6 +600,38 @@
     }
   }
 
+  function updateFinishCue() {
+    const cue = $('finish-cue');
+    if (!cue) return;
+    const shouldShow = Boolean(view?.renderer?.atEnd) && !isFinishDialogOpen();
+    cue.hidden = !shouldShow;
+    if (!shouldShow) return;
+    const isRtl = view?.book?.dir === 'rtl';
+    cue.dataset.dir = isRtl ? 'rtl' : 'ltr';
+    const arrow = cue.querySelector('.finish-cue-arrow');
+    if (arrow) arrow.textContent = isRtl ? '←' : '→';
+    if (typeof getEffectiveBgColor === 'function' && typeof getEffectiveTextColor === 'function') {
+      cue.style.background = getEffectiveBgColor();
+      cue.style.color = getEffectiveTextColor();
+    }
+  }
+
+  function resetFinishNextButton() {
+    const linkEl = $('finish-next-link');
+    if (!linkEl) return;
+    delete linkEl.dataset.loading;
+    linkEl.classList.remove('is-loading');
+    linkEl.removeAttribute('aria-busy');
+    linkEl.textContent = rt('readerJs.finishReadNext');
+  }
+
+  $('finish-cue')?.addEventListener('click', () => {
+    void openFinishDialog();
+  });
+  document.addEventListener('reader-theme-change', () => {
+    updateFinishCue();
+  });
+
   function goNextPage() {
     if (!view) return;
     if (isFinishDialogOpen()) return;
@@ -636,10 +669,30 @@
   function wireFinishDialogOnce() {
     if (finishDialogWired) return;
     finishDialogWired = true;
-    document.addEventListener('reader-theme-change', () => { if (isFinishDialogOpen()) syncFinishDialogColors(); });
+    document.addEventListener('reader-theme-change', () => {
+      if (isFinishDialogOpen()) syncFinishDialogColors();
+    });
+    window.addEventListener('pageshow', resetFinishNextButton);
     $('finish-backdrop')?.addEventListener('click', closeFinishDialog);
     $('finish-close-x')?.addEventListener('click', closeFinishDialog);
     $('finish-close-btn')?.addEventListener('click', closeFinishDialog);
+    $('finish-next-link')?.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      const linkEl = e.currentTarget;
+      if (!linkEl || linkEl.dataset.loading === '1') {
+        e.preventDefault();
+        return;
+      }
+      linkEl.dataset.loading = '1';
+      linkEl.classList.add('is-loading');
+      linkEl.setAttribute('aria-busy', 'true');
+      linkEl.textContent = '';
+      const spinner = document.createElement('span');
+      spinner.className = 'finish-btn-spinner';
+      spinner.setAttribute('aria-hidden', 'true');
+      linkEl.appendChild(spinner);
+      linkEl.appendChild(document.createTextNode(rt('readerJs.finishOpeningNext')));
+    });
     const overlay = $('finish-overlay');
     if (overlay) {
       let sx = 0;
@@ -670,16 +723,68 @@
     });
   }
 
+  function formatFinishReadingTime(totalSec) {
+    const sec = Math.floor(Number(totalSec) || 0);
+    if (sec <= 0) return '';
+    if (sec < 60) return rt('readerJs.finishTimeLt1m');
+    const totalMin = Math.round(sec / 60);
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (h > 0 && m > 0) return rtp('readerJs.finishTimeHM', { h, m });
+    if (h > 0) return rtp('readerJs.finishTimeH', { h });
+    return rtp('readerJs.finishTimeM', { m });
+  }
+
+  function renderFinishStats(readingSeconds) {
+    const statsEl = $('finish-stats');
+    if (!statsEl) return;
+    const items = [];
+    const timeStr = formatFinishReadingTime(readingSeconds);
+    if (timeStr) items.push({ value: timeStr, label: rt('readerJs.finishStatTime') });
+    const pages = lastBookTotalPages || Math.floor(Number(view?.lastLocation?.location?.total) || 0);
+    if (pages > 0) items.push({ value: String(pages), label: rt('readerJs.finishStatPages') });
+    const chapters = Array.isArray(tocData) ? tocData.length : 0;
+    if (chapters > 0) items.push({ value: String(chapters), label: rt('readerJs.finishStatChapters') });
+    const bmCount = Array.isArray(bookmarksData) ? bookmarksData.length : 0;
+    if (bmCount > 0) items.push({ value: String(bmCount), label: rt('readerJs.finishStatBookmarks') });
+    const noteCount = Array.isArray(annotationsData) ? annotationsData.length : 0;
+    if (noteCount > 0) items.push({ value: String(noteCount), label: rt('readerJs.finishStatNotes') });
+    if (items.length === 0) {
+      statsEl.hidden = true;
+      statsEl.textContent = '';
+      return;
+    }
+    statsEl.textContent = '';
+    for (const item of items) {
+      const tile = document.createElement('div');
+      tile.className = 'finish-stat';
+      const val = document.createElement('div');
+      val.className = 'finish-stat-val';
+      val.textContent = item.value;
+      const lbl = document.createElement('div');
+      lbl.className = 'finish-stat-lbl';
+      lbl.textContent = item.label;
+      tile.appendChild(val);
+      tile.appendChild(lbl);
+      statsEl.appendChild(tile);
+    }
+    statsEl.hidden = false;
+  }
+
   async function openFinishDialog() {
     const overlay = $('finish-overlay');
     if (!overlay) return;
     wireFinishDialogOnce();
+    resetFinishNextButton();
     syncFinishDialogColors();
     overlay.hidden = false;
+    updateFinishCue();
+    renderFinishStats(readingTimePendingSec);
     const nextWrap = $('finish-next-wrap');
     if (nextWrap) nextWrap.hidden = true;
 
     const ratingUrl = globalThis.apiRatingPath ? globalThis.apiRatingPath(bookId) : `/api/rating/${encodeURIComponent(bookId)}`;
+    const timeUrl = globalThis.apiBookPath ? globalThis.apiBookPath(bookId, 'reading-time') : `/api/books/${encodeURIComponent(bookId)}/reading-time`;
     const seriesName = String(window.__READER_BOOK_SERIES || '').trim();
     const seriesDisplay = String(window.__READER_BOOK_SERIES_DISPLAY || seriesName).trim();
 
@@ -689,6 +794,13 @@
         fetch(ratingUrl).then((r) => (r.ok ? r.json() : null)).then((data) => {
           if (data && typeof data.rating === 'number') {
             renderFinishStars(Math.max(0, Math.min(5, Math.floor(data.rating))));
+          }
+        }).catch(() => {})
+      );
+      tasks.push(
+        fetch(timeUrl).then((r) => (r.ok ? r.json() : null)).then((data) => {
+          if (data && typeof data.totalSeconds === 'number') {
+            renderFinishStats(Math.max(0, Math.floor(data.totalSeconds)) + readingTimePendingSec);
           }
         }).catch(() => {})
       );
