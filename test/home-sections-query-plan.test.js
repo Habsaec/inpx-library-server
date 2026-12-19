@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initDb, db, ensureSchemaIndexes } from '../src/db.js';
+import { initDb, db, ensureSchemaIndexes, setSetting, rebuildActiveBooksView } from '../src/db.js';
 import { getLibrarySections } from '../src/inpx.js';
 
 test('home newest pool walks idx_books_created_at19 and dedupes editions without a full-window GROUP BY', (t) => {
@@ -43,4 +43,25 @@ test('home newest pool walks idx_books_created_at19 and dedupes editions without
   const plan = db.prepare(`EXPLAIN QUERY PLAN ${finalSql}`).all(sections.cutoffStamp).map((row) => row.detail).join(' | ');
   assert.match(plan, /idx_books_created_at19/, 'the ORDER BY uses the created_at index instead of a TEMP B-TREE sort');
   assert.doesNotMatch(plan, /TEMP B-TREE/, 'no temporary sort/group B-tree for the home newest pool');
+});
+
+test('home newest pool keeps an indexed order when show_deleted_books includes INPX-deleted rows', async (t) => {
+  initDb();
+  const previous = db.prepare("SELECT value FROM settings WHERE key = 'show_deleted_books'").get()?.value ?? '';
+  setSetting('show_deleted_books', '1');
+  try {
+    await rebuildActiveBooksView();
+    const prepared = t.mock.method(db, 'prepare');
+    const sections = getLibrarySections();
+    const finalSql = prepared.mock.calls
+      .map((call) => String(call.arguments[0]))
+      .find((sql) => sql.includes('AS workKey') && sql.includes('FROM active_books'));
+    prepared.mock.restore();
+    assert.ok(finalSql);
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${finalSql}`).all(sections.cutoffStamp).map((row) => row.detail).join(' | ');
+    assert.doesNotMatch(plan, /TEMP B-TREE/, 'show_deleted_books must not force a full-window sort on the home warm-up');
+  } finally {
+    setSetting('show_deleted_books', previous);
+    await rebuildActiveBooksView();
+  }
 });

@@ -2446,6 +2446,10 @@ export function ensureSchemaIndexes({ sync = false } = {}) {
     'CREATE INDEX IF NOT EXISTS idx_books_date10 ON books(SUBSTR(date, 1, 10))',
     // Новинки и «Новое у любимых»: MAX/диапазон/сортировка по SUBSTR(created_at,1,19) DESC, id DESC
     'CREATE INDEX IF NOT EXISTS idx_books_created_at19 ON books(SUBSTR(created_at, 1, 19) DESC, id DESC) WHERE deleted = 0',
+    // show_deleted_books=1 replaces `deleted=0` with `deleted=0 OR NOT EXISTS(suppressed)`, which
+    // cannot use the partial index above; the full ordering index keeps the 200-work home walk
+    // from sorting the whole catalog in a TEMP B-TREE on every boot/5-min warm-up.
+    'CREATE INDEX IF NOT EXISTS idx_books_created_at19_all ON books(SUBSTR(created_at, 1, 19) DESC, id DESC)',
     // Каталог по названию (сортировка по умолчанию): точное совпадение с ORDER BY resolveSort('title'),
     // иначе каждая страница листания = сортировка всех книг в TEMP B-TREE
     'CREATE INDEX IF NOT EXISTS idx_books_title_nocase_id ON books(title_sort ASC, title COLLATE NOCASE ASC, id DESC)',
@@ -2481,7 +2485,7 @@ export function ensureSchemaIndexes({ sync = false } = {}) {
 
   if (sync) {
     while (i < indexes.length) createOne();
-    return;
+    return Promise.resolve();
   }
 
   // CREATE INDEX IF NOT EXISTS is cheap when present; ANALYZE on a multi‑GB DB is not.
@@ -2516,7 +2520,7 @@ export function ensureSchemaIndexes({ sync = false } = {}) {
     };
     setImmediate(step);
   });
-  import('./services/db-maintenance.js')
+  return import('./services/db-maintenance.js')
     .then(({ runDbMaintenance }) => runDbMaintenance({ type: 'createIndexes', statements: indexes }))
     .then((result) => {
       if (result?.errors?.length) {
@@ -2527,7 +2531,7 @@ export function ensureSchemaIndexes({ sync = false } = {}) {
     })
     .catch((err) => {
       console.warn('[boot] создание индексов в worker не удалось, выполняем в процессе:', err.message);
-      runInlineIndexCreation()
+      return runInlineIndexCreation()
         .then(finishIndexSetup)
         .catch((fallbackErr) => console.warn('[boot] индексы в процессе не удались:', fallbackErr.message));
     });

@@ -230,6 +230,8 @@ function getCachedStats() {
   return getCachedPageData('shared:stats', () => getStats(), STATS_CACHE_TTL_MS);
 }
 
+let bootSchemaIndexesReady = Promise.resolve();
+
 function warmSharedPageCaches() {
   if (getIndexStatus().active) {
     return;
@@ -258,10 +260,16 @@ function warmSharedPageCaches() {
     })();
   }, 1_500);
   const sectionsTimer = setTimeout(
-    () => warm(
-      () => getCachedPageData('home:sections:langs:', () => getLibrarySections(), HOME_SECTIONS_CACHE_TTL_MS),
-      'sections'
-    ),
+    () => {
+      /* On a first boot after a schema-index addition the worker may still be building the full
+         created_at ordering index. Warming before it exists would fall back to sorting the whole
+         catalog on the main thread (especially with show_deleted_books=1). */
+      const warmSections = () => warm(
+        () => getCachedPageData('home:sections:langs:', () => getLibrarySections(), HOME_SECTIONS_CACHE_TTL_MS),
+        'sections'
+      );
+      bootSchemaIndexesReady.then(warmSections, warmSections);
+    },
     2_500
   );
   if (typeof statsTimer.unref === 'function') statsTimer.unref();
@@ -1089,7 +1097,13 @@ async function bootstrap() {
     try { setMeta('index_last_new_books_count', ''); } catch { /* ignore */ }
   });
   // Индексы создаём в фоне — на большой БД это секунды-минуты блокировки event loop.
-  setImmediate(() => ensureSchemaIndexes());
+  bootSchemaIndexesReady = new Promise((resolve) => {
+    setImmediate(() => {
+      Promise.resolve(ensureSchemaIndexes())
+        .catch((err) => console.warn('[boot] schema indexes:', err.message))
+        .finally(resolve);
+    });
+  });
   // Run DB optimize manually/offline; in-process optimize can block HTTP loop on large datasets.
   setSiteName(getSetting('site_name'));
   setAllowAnonymousDownload(getSetting('allow_anonymous_download') === '1');
