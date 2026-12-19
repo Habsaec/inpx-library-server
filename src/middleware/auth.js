@@ -62,7 +62,7 @@ function tryOpdsBasicAuth(req) {
     return req._basicAuthResult;
   }
   /* Basic проверяется на любом URL — без лимита это перебор паролей в обход формы входа. */
-  if (isRateLimited(req)) {
+  if (isRateLimited(req, credentials.name)) {
     req._basicAuthResult = { ok: false, reason: 'rate-limited', username: credentials.name };
     return req._basicAuthResult;
   }
@@ -71,7 +71,7 @@ function tryOpdsBasicAuth(req) {
     /* Всё равно вычисляем хеш дамми-пароля чтобы не было timing-side-channel
        («есть пользователь / нет»). Результат игнорируем. */
     verifyPassword(credentials.pass, DUMMY_PASSWORD_HASH);
-    registerFailedLogin(req);
+    registerFailedLogin(req, credentials.name);
     req._basicAuthResult = { ok: false, reason: 'unknown-user', username: credentials.name };
     return req._basicAuthResult;
   }
@@ -85,7 +85,7 @@ function tryOpdsBasicAuth(req) {
   }
   const valid = verifyBasicPassword(basicUser.username, credentials.pass, basicUser.passwordHash);
   if (!valid) {
-    registerFailedLogin(req);
+    registerFailedLogin(req, basicUser.username);
     req._basicAuthResult = { ok: false, reason: 'wrong-password', username: basicUser.username };
     return req._basicAuthResult;
   }

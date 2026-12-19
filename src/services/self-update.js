@@ -14,6 +14,7 @@ import {
   UPDATE_TIMEOUT_MS, UPDATE_PROTECTED_DIRS, UPDATE_PROTECTED_FILES,
   MAX_UNCOMPRESSED_TOTAL, MAX_SINGLE_FILE
 } from '../constants.js';
+import { readZipEntryBuffer, ARCHIVE_ENTRY_TOO_LARGE } from '../archives.js';
 import { logSystemEvent } from './system-events.js';
 import { rotateIfNeeded } from '../utils/log-rotate.js';
 
@@ -210,6 +211,7 @@ export async function runUpdateFromZip(zipBuffer, opts) {
   const { log, sysLog, sysLogError, scheduleRestart } = opts;
   const backupDir = path.join(config.dataDir, 'update-backup');
   const tmpDir = path.join(config.dataDir, 'update-tmp-' + Date.now());
+  let backupMade = false;
 
   const finishError = (reason, meta = {}) => {
     appendUpdateLog('[update:done] error');
@@ -271,11 +273,19 @@ export async function runUpdateFromZip(zipBuffer, opts) {
         continue;
       }
       fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-      const content = await entry.buffer();
-      if (content.length > MAX_SINGLE_FILE) {
-        log('fileTooBig', { size: (content.length / 1024 / 1024).toFixed(1), path: relativePath });
-        blocked += 1;
-        continue;
+      let content;
+      try {
+        content = await readZipEntryBuffer(entry, { maxBytes: MAX_SINGLE_FILE });
+      } catch (error) {
+        if (error?.code === ARCHIVE_ENTRY_TOO_LARGE) {
+          log('fileTooBig', {
+            size: ((Number(entry.uncompressedSize) || MAX_SINGLE_FILE) / 1024 / 1024).toFixed(1),
+            path: relativePath,
+          });
+          blocked += 1;
+          continue;
+        }
+        throw error;
       }
       totalUncompressed += content.length;
       if (totalUncompressed > MAX_UNCOMPRESSED_TOTAL) {
@@ -318,6 +328,7 @@ export async function runUpdateFromZip(zipBuffer, opts) {
       if (stat.isDirectory()) fs.cpSync(srcPath, destPath, { recursive: true });
       else fs.copyFileSync(srcPath, destPath);
     }
+    backupMade = true;
     log('backupDone');
 
     log('cleanOld');
@@ -382,7 +393,7 @@ export async function runUpdateFromZip(zipBuffer, opts) {
   } catch (error) {
     log('errorLine', { message: error.message });
     appendUpdateLog('[update:done] error');
-    if (fs.existsSync(backupDir) && fs.readdirSync(backupDir).length > 0) {
+    if (backupMade && fs.existsSync(backupDir) && fs.readdirSync(backupDir).length > 0) {
       log('restoreStart');
       try {
         copyRecursive(backupDir, config.rootDir);
