@@ -36,6 +36,7 @@ Catalog edition counts and the sent flag are part of the HTML card cache key. Fu
 - `GET /api/books/:id/cover-thumb` — additive `?hd=1`: twice the cover size setting (≤ 1200×1600), WebP q80; the Android reader asks for it in E-Ink mode (~300 ppi upscaled the 220×320 thumb). HD thumbs are kept only in the disk cache (`coverThumbCacheKey(id, true)` = `<id>#hd`, not in the 4000-entry memory cache); `invalidateCoverThumbCaches` drops both sizes. The route canonicalizes the id (`normalizeBookId`: legacy U+FFFD → NUL) and checks `isBookInActiveView` before either cache, so a deleted, suppressed or hidden book answers 404 even when memory/disk bytes remain cached; only an active book reaches the cache fast path. The web UI keeps the normal thumb. Regression: `test/cover-thumb-active-book.test.js`.
 
 - `scheduleCoverTone` accepts collision-scoped INPX ids that contain NUL separators (only other C0 controls U+0001–U+001F are rejected); all id params are bound to parameterized SQL and no raw id is logged. Regression: `test/cover-tones.test.js`.
+- Cover-tone jobs carry the invalidation generation captured when dequeued. `deleteCoverTone(s)` and `clearCoverToneMemoryState` bump it and remove matching queued entries, and the drain checks it after `acquire`, after `load` and after `computeCoverTone` before calling `setCoverTone`/`markMissing`. A tone computed from old cover bytes therefore cannot resurrect a `cover_tones` row that reindex invalidation just deleted. Regression: `test/cover-tones.test.js` (running + queued job).
 
 ## Web chrome and effects
 

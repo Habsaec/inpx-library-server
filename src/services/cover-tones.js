@@ -30,6 +30,7 @@ const QUEUE_MAX = 300;
 let _selectStmts = new Map();
 let _upsertStmt = null;
 let _deleteStmt = null;
+let _invalidationGeneration = 0;
 
 function selectStmt(n) {
   let stmt = _selectStmts.get(n);
@@ -160,17 +161,22 @@ export function setCoverTone(bookId, color, lqip = '') {
 export function deleteCoverTone(bookId) {
   _deleteStmt ??= db.prepare('DELETE FROM cover_tones WHERE book_id = ?');
   const id = String(bookId);
+  _invalidationGeneration += 1;
   _known.delete(id);
   _missing.delete(id);
+  _queue.delete(id);
   try { _deleteStmt.run(id); } catch { /* ignore */ }
 }
 
 /** Bulk invalidation for a reindexed source: one SQL statement per chunk, no per-book autocommit. */
 export function deleteCoverTones(bookIds) {
   const list = [...new Set((bookIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+  if (!list.length) return;
+  _invalidationGeneration += 1;
   for (const id of list) {
     _known.delete(id);
     _missing.delete(id);
+    _queue.delete(id);
   }
   for (let i = 0; i < list.length; i += 500) {
     const chunk = list.slice(i, i + 500);
@@ -182,6 +188,7 @@ export function deleteCoverTones(bookIds) {
 
 /** Drop process-local tone knowledge after catalog-level invalidation (peer workers too). */
 export function clearCoverToneMemoryState() {
+  _invalidationGeneration += 1;
   _known.clear();
   _missing.clear();
   _queue.clear();
@@ -249,16 +256,20 @@ async function drain(acquire, release) {
     while (_queue.size) {
       const [bookId, load] = _queue.entries().next().value;
       _queue.delete(bookId);
+      const generation = _invalidationGeneration;
       if (hasCoverTone(bookId)) continue;
       let gotSlot = false;
       try {
         await acquire();
         gotSlot = true;
+        if (generation !== _invalidationGeneration) continue;
         const buffer = await load();
+        if (generation !== _invalidationGeneration) continue;
         if (!buffer?.length) {
           markMissing(bookId);
         } else {
           const tone = await computeCoverTone(buffer);
+          if (generation !== _invalidationGeneration) continue;
           if (tone) setCoverTone(bookId, tone.color, tone.lqip);
           else markMissing(bookId);
         }

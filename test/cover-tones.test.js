@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { db, initDb } from '../src/db.js';
 import {
   computeCoverTone, setCoverTone, getCoverTones, attachCoverTones, deleteCoverTone, hasCoverTone,
-  scheduleCoverTone, clearCoverToneMissing
+  scheduleCoverTone, clearCoverToneMissing, deleteCoverTones
 } from '../src/services/cover-tones.js';
 import { renderCover, coverToneStyle } from '../src/templates/shared.js';
 
@@ -158,5 +158,49 @@ test('scheduleCoverTone accepts NUL-scoped INPX ids but still rejects other cont
   } finally {
     deleteCoverTone(id);
     db.prepare('DELETE FROM books WHERE id = ?').run(id);
+  }
+});
+
+test('cover-tone invalidation cancels a running and a queued job so they cannot restore the old tone', async () => {
+  initDb();
+  const runningId = 'tone-invalidated-running';
+  const queuedId = 'tone-invalidated-queued';
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort,
+      series_sort, series_index, title_search, authors_search, series_search,
+      genres_search, keywords_search, file_name, archive_name, size, lib_id, deleted,
+      ext, date, lang, keywords, lib_rate, source_id
+    ) VALUES (?, ?, 'A', '', '', '', ?, 'a', '', 0, ?, 'a', '', '', '', 'f.fb2', 'a.zip', 1, ?, 0, 'fb2', '', 'ru', '', 0, 1)
+  `);
+  db.pragma('foreign_keys = OFF');
+  insert.run(runningId, 'Invalidated Running', 'invalidated running', 'invalidated running', runningId);
+  insert.run(queuedId, 'Invalidated Queued', 'invalidated queued', 'invalidated queued', queuedId);
+  db.pragma('foreign_keys = ON');
+  const slots = { acquire: async () => {}, release: () => {} };
+  const cover = await sampleCover();
+  let markStarted;
+  let releaseLoad;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const blockedLoad = new Promise((resolve) => { releaseLoad = resolve; });
+  try {
+    scheduleCoverTone(runningId, async () => {
+      markStarted();
+      return blockedLoad;
+    }, slots, { skipDbCheck: true });
+    for (let i = 0; i < 100; i += 1) {
+      const ready = await Promise.race([started.then(() => true), new Promise((r) => setTimeout(() => r(false), 5))]);
+      if (ready) break;
+    }
+    // Queue a second job behind the blocked one, then invalidate both (as a reindex does).
+    scheduleCoverTone(queuedId, async () => cover, slots, { skipDbCheck: true });
+    deleteCoverTones([runningId, queuedId]);
+    releaseLoad(cover);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(getCoverTones([runningId, queuedId]).size, 0, 'neither the old running nor the queued cover tone may be restored');
+  } finally {
+    releaseLoad(null);
+    deleteCoverTones([runningId, queuedId]);
+    db.prepare('DELETE FROM books WHERE id IN (?, ?)').run(runningId, queuedId);
   }
 });
