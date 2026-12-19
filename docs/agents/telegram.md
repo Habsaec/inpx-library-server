@@ -36,3 +36,5 @@ Scope: the bot process in `src/services/telegram-*.js` and the «В Telegram» w
 - Digest retry cap stores the snapshot `state.coveredSince` (not a newly arrived book date) as `since`, so books that arrived during failed retries are not skipped forever. Partial state (`complete:false`) is resumed even when the week changes, sending the frozen `pendingIds` missing cards without duplicating delivered ones next Monday. Regression: `test/telegram-digest-retry.test.js`.
 
 - Digest retry-cap keeps `week: state.week` (the old retry's week) so capping a last-week partial does not mark the new week complete; the new week then proceeds from the snapshot `coveredSince`. Regression: `test/telegram-digest-retry.test.js`.
+
+- `dl:` callback keys carry `ownerUsername` when cards come from private favorite/shelf/want/following/recommended lists or a web send-card; another linked Telegram user gets «Нет доступа» and no `sendDocument`. Public search/list cards remain unbound. Regression: `test/telegram-private-download-auth.test.js`.

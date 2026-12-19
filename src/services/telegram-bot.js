@@ -667,10 +667,10 @@ async function handleTelegramUnlink(chatId, telegramUserId) {
  * Регистрирует пару (bookId, format) и возвращает короткий числовой ключ.
  * Ключ автоматически удаляется через 12 часов.
  */
-function regDlKey(bookId, format) {
+function regDlKey(bookId, format, ownerUsername = null) {
   _dlSeq = (_dlSeq + 1) % 99999;
   const key = String(_dlSeq);
-  _dlCache.set(key, { bookId, format });
+  _dlCache.set(key, { bookId, format, ownerUsername: ownerUsername ? String(ownerUsername) : null });
   return key;
 }
 
@@ -785,13 +785,13 @@ function resolveWelcomeMessage() {
 }
 
 /** Кнопки скачивания сразу под карточкой книги. */
-function bookMarkup(book, { allFormats = false, shelfBtn = [] } = {}) {
+function bookMarkup(book, { allFormats = false, shelfBtn = [], ownerUsername = null } = {}) {
   const available = book.downloadFormats?.length
     ? book.downloadFormats
     : [{ format: book.ext || 'fb2', label: (book.ext || 'fb2').toUpperCase() }];
   const buttons = (allFormats ? available : available.slice(0, 4)).map((f) => ({
     text: `📥 ${f.label}`,
-    callback_data: `dl:${regDlKey(book.id, f.format)}`,
+    callback_data: `dl:${regDlKey(book.id, f.format, ownerUsername)}`,
   }));
   // Поиск в боте — одна строка до 4 кнопок; полная карточка — по 3 в ряд, чтобы поместились все форматы.
   if (!allFormats) return { inline_keyboard: shelfBtn.length ? [buttons, shelfBtn] : [buttons] };
@@ -873,10 +873,14 @@ async function loadBookPresentation(book) {
   };
 }
 
-async function sendBookCard(chatId, book, { allFormats = false } = {}) {
+async function sendBookCard(chatId, book, { allFormats = false, ownerUsername = null } = {}) {
   const pres = await withPresentationLimit(() => loadBookPresentation(book));
   const caption = bookCaption(book, pres.annotation, pres.annotationIsHtml);
-  const markup = bookMarkup(book, { allFormats, shelfBtn: shelfAddButton(chatId, 'book', book.id, book.title || 'книга') });
+  const markup = bookMarkup(book, {
+    allFormats,
+    shelfBtn: shelfAddButton(chatId, 'book', book.id, book.title || 'книга'),
+    ownerUsername,
+  });
   if (pres.cover?.data?.length) {
     const res = await sendPhoto(chatId, pres.cover.data, pres.cover.contentType, caption, markup);
     if (res?.ok) return res.result?.message_id;
@@ -909,7 +913,7 @@ function listFooterMarkup(chatId, page, total, pageSize = PAGE_SIZE) {
   return rows.length ? { inline_keyboard: rows } : null;
 }
 
-async function sendBookResults(chatId, items, page, total, header, pageSize = PAGE_SIZE) {
+async function sendBookResults(chatId, items, page, total, header, pageSize = PAGE_SIZE, ownerUsername = null) {
   const session = getChatSession(chatId);
   await clearListMessages(chatId);
 
@@ -926,7 +930,7 @@ async function sendBookResults(chatId, items, page, total, header, pageSize = PA
     if (session.messages.progressId) {
       await updateProgress(chatId, session, `⏳ Загружаю ${i + 1}/${items.length}…`);
     }
-    const messageId = await sendBookCard(chatId, items[i]);
+    const messageId = await sendBookCard(chatId, items[i], { ownerUsername });
     if (messageId) session.messages.cardIds.push(messageId);
   }
 
@@ -1017,7 +1021,7 @@ async function doSmartShelfBooks(chatId, username, shelfId, shelfName, page = 1)
   }
   const items = result.items.map((row) => getBookById(row.id)).filter(Boolean);
   setSearchState(chatId, { kind: 'smart-shelf-books', username, shelfId, shelfName, page, total });
-  await sendBookResults(chatId, items, page, total, `🔎 <b>${esc(shelfName)}</b> — ${total} кн.`);
+  await sendBookResults(chatId, items, page, total, `🔎 <b>${esc(shelfName)}</b> — ${total} кн.`, PAGE_SIZE, username);
 }
 
 async function doShelfBooks(chatId, username, shelfId, shelfName, page = 1) {
@@ -1036,7 +1040,7 @@ async function doShelfBooks(chatId, username, shelfId, shelfName, page = 1) {
   }
   const items = books.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   setSearchState(chatId, { kind: 'shelf-books', username, shelfId, shelfName, page, total });
-  await sendBookResults(chatId, items, page, total, `📚 <b>${esc(shelfName)}</b> — ${total} кн.`);
+  await sendBookResults(chatId, items, page, total, `📚 <b>${esc(shelfName)}</b> — ${total} кн.`, PAGE_SIZE, username);
 }
 
 /** «Избранное» as on the site: books, authors and series are separate lists (a menu with counts). */
@@ -1075,7 +1079,7 @@ async function doFavoritesSection(chatId, username, section, page = 1, { fresh =
     }
     if (fresh) resetNavForNewSearch(chatId);
     setSearchState(chatId, { kind: 'favorites-books', username, page, total: result.total });
-    await sendBookResults(chatId, books, page, result.total, '⭐ <b>Избранные книги</b>');
+    await sendBookResults(chatId, books, page, result.total, '⭐ <b>Избранные книги</b>', PAGE_SIZE, username);
     return;
   }
   const isAuthors = section === 'authors';
@@ -1127,7 +1131,7 @@ async function doFollowingList(chatId, username, page = 1, { fresh = false } = {
   const books = result.items.map((row) => getBookById(row.id)).filter(Boolean);
   if (fresh) resetNavForNewSearch(chatId);
   setSearchState(chatId, { kind: 'following-list', username, page, total: result.total });
-  await sendBookResults(chatId, books, page, result.total, `⭐ <b>Новое у любимых</b> — ${result.total} кн.`);
+  await sendBookResults(chatId, books, page, result.total, `⭐ <b>Новое у любимых</b> — ${result.total} кн.`, PAGE_SIZE, username);
   // like the site: opening the first page marks the list as seen (sidebar badge)
   if (page === 1) markFollowingSeen(username);
 }
@@ -1142,7 +1146,7 @@ async function doWantList(chatId, username, page = 1, { fresh = false } = {}) {
   const books = view.items.map((row) => getBookById(row.id)).filter(Boolean);
   if (fresh) resetNavForNewSearch(chatId);
   setSearchState(chatId, { kind: 'want-list', username, page, total: view.total });
-  await sendBookResults(chatId, books, page, view.total, `🔖 <b>Хочу прочитать</b> — ${view.total} кн.`);
+  await sendBookResults(chatId, books, page, view.total, `🔖 <b>Хочу прочитать</b> — ${view.total} кн.`, PAGE_SIZE, username);
 }
 
 async function doRecommendedBooks(chatId, username, page = 1, { fresh = false } = {}) {
@@ -1185,6 +1189,7 @@ async function doRecommendedBooks(chatId, username, page = 1, { fresh = false } 
     cappedTotal,
     `💡 <b>Рекомендации для вас</b>${moreOnSite}`,
     TG_RECOMMENDED_PAGE_SIZE,
+    username,
   );
 }
 
@@ -1549,11 +1554,18 @@ function withDownloadLimit(fn) {
   });
 }
 
-async function doDownload(chatId, dlKey, cbId) {
+async function doDownload(chatId, dlKey, cbId, fromTelegramId = null) {
   const entry = _dlCache.get(dlKey);
   if (!entry) {
     await answerCb(cbId, '⚠️ Ссылка устарела. Повторите поиск.');
     return;
+  }
+  if (entry.ownerUsername) {
+    const linked = resolveLinkedUser(fromTelegramId);
+    if (!linked || linked.username !== entry.ownerUsername) {
+      await answerCb(cbId, '⛔ Нет доступа.');
+      return;
+    }
   }
   await answerCb(cbId, '⏳ Готовлю файл…');
   const book = getBookById(entry.bookId);
@@ -1597,7 +1609,7 @@ async function doDownload(chatId, dlKey, cbId) {
  * аннотацией и кнопками всех форматов; файл приходит по нажатию кнопки (doDownload).
  * Ошибки — Error с `code`: BOT_DISABLED | BOOK_NOT_FOUND | SEND_FAILED.
  */
-export async function sendBookCardToChat(chatId, bookId) {
+export async function sendBookCardToChat(chatId, bookId, ownerUsername = null) {
   if (!shouldRunTelegramBotInThisProcess() && cluster.isWorker && typeof process.send === 'function') {
     setupTelegramClusterRelay();
     const reqId = `${process.pid}-${++_cardRelaySeq}`;
@@ -1608,7 +1620,7 @@ export async function sendBookCardToChat(chatId, bookId) {
       }, 30_000);
       timer.unref?.();
       _pendingCardRelays.set(reqId, { resolve, reject, timer });
-      process.send({ type: 'telegram-send-card-forward', reqId, chatId, bookId }, (err) => {
+      process.send({ type: 'telegram-send-card-forward', reqId, chatId, bookId, ownerUsername }, (err) => {
         if (err) {
           clearTimeout(timer);
           _pendingCardRelays.delete(reqId);
@@ -1624,7 +1636,7 @@ export async function sendBookCardToChat(chatId, bookId) {
   if (!book) throw failWith('BOOK_NOT_FOUND', 'Book not found');
   // Бот может не опрашиваться в этом процессе (cluster, остановлен) — обновляем токен из актуального конфига.
   _token = cfg.token;
-  const messageId = await sendBookCard(chatId, book, { allFormats: true });
+  const messageId = await sendBookCard(chatId, book, { allFormats: true, ownerUsername });
   if (!messageId) throw failWith('SEND_FAILED', 'Telegram did not accept the message');
   return { ok: true, messageId };
 }
@@ -1661,7 +1673,7 @@ async function handleUpdate(upd) {
       if (data === 'noop') {
         await answerCb(cq.id);
       } else if (data.startsWith('dl:')) {
-        await doDownload(chatId, data.slice(3), cq.id);
+        await doDownload(chatId, data.slice(3), cq.id, cq.from?.id);
       } else if (data.startsWith('fa:')) {
         const entry = _facetCache.get(data.slice(3));
         if (entry?.username) {
@@ -2028,7 +2040,7 @@ function setupTelegramClusterRelay() {
     if (msg?.type === 'telegram-update' && shouldRunTelegramBotInThisProcess() && _running) {
       handleUpdate(msg.update).catch(() => {});
     } else if (msg?.type === 'telegram-send-card' && shouldRunTelegramBotInThisProcess()) {
-      sendBookCardToChat(msg.chatId, msg.bookId).then(
+      sendBookCardToChat(msg.chatId, msg.bookId, msg.ownerUsername).then(
         (result) => {
           process.send?.({
             type: 'telegram-send-card-reply',

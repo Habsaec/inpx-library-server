@@ -985,7 +985,7 @@ export function registerUserApiRoutes(app, deps) {
         let sent = 0;
         for (const bookId of bookIds) {
           try {
-            await sendBookCardToChat(fullUser.telegramId, bookId);
+            await sendBookCardToChat(fullUser.telegramId, bookId, fullUser.username);
             sent++;
           } catch {
             // skip books the bot could not send; reported as `skipped`
@@ -1036,7 +1036,7 @@ export function registerUserApiRoutes(app, deps) {
       batchEmailLocks.add(lockKey);
       try {
         const { sendBookCardToChat } = await import('../services/telegram-bot.js');
-        await sendBookCardToChat(fullUser.telegramId, book.id);
+        await sendBookCardToChat(fullUser.telegramId, book.id, fullUser.username);
         logSystemEvent('info', 'telegram-bot', 'book card sent from web', { user: req.user.username, book: book.title });
         res.json({ ok: true, message: t('telegram.sentOk') });
       } finally {

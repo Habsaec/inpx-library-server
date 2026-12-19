@@ -82,7 +82,8 @@ if (numWorkers > 1 && cluster.isPrimary) {
         reqId: msg.reqId,
         fromWorkerId: worker.id,
         chatId: msg.chatId,
-        bookId: msg.bookId
+        bookId: msg.bookId,
+        ownerUsername: msg.ownerUsername
       }, () => {});
     } else if (msg?.type === 'telegram-send-card-reply') {
       const target = Object.values(cluster.workers || {}).find((w) => w.id === msg.fromWorkerId && w.isConnected());
