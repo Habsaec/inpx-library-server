@@ -17,6 +17,8 @@ Scope: what must never destroy a reader's data, and how the catalog is rebuilt a
 
 E-reader history (ereader_sends) and download history (user_downloads) follow book IDs through source reattachment and portable backup. Deleting the user removes both histories. Profile → statistics shows both as separate expandable lists (`sent` / `downloaded`), and recommendations use both as signals and exclusions.
 
+Admin → Users → Statistics action journal (`user_activity_log`) is a bounded per-user UI trail (max 500 rows, book-title snapshot). It is classified in `PORTABLE_SKIPPED_TABLES` like `system_events`, does not follow reindexed book ids, and `deleteUser` clears its rows with the other optional per-user tables. `recordUserActivity` is best-effort for book titles: a missing book keeps the supplied or empty snapshot instead of failing the action.
+
 Encrypted portable backup streams (`openEncryptedBackup` → `decipherStream` in `src/services/portable-backup-crypto.js`): the AES-GCM decipher stream owns the upstream `fs.ReadStream` and destroys it on `close`; a consumer abort after the validation pass (bad gzip/JSON or a staging error) must not leave the file descriptor open until GC. Regression test `test/portable-backup-stream-close.test.js`.
 
 ## Index safety

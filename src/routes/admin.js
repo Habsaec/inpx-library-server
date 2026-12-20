@@ -16,6 +16,8 @@ import { reconcileFolderWatchers } from '../services/folder-watcher.js';
 import {
   setSetting, getSetting, encryptValue, decryptValue, getSources,
   getSmtpSettings, hasAdminUser, listUsers, countAdminUsers,
+  getAdminUserActivity,
+  getUserActivityLog,
   isPasswordResetEnabled, getPublicBaseUrlSetting, setPasswordResetSettings,
   getOidcSettings, setOidcSettings,
   getScheduleLog, getDbMemoryInfo, saveDbMemorySettings
@@ -466,9 +468,17 @@ export function registerAdminRoutes(app, deps) {
     const stats = getCachedStats();
     const registrationInviteToken = String(getSetting('registration_invite_token') || '').trim();
     const registrationInviteUrl = buildRegistrationInviteUrl(req, registrationInviteToken);
+    const activityLogUser = String(req.query.statsLogUser || '').trim();
+    const activityLogPage = Math.max(1, Math.trunc(Number(req.query.statsLogPage)) || 1);
+    const users = listUsers().map((account) => ({
+      ...account,
+      activityDetail: getAdminUserActivity(account.username, 50),
+      activityLog: getUserActivityLog(account.username, { page: account.username === activityLogUser ? activityLogPage : 1 }),
+      activityLogOpen: account.username === activityLogUser
+    }));
     res.send(renderAdminUsers({
       user: req.user, stats, indexStatus: getIndexStatus(),
-      users: listUsers(), flash: String(req.query.flash || ''),
+      users, flash: String(req.query.flash || ''),
       fieldError: String(req.query.fieldError || ''),
       errorField: String(req.query.field || ''),
       adminCount: countAdminUsers(),

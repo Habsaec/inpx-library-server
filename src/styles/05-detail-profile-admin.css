@@ -954,6 +954,15 @@
   padding: 14px;
 }
 
+.admin-activity-meta {
+  font-size: 0.75rem;
+}
+
+.admin-activity-more {
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+}
+
 .badge-blocked {
   display: inline-flex;
   align-items: center;

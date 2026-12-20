@@ -69,3 +69,13 @@ On Unix, setup initializes the database as the service user after fixing applica
 
 - Basic-auth failure checks and registration pass the attempted username into the rate limiter, so the per-(IP, username) bucket cannot be reset by the attacker's own successful login. Regression: `test/basic-auth-user-rate-limit.test.js`.
 - Self-update restores `update-backup` only when that backup was created by the current attempt (a corrupt archive can no longer restore a stale previous release; the successful backup stays available for manual recovery). ZIP entries use `readZipEntryBuffer` with `MAX_SINGLE_FILE` per-entry streamed byte limit instead of `entry.buffer()`, preventing decompression OOM before quota checks. Regression: `test/self-update-stale-backup.test.js`.
+
+- `users.last_login_at` is written by `recordUserLogin(username, method)` on successful `/login`, `/admin/login`,
+  `/lite/login`, `/register` (automatic sign-in), OIDC callback, Android `POST /api/auth/device` and
+  `POST /api/auth/pairing/redeem`, plus successful Basic auth at most once per user per 5 minutes
+  (OPDS sends credentials on every request). Password changes and session-cookie reissues do not count. Migration
+  v11 seeds it from the retained `system_events` sign-in messages (`details.username`, invalid JSON
+  ignored). Every successful `recordUserLogin` also appends a `login` action to `user_activity_log`
+  with `details.method` (`web`, `admin`, `lite`, `register`, `oidc`, `device`, `pairing`, `basic`).
+  Admin → Users → Statistics shows it in the summary and action journal; regression
+  `test/admin-user-activity.test.js`.

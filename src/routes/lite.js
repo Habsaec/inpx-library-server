@@ -19,6 +19,7 @@ import {
   isEreaderEmailAllowedForUser,
   getUserStats,
   changePassword,
+  recordUserLogin,
   getAllReaderBookmarks,
   getUserShelves,
   getShelfById,
@@ -109,6 +110,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     clearLoginAttempts(req, loginName);
     invalidateSessionUserCache(user.username);
     const freshUser = getUserByUsername(user.username);
+    recordUserLogin(user.username, 'lite');
     logSystemEvent('info', 'auth', 'lite login successful', { client: getClientKey(req), username: user.username });
     res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
     res.redirect(`${LITE_BASE}/`);

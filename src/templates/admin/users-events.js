@@ -4,9 +4,10 @@
 import {
   escapeHtml, csrfHiddenField, pageShell, renderEmptyState,
   renderEventDetailsHtml, renderAlert, t, tp, countLabel,
-  formatLocaleDateShort, formatLocaleDateTimeShort
+  formatLocaleDateShort, formatLocaleDateTimeShort, formatLocaleInt,
+  formatAuthorLabel, bookPagePath
 } from '../shared.js';
-import { renderAdminTabs, renderAdminTabPanel } from './helpers.js';
+import { renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
 
 export function renderAdminUsers({ user, stats, indexStatus, users = [], flash = '', fieldError = '', errorField = '', adminCount = 0, registrationEnabled = false, registrationInviteToken = '', registrationInviteUrl = '', recaptchaSiteKey = '', recaptchaSecretKey = '', allowAnonymousBrowse = false, allowAnonymousDownload = false, allowAnonymousOpds = false, passwordResetEnabled = false, publicBaseUrl = '', oidc = null, csrfToken = '' }) {
   const admins = users.filter((account) => account.role === 'admin');
@@ -108,12 +109,193 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
       </div>
     </details>
   `).join('');
+  const activitySlug = (username) => String(username || '').replace(/[^a-zA-Z0-9_-]/g, '_') || 'user';
+  const activityLogHref = (username, logPage = 1) => `/admin/users?statsLogUser=${encodeURIComponent(username)}${logPage > 1 ? `&statsLogPage=${logPage}` : ''}#stats`;
+  const activityCount = (value) => Number(value) || 0;
+  const activityLoginMethods = new Set(['web', 'admin', 'lite', 'register', 'oidc', 'device', 'pairing', 'basic']);
+  const activityEventView = (event) => {
+    const details = event.details && typeof event.details === 'object' ? event.details : {};
+    switch (event.action) {
+      case 'login': {
+        const method = String(details.method || '');
+        return {
+          badge: t('admin.users.stats.badge.login'), tone: 'info',
+          message: t('admin.users.stats.action.login'),
+          extra: activityLoginMethods.has(method)
+            ? tp('admin.users.stats.action.via', { method: t(`admin.users.stats.method.${method}`) })
+            : '',
+          showBook: false
+        };
+      }
+      case 'open_book':
+        return { badge: t('admin.users.stats.badge.reading'), tone: 'info', message: t('admin.users.stats.action.openBook'), extra: '', showBook: true };
+      case 'read_book':
+        return { badge: t('admin.users.stats.badge.read'), tone: 'info', message: t('admin.users.stats.action.readBook'), extra: '', showBook: true };
+      case 'unread_book':
+        return { badge: t('admin.users.stats.badge.unread'), tone: 'warn', message: t('admin.users.stats.action.unreadBook'), extra: '', showBook: true };
+      case 'unread_series':
+        return {
+          badge: t('admin.users.stats.badge.unread'), tone: 'warn',
+          message: tp('admin.users.stats.action.unreadSeries', {
+            series: details.series || '',
+            count: formatLocaleInt(activityCount(details.count))
+          }),
+          extra: '', showBook: false
+        };
+      case 'download_book':
+        return {
+          badge: t('admin.users.stats.badge.download'), tone: 'info',
+          message: t('admin.users.stats.action.downloadBook'),
+          extra: details.format ? String(details.format).toUpperCase() : '',
+          showBook: true
+        };
+      case 'send_book':
+        return {
+          badge: t('admin.users.stats.badge.send'), tone: 'info',
+          message: t('admin.users.stats.action.sendBook'),
+          extra: details.format ? String(details.format).toUpperCase() : '',
+          showBook: true
+        };
+      default:
+        return { badge: t('admin.users.stats.badge.other'), tone: 'info', message: String(event.action || ''), extra: '', showBook: Boolean(event.bookId) };
+    }
+  };
+  const renderActivityEvent = (event) => {
+    const view = activityEventView(event);
+    const meta = [`<span class="muted">${escapeHtml(formatLocaleDateTimeShort(event.createdAt))}</span>`];
+    if (view.showBook && event.bookId) {
+      meta.push(`<a href="${bookPagePath(event.bookId)}" target="_blank" rel="noopener noreferrer">${escapeHtml(event.bookTitle || event.bookId)}</a>`);
+    }
+    if (view.extra) meta.push(`<span class="muted">${escapeHtml(view.extra)}</span>`);
+    return `
+      <div class="admin-events-row table-row">
+        <div>
+          <span class="event-level-badge event-level-${view.tone}">${escapeHtml(view.badge)}</span>
+          <span class="admin-events-message">${escapeHtml(view.message)}</span>
+          <div class="admin-event-meta">${meta.join('')}</div>
+        </div>
+      </div>`;
+  };
+  const renderActivityLog = (log, username) => {
+    const total = activityCount(log?.total);
+    const pages = activityCount(log?.pages);
+    const page = Math.max(1, activityCount(log?.page) || 1);
+    const items = Array.isArray(log?.items) ? log.items : [];
+    const pageHref = (n) => escapeHtml(activityLogHref(username, n));
+    const pager = pages > 1 ? `
+      <nav class="admin-actions-row" aria-label="${escapeHtml(t('pagination.label'))}">
+        ${page > 1 ? `<a class="button admin-compact-btn" href="${pageHref(page - 1)}">${escapeHtml(t('pagination.prev'))}</a>` : ''}
+        <span class="muted">${escapeHtml(tp('admin.users.stats.log.pageOf', { page, pages }))}</span>
+        ${page < pages ? `<a class="button admin-compact-btn" href="${pageHref(page + 1)}">${escapeHtml(t('pagination.next'))}</a>` : ''}
+      </nav>` : '';
+    return `
+      <div class="admin-card" id="admin-user-activity-log-${activitySlug(username)}">
+        <div class="admin-card-title">${escapeHtml(t('admin.users.stats.log.title'))} <span class="muted">· ${escapeHtml(countLabel('record', total))}</span></div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.users.stats.log.subtitle'))}</div>
+        ${items.length
+          ? `<div class="admin-events-scroll" data-user-activity-log>${items.map(renderActivityEvent).join('')}</div>${pager}`
+          : renderEmptyState({ title: t('admin.users.stats.log.empty'), text: t('admin.users.stats.log.emptyHint'), compact: true })}
+      </div>`;
+  };
+  const renderActivityBookList = (items = [], { emptyKey, count = items.length, meta = () => [] } = {}) => {
+    if (!items.length) return renderEmptyState({ title: t(emptyKey), compact: true });
+    const rows = items.map((book) => {
+      const metaText = [formatAuthorLabel(book.authors), ...meta(book)].filter(Boolean).join(' · ');
+      return `
+        <div class="table-row table-row-stack">
+          <div>
+            <strong><a href="${bookPagePath(book.id)}" target="_blank" rel="noopener noreferrer">${escapeHtml(book.title || book.id)}</a></strong>
+            ${metaText ? `<div class="admin-activity-meta muted">${escapeHtml(metaText)}</div>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+    return `
+      <div class="table-list admin-users-list">${rows}</div>
+      ${count > items.length ? `<p class="admin-activity-more muted">${escapeHtml(tp('admin.users.stats.showingLatest', { shown: items.length, total: count }))}</p>` : ''}`;
+  };
+  const renderAdminUserActivityDetail = (detail, log) => {
+    const account = detail.user || {};
+    const accountStats = detail.stats || {};
+    const readingCount = activityCount(accountStats.readingCount);
+    const readCount = activityCount(accountStats.readBooksCount);
+    const downloadedCount = activityCount(accountStats.downloadedCount);
+    const username = account.username || '';
+    const slug = activitySlug(username);
+    return `
+      ${renderActivityLog(log, username)}
+      ${renderCollapsibleAdminCard({
+        id: `user-activity-reading-${slug}`,
+        title: `${t('admin.users.stats.readingNow')} · ${countLabel('book', readingCount)}`,
+        open: readingCount > 0 && readingCount <= 10,
+        body: renderActivityBookList(detail.reading, {
+          emptyKey: 'admin.users.stats.readingEmpty',
+          count: readingCount,
+          meta: (book) => [
+            `${t('admin.users.stats.lastOpened')}: ${formatLocaleDateTimeShort(book.lastOpenedAt)}`,
+            tp('admin.users.stats.progress', { pct: Math.round(Number(book.readProgress) || 0) }),
+            book.openCount ? tp('admin.users.stats.opens', { n: Number(book.openCount) || 0 }) : ''
+          ]
+        })
+      })}
+      ${renderCollapsibleAdminCard({
+        id: `user-activity-read-${slug}`,
+        title: `${t('admin.users.stats.read')} · ${countLabel('book', readCount)}`,
+        open: readCount > 0 && readCount <= 10,
+        body: renderActivityBookList(detail.read, {
+          emptyKey: 'admin.users.stats.readEmpty',
+          count: readCount,
+          meta: (book) => [
+            `${t('admin.users.stats.readAt')}: ${formatLocaleDateTimeShort(book.readAt)}`,
+            book.series ? `${book.series}${book.seriesNo ? ' #' + book.seriesNo : ''}` : ''
+          ]
+        })
+      })}
+      ${renderCollapsibleAdminCard({
+        id: `user-activity-downloaded-${slug}`,
+        title: `${t('admin.users.stats.downloaded')} · ${countLabel('book', downloadedCount)}`,
+        open: downloadedCount > 0 && downloadedCount <= 10,
+        body: renderActivityBookList(detail.downloaded, {
+          emptyKey: 'admin.users.stats.downloadEmpty',
+          count: downloadedCount,
+          meta: (book) => [
+            formatLocaleDateTimeShort(book.downloadedAt),
+            String(book.format || '').toUpperCase(),
+            book.series ? `${book.series}${book.seriesNo ? ' #' + book.seriesNo : ''}` : ''
+          ]
+        })
+      })}`;
+  };
+  const statsUserRows = users.map((account) => {
+    const lastLogin = account.lastLoginAt
+      ? escapeHtml(formatLocaleDateTimeShort(account.lastLoginAt))
+      : `<span class="muted">${escapeHtml(t('admin.users.stats.never'))}</span>`;
+    const isOpen = account.activityLogOpen === true;
+    return `
+      <details class="admin-user-row" data-admin-user-activity="${escapeHtml(account.username)}"${isOpen ? ' open' : ''}>
+        <summary class="admin-user-row-summary">
+          <strong>${escapeHtml(account.username)}</strong>
+          <span class="role-badge role-badge-${account.role === 'admin' ? 'admin' : 'user'}">${escapeHtml(account.role)}</span>
+          ${account.blocked ? `<span class="badge-blocked">${escapeHtml(t('admin.users.blocked'))}</span>` : ''}
+          <span class="muted">${escapeHtml(t('admin.users.stats.colLastLogin'))}: ${lastLogin}</span>
+          <span class="muted">${escapeHtml(t('admin.users.stats.colReading'))}: ${escapeHtml(formatLocaleInt(activityCount(account.readingNowCount)))}</span>
+          <span class="muted">${escapeHtml(t('admin.users.stats.colRead'))}: ${escapeHtml(formatLocaleInt(activityCount(account.readBooksCount)))}</span>
+          <span class="muted">${escapeHtml(t('admin.users.stats.colDownloaded'))}: ${escapeHtml(formatLocaleInt(activityCount(account.downloadedCount)))}</span>
+          <span class="muted admin-user-row-date">${escapeHtml(t('admin.users.stats.created'))}: ${escapeHtml(formatLocaleDateShort(account.createdAt))}</span>
+        </summary>
+        <div class="admin-user-row-body">
+          ${account.activityDetail
+            ? renderAdminUserActivityDetail(account.activityDetail, account.activityLog)
+            : renderEmptyState({ title: t('admin.users.stats.log.empty'), compact: true })}
+        </div>
+      </details>`;
+  }).join('');
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
     <p class="admin-page-intro">${escapeHtml(t('admin.users.intro'))}</p>
 
     ${renderAdminTabs('users', [
       { id: 'users', label: t('admin.users.tabUsers') },
+      { id: 'stats', label: t('admin.users.tabStats') },
       { id: 'access', label: t('admin.users.tabAccess') },
       { id: 'sso', label: t('admin.users.tabSso') }
     ])}
@@ -165,6 +347,16 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
           <button type="submit" class="button button-primary">${escapeHtml(t('admin.users.create'))}</button>
         </div>
       </form>
+    </div>
+    `)}
+
+    ${renderAdminTabPanel('users', 'stats', `
+    <div class="admin-card">
+      <div class="admin-card-title">${escapeHtml(t('admin.users.stats.title'))}</div>
+      <div class="admin-card-subtitle">${escapeHtml(t('admin.users.stats.subtitle'))}</div>
+      ${users.length
+        ? `<div class="table-list admin-users-list">${statsUserRows}</div>`
+        : renderEmptyState({ title: t('admin.users.emptyTitle'), compact: true })}
     </div>
     `)}
 
@@ -423,4 +615,3 @@ export function renderAdminEvents({ user, stats, indexStatus, events = [], total
   `;
   return pageShell({ title: t('admin.events.title'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.events.title') }], mode: 'admin', currentPath: '/admin/events', csrfToken });
 }
-

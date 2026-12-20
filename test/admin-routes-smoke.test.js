@@ -149,6 +149,8 @@ test('admin pages render on a minimal install', async (t) => {
   const users = await (await fetch(`${base}/admin/users`)).text();
   assert.ok(users.includes('smokeadmin'), 'the user list shows the admin account');
   assert.match(users, /class="admin-page-intro"/, 'admin pages start with a one-line intro');
+  assert.match(users, /data-admin-tab="stats"/, 'the users page has an activity statistics tab');
+  assert.match(users, /data-admin-user-activity="smokeadmin"/, 'statistics rows expand in place');
 
   /* A failed create redirects with the error attached to the username field, not only a flash. */
   const badCreate = await fetch(`${base}/admin/users/create`, {
@@ -357,6 +359,12 @@ test('admin pages render on a minimal install', async (t) => {
   assert.equal((await postAdmin('/admin/users/create', {
     username: 'smokemember', password: 'SmokeMember1!', role: 'user'
   })).status, 302);
+  const activityPage = await (await fetch(`${base}/admin/users`)).text();
+  assert.match(activityPage, /data-admin-user-activity="smokemember"/, 'each user row is expandable');
+  assert.match(activityPage, /admin-user-activity-log-smokemember/, 'their action journal lives inside the row');
+  const openedActivityPage = await (await fetch(`${base}/admin/users?statsLogUser=smokemember`)).text();
+  assert.match(openedActivityPage, /<details class="admin-user-row" data-admin-user-activity="smokemember" open>/,
+    'a journal page link reloads with that user row expanded');
   assert.equal((await postAdmin('/admin/users/update', {
     username: 'smokemember', role: 'user', allowTelegramBot: '1', allowEreaderEmail: '1'
   })).status, 302);

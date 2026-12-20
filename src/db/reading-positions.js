@@ -1,6 +1,6 @@
 import { IDLE_MS, sessionStatusFromActivityAt } from '../../public/position-sync.js';
 
-export function createReadingPositionsStore({ db }) {
+export function createReadingPositionsStore({ db, recordUserActivity = () => false }) {
   const READER_SYNC_EPOCH = '1970-01-01T00:00:00.000Z';
 
   function touchReaderBookRevision(username, bookId, field) {
@@ -426,6 +426,7 @@ export function createReadingPositionsStore({ db }) {
   /** Восстановление строки истории (для отмены удаления в профиле). */
   let _stmtUpsertReadHistory = null;
   let _stmtTouchReadHistory = null;
+  let _stmtHistoryExists = null;
 
   /**
    * The history index sorts timestamp text. Store UTC with a space, as SQLite's CURRENT_TIMESTAMP does,
@@ -442,6 +443,8 @@ export function createReadingPositionsStore({ db }) {
 
   function upsertReadingHistoryEntry(username, bookId, lastOpenedAt, openCount) {
     const opened = normalizeReadingHistoryTimestamp(lastOpenedAt);
+    _stmtHistoryExists ??= db.prepare('SELECT 1 FROM reading_history WHERE username = ? AND book_id = ?');
+    const existed = Boolean(_stmtHistoryExists.get(username, bookId));
     if (openCount === undefined) {
       // Omitted openCount is a touch: Android posts it on BOTH open and close (and for Undo),
       // so it must only move lastOpenedAt and preserve the existing counter (1 for a new row).
@@ -465,6 +468,7 @@ export function createReadingPositionsStore({ db }) {
       `);
       _stmtUpsertReadHistory.run(username, bookId, opened, count);
     }
+    if (!existed) recordUserActivity(username, 'open_book', { bookId });
     // An opened book leaves «Хочу прочитать» (Android reports opens through this path).
     db.prepare('DELETE FROM want_to_read WHERE username = ? AND book_id = ?').run(username, bookId);
     touchUserReaderRevision(username, 'reading_history_rev');
@@ -479,6 +483,7 @@ export function createReadingPositionsStore({ db }) {
     _stmtDeleteReadHistory = null;
     _stmtUpsertReadHistory = null;
     _stmtTouchReadHistory = null;
+    _stmtHistoryExists = null;
   }
 
   return {

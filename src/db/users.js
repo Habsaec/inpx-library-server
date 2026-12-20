@@ -46,7 +46,8 @@ export function createUsersStore({
   normalizeLookupEmail,
   getUserByEmail,
   getEreaderEmail,
-  getSmtpSettings
+  getSmtpSettings,
+  recordUserActivity = () => false
 }) {
   let _stmtGetUser = null;
   let _stmtGetUserByTelegramId = null;
@@ -55,6 +56,7 @@ export function createUsersStore({
   let _stmtCountAdmins = null;
   let _stmtBlockUser = null;
   let _stmtUnblockUser = null;
+  let _stmtRecordUserLogin = null;
 
   function resetStatements() {
     _stmtGetUser = null;
@@ -64,6 +66,7 @@ export function createUsersStore({
     _stmtCountAdmins = null;
     _stmtBlockUser = null;
     _stmtUnblockUser = null;
+    _stmtRecordUserLogin = null;
   }
 
   function getUserByUsername(username) {
@@ -74,7 +77,8 @@ export function createUsersStore({
              COALESCE(telegram_bot_allowed, 1) AS telegramBotAllowed,
              COALESCE(ereader_email_allowed, 1) AS ereaderEmailAllowed,
              COALESCE(email, '') AS email,
-             COALESCE(has_local_password, 1) AS hasLocalPassword
+             COALESCE(has_local_password, 1) AS hasLocalPassword,
+             last_login_at AS lastLoginAt
       FROM users
       WHERE username = ?
     `);
@@ -454,12 +458,40 @@ export function createUsersStore({
         COALESCE(u.ereader_email_allowed, 1) AS ereaderEmailAllowed,
         COALESCE(u.ereader_email, '') AS ereaderEmail,
         COALESCE(u.email, '') AS email,
+        u.last_login_at AS lastLoginAt,
         (SELECT COUNT(*) FROM reading_history rh WHERE rh.username = u.username) AS readingCount,
-        (SELECT MAX(rh.last_opened_at) FROM reading_history rh WHERE rh.username = u.username) AS lastReadAt
+        (SELECT MAX(rh.last_opened_at) FROM reading_history rh WHERE rh.username = u.username) AS lastReadAt,
+        (SELECT COUNT(*) FROM reading_history rh
+           JOIN active_books b ON b.id = rh.book_id
+           WHERE rh.username = u.username
+             AND NOT EXISTS (
+               SELECT 1 FROM read_books rb
+               WHERE rb.username = rh.username AND rb.book_id = rh.book_id
+             )) AS readingNowCount,
+        (SELECT COUNT(*) FROM read_books rb
+           JOIN active_books b ON b.id = rb.book_id
+           WHERE rb.username = u.username) AS readBooksCount,
+        (SELECT COUNT(*) FROM user_downloads ud
+           JOIN active_books b ON b.id = ud.book_id
+           WHERE ud.username = u.username) AS downloadedCount
       FROM users u
       ORDER BY role DESC, username ASC
     `);
     return _stmtListUsers.all();
+  }
+
+  /** Record a successful sign-in (web, lite, OIDC, Android device/pairing, Basic auth). */
+  function recordUserLogin(username, method = '') {
+    const normalizedUsername = String(username || '').trim();
+    if (!normalizedUsername) return false;
+    _stmtRecordUserLogin ??= db.prepare(`UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE username = ?`);
+    const changed = _stmtRecordUserLogin.run(normalizedUsername).changes > 0;
+    if (changed) {
+      recordUserActivity(normalizedUsername, 'login', {
+        details: method ? { method: String(method).slice(0, 32) } : null
+      });
+    }
+    return changed;
   }
 
   function hasAdminUser() {
@@ -562,7 +594,7 @@ export function createUsersStore({
       db.prepare(`DELETE FROM smart_shelves WHERE username = ?`).run(normalizedUsername);
       /* Per-user tables without ON DELETE CASCADE that were left behind (read marks, ratings,
          reader notes, sync revisions, download history). Some are created lazily, so skip a table an old DB lacks. */
-      for (const table of ['read_books', 'book_ratings', 'reader_annotations', 'reader_book_revisions', 'user_reader_revisions', 'want_to_read', 'user_downloads', 'reading_goals', 'collection_pins', 'not_recommended_authors', 'reading_time_daily', 'pending_favorite_authors', 'pending_favorite_series']) {
+      for (const table of ['read_books', 'book_ratings', 'reader_annotations', 'reader_book_revisions', 'user_reader_revisions', 'want_to_read', 'user_downloads', 'reading_goals', 'collection_pins', 'not_recommended_authors', 'reading_time_daily', 'pending_favorite_authors', 'pending_favorite_series', 'user_activity_log']) {
         const exists = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table);
         if (exists) db.prepare(`DELETE FROM ${table} WHERE username = ?`).run(normalizedUsername);
       }
@@ -645,6 +677,7 @@ export function createUsersStore({
     blockUser,
     unblockUser,
     createUser,
-    changePassword
+    changePassword,
+    recordUserLogin
   };
 }

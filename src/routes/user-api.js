@@ -11,6 +11,8 @@ import {
   SHELF_NAME_MAX_LENGTH, SHELF_DESCRIPTION_MAX_LENGTH,
   getEreaderEmail, setEreaderEmail, setUserAccountEmail, getSmtpSettings, getUserByUsername, isEreaderEmailAllowedForUser,
   createAppPairingToken, consumeAppPairingToken,
+  recordUserLogin,
+  recordUserActivity,
   resolveTelegramRuntimeConfig, isTelegramBotAllowedForUser,
   getUserReadingStats, getUserYearReview, setReadingGoal, setBookRating, removeBookRating, getBookRating,
 } from '../db.js';
@@ -66,6 +68,11 @@ export function registerUserApiRoutes(app, deps) {
         for (const { book, format } of entries) {
           const series = book.series ? [book.series, book.seriesNo || book.seriesIndex].filter(Boolean).join(' · ') : '';
           save.run(username, book.id, now.slice(0, 4), book.title, book.authors || '', series, format, now);
+          recordUserActivity(username, 'send_book', {
+            bookId: book.id,
+            title: book.title,
+            details: format ? { format: String(format).toUpperCase() } : null
+          });
         }
       })();
     } catch (err) {
@@ -1058,6 +1065,7 @@ export function registerUserApiRoutes(app, deps) {
 
   app.post('/api/auth/device', requireApiAuth, (req, res) => {
     const issued = mintDeviceToken(req.user.username, req.body?.deviceName);
+    recordUserLogin(req.user.username, 'device');
     res.json({ ok: true, token: issued.token, tokenId: issued.tokenId, deviceName: issued.deviceName });
   });
 
@@ -1116,6 +1124,7 @@ export function registerUserApiRoutes(app, deps) {
       return apiFail(res, 400, ApiErrorCode.PAIRING_INVALID, t('profile.appPair.errorInvalid'));
     }
     const issued = consumed.device;
+    recordUserLogin(consumed.username, 'pairing');
     const serverUrl = resolvePublicBaseUrl(req);
     res.json({
       ok: true,

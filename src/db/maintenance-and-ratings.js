@@ -14,7 +14,7 @@ const DB_TABLE_TO_CATEGORY = {
   reading_history: 'activity', reading_positions: 'activity', reader_bookmarks: 'activity',
   favorite_authors: 'activity', favorite_series: 'activity', not_recommended_authors: 'activity',
   shelves: 'activity', shelf_books: 'activity',
-  system_events: 'activity', scan_schedule_log: 'activity'
+  system_events: 'activity', scan_schedule_log: 'activity', user_activity_log: 'activity'
 };
 
 function classifyDbObject(name) {
@@ -26,6 +26,7 @@ function classifyDbObject(name) {
   if (name.startsWith('idx_bookmarks_') || name.startsWith('idx_reading_') || name.startsWith('idx_reader_bookmarks_')) return 'activity';
   if (name.startsWith('idx_read_books_') || name.startsWith('idx_favorite_') || name.startsWith('idx_shelves_') || name.startsWith('idx_shelf_books_')) return 'activity';
   if (name.startsWith('idx_book_ratings_') || name.startsWith('idx_system_events_') || name.startsWith('idx_scan_schedule_log_')) return 'activity';
+  if (name.startsWith('idx_user_activity_log_')) return 'activity';
   if (name.startsWith('idx_sources_')) return 'books';
   return 'other';
 }

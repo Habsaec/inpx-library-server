@@ -65,6 +65,18 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   `pageShell`) still use `t()` for every visible label and start with an `<h1>`; strings substituted by
   the page's own inline script are passed as a JSON i18n block
   (`<script type="application/json" id="live-logs-i18n">`) instead of hardcoded English.
+- **Admin → Users → «Статистика»** (tab id `stats`, `/admin/users`) uses the standard admin building
+  blocks: every account is a native `<details class="admin-user-row" data-admin-user-activity="<username>">`
+  accordion like the Users tab (summary: last sign-in, counters, created date; body: action journal +
+  `renderCollapsibleAdminCard` for the newest 50 reading/read/downloaded books, only `active_books` rows).
+  All user bodies are server-rendered — expanding shows details in place; there is no selected-user
+  mode or reset button. The 50-per-page journal uses the same `.admin-events-scroll` /
+  `.admin-events-row` timeline as Admin → Events (`getUserActivityLog`; a page link
+  `/admin/users?statsLogUser=<username>&statsLogPage=N#stats` reloads and opens that account via `open`).
+  The journal is `user_activity_log`: `login`, `open_book`, `read_book`, `unread_book`,
+  `unread_series`, `download_book`, `send_book`, max 500 per user (`USER_ACTIVITY_MAX_PER_USER`) with a
+  book-title snapshot. The summary counts come from `listUsers()` (`readingNowCount`, `readBooksCount`,
+  `downloadedCount`, `lastLoginAt`). The page is admin-only and web-only; no Android counterpart.
 
 ## Visual check
 

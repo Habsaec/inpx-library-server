@@ -12,7 +12,8 @@ export function createUserPrefsStatsStore({
   getUserByUsername,
   getUserByEmail,
   normalizeLookupEmail,
-  isEreaderEmailAllowedForUser
+  isEreaderEmailAllowedForUser,
+  recordUserActivity = () => false
 }) {
   let _stmtGetBrowseViewPrefs = null;
   let _stmtGetContentLangs = null;
@@ -45,6 +46,8 @@ export function createUserPrefsStatsStore({
   let _stmtGetReadingGoal = null;
   let _stmtSetReadingGoal = null;
   let _stmtDeleteReadingGoal = null;
+  let _stmtAdminActivityUser = null;
+  let _adminActivityStmts = null;
 
   const _readCache = new Map();
 
@@ -232,7 +235,9 @@ export function createUserPrefsStatsStore({
       VALUES (?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(username, book_id) DO UPDATE SET downloaded_at = CURRENT_TIMESTAMP
     `);
-    return _stmtRecordUserDownload.run(user, id).changes > 0;
+    const changed = _stmtRecordUserDownload.run(user, id).changes > 0;
+    if (changed) recordUserActivity(user, 'download_book', { bookId: id });
+    return changed;
   }
 
   function getUserDownloadedBooks(username, limit = 50) {
@@ -685,6 +690,67 @@ export function createUserPrefsStatsStore({
     };
   }
 
+  /**
+   * Admin-only overview of one account: last sign-in, counters and the most recent
+   * "reading now", read and downloaded books (same visibility rules as the user's own lists).
+   */
+  function getAdminUserActivity(username, limit = 50) {
+    const name = String(username || '').trim();
+    if (!name) return null;
+    const lim = Math.max(1, Math.min(200, Math.trunc(Number(limit)) || 50));
+    _stmtAdminActivityUser ??= db.prepare(`
+      SELECT username, role, created_at AS createdAt,
+             COALESCE(blocked, 0) AS blocked, last_login_at AS lastLoginAt
+      FROM users
+      WHERE username = ?
+    `);
+    const user = _stmtAdminActivityUser.get(name);
+    if (!user) return null;
+    _adminActivityStmts ??= {
+      reading: db.prepare(`
+        SELECT b.id, b.title, b.authors, b.ext, b.series, b.series_no AS seriesNo,
+               rh.last_opened_at AS lastOpenedAt, rh.open_count AS openCount,
+               COALESCE(rp.progress, 0) AS readProgress
+        FROM reading_history rh
+        JOIN active_books b ON b.id = rh.book_id
+        LEFT JOIN reading_positions rp ON rp.username = rh.username AND rp.book_id = rh.book_id
+        WHERE rh.username = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM read_books rb
+            WHERE rb.username = rh.username AND rb.book_id = rh.book_id
+          )
+        ORDER BY rh.last_opened_at DESC
+        LIMIT ?
+      `),
+      read: db.prepare(`
+        SELECT b.id, b.title, b.authors, b.ext, b.series, b.series_no AS seriesNo,
+               rb.created_at AS readAt
+        FROM read_books rb
+        JOIN active_books b ON b.id = rb.book_id
+        WHERE rb.username = ?
+        ORDER BY rb.created_at DESC, b.id
+        LIMIT ?
+      `),
+      downloaded: db.prepare(`
+        SELECT b.id, b.title, b.authors, b.ext AS format, b.series, b.series_no AS seriesNo,
+               ud.downloaded_at AS downloadedAt
+        FROM user_downloads ud
+        JOIN active_books b ON b.id = ud.book_id
+        WHERE ud.username = ?
+        ORDER BY ud.downloaded_at DESC, b.title, b.id
+        LIMIT ?
+      `)
+    };
+    return {
+      user,
+      stats: getUserStats(name),
+      limit: lim,
+      reading: _adminActivityStmts.reading.all(name, lim),
+      read: _adminActivityStmts.read.all(name, lim),
+      downloaded: _adminActivityStmts.downloaded.all(name, lim)
+    };
+  }
+
   function resetStatements() {
     _stmtGetEreaderEmail = null;
     _stmtSetEreaderEmail = null;
@@ -700,6 +766,8 @@ export function createUserPrefsStatsStore({
     _yearReviewStmts = null;
     _stmtGetUserDownloadedBooks = null;
     _stmtGetUserSentBooks = null;
+    _stmtAdminActivityUser = null;
+    _adminActivityStmts = null;
   }
 
   return {
@@ -732,6 +800,7 @@ export function createUserPrefsStatsStore({
     getUserStats,
     getUserReadingStats,
     getUserYearReview,
+    getAdminUserActivity,
     getReadingGoal,
     setReadingGoal,
     resetStatements

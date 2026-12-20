@@ -325,6 +325,10 @@ function ensureUsersSchema() {
     db.exec(`ALTER TABLE users ADD COLUMN telegram_digest INTEGER NOT NULL DEFAULT 0`);
   }
 
+  if (!columns.some((column) => column.name === 'last_login_at')) {
+    db.exec(`ALTER TABLE users ADD COLUMN last_login_at TEXT DEFAULT NULL`);
+  }
+
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
     ON users(email)
@@ -804,6 +808,12 @@ export const {
   getDistinctGenres
 } = _settingsMetaStore;
 
+import { createUserActivityStore, USER_ACTIVITY_PAGE_SIZE } from './db/user-activity-log.js';
+export { USER_ACTIVITY_PAGE_SIZE };
+
+const _userActivityStore = createUserActivityStore({ db });
+export const { recordUserActivity, getUserActivityLog } = _userActivityStore;
+
 import {
   createUsersStore,
   normalizeTelegramId,
@@ -820,7 +830,8 @@ const _usersStore = createUsersStore({
   normalizeLookupEmail,
   getUserByEmail: (...args) => getUserByEmail(...args),
   getEreaderEmail: (...args) => getEreaderEmail(...args),
-  getSmtpSettings: (...args) => getSmtpSettings(...args)
+  getSmtpSettings: (...args) => getSmtpSettings(...args),
+  recordUserActivity: (...args) => recordUserActivity(...args)
 });
 
 export const {
@@ -857,7 +868,8 @@ export const {
   blockUser,
   unblockUser,
   createUser,
-  changePassword
+  changePassword,
+  recordUserLogin
 } = _usersStore;
 
 /** Триггеры синхронизации fts5 (content='books') с таблицей books. */
@@ -1630,6 +1642,21 @@ WHERE rp.progress >= 99
       open_count INTEGER DEFAULT 1,
       PRIMARY KEY (username, book_id)
     );
+
+    /* Admin → Users → Statistics: bounded per-user action trail (login, reading, downloads). */
+    CREATE TABLE IF NOT EXISTS user_activity_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL,
+      action TEXT NOT NULL,
+      book_id TEXT,
+      book_title TEXT NOT NULL DEFAULT '',
+      details TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_activity_log_username_id
+      ON user_activity_log(username, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_user_activity_log_created_at
+      ON user_activity_log(created_at DESC);
 
     CREATE TABLE IF NOT EXISTS favorite_authors (
       username TEXT NOT NULL,
@@ -2669,6 +2696,7 @@ export function onViewRebuild(cb) { _viewResetCallbacks.push(cb); }
  * Must be called after DROP/CREATE VIEW active_books to avoid stale statement handles.
  */
 export function resetDbPreparedStatements() {
+  _userActivityStore.resetStatements();
   _settingsMetaStore.resetStatements();
   _usersStore.resetStatements();
   _sourcesStore.resetStatements();
@@ -3041,7 +3069,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS user_reader_revisions (
 
 import { createReadingPositionsStore } from './db/reading-positions.js';
 
-const _readingPositionsStore = createReadingPositionsStore({ db });
+const _readingPositionsStore = createReadingPositionsStore({
+  db,
+  recordUserActivity: (...args) => recordUserActivity(...args)
+});
 
 const { touchReaderBookRevision } = _readingPositionsStore;
 
@@ -3094,7 +3125,8 @@ const _userPrefsStatsStore = createUserPrefsStatsStore({
   getUserByUsername,
   getUserByEmail: (email) => _oidcStore.getUserByEmail(email),
   normalizeLookupEmail,
-  isEreaderEmailAllowedForUser
+  isEreaderEmailAllowedForUser,
+  recordUserActivity: (...args) => recordUserActivity(...args)
 });
 
 export const {
@@ -3127,6 +3159,7 @@ export const {
   getUserStats,
   getUserReadingStats,
   getUserYearReview,
+  getAdminUserActivity,
   getReadingGoal,
   setReadingGoal
 } = _userPrefsStatsStore;

@@ -3,7 +3,7 @@
  */
 import crypto from 'crypto';
 import basicAuth from 'basic-auth';
-import { getUserByUsername, getSetting, getMeta } from '../db.js';
+import { getUserByUsername, getSetting, getMeta, recordUserLogin } from '../db.js';
 import { verifyPassword } from '../auth.js';
 import { parseSession, csrfTokenForSession, verifyCsrfToken } from '../services/session.js';
 import { trackUser } from '../services/online-tracker.js';
@@ -31,6 +31,21 @@ import { ApiErrorCode } from '../api-errors.js';
 const BASIC_AUTH_OK_TTL_MS = 5 * 60_000;
 const BASIC_AUTH_OK_MAX = 1000;
 const basicAuthOkCache = new Map();
+/* Basic-auth clients send credentials on every request. Keep last_login_at fresh without a
+   DB write per cover/page request: at most one timestamp update per user per window. */
+const BASIC_LOGIN_TOUCH_WINDOW_MS = 5 * 60_000;
+const basicLoginTouchedAt = new Map();
+
+function rememberBasicAuthLogin(username) {
+  const now = Date.now();
+  const previous = basicLoginTouchedAt.get(username);
+  if (previous && now - previous < BASIC_LOGIN_TOUCH_WINDOW_MS) return;
+  if (basicLoginTouchedAt.size >= 1000) {
+    basicLoginTouchedAt.delete(basicLoginTouchedAt.keys().next().value);
+  }
+  basicLoginTouchedAt.set(username, now);
+  try { recordUserLogin(username, 'basic'); } catch { /* a timestamp must not break authentication */ }
+}
 
 function basicAuthCacheKey(username, password, passwordHash) {
   return crypto.createHash('sha256').update(`${username}\u0000${password}\u0000${passwordHash}`).digest('hex');
@@ -93,6 +108,7 @@ function tryOpdsBasicAuth(req) {
     ok: true,
     user: { username: basicUser.username, role: basicUser.role || 'user' }
   };
+  rememberBasicAuthLogin(basicUser.username);
   return req._basicAuthResult;
 }
 

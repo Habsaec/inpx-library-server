@@ -1,4 +1,4 @@
-import { db, deleteReadingHistoryEntry, touchUserReaderRevision, invalidateReadCache, getReadBooksCount } from './db.js';
+import { db, deleteReadingHistoryEntry, touchUserReaderRevision, invalidateReadCache, getReadBooksCount, recordUserActivity } from './db.js';
 import { getKosyncPercentMap } from './kosync.js';
 import { languageFilterClause } from './user-content-langs.js';
 import { authorSortKey, authorDisplayName, authorSearchName, seriesCatalogKey, seriesDisplayName, seriesSearchName, seriesSortName, withAuthorDisplayNames } from './catalog-normalize.js';
@@ -27,6 +27,7 @@ export function createInpxPersonalStore({
 }) {
   let _stmtRecordHistoryUser = null;
   let _stmtRecordHistoryUpsert = null;
+  let _stmtRecordHistoryExists = null;
   function recordReadingHistory(username, bookId) {
     _stmtRecordHistoryUser ??= db.prepare(`
       INSERT INTO users(username) VALUES(?)
@@ -34,6 +35,8 @@ export function createInpxPersonalStore({
     `);
     _stmtRecordHistoryUser.run(username);
 
+    _stmtRecordHistoryExists ??= db.prepare('SELECT 1 FROM reading_history WHERE username = ? AND book_id = ?');
+    const existed = Boolean(_stmtRecordHistoryExists.get(username, bookId));
     _stmtRecordHistoryUpsert ??= db.prepare(`
       INSERT INTO reading_history(username, book_id, last_opened_at, open_count)
       VALUES(?, ?, CURRENT_TIMESTAMP, 1)
@@ -42,6 +45,7 @@ export function createInpxPersonalStore({
         open_count = reading_history.open_count + 1
     `);
     _stmtRecordHistoryUpsert.run(username, bookId);
+    if (!existed) recordUserActivity(username, 'open_book', { bookId });
     removeWantToRead(username, bookId);
     touchUserReaderRevision(username, 'reading_history_rev');
   }
@@ -746,7 +750,10 @@ export function createInpxPersonalStore({
       deleteTx();
     }
     invalidateReadCacheAndBroadcast(username);
-    if (removed > 0) touchUserReaderRevision(username, 'read_books_rev');
+    if (removed > 0) {
+      touchUserReaderRevision(username, 'read_books_rev');
+      recordUserActivity(username, 'unread_series', { details: { series: String(seriesName), count: removed } });
+    }
     return { removed };
   }
 
@@ -870,19 +877,21 @@ export function createInpxPersonalStore({
     bookId = canonicalStorageBookId(bookId);
     const exists = isBookRead(username, bookId);
     if (exists) {
-      db.prepare('DELETE FROM read_books WHERE username = ? AND book_id = ?').run(username, bookId);
+      const removed = db.prepare('DELETE FROM read_books WHERE username = ? AND book_id = ?').run(username, bookId).changes;
       touchUserReaderRevision(username, 'read_books_rev');
       invalidateReadCacheAndBroadcast(username);
+      if (removed > 0) recordUserActivity(username, 'unread_book', { bookId });
       return false;
     }
     db.prepare('INSERT OR IGNORE INTO users(username) VALUES(?)').run(username);
-    db.prepare('INSERT OR IGNORE INTO read_books(username, book_id) VALUES(?, ?)').run(username, bookId);
+    const inserted = db.prepare('INSERT OR IGNORE INTO read_books(username, book_id) VALUES(?, ?)').run(username, bookId).changes > 0;
     removeWantToRead(username, bookId);
     deleteReadingHistoryEntry(username, bookId);
     /* Manual mark-read keeps its old progress reset; DELETE history itself keeps the position. */
     db.prepare('DELETE FROM reading_positions WHERE username = ? AND book_id = ?').run(username, bookId);
     touchUserReaderRevision(username, 'read_books_rev');
     invalidateReadCacheAndBroadcast(username);
+    if (inserted) recordUserActivity(username, 'read_book', { bookId });
     return true;
   }
 
@@ -894,6 +903,7 @@ export function createInpxPersonalStore({
     if (result.changes > 0) {
       touchUserReaderRevision(username, 'read_books_rev');
       invalidateReadCacheAndBroadcast(username);
+      recordUserActivity(username, 'unread_book', { bookId });
       return true;
     }
     return false;
@@ -914,9 +924,10 @@ export function createInpxPersonalStore({
         continue;
       }
       db.prepare('INSERT OR IGNORE INTO users(username) VALUES(?)').run(username);
-      db.prepare('INSERT OR IGNORE INTO read_books(username, book_id) VALUES(?, ?)').run(username, bookId);
+      const inserted = db.prepare('INSERT OR IGNORE INTO read_books(username, book_id) VALUES(?, ?)').run(username, bookId).changes > 0;
       removeWantToRead(username, bookId);
       added++;
+      if (inserted) recordUserActivity(username, 'read_book', { bookId });
     }
     if (added > 0) {
       touchUserReaderRevision(username, 'read_books_rev');

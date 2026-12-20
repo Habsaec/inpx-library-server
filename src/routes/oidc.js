@@ -15,7 +15,8 @@ import {
 import { sessionCookieOptions } from '../services/session-cookie.js';
 import {
   getOidcSettings,
-  resolveOrProvisionOidcUser
+  resolveOrProvisionOidcUser,
+  recordUserLogin
 } from '../db.js';
 import { invalidateSessionUserCache } from '../middleware/auth.js';
 import { logSystemEvent } from '../services/system-events.js';
@@ -104,6 +105,7 @@ export function registerOidcRoutes(app) {
 
       clearFlow();
       invalidateSessionUserCache(user.username);
+      recordUserLogin(user.username, 'oidc');
       issueSession(req, res, user);
       logSystemEvent('info', 'auth', 'oidc login successful', {
         client: getClientKey(req),

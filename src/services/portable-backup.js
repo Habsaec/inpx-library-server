@@ -84,6 +84,8 @@ export const PORTABLE_SKIPPED_TABLES = new Set([
   'flibusta_author_portrait', 'flibusta_author_shard', 'suppressed_books',
   // restore machinery / runtime state
   'detached_book_refs', 'meta', 'scan_schedule_log', 'system_events', 'user_reader_revisions',
+  // bounded admin activity journal (derived trail); not carried across restore
+  'user_activity_log',
   // KOReader progress is keyed by a per-download document hash that maps to a book only after a download
   'kosync_documents', 'kosync_progress',
   // ephemeral tokens

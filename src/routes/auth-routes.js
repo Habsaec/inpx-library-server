@@ -29,7 +29,7 @@ import {
   completePasswordReset,
   getOidcSettings, isOidcRegistrationBlocked,
   getUserHideRead, setUserHideRead, getUserDownloadFormat, setUserDownloadFormat,
-  getUserTelegramDigest, setUserTelegramDigest, setReadingGoal
+  getUserTelegramDigest, setUserTelegramDigest, setReadingGoal, recordUserLogin
 } from '../db.js';
 import { attachCoverTones } from '../services/cover-tones.js';
 import { getConfiguredDownloadFormats, isDownloadFormatEnabled, FORMAT_LABELS } from '../download-formats.js';
@@ -235,6 +235,7 @@ export function registerAuthRoutes(app, deps) {
     clearLoginAttempts(req, loginName);
     invalidateSessionUserCache(user.username);
     const freshUser = getUserByUsername(user.username);
+    recordUserLogin(user.username, 'web');
     logSystemEvent('info', 'auth', 'login successful', { client: getClientKey(req), username: user.username, role: user.role });
     res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
     res.redirect('/');
@@ -265,6 +266,7 @@ export function registerAuthRoutes(app, deps) {
     clearLoginAttempts(req, loginName);
     invalidateSessionUserCache(user.username);
     const freshUser = getUserByUsername(user.username);
+    recordUserLogin(user.username, 'admin');
     logSystemEvent('info', 'auth', 'admin login successful', { client: getClientKey(req), username: user.username, role: user.role });
     res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
     res.redirect('/admin');
@@ -397,6 +399,7 @@ export function registerAuthRoutes(app, deps) {
     }
     try {
       const user = createUser({ username: req.body.username, password: req.body.password });
+      recordUserLogin(user.username, 'register');
       logSystemEvent('info', 'auth', 'user registered', { username: user.username });
       res.cookie('session', createSessionValue(user.username, user.sessionGen || 0), sessionCookieOptions(req));
       res.redirect('/');

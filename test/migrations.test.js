@@ -213,7 +213,7 @@ test('migration v10 adds pending favorite tables to an existing database without
     `);
     setSchemaVersion(db, 9);
     const result = runMigrations(db, MIGRATIONS);
-    assert.deepEqual(result.applied, [10]);
+    assert.deepEqual(result.applied, [10, 11]);
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
     assert.ok(tables.includes('pending_favorite_authors'));
     assert.ok(tables.includes('pending_favorite_series'));
