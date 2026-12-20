@@ -1058,6 +1058,7 @@ attachSeriesLongPress();
 attachMarkSeriesReadActions();
 attachFavoriteActions();
 attachNotRecommendAuthorActions();
+localizeAdminTimes();
 attachOperationActions();
 attachSidecarDiagnostics();
 attachCatalogNavLoading();

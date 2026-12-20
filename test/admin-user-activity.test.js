@@ -116,6 +116,10 @@ test('admin user activity shows sign-in and active reading, read and downloaded 
   assert.ok(html.includes('<details class="admin-user-row"'));
   assert.ok(html.includes('admin-user-activity-log-activity_user'));
   assert.ok(html.includes('data-user-activity-log'));
+  const loginIso = row.lastLoginAt.replace(' ', 'T') + '.000Z';
+  assert.ok(html.includes('<time data-admin-local="datetime" datetime="' + loginIso + '">'));
+  assert.match(html, /class="admin-event-meta"><span class="muted"><time data-admin-local="datetime" datetime="[^"]+Z">/);
+  assert.match(html, /class="admin-activity-meta muted">[^<]*<time data-admin-local="datetime" datetime="[^"]+Z">/);
   assert.ok(html.includes('admin-events-scroll'));
   assert.ok(html.includes('Читаемая книга'));
   assert.ok(html.includes('Прочитанная книга'));

@@ -73,6 +73,7 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   mode or reset button. The 50-per-page journal uses the same `.admin-events-scroll` /
   `.admin-events-row` timeline as Admin → Events (`getUserActivityLog`; a page link
   `/admin/users?statsLogUser=<username>&statsLogPage=N#stats` reloads and opens that account via `open`).
+  User creation, last login, journal and book timestamps use UTC ISO values in <time> elements. The browser formats each instant in the viewing administrator’s time zone, with server-local text as the no-JavaScript fallback.
   The journal is `user_activity_log`: `login`, `open_book`, `read_book`, `unread_book`,
   `unread_series`, `download_book`, `send_book`, max 500 per user (`USER_ACTIVITY_MAX_PER_USER`) with a
   book-title snapshot. The summary counts come from `listUsers()` (`readingNowCount`, `readBooksCount`,

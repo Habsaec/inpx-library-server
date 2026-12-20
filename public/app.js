@@ -3276,6 +3276,19 @@ function normalizeIsoUtcTimestamp(value) {
   return raw;
 }
 
+function localizeAdminTimes() {
+  const times = document.querySelectorAll('time[data-admin-local]');
+  if (!times.length) return;
+  const locale = getUiLocale() === 'en' ? 'en-US' : 'ru-RU';
+  const date = { day: 'numeric', month: 'short', year: 'numeric' };
+  const day = new Intl.DateTimeFormat(locale, date);
+  const moment = new Intl.DateTimeFormat(locale, { ...date, hour: '2-digit', minute: '2-digit' });
+  for (const time of times) {
+    const stamp = Date.parse(time.dateTime);
+    if (Number.isFinite(stamp)) time.textContent = (time.dataset.adminLocal === 'date' ? day : moment).format(stamp);
+  }
+}
+
 function formatEventCreatedAt(value) {
   const iso = normalizeIsoUtcTimestamp(value);
   if (!iso) return uiT('common.dash');
@@ -9127,6 +9140,7 @@ attachSeriesLongPress();
 attachMarkSeriesReadActions();
 attachFavoriteActions();
 attachNotRecommendAuthorActions();
+localizeAdminTimes();
 attachOperationActions();
 attachSidecarDiagnostics();
 attachCatalogNavLoading();

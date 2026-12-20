@@ -7,12 +7,18 @@ import {
   formatLocaleDateShort, formatLocaleDateTimeShort, formatLocaleInt,
   formatAuthorLabel, bookPagePath
 } from '../shared.js';
+import { sqliteUtcDate } from '../../utils/sqlite-date.js';
 import { renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
 
 export function renderAdminUsers({ user, stats, indexStatus, users = [], flash = '', fieldError = '', errorField = '', adminCount = 0, registrationEnabled = false, registrationInviteToken = '', registrationInviteUrl = '', recaptchaSiteKey = '', recaptchaSecretKey = '', allowAnonymousBrowse = false, allowAnonymousDownload = false, allowAnonymousOpds = false, passwordResetEnabled = false, publicBaseUrl = '', oidc = null, csrfToken = '' }) {
   const admins = users.filter((account) => account.role === 'admin');
   const regularUsers = users.filter((account) => account.role !== 'admin');
-  const fmtDate = (d) => formatLocaleDateShort(d);
+  const localTime = (value, mode = 'datetime') => {
+    const date = sqliteUtcDate(value);
+    if (!date) return escapeHtml(t('common.dash'));
+    const fallback = mode === 'date' ? formatLocaleDateShort(date) : formatLocaleDateTimeShort(date);
+    return `<time data-admin-local="${mode}" datetime="${date.toISOString()}">${escapeHtml(fallback)}</time>`;
+  };
   const isSelf = (account) => account.username === user?.username;
   const accountFlagOn = (value) => Number(value ?? 1) !== 0;
   const accountAutocompleteSection = (account) => `section-admin-${String(account.username).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
@@ -35,7 +41,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
         ${!accountFlagOn(account.telegramBotAllowed) ? `<span class="badge-blocked">${escapeHtml(t('admin.users.telegramDenied'))}</span>` : ''}
         ${!accountFlagOn(account.ereaderEmailAllowed) ? `<span class="badge-blocked">${escapeHtml(t('admin.users.emailDenied'))}</span>` : ''}
         ${isSelf(account) ? `<span class="badge-self">${escapeHtml(t('admin.users.self'))}</span>` : ''}
-        <span class="muted admin-user-row-date">${escapeHtml(t('admin.users.created'))} ${escapeHtml(fmtDate(account.createdAt))}</span>
+        <span class="muted admin-user-row-date">${escapeHtml(t('admin.users.created'))} ${localTime(account.createdAt, 'date')}</span>
       </summary>
       <div class="admin-user-row-body">
         <form class="user-admin-form" action="/admin/users/update" method="post" autocomplete="off">
@@ -162,7 +168,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
   };
   const renderActivityEvent = (event) => {
     const view = activityEventView(event);
-    const meta = [`<span class="muted">${escapeHtml(formatLocaleDateTimeShort(event.createdAt))}</span>`];
+    const meta = [`<span class="muted">${localTime(event.createdAt)}</span>`];
     if (view.showBook && event.bookId) {
       meta.push(`<a href="${bookPagePath(event.bookId)}" target="_blank" rel="noopener noreferrer">${escapeHtml(event.bookTitle || event.bookId)}</a>`);
     }
@@ -197,15 +203,16 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
           : renderEmptyState({ title: t('admin.users.stats.log.empty'), text: t('admin.users.stats.log.emptyHint'), compact: true })}
       </div>`;
   };
-  const renderActivityBookList = (items = [], { emptyKey, count = items.length, meta = () => [] } = {}) => {
+  const renderActivityBookList = (items = [], { emptyKey, count = items.length, dateField, dateLabel, meta = () => [] } = {}) => {
     if (!items.length) return renderEmptyState({ title: t(emptyKey), compact: true });
     const rows = items.map((book) => {
-      const metaText = [formatAuthorLabel(book.authors), ...meta(book)].filter(Boolean).join(' · ');
+      const timestamp = (dateLabel ? escapeHtml(t(dateLabel)) + ': ' : '') + localTime(book[dateField]);
+      const metaHtml = [escapeHtml(formatAuthorLabel(book.authors)), timestamp, ...meta(book).map(value => escapeHtml(value))].filter(Boolean).join(' · ');
       return `
         <div class="table-row table-row-stack">
           <div>
             <strong><a href="${bookPagePath(book.id)}" target="_blank" rel="noopener noreferrer">${escapeHtml(book.title || book.id)}</a></strong>
-            ${metaText ? `<div class="admin-activity-meta muted">${escapeHtml(metaText)}</div>` : ''}
+            <div class="admin-activity-meta muted">${metaHtml}</div>
           </div>
         </div>`;
     }).join('');
@@ -230,8 +237,9 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
         body: renderActivityBookList(detail.reading, {
           emptyKey: 'admin.users.stats.readingEmpty',
           count: readingCount,
+          dateField: 'lastOpenedAt',
+          dateLabel: 'admin.users.stats.lastOpened',
           meta: (book) => [
-            `${t('admin.users.stats.lastOpened')}: ${formatLocaleDateTimeShort(book.lastOpenedAt)}`,
             tp('admin.users.stats.progress', { pct: Math.round(Number(book.readProgress) || 0) }),
             book.openCount ? tp('admin.users.stats.opens', { n: Number(book.openCount) || 0 }) : ''
           ]
@@ -244,8 +252,9 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
         body: renderActivityBookList(detail.read, {
           emptyKey: 'admin.users.stats.readEmpty',
           count: readCount,
+          dateField: 'readAt',
+          dateLabel: 'admin.users.stats.readAt',
           meta: (book) => [
-            `${t('admin.users.stats.readAt')}: ${formatLocaleDateTimeShort(book.readAt)}`,
             book.series ? `${book.series}${book.seriesNo ? ' #' + book.seriesNo : ''}` : ''
           ]
         })
@@ -257,8 +266,8 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
         body: renderActivityBookList(detail.downloaded, {
           emptyKey: 'admin.users.stats.downloadEmpty',
           count: downloadedCount,
+          dateField: 'downloadedAt',
           meta: (book) => [
-            formatLocaleDateTimeShort(book.downloadedAt),
             String(book.format || '').toUpperCase(),
             book.series ? `${book.series}${book.seriesNo ? ' #' + book.seriesNo : ''}` : ''
           ]
@@ -267,7 +276,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
   };
   const statsUserRows = users.map((account) => {
     const lastLogin = account.lastLoginAt
-      ? escapeHtml(formatLocaleDateTimeShort(account.lastLoginAt))
+      ? localTime(account.lastLoginAt)
       : `<span class="muted">${escapeHtml(t('admin.users.stats.never'))}</span>`;
     const isOpen = account.activityLogOpen === true;
     return `
@@ -280,7 +289,7 @@ export function renderAdminUsers({ user, stats, indexStatus, users = [], flash =
           <span class="muted">${escapeHtml(t('admin.users.stats.colReading'))}: ${escapeHtml(formatLocaleInt(activityCount(account.readingNowCount)))}</span>
           <span class="muted">${escapeHtml(t('admin.users.stats.colRead'))}: ${escapeHtml(formatLocaleInt(activityCount(account.readBooksCount)))}</span>
           <span class="muted">${escapeHtml(t('admin.users.stats.colDownloaded'))}: ${escapeHtml(formatLocaleInt(activityCount(account.downloadedCount)))}</span>
-          <span class="muted admin-user-row-date">${escapeHtml(t('admin.users.stats.created'))}: ${escapeHtml(formatLocaleDateShort(account.createdAt))}</span>
+          <span class="muted admin-user-row-date">${escapeHtml(t('admin.users.stats.created'))}: ${localTime(account.createdAt, 'date')}</span>
         </summary>
         <div class="admin-user-row-body">
           ${account.activityDetail
