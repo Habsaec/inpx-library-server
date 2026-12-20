@@ -2800,7 +2800,7 @@ html[data-theme="light"] .modal-form-submit:hover:not(:disabled) {
   gap: 6px;
   padding: 5px 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
-  border-radius: 999px;
+  border-radius: var(--radius-button, 999px);
   background-color: var(--button-bg);
   text-decoration: none;
 }

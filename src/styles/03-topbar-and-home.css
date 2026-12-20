@@ -115,7 +115,7 @@
     --gs-gap: 46px;
     position: relative;
     display: block;
-    width: min(320px, 100%);
+    width: min(124px, 100%);
     height: var(--gs-h);
     transition: width 0.6s var(--gs-ease);
   }

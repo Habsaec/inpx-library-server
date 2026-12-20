@@ -1720,7 +1720,7 @@ form.is-dirty button[type="submit"]::after {
     --gs-gap: 46px;
     position: relative;
     display: block;
-    width: min(320px, 100%);
+    width: min(124px, 100%);
     height: var(--gs-h);
     transition: width 0.6s var(--gs-ease);
   }
@@ -7312,7 +7312,7 @@ html[data-theme="light"] .page-link-active {
   display: inline-flex;
   align-items: center;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-button, 999px);
   color: var(--accent-text, var(--accent));
   font-size: 0.8125rem;
   font-weight: 550;
@@ -14853,7 +14853,7 @@ html[data-theme="light"] .modal-form-submit:hover:not(:disabled) {
   gap: 6px;
   padding: 5px 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
-  border-radius: 999px;
+  border-radius: var(--radius-button, 999px);
   background-color: var(--button-bg);
   text-decoration: none;
 }

@@ -1495,7 +1495,7 @@
   display: inline-flex;
   align-items: center;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-button, 999px);
   color: var(--accent-text, var(--accent));
   font-size: 0.8125rem;
   font-weight: 550;
