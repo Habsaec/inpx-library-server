@@ -259,3 +259,15 @@ test('indexMetabib streams .jsonl.gz, .jsonl.zst (when available) and .zip with 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('missing Metabib book never reads its extensionless neighbour', async () => {
+  const root = fs.mkdtempSync(path.join(process.env.DATA_DIR, 'mb-'));
+  const file = path.join(root, 'catalog.jsonl');
+  fs.writeFileSync(file, jsonl([{ title: 'Book', file: 'a.fb2' }]));
+  fs.writeFileSync(path.join(root, 'a'), 'unrelated');
+  const source = addSource({ type: 'metabib', name: 'Loose', path: file });
+  await indexMetabib(source);
+  const book = getBookById(db.prepare('SELECT id FROM books WHERE source_id=?').get(source.id).id);
+  const { readBookBuffer } = await import('../src/fb2.js');
+  await assert.rejects(readBookBuffer(book), { code: 'BOOK_FILE_MISSING' });
+});

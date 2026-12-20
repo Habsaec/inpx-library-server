@@ -1577,6 +1577,7 @@ export const en = {
   'shelves.sharedBadge': 'Shared',
   'shelves.onShelf': 'on shelf',
   'shelves.delete': 'Delete',
+  'shelves.exportInpxEmpty': 'No books available to export from this shelf.',
   'shelves.exportInpx': 'Export INPX',
   'shelves.emptyTitle': 'No shelves yet',
   'shelves.emptyText': 'Press “+” above to create your first shelf — for example “On the go” or “Tonight”.',

@@ -138,6 +138,16 @@ test('GET /api/shelves/:id/export-inpx streams books.zip + valid .inpx that roun
     db.prepare('DELETE FROM sources WHERE id = ?').run(inpxSource.id);
   }
 
+  db.prepare('UPDATE books SET title = ?, authors = ? WHERE id = ?').run('日本語', '夏目漱石', originalBook.id);
+  const unicode = await fetch(base + '/api/shelves/' + shelfId + '/export-inpx');
+  const bundle = await openZipEntries(Buffer.from(await unicode.arrayBuffer()));
+  fs.writeFileSync(inpxPath, bundle.get(inpxName));
+  const unicodeSource = addSource({ name: 'Unicode', type: 'inpx', path: inpxPath });
+  await rebuildIndex(inpxPath, false, unicodeSource.id);
+  assert.deepEqual(db.prepare('SELECT title, authors FROM books WHERE source_id=?').get(unicodeSource.id),
+    { title: '日本語', authors: '夏目漱石' });
+  assert.match(bundle.get('skipped.txt').toString(), /Пропавшая книга/);
+
   // OverwriteFB2Info applies in memory to exported entries too, without changing the source file.
   db.prepare('UPDATE books SET title = ? WHERE id = ?').run('Экспортное название', originalBook.id);
   setSetting('overwrite_fb2_info', '1');
@@ -151,6 +161,16 @@ test('GET /api/shelves/:id/export-inpx streams books.zip + valid .inpx that roun
     assert.deepEqual(fs.readFileSync(file1), Buffer.from(original1), 'source FB2 on disk is untouched');
   } finally {
     setSetting('overwrite_fb2_info', '0');
+  }
+  fs.unlinkSync(file1);
+  for (const id of [shelfId, createShelf('admin', 'Empty')]) {
+    const empty = await fetch(base + '/api/shelves/' + id + '/export-inpx');
+    assert.equal(empty.status, 422);
+    assert.equal(empty.headers.has('content-disposition'), false);
+    assert.equal((await empty.json()).code, 'BATCH_NO_BOOKS');
+    const web = await fetch(base + '/api/shelves/' + id + '/export-inpx', { headers: { Accept: 'text/html' } });
+    assert.equal(web.status, 422);
+    assert.match(await web.text(), /нет доступных книг|no books available/i);
   }
 });
 
@@ -184,7 +204,7 @@ test('streamShelfInpxExport splits large books into numbered volumes and updates
     assert.ok(outer.has('books-2.zip'));
     assert.ok(outer.has('Volumes.inpx'));
     const inpx = await openZipEntries(outer.get('Volumes.inpx'));
-    const fields = iconv.decode(inpx.get('shelf.inp'), 'win1251').trim().split(/\r?\n/).map((l) => l.split('\u0004'));
+    const fields = inpx.get('shelf.inp').toString('utf8').trim().split(/\r?\n/).map((l) => l.split('\u0004'));
     assert.deepEqual([...new Set(fields.map((f) => f[14]))].sort(), ['books-2.zip', 'books.zip']);
     // Each row's archive actually contains its referenced file+ext.
     for (const f of fields) {

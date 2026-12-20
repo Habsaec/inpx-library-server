@@ -450,3 +450,5 @@ Production startup uses **`runtime\node.exe`** (Node 24) via `start-server.cmd` 
 Before assuming work is lost, check: `git branch -a`, `git stash list`, `git reflog`, and uncommitted files on `master`.
 
 Web /library/read and Android MyBooksTab group finished books by series by default. Modes are series, author, date (month from /api/library/read items[].readAt) and all (flat). ProfileYearReview and web year/all-time reviews show collapsed series with counts and individually linked volumes using /api/reading-stats/year covers[].series and seriesNo. The preview includes up to 60 books. Missing series go in a separate group.
+
+Android marks the pre-login GET /api/profile probe with X-INPX-Connection-Test: 1 to avoid duplicate Basic and device login events. GET /api/shelves/:id/export-inpx returns 422 BATCH_NO_BOOKS when no book can be exported. Web and Android show a localized error. Partial ZIPs include skipped.txt with a count and up to 50 titles. Unicode indexes use UTF-8 BOM when Windows-1251 would lose data.

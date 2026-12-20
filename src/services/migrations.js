@@ -441,7 +441,7 @@ export const MIGRATIONS = [
         SET last_login_at = (
           SELECT MAX(se.created_at)
           FROM system_events se
-          WHERE se.category = 'auth'
+          WHERE se.category = 'auth' AND julianday(se.created_at) >= julianday(users.created_at)
             AND se.message IN (
               'login successful', 'admin login successful',
               'lite login successful', 'oidc login successful', 'user registered'
@@ -451,7 +451,7 @@ export const MIGRATIONS = [
         WHERE last_login_at IS NULL
           AND EXISTS (
             SELECT 1 FROM system_events se
-            WHERE se.category = 'auth'
+            WHERE se.category = 'auth' AND julianday(se.created_at) >= julianday(users.created_at)
               AND se.message IN (
                 'login successful', 'admin login successful',
                 'lite login successful', 'oidc login successful', 'user registered'
@@ -459,6 +459,15 @@ export const MIGRATIONS = [
               AND CASE WHEN json_valid(se.details) THEN json_extract(se.details, '$.username') END = users.username
           )
       `);
+    }
+  },
+  {
+    version: 12,
+    name: 'discard_logins_before_account_creation',
+    up(db) {
+      const columns = new Set(db.prepare('PRAGMA table_info(users)').all().map(row => row.name));
+      if (!columns.has('created_at') || !columns.has('last_login_at')) return;
+      db.exec('UPDATE users SET last_login_at = NULL WHERE julianday(last_login_at) < julianday(created_at)');
     }
   }
 ];

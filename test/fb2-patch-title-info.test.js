@@ -162,3 +162,11 @@ test('resolveDownload applies OverwriteFB2Info in memory for FB2 and FB2.ZIP wit
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('FB2 patch ignores comments, CDATA and processing instructions', () => {
+  const xml = '<FictionBook><description><title-info><!-- <book-title>draft -->' +
+    '<book-title>Old</book-title><annotation><![CDATA[</title-info><lang>]]></annotation>' +
+    '<?test <lang> ?><lang>ru</lang></title-info></description></FictionBook>';
+  assert.equal(patchFb2TitleInfo(Buffer.from(xml), { title: 'New', lang: 'en' }).toString(),
+    xml.replace('Old', 'New').replace('>ru<', '>en<'));
+});

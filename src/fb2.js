@@ -111,7 +111,9 @@ function findXmlTagEnd(xml, from) {
  * tags, quoted attributes, comments/CDATA/PI/DOCTYPE skipped properly. It is
  * deliberately strict enough to reject broken FB2 before any string surgery.
  */
-function isWellFormedXmlFragment(xml) {
+// Collect only direct children of the first description/title-info during validation.
+function scanFb2Xml(xml, info) {
+  let pending = null;
   let pos = 0;
   const stack = [];
   let sawRoot = false;
@@ -163,7 +165,8 @@ function isWellFormedXmlFragment(xml) {
     if (gt < 0) return false;
     const raw = xml.slice(lt + 1, gt).trim();
     if (!raw) return false;
-    if (raw.startsWith('/')) {
+    const closing = raw.startsWith('/');
+    if (closing) {
       const name = raw.slice(1).trim();
       if (!/^[A-Za-z_][\w:.-]*$/.test(name) || stack.pop() !== name) return false;
     } else {
@@ -185,6 +188,20 @@ function isWellFormedXmlFragment(xml) {
         sawRoot = true;
       }
       if (!selfClosing) stack.push(name);
+    }
+    if (!closing && info.start == null && stack.length === 3 &&
+        /^(?:.*:)?description$/i.test(stack[1]) && /^(?:.*:)?title-info$/i.test(stack[2])) {
+      info.start = gt + 1;
+      info.prefix = stack[2].slice(0, -'title-info'.length);
+    } else if (info.start != null && info.end == null) {
+      if (closing && stack.length === 2) info.end = lt;
+      else if (!closing && !pending && (stack.length === 4 || (stack.length === 3 && raw.endsWith('/')))) {
+        pending = { tag: raw.split(/[\s/]/, 1)[0].split(':').pop().toLowerCase(), start: lt };
+      }
+      if (pending && stack.length === 3) {
+        info.children.push({ ...pending, end: gt + 1 });
+        pending = null;
+      }
     }
     pos = gt + 1;
   }
@@ -288,43 +305,11 @@ export function patchFb2TitleInfo(fb2Buffer, bookMeta) {
     if (!original.length || !bookMeta || typeof bookMeta !== 'object') return original;
     const { text, encoding, encode } = decodeFb2ForPatch(original);
     const xml = text.replace(/^\uFEFF/, '');
-    if (!isWellFormedXmlFragment(xml)) return original;
-    const descMatch = /<(?:[\w.-]+:)?description\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?description\s*>/i.exec(xml);
-    if (!descMatch) return original;
-    const descStart = descMatch.index;
-    const descXml = descMatch[0];
-    const infoMatch = /<(?:[\w.-]+:)?title-info\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?title-info\s*>/i.exec(descXml);
-    if (!infoMatch) return original;
-    const innerStartAbs = descStart + infoMatch.index + infoMatch[0].indexOf('>') + 1;
-    const innerEndAbs = innerStartAbs + infoMatch[1].length;
-    let inner = infoMatch[1];
+    const info = { children: [] };
+    if (!scanFb2Xml(xml, info) || info.end == null) return original;
 
     const has = (v) => Array.isArray(v) ? v.some((x) => String(x ?? '').trim()) : String(v ?? '').trim() !== '';
     const textValue = (v) => Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean).join(':') : String(v ?? '').trim();
-
-    const replaceOrInsert = (source, tagName, replacementXml, { replaceAll = false } = {}) => {
-      const re = new RegExp(`<(?:[\\w.-]+:)?${tagName}\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/(?:[\\w.-]+:)?${tagName}\\s*>)`, 'gi');
-      const matches = [...source.matchAll(re)];
-      if (!matches.length) return `${source}${replacementXml ? `\n${replacementXml}` : ''}`;
-      if (!replacementXml) {
-        return source.replace(re, '');
-      }
-      let out = '';
-      let cursor = 0;
-      let replacedFirst = false;
-      for (const m of matches) {
-        out += source.slice(cursor, m.index);
-        if (!replacedFirst) {
-          out += replacementXml;
-          replacedFirst = true;
-        } else if (!replaceAll) {
-          // Drop duplicate author/genre/sequence elements when we replace the list wholly.
-        }
-        cursor = m.index + m[0].length;
-      }
-      out += source.slice(cursor);
-      return out;
-    };
 
     const replacements = [];
     if (has(bookMeta.title)) {
@@ -355,15 +340,27 @@ export function patchFb2TitleInfo(fb2Buffer, bookMeta) {
       replacements.push(['annotation', `<annotation><p>${annotation}</p></annotation>`]);
     }
     if (!replacements.length) return original;
-    const prefix = infoMatch[0].match(/^<([\w.-]+:)title-info\b/i)?.[1] || '';
+    const { prefix } = info;
+    const updated = new Map();
     for (const [tag, value] of replacements) {
       // Only scan new metadata, never re-encode each character of the book body.
       const replacement = encoding !== 'win1251' ? value : value.replace(/[^\x00-\x7f]/gu, (ch) =>
         iconv.decode(iconv.encode(ch, 'win1251'), 'win1251') === ch ? ch : '&#' + ch.codePointAt(0) + ';');
       const qualified = prefix ? replacement.replace(/<(\/?)(?=[a-z])/gi, (_, slash) => '<' + slash + prefix) : replacement;
-      inner = replaceOrInsert(inner, tag, qualified);
+      updated.set(tag, qualified);
     }
-    const next = `${xml.slice(0, innerStartAbs)}${inner}${xml.slice(innerEndAbs)}`;
+    const parts = [];
+    let cursor = 0;
+    for (const child of info.children) {
+      if (!updated.has(child.tag)) continue;
+      parts.push(xml.slice(cursor, child.start), updated.get(child.tag));
+      updated.set(child.tag, ''); // remove duplicates after the first replacement
+      cursor = child.end;
+    }
+    parts.push(xml.slice(cursor, info.end));
+    for (const value of updated.values()) if (value) parts.push('\n', value);
+    parts.push(xml.slice(info.end));
+    const next = parts.join('');
     if (next === xml) return original;
     return encode(next);
   } catch {
@@ -429,8 +426,10 @@ function looseBookPathCandidates(root, book, extOverride = null) {
   // The folder index stores the whole physical name for sniffed/misnamed files.
   // Never substitute a sibling such as "book.fb2" for "book", even after deletion.
   const canonical = `${fileName}.${ext}`;
-  let names = [canonical, fileName];
-  if (!extOverride && book?.id && book.sourceId && getSourceById(book.sourceId)?.type === 'folder') {
+  const sourceType = book?.sourceId && getSourceById(book.sourceId)?.type;
+  // Metabib stores the stem and extension separately, even for loose files.
+  let names = sourceType === 'metabib' ? [canonical] : [canonical, fileName];
+  if (!extOverride && book?.id && sourceType === 'folder') {
     // IDs may have been created before a Windows/Linux migration.
     const exact = makeFolderBookId(book.sourceId, fileName) === book.id ||
       (fileName.includes('/') && makeFolderBookId(book.sourceId, fileName.replaceAll('/', '\\')) === book.id);

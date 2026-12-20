@@ -108,7 +108,11 @@ function tryOpdsBasicAuth(req) {
     ok: true,
     user: { username: basicUser.username, role: basicUser.role || 'user' }
   };
-  rememberBasicAuthLogin(basicUser.username);
+  // Android verifies the profile before issuing a token. Only issuance is a login.
+  const deviceLogin = req.method === 'POST' && /^\/api\/auth\/device\/?$/i.test(req.path);
+  const probe = req.method === 'GET' && (req.path === '/health' ||
+    (req.path === '/api/profile' && req.get('X-INPX-Connection-Test') === '1'));
+  if (!deviceLogin && !probe) rememberBasicAuthLogin(basicUser.username);
   return req._basicAuthResult;
 }
 

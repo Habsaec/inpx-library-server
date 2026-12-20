@@ -66,7 +66,7 @@ function safeBaseName(value) {
     .replace(/^\.+/, '');
   if (!name) name = 'book';
   if (WIN_RESERVED.test(name)) name = name.replace(/^[^.]+/, '$&_');
-  return name.slice(0, 100) || 'book';
+  return Array.from(name).slice(0, 100).join('') || 'book';
 }
 
 function uniqueEntry(used, baseName, ext) {
@@ -134,6 +134,16 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
   const slug = sanitizeInpxExportSlug(shelf?.slug || shelf?.name || `shelf-${shelf?.id || ''}`);
   const archiveName = `${slug}.inpx.zip`;
   const volumeLimit = getInpxExportVolumeLimit();
+  // Keep the legacy encoding whenever the complete index can round-trip.
+  const unicode = (books || []).some(book => {
+    const row = inpxLine([book.authors, book.genres, book.title, book.series, book.seriesNo,
+      book.fileName, book.libId || book.id, book.ext, book.date, book.lang, book.keywords]);
+    return iconv.decode(iconv.encode(row, 'win1251'), 'win1251') !== row;
+  });
+  const skippedTitles = [];
+  const noteSkip = book => {
+    if (skippedTitles.length < 50) skippedTitles.push(cleanInpxField(book.title || book.id).slice(0, 300));
+  };
   let tempDir = null;
   let inpStream = null;
   let outer = null;
@@ -196,7 +206,6 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
       await new Promise((resolve) => setImmediate(resolve));
     };
 
-    startVolume();
     for (const book of books || []) {
       if (failure) throw failure;
       let download;
@@ -204,7 +213,8 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
         download = await resolveDownload(book);
       } catch (error) {
         if (error?.code === 'SERVER_BUSY') throw error;
-        if (error?.code === 'BOOK_FILE_MISSING' || String(error?.code || '') === 'BOOK_FILE_MISSING') {
+        noteSkip(book);
+        if (error?.code === 'BOOK_FILE_MISSING') {
           skippedMissing += 1;
         } else {
           skippedFailed += 1;
@@ -225,6 +235,7 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
           size = stat.size;
         } catch {
           skippedFailed += 1;
+          noteSkip(book);
           continue;
         }
         entrySource = { filePath: download.filePath };
@@ -233,15 +244,16 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
         entrySource = { content: download.content };
       } else {
         skippedFailed += 1;
+        noteSkip(book);
         continue;
       }
+      if (!inner) startVolume();
       if (volumeHasEntries && volumeBytes > 0 && volumeBytes + size > volumeLimit) {
         await closeVolume();
         startVolume();
       }
       const baseRaw = book.fileName || book.title || book.libId || book.id || 'book';
-      // FILE must identify precisely the same entry after the Windows-1251 round trip.
-      const baseName = safeBaseName(iconv.decode(iconv.encode(String(baseRaw), 'win1251'), 'win1251'));
+      const baseName = safeBaseName(baseRaw);
       const entryName = uniqueEntry(usedNames, baseName, ext);
       const entryDone = waitForEntry(inner, entryName);
       if (entrySource.filePath) inner.file(entrySource.filePath, { name: entryName });
@@ -270,11 +282,21 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
         book.keywords || '',
         volumes[volumes.length - 1]
       ];
-      await writeChunk(inpStream, iconv.encode(inpxLine(fields), 'win1251'));
+      const line = inpxLine(fields);
+      await writeChunk(inpStream, unicode
+        ? Buffer.from((included ? '' : '\uFEFF') + line, 'utf8')
+        : iconv.encode(line, 'win1251'));
       included += 1;
       includedIds.add(book.id);
     }
+    if (failure) throw failure;
+    if (!included) throw Object.assign(new Error('No books available'), { code: 'BATCH_NO_BOOKS' });
     await closeVolume();
+    if (skippedTitles.length) {
+      const report = ['Пропущено / Skipped: ' + (skippedMissing + skippedFailed), ...skippedTitles];
+      if (skippedTitles.length < skippedMissing + skippedFailed) report.push('…');
+      outer.append(Buffer.from(report.join('\r\n'), 'utf8'), { name: 'skipped.txt' });
+    }
     await new Promise((resolve, reject) => {
       inpStream.end(() => resolve());
       inpStream.once('error', reject);

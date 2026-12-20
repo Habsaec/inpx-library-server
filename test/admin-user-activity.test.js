@@ -223,6 +223,8 @@ test('migration v11 seeds last_login_at from retained successful sign-in events'
   insertUser.run('bob');
   insertUser.run('charlie');
   insertUser.run('dave');
+  memory.exec("UPDATE users SET created_at='2025-01-01'");
+  memory.exec("UPDATE users SET created_at='2026-03-01' WHERE username='charlie'");
   const insertEvent = memory.prepare(`
     INSERT INTO system_events (level, category, message, details, created_at)
     VALUES ('info', 'auth', ?, ?, ?)
@@ -234,6 +236,7 @@ test('migration v11 seeds last_login_at from retained successful sign-in events'
   insertEvent.run('user registered', JSON.stringify({ username: 'dave' }), '2026-02-05 05:06:07');
   insertEvent.run('admin login successful', 'not-json', '2026-02-04 04:05:06');
 
+  insertEvent.run('login successful', JSON.stringify({ username: 'charlie' }), '2026-02-01');
   const migration = MIGRATIONS.find((item) => item.version === 11);
   assert.ok(migration, 'migration v11 exists');
   migration.up(memory);
@@ -241,6 +244,35 @@ test('migration v11 seeds last_login_at from retained successful sign-in events'
   assert.equal(lastLogin('alice'), '2026-01-04 03:04:05', 'latest successful sign-in wins, failures do not count');
   assert.equal(lastLogin('bob'), '2026-02-03 04:05:06');
   assert.equal(lastLogin('charlie'), null);
+  memory.exec("UPDATE users SET last_login_at='2026-02-01' WHERE username='charlie'");
+  MIGRATIONS.find(item => item.version === 12).up(memory);
+  assert.equal(lastLogin('charlie'), null);
+  assert.equal(lastLogin('alice'), '2026-01-04 03:04:05');
   assert.equal(lastLogin('dave'), '2026-02-05 05:06:07');
   memory.close();
+});
+
+test('one Basic device token request records one Android login', async t => {
+  const { registerUserApiRoutes } = await import('../src/routes/user-api.js');
+  const { attachSessionUser } = await import('../src/middleware/auth.js');
+  initDb();
+  const app = express();
+  app.use(cookieParser(), attachSessionUser);
+  registerUserApiRoutes(app, { batchEmailLocks: new Set() });
+  const server = await new Promise(resolve => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const headers = { Authorization: 'Basic ' + Buffer.from('admin:admin').toString('base64') };
+  app.get(['/health', '/api/profile'], (req, res) => res.sendStatus(req.user ? 200 : 401));
+  assert.equal((await fetch(base + '/health', { headers })).status, 200);
+  assert.equal((await fetch(base + '/api/profile', {
+    headers: { ...headers, 'X-INPX-Connection-Test': '1' }
+  })).status, 200);
+  const response = await fetch(base + '/api/auth/device', {
+    method: 'POST', headers
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(getUserActivityLog('admin').items.filter(e => e.action === 'login').map(e => e.details.method), ['device']);
 });

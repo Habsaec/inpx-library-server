@@ -75,7 +75,7 @@ On Unix, setup initializes the database as the service user after fixing applica
   `POST /api/auth/pairing/redeem`, plus successful Basic auth at most once per user per 5 minutes
   (OPDS sends credentials on every request). Password changes and session-cookie reissues do not count. Migration
   v11 seeds it from the retained `system_events` sign-in messages (`details.username`, invalid JSON
-  ignored). Every successful `recordUserLogin` also appends a `login` action to `user_activity_log`
+  ignored, events predating account creation excluded). Migration v12 clears pre-creation login timestamps left by older builds. Basic auth on GET /health, GET /api/profile with X-INPX-Connection-Test: 1 and POST /api/auth/device does not add a separate login. Token issuance records the device login. Every successful `recordUserLogin` also appends a `login` action to `user_activity_log`
   with `details.method` (`web`, `admin`, `lite`, `register`, `oidc`, `device`, `pairing`, `basic`).
   Admin → Users → Statistics shows it in the summary and action journal; regression
   `test/admin-user-activity.test.js`.

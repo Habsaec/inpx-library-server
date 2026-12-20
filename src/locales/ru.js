@@ -1580,6 +1580,7 @@ export const ru = {
   'shelves.sharedBadge': 'Общая',
   'shelves.onShelf': 'на полке',
   'shelves.delete': 'Удалить',
+  'shelves.exportInpxEmpty': 'На полке нет доступных книг для экспорта.',
   'shelves.exportInpx': 'Экспорт INPX',
   'shelves.emptyTitle': 'Полок пока нет',
   'shelves.emptyText': 'Нажмите «+» выше, чтобы создать первую полку — например «В дорогу» или «На вечер».',

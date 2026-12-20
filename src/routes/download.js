@@ -591,7 +591,16 @@ export function registerDownloadRoutes(app) {
       res.type('application/zip');
       await streamShelfInpxExport(shelf, books, res, { username: req.user.username });
     } catch (error) {
-      if (!res.headersSent) return next(error);
+      if (!res.headersSent) {
+        res.removeHeader('Content-Disposition');
+        res.removeHeader('Content-Type');
+        if (error.code === 'BATCH_NO_BOOKS') {
+          const message = t('shelves.exportInpxEmpty');
+          if (req.accepts(['json', 'html']) === 'html') return res.status(422).type('text').send(message);
+          return apiFail(res, 422, ApiErrorCode.BATCH_NO_BOOKS, message);
+        }
+        return next(error);
+      }
       try { res.destroy(error); } catch { /* client gone */ }
     }
   });

@@ -1984,7 +1984,8 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     }
     await yieldEventLoop();
     await checkIndexControlPoint();
-    const content = iconv.decode(buffer, TEXT_ENCODING);
+    const hasUtf8Bom = buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
+    const content = hasUtf8Bom ? buffer.toString('utf8', 3) : iconv.decode(buffer, TEXT_ENCODING);
     const approxMiB = (buffer.length / (1024 * 1024)).toFixed(2);
     console.log(`[index] INPX: ${archiveName} декодирован ~${approxMiB} MiB — потоковый разбор строк (без split на весь файл)`);
     {

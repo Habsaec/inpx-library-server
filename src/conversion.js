@@ -288,7 +288,7 @@ function fb2OverwriteCacheTag(book) {
     .update([meta.title, meta.authors, meta.series, meta.seriesNo, meta.genres, meta.lang, meta.annotation]
       .map((v) => String(v ?? '')).join('\u0000'))
     .digest('hex');
-  return ['overwrite-fb2-info-v1', hash];
+  return ['overwrite-fb2-info-v2', hash];
 }
 
 function applyFb2InfoOverwrite(book, buffer) {
