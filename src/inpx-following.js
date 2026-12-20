@@ -25,7 +25,7 @@ export function normalizeAddedStamp(value, { endOfDay = false } = {}) {
 
 /*
  * «Новое у любимых»: unread books of the user's favorite authors and series added to the
- * catalog (INPX `date`) within FOLLOWING_WINDOW_DAYS of the newest dated book. The sidebar
+ * catalog (`created_at`) within FOLLOWING_WINDOW_DAYS of the newest dated book. The sidebar
  * badge counts the ones newer than the last visit of /library/following (meta following_seen:<user>).
  */
 const FOLLOWING_WINDOW_DAYS = 90;
@@ -34,7 +34,7 @@ const FOLLOWING_BADGE_TTL_MS = 600_000;
 /* One scan of the favorites' recent books per user (≈ 0.15–0.5 s with dozens of favorite authors) serves the page,
    the total, the sidebar badge and the home shelf: they used to run 3 – 4 such scans per request. */
 const FOLLOWING_LIST_TTL_MS = 600_000;
-const FOLLOWING_LIST_MAX = 5000;
+const FOLLOWING_LIST_CACHE_LIMIT = 5000;
 
 function followingSeenKey(username) {
   return `following_seen:${username}`;
@@ -46,7 +46,7 @@ export function createInpxFollowingStore({
   attachSeriesListsToBooks,
   attachCachedAnnotationsToBooks
 }) {
-  const _followingBadgeMemo = new Map(); // username -> { count, at }
+  const _followingBadgeMemo = new Map(); // one language selection per username and count mode
   const _followingListMemo = new Map(); // username -> { rows: [{ id, d, lang }], at, cutoff }
 
   /* The books of the 90-day window with their author / series ids: shared by every user (one ~0.15 s scan per
@@ -91,14 +91,19 @@ export function createInpxFollowingStore({
   }
 
   /** FROM/WHERE shared by the list and the counter; positional params in order. */
-  function followingSqlParts(username, cutoffStamp, { lang = '', langs = null, newerThan = '' } = {}) {
+  function followingSqlParts(username, cutoffStamp, { lang = '', langs = null, newerThan = '', seenIds = null } = {}) {
     const extra = buildCatalogExtraFilters({ lang, langs });
     const newerStamp = normalizeAddedStamp(newerThan, { endOfDay: true });
+    const stamp = 'SUBSTR(active_books.created_at, 1, 19)';
+    const after = seenIds
+      ? [`(${stamp} > ? OR (${stamp} = ? AND active_books.id NOT IN (SELECT value FROM json_each(?))))`]
+      : newerStamp ? [`${stamp} > ?`] : [];
+    const afterParams = seenIds ? [newerStamp, newerStamp, seenIds] : newerStamp ? [newerStamp] : [];
     const where = [
-      `${ADDED_AT_PRED('active_books')}`,
-      `SUBSTR(active_books.created_at, 1, 19) >= ?`,
+      ADDED_AT_PRED('active_books'),
+      `${stamp} >= ?`,
       `NOT EXISTS (SELECT 1 FROM read_books rb WHERE rb.username = ? AND rb.book_id = active_books.id)`,
-      ...(newerStamp ? [`SUBSTR(active_books.created_at, 1, 19) > ?`] : []),
+      ...after,
       ...extra.map((f) => f.where)
     ];
     if (followingFavoritesDriven(username, cutoffStamp)) {
@@ -113,7 +118,7 @@ export function createInpxFollowingStore({
       FROM fav
       JOIN active_books ON active_books.id = fav.book_id
       WHERE ${where.join(' AND ')}`;
-      const params = [username, username, cutoffStamp, username, ...(newerStamp ? [newerStamp] : []), ...extra.flatMap((f) => f.params)];
+      const params = [username, username, cutoffStamp, username, ...afterParams, ...extra.flatMap((f) => f.params)];
       return { cte, body, params };
     }
     /* Many favorites: start from the recent window instead. Its books were imported together, so they sit in
@@ -128,7 +133,7 @@ export function createInpxFollowingStore({
                      WHERE ba.book_id = active_books.id AND fa.username = ?)
           OR EXISTS (SELECT 1 FROM book_series bs JOIN favorite_series fs ON fs.series_id = bs.series_id
                      WHERE bs.book_id = active_books.id AND fs.username = ?))`;
-    const params = [cutoffStamp, username, ...(newerStamp ? [newerStamp] : []), ...extra.flatMap((f) => f.params), username, username];
+    const params = [cutoffStamp, username, ...afterParams, ...extra.flatMap((f) => f.params), username, username];
     return { cte, body, params };
   }
 
@@ -207,15 +212,19 @@ export function createInpxFollowingStore({
       if (favAuthors.size || favSeries.size) {
         for (const book of followingWindowBooks(window.cutoffStamp)) {
           if (book.authors.some((id) => favAuthors.has(id)) || book.series.some((id) => favSeries.has(id))) {
-            matched.push({ id: book.id, d: book.d, lang: book.lang });
-            if (matched.length >= FOLLOWING_LIST_MAX) break;
+            // The limit bounds memo memory only. Use exact SQL for larger lists.
+            if (matched.length === FOLLOWING_LIST_CACHE_LIMIT) {
+              matched = null;
+              break;
+            }
+            matched.push(book);
           }
         }
       }
       if (_followingListMemo.size >= 200) _followingListMemo.delete(_followingListMemo.keys().next().value);
       _followingListMemo.set(username, { rows: matched, at: Date.now(), cutoff: window.cutoffStamp });
     }
-    if (!matched.length) return matched;
+    if (!matched?.length) return matched;
     const clause = languageFilterClause('lang', '', langs);
     if (clause && clause.where === '0') return [];
     const allowed = clause ? new Set(clause.params.map((l) => String(l).toLowerCase())) : null;
@@ -228,10 +237,9 @@ export function createInpxFollowingStore({
     const window = followingCutoffDate();
     if (!u || !window) return { total: 0, items: [] };
     const offset = (Math.max(1, page) - 1) * pageSize;
-    if (lang || !hasWarmFollowingWindow(window)) {
-      // Explicit language, or the shared window was invalidated and its async
-      // warm-up has not finished yet: query the favorites directly instead of
-      // synchronously rebuilding the whole 90-day window in the request path.
+    const all = !lang && hasWarmFollowingWindow(window) ? followingRows(u, langs) : null;
+    if (all === null) {
+      // Explicit language, cold window or too many matches for the per-user memo.
       const { cte, body, params } = followingSqlParts(u, window.cutoffStamp, { lang, langs, newerThan });
       const total = db.prepare(`${cte} SELECT COUNT(*) AS count ${body}`).get(...params).count;
       const items = db.prepare(`${cte}
@@ -245,7 +253,6 @@ export function createInpxFollowingStore({
       attachCachedAnnotationsToBooks(items);
       return { total, items };
     }
-    const all = followingRows(u, langs);
     const newerStamp = normalizeAddedStamp(newerThan, { endOfDay: true });
     const rows = newerStamp ? all.filter((r) => r.d > newerStamp) : all;
     const ids = rows.slice(offset, offset + pageSize).map((r) => r.id);
@@ -268,8 +275,9 @@ export function createInpxFollowingStore({
     const u = String(username || '').trim();
     if (!u) return 0;
     const memoKey = unseenOnly ? u : `${u}\u0000all`;
+    const languageKey = JSON.stringify(langs);
     const memo = _followingBadgeMemo.get(memoKey);
-    if (memo && Date.now() - memo.at < FOLLOWING_BADGE_TTL_MS) return memo.count;
+    if (memo && memo.languageKey === languageKey && Date.now() - memo.at < FOLLOWING_BADGE_TTL_MS) return memo.count;
     let count = 0;
     try {
       const hasFavorites = db.prepare(`
@@ -277,19 +285,24 @@ export function createInpxFollowingStore({
       `).get(u, u);
       const window = followingCutoffDate();
       if (hasFavorites && window) {
-        const seen = unseenOnly ? normalizeAddedStamp(getMeta(followingSeenKey(u)), { endOfDay: true }) : '';
-        if (hasWarmFollowingWindow(window)) {
-          const rows = followingRows(u, langs);
-          count = seen ? rows.filter((r) => r.d > seen).length : rows.length;
+        // Legacy markers are just dates or timestamps. New markers also identify the
+        // books already present in the last second, regardless of lexical id order.
+        const marker = unseenOnly ? getMeta(followingSeenKey(u)) : '';
+        const [date, seenIds] = String(marker || '').split('\n');
+        const seen = normalizeAddedStamp(date, { endOfDay: true });
+        const rows = hasWarmFollowingWindow(window) ? followingRows(u, langs) : null;
+        if (rows !== null) {
+          const known = seenIds ? new Set(JSON.parse(seenIds)) : null;
+          count = seen ? rows.filter(r => r.d > seen || (known && r.d === seen && !known.has(r.id))).length : rows.length;
         } else {
-          const { cte, body, params } = followingSqlParts(u, window.cutoffStamp, { langs, newerThan: seen });
+          const { cte, body, params } = followingSqlParts(u, window.cutoffStamp, { langs, newerThan: seen, seenIds });
           count = Number(db.prepare(`${cte} SELECT COUNT(*) AS count ${body}`).get(...params).count) || 0;
         }
       }
     } catch (err) {
       console.warn('[following] badge count failed:', err.message);
     }
-    _followingBadgeMemo.set(memoKey, { count, at: Date.now() });
+    _followingBadgeMemo.set(memoKey, { count, languageKey, at: Date.now() });
     return count;
   }
 
@@ -298,9 +311,20 @@ export function createInpxFollowingStore({
     const u = String(username || '').trim();
     const window = followingCutoffDate();
     if (!u || !window) return;
-    setMeta(followingSeenKey(u), window.maxStamp || window.maxDate);
-    // everything up to maxStamp is seen now: the badge is 0, no recount needed
-    _followingBadgeMemo.set(u, { count: 0, at: Date.now() });
+    const stamp = window.maxStamp || window.maxDate;
+    // Keep only the boundary second, not the entire 90-day history. Stable ids survive
+    // rebuilds, whereas SQLite rowids can change or be reused.
+    const ids = db.prepare(`
+      SELECT json_group_array(b.id) AS ids
+      FROM active_books b
+      WHERE SUBSTR(b.created_at, 1, 19) = ?
+        AND (EXISTS (SELECT 1 FROM book_authors ba JOIN favorite_authors fa ON fa.author_id = ba.author_id
+                     WHERE ba.book_id = b.id AND fa.username = ?)
+          OR EXISTS (SELECT 1 FROM book_series bs JOIN favorite_series fs ON fs.series_id = bs.series_id
+                     WHERE bs.book_id = b.id AND fs.username = ?))
+    `).get(stamp, u, u).ids;
+    setMeta(followingSeenKey(u), stamp + '\n' + ids);
+    _followingBadgeMemo.delete(u);
   }
 
   function invalidateFollowingBadge(username) {

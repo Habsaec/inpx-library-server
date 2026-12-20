@@ -89,3 +89,5 @@ A changed index pass invalidates query totals, pages, book details and rendered 
 Large shelves use getBooksByIds in batches of at most 900 IDs to bound the SQL parameters for books, series and cover tones.
 
 Admin → Users → Statistics keeps `user_activity_log` bounded to the newest 500 rows per account (`idx_user_activity_log_username_id`, pruned on insert through that index); `getUserActivityLog` reads 50 per page from the same index. `getAdminUserActivity` and the new `listUsers()` counters are per-username correlated subqueries over the existing `reading_history` / `read_books` / `user_downloads` indexes, joining `active_books` by primary key — they scale with one user's history, not with the catalog. Regression: `test/admin-user-activity.test.js`.
+
+Following lists cache at most 5,000 matches per account. Above that limit, both pagination and counts use the direct SQL path so no books are discarded before language and read filters. Only the newest second of favorite IDs is snapshotted for the unseen count. Regression tests in `test/following-boundary.test.js`.
