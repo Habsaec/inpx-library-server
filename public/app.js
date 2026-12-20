@@ -91,22 +91,22 @@ async function loadHomeContinueProgressively() {
   if (!mount || mount.dataset.loaded === '1') return;
   try {
     const r = await fetch('/api/library/continue?page=1&pageSize=24', { credentials: 'same-origin' });
-    if (!r.ok) return;
+    if (!r.ok) { revealHomeBlock(mount); return; }
     const data = await r.json();
     const items = Array.isArray(data?.items) ? data.items : [];
-    if (!items.length) return;
+    if (!items.length) { revealHomeBlock(mount); return; }
     const total = Number(data?.total) || items.length;
     const heroTmp = document.createElement('div');
     heroTmp.innerHTML = renderPremiumHeroCarouselHtml(items, total);
     const heroCard = heroTmp.firstElementChild;
-    if (!heroCard) return;
+    if (!heroCard) { revealHomeBlock(mount); return; }
     heroCard.classList.add('home-reveal');
     mount.replaceWith(heroCard);
     attachCoverErrorFallback(heroCard);
     if (items.length > 1) initHeroCarousel(heroCard, items);
     else applyHeroBookAnnotation(items[0], heroCard);
     revealHomeBlock(heroCard);
-  } catch { /* keep the welcome quote */ }
+  } catch { revealHomeBlock(mount); /* keep the welcome quote */ }
 }
 
 function revealHomeBlock(el) {
@@ -192,7 +192,7 @@ function mountManuscriptWash() {
 }
 
 function initHomeWelcomeReveal() {
-  const banner = document.querySelector('.welcome-hero-banner.home-reveal');
+  const banner = document.querySelector('.welcome-hero-banner.home-reveal:not([data-home-continue])');
   if (banner) revealHomeBlock(banner);
 }
 

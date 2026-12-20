@@ -628,3 +628,15 @@ a.table-row-link:active {
   letter-spacing: 0.02em;
   color: var(--muted);
 }
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+  -webkit-box-shadow: 0 0 0 1000px color-mix(in srgb, var(--accent) 5%, var(--surface)) inset;
+  box-shadow: 0 0 0 1000px color-mix(in srgb, var(--accent) 5%, var(--surface)) inset;
+  transition: background-color 99999s ease-out 0s;
+}
