@@ -50,13 +50,13 @@ The web catalog lists books with an empty query. Android opens search and shortc
 |------|---------|
 | API-first metadata | Series, author, genres come from the INPX index via `/api/*`, not from client-side file parsing |
 | Paired changes | New/changed API routes require matching updates in reader `inpxClient.ts` and both `AGENTS.md` files |
-| **Feature parity (always)** | Every new or changed **user-facing feature** ships in the web UI **and** the Android reader (`../inpx-book-reader`) **in the same task**: server API + `inpxClient.ts` + the app screen/UI + both `AGENTS.md`. Plan the Android steps from the start; never leave the app «for later». Only server internals, performance work and admin-only settings are web/server-only — say so explicitly when that is the case |
+| **Feature parity (before release)** | Every new or changed **user-facing feature** must ship in both the web UI **and** the Android reader (`../inpx-book-reader`) before release: server API + `inpxClient.ts` + the app screen/UI + relevant `docs/agents/` notes. Non-trivial or experimental features may be delivered in **two sequential steps/commits** (server API + web UI first, then Android reader) rather than forced into one oversized task. Only server internals, performance work and admin-only settings are web/server-only — say so explicitly when that is the case |
 | Sync by `bookId` | Reading position, bookmarks, annotations sync through server APIs; on-disk file path is a download-time snapshot |
 | Restart after routes | Restart the server after adding or changing route handlers |
 | Additive API | Prefer backward-compatible response changes; Android and OPDS depend on stable contracts |
 | Android-only reader | `inpx-book-reader` targets **Android APK only** — do not design API or UX for iOS/desktop/web client |
 
-- Product priority: web UI and Android reader are **equal clients** — a user-facing feature is done only when it works in both (see «Feature parity» above). Admin and server-maintenance features stay web-only
+- Product priority: web UI and Android reader are **equal clients** — a user-facing feature is release-ready only when it works in both (see «Feature parity» above). Admin and server-maintenance features stay web-only
 
 Reading time uses the device calendar. Web and Android send optional `utcOffsetMinutes` (minutes east of UTC, −720…840) with POST /api/books/:id/reading-time. GET /api/profile and GET /api/reading-stats/time use `X-UTC-Offset-Minutes` or the web `readingOffset` cookie. Missing or invalid offsets fall back to the server calendar. No client-supplied timestamp or historical rebucketing.
 
@@ -182,6 +182,7 @@ Prefer:
 * explicit code
 * existing project patterns
 * reusable helpers
+* targeted local refactoring within the modified module (extracting helpers, splitting overly long functions) when it simplifies the current change
 
 Avoid:
 
@@ -429,7 +430,7 @@ Default integration branch for all agent work: **`master`**.
 
 Unless the user **explicitly** asks for a new branch, a pull request branch, or a release merge:
 
-* **Do not** run `git checkout -b` to create ad-hoc feature branches
+* **Do not** run `git checkout -b` for small routine edits or leave forgotten ad-hoc branches; a **working branch** is allowed for large or risky multi-step changes (e.g., DB migrations, search rewrites, cross-repo features) to be merged back into `master`
 * **Do not** follow diff-tab / UI actions that auto-create branches (e.g. “create branch and commit”) — commit on the current branch instead, usually `master`
 * **Do not** switch branches while there are uncommitted changes; commit or stash first (use `git stash push -u` if there are untracked files)
 
