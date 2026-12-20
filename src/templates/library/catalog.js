@@ -10,6 +10,7 @@ import {
   t, tp, getLocale, plural, countLabel, formatLocaleInt,
   formatGenreLabel, localizeGenreLabel
 } from '../shared.js';
+import { renderReadGroups } from './read-groups.js';
 import { getUserHideRead } from '../../db.js';
 import { cspNonceAttr } from '../../middleware/security-headers.js';
 
@@ -566,6 +567,7 @@ export function renderCatalog({
 
 
 export function renderLibraryView({
+  group = '', readGroups = null, groupCount = 0,
   view, title, subtitle = '', items, total, page, pageSize, type = '', itemType = '',
   sort = 'title', order = '', listView = false, user, stats, indexStatus, csrfToken = '',
   readBookIds = null, readSeriesNames = null, computing = false,
@@ -650,8 +652,10 @@ export function renderLibraryView({
     view: isSeries ? '' : browseView
   });
   if (type) viewParams.set('type', type);
+  if (group) viewParams.set('group', group);
   const filterHidden = {
     ...(type ? { type } : {}),
+    ...(group ? { group } : {}),
     ...(lang ? { lang } : {}),
     ...(format ? { format } : {}),
     ...(year ? { year: String(year) } : {}),
@@ -670,6 +674,7 @@ export function renderLibraryView({
         view: isListView ? 'grid' : 'list'
       });
       if (type) nextParams.set('type', type);
+      if (group) nextParams.set('group', group);
       const qs = nextParams.toString();
       return renderViewToggle({ href: qs ? `${filterAction}?${qs}` : filterAction, isListView });
     })();
@@ -683,7 +688,7 @@ export function renderLibraryView({
     })
     : '';
   // «Новое у любимых» is always newest first.
-  const sortControl = isSeries || hideListControls || view === 'following'
+  const sortControl = readGroups || isSeries || hideListControls || view === 'following'
     ? ''
     : renderSortControl({
       action: filterAction,
@@ -695,9 +700,15 @@ export function renderLibraryView({
   const showBatch = Boolean(canDownloadInUi(user) && items.length);
   const removeReading = Boolean(view === 'continue' && user);
   const removeWant = Boolean(view === 'want' && user);
-  const booksList = isListView
+  const renderBooks = (items) => isListView
     ? renderBookFlibustaList(items, { user, batchSelect: showBatch, removeReading, removeWant })
     : renderBookGrid(items, { isAuthenticated: Boolean(user), batchSelect: showBatch, user, readBookIds, removeReading, removeWant });
+  const booksList = readGroups ? renderReadGroups(readGroups, group, renderBooks) : renderBooks(items);
+  const grouping = group && total ? `<nav class="read-modes" aria-label="${escapeHtml(t('readGroup.label'))}">${['series','author','date','all'].map(mode => {
+    const params = new URLSearchParams(viewParams);
+    params.set('group', mode);
+    return `<a class="button${mode === group ? ' is-active' : ''}" href="/library/read?${escapeHtml(params.toString())}"${mode === group ? ' aria-current="true"' : ''}>${escapeHtml(t('readGroup.' + mode))}</a>`;
+  }).join('')}</nav>` : '';
   const booksMarkup = showBatch
     ? `<div class="batch-select-scope">${renderBatchDownloadToolbar({ adhoc: true }, { user })}${booksList}</div>`
     : booksList;
@@ -723,10 +734,11 @@ export function renderLibraryView({
   }
   const content = `
     ${pageIntro}
+    ${grouping}
     ${items.length && !isSeries ? `<h2 class="visually-hidden">${escapeHtml(t('catalog.booksHeading'))}</h2>` : ''}
     ${items.length
       ? `<div class="list-context-hint list-context-hint-spacious">${escapeHtml(countHintLabel)}: <strong>${totalNum}</strong> ${totalBookWord}${page > 1 ? ` ${escapeHtml(t('library.pageSep'))} <strong>${formatLocaleInt(page)}</strong>` : ''}</div>
-      <section class="library-shelf library-shelf-primary">
+      <section class="library-shelf library-shelf-primary${group ? ' read-library' : ''}">
         ${isSeries
           ? `<div class="table-list entity-list">${items.map(item => `
               <a class="table-row table-row-link" href="/facet/series/${encodeURIComponent(item.name)}">
@@ -747,7 +759,7 @@ export function renderLibraryView({
         secondaryLabel: emptyStates[view]?.secondaryLabel || ''
       })}
     </section>`}
-    ${renderPagination(currentPath, page, pageSize, total)}
+    ${renderPagination(currentPath, page, pageSize, readGroups ? groupCount : total)}
   `;
 
   return pageShell({

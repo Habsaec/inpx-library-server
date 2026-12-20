@@ -9,6 +9,8 @@ import {
   t, tp, getLocale, plural, countLabel, formatLocaleInt,
   formatLocaleDateLong, formatLocaleDateShort, formatAuthorLabel, localizeGenreLabel
 } from '../shared.js';
+import { renderReadGroups } from './read-groups.js';
+import { groupReadBooks } from '../../read-groups.js';
 import { encodeBookRef } from '../../utils/book-ref.js';
 import { sqliteUtcToIso } from '../../utils/sqlite-date.js';
 import { normalizeHomeLayout, isHomeSectionVisible, WEB_HOME_SECTION_IDS } from '../../home-layout.js';
@@ -415,7 +417,12 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
     topList(allTime ? t('yearReview.topSeriesAll') : t('yearReview.topSeries'), review.topSeries, (s) => `/facet/series/${encodeURIComponent(s.name)}`, (s) => s.displayName || s.name),
   ].filter(Boolean).join('');
 
-  const covers = (review.covers || []).map((b) => yearCoverTile(b)).join('');
+  const covers = renderReadGroups(groupReadBooks(review.covers || []), 'series', books =>
+    books.map(b => `<a class="read-year-book" href="${bookPagePath(b.id)}">
+      <img alt="" loading="lazy" src="${escapeHtml(apiBookPath(b.id, 'cover-thumb'))}">
+      <span>${escapeHtml(b.title)}${!b.series ? `<small class="muted">${escapeHtml(formatAuthorLabel(b.authors))}</small>` : ''}</span>
+      ${b.series && b.seriesNo ? `<small class="muted">#${escapeHtml(String(b.seriesNo))}</small>` : ''}
+    </a>`).join(''));
   return `
     <section class="year-hero">
       <p class="year-hero-kicker">${escapeHtml(title)}</p>
@@ -426,7 +433,7 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
     </section>
     ${history}
     ${downloadHistory}
-    <section class="year-mosaic" aria-label="${escapeHtml(t('yearReview.mosaic'))}">${covers}</section>
+    <section class="read-year" aria-label="${escapeHtml(t('yearReview.mosaic'))}">${covers}</section>
     ${total > (review.covers || []).length ? `<p class="muted year-mosaic-more"><a href="/library/read">${escapeHtml(tp('yearReview.allRead', { n: formatLocaleInt(total) }))}</a></p>` : ''}
     ${barsHtml ? `<section class="year-panel">${barsHtml}</section>` : ''}
     ${facts ? `<section class="year-facts">${facts}</section>` : ''}

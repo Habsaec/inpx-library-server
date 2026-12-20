@@ -75,6 +75,9 @@ test('read-only API endpoints answer on a minimal catalog', async (t) => {
   const series = q(SERIES_NAME);
 
   const get = async path => (await fetch(base + path, { headers: auth })).json();
+  db.exec("INSERT OR REPLACE INTO read_books (username, book_id, created_at) VALUES ('admin','s1:1','2026-03-01 10:00:00')");
+  assert.equal((await get('/api/library/read')).items.find(b => b.id === 's1:1')?.readAt, '2026-03-01 10:00:00');
+  db.exec("DELETE FROM read_books WHERE username='admin' AND book_id='s1:1'");
   const suggestions = await get('/api/search/suggest?q=' + q('Кни'));
   assert.equal(suggestions.books.filter(b => b.title === 'Книга в серии').length, 2);
   for (const book of suggestions.books) {

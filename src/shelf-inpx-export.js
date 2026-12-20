@@ -4,6 +4,7 @@
  * .inp пишутся во временный файл, в памяти не держатся ни книги, ни весь INPX.
  */
 import fs from 'node:fs';
+import { finished } from 'node:stream/promises';
 import path from 'node:path';
 import { ZipArchive } from 'archiver';
 import iconv from 'iconv-lite';
@@ -32,8 +33,8 @@ export function sanitizeInpxExportSlug(value, fallback = 'shelf') {
     .replace(/[. ]+$/g, '')
     .replace(/\.{2,}/g, '.');
   if (!slug) slug = fallback;
-  if (WIN_RESERVED.test(slug)) slug = `${slug}_`;
-  return slug.slice(0, 100) || fallback;
+  if (WIN_RESERVED.test(slug)) slug = slug.replace(/^[^.]+/, '$&_');
+  return Array.from(slug).slice(0, 100).join('') || fallback;
 }
 
 /** Расширение, под которым книга ляжет внутрь books*.zip и в поле EXT индекса. */
@@ -64,7 +65,7 @@ function safeBaseName(value) {
     .replace(/\.{2,}/g, '.')
     .replace(/^\.+/, '');
   if (!name) name = 'book';
-  if (WIN_RESERVED.test(name)) name = `${name}_`;
+  if (WIN_RESERVED.test(name)) name = name.replace(/^[^.]+/, '$&_');
   return name.slice(0, 100) || 'book';
 }
 
@@ -137,7 +138,15 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
   let inpStream = null;
   let outer = null;
   let inner = null;
-  let completed = false;
+  let failure;
+  let indexZip;
+  const abort = (error) => {
+    if (failure) return;
+    failure = error;
+    inner?.destroy(error);
+    indexZip?.destroy(error);
+    outer?.destroy(error);
+  };
   const skippedDetails = [];
   let skippedMissing = 0;
   let skippedFailed = 0;
@@ -155,15 +164,10 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
     });
 
     outer = new ZipArchive({ store: true, forceZip64: true, forceLocalTime: true });
-    const outerError = new Promise((_, reject) => outer.once('error', reject));
+    outer.on('error', abort);
+    inpStream.on('error', abort);
+    const delivered = finished(output, { readable: false, cleanup: true }).catch(abort);
     outer.pipe(output);
-    const onOutputClose = () => {
-      if (!completed) {
-        try { outer.destroy(new Error('Export client disconnected')); } catch { /* ignore */ }
-      }
-    };
-    output.once('close', onOutputClose);
-    const cleanupOutput = () => output.removeListener('close', onOutputClose);
 
     let volumeIndex = 0;
     let volumeBytes = 0;
@@ -178,6 +182,7 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
       volumeHasEntries = false;
       usedNames.clear();
       const next = new ZipArchive({ store: true, forceLocalTime: true });
+      next.on('error', abort);
       inner = next;
       outer.append(next, { name });
       return next;
@@ -186,13 +191,14 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
     const closeVolume = async () => {
       if (!inner) return;
       const current = inner;
-      inner = null;
       await current.finalize();
+      inner = null;
       await new Promise((resolve) => setImmediate(resolve));
     };
 
     startVolume();
     for (const book of books || []) {
+      if (failure) throw failure;
       let download;
       try {
         download = await resolveDownload(book);
@@ -209,6 +215,7 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
         }
         continue;
       }
+      if (failure) throw failure;
       const ext = inpxExtensionForFormat(download.format, book.ext);
       let size = 0;
       let entrySource = null;
@@ -233,7 +240,8 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
         startVolume();
       }
       const baseRaw = book.fileName || book.title || book.libId || book.id || 'book';
-      const baseName = safeBaseName(baseRaw);
+      // FILE must identify precisely the same entry after the Windows-1251 round trip.
+      const baseName = safeBaseName(iconv.decode(iconv.encode(String(baseRaw), 'win1251'), 'win1251'));
       const entryName = uniqueEntry(usedNames, baseName, ext);
       const entryDone = waitForEntry(inner, entryName);
       if (entrySource.filePath) inner.file(entrySource.filePath, { name: entryName });
@@ -275,6 +283,9 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
 
     // Внутренний .inpx: version.info, collection.info, structure.info, shelf.inp.
     const inpxArchive = new ZipArchive({ store: false, forceLocalTime: true });
+    if (failure) throw failure;
+    indexZip = inpxArchive;
+    indexZip.on('error', abort);
     const inpxEntryName = `${slug}.inpx`;
     const inpxDone = waitForEntry(outer, inpxEntryName, 300_000);
     outer.append(inpxArchive, { name: inpxEntryName });
@@ -282,12 +293,11 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
     inpxArchive.append(Buffer.from(`${cleanInpxField(shelf?.name || slug)}\n`, 'utf8'), { name: 'collection.info' });
     inpxArchive.append(Buffer.from(`${INPX_STRUCTURE}\n`, 'ascii'), { name: 'structure.info' });
     inpxArchive.file(inpPath, { name: 'shelf.inp' });
-    await inpxArchive.finalize();
-    await inpxDone;
+    await Promise.all([inpxArchive.finalize(), inpxDone]);
 
     await outer.finalize();
-    completed = true;
-    cleanupOutput();
+    await delivered;
+    if (failure) throw failure;
     if (username && includedIds.size) {
       try {
         db.transaction(() => {
@@ -298,7 +308,6 @@ export async function streamShelfInpxExport(shelf, books, output, { username = n
     }
     return { included, skippedMissing, skippedFailed, volumes, skippedDetails, archiveName };
   } catch (error) {
-    completed = true;
     try { outer?.destroy(); } catch { /* ignore */ }
     throw error;
   } finally {

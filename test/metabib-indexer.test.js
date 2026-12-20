@@ -172,6 +172,25 @@ test('indexMetabib streams .jsonl, skips/logs broken lines, links genres and FTS
       ['detective', 'thriller']
     );
 
+    const interrupted = Array.from({ length: 601 }, (_, i) => ({ title: 'Interrupted', libid: 'abort-' + i }));
+    fs.writeFileSync(file, jsonl(interrupted));
+    let checks = 0;
+    await assert.rejects(indexMetabib(getSourceById(source.id), {
+      incremental: false,
+      control: { throwIfCancelled() { if (++checks === 550) throw new Error('cancelled'); } }
+    }), /cancelled/);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM books WHERE source_id = ?').get(source.id).n, 3);
+    assert.equal(db.prepare('SELECT title FROM books WHERE id = ?').get(first.id)?.title, 'Foundation Updated');
+
+    fs.writeFileSync(file, jsonl([records[1]]) + '\n{broken');
+    await indexMetabib(getSourceById(source.id), { incremental: true });
+    assert.equal(db.prepare('SELECT title FROM books WHERE id = ?').get(first.id)?.title, 'Foundation Updated');
+    fs.writeFileSync(file, '{broken');
+    for (const incremental of [true, false]) {
+      await assert.rejects(indexMetabib(getSourceById(source.id), { incremental }), /no valid/i);
+      assert.equal(db.prepare('SELECT title FROM books WHERE id = ?').get(first.id)?.title, 'Foundation Updated');
+    }
+    fs.writeFileSync(file, jsonl(records));
     const full = await indexMetabib(getSourceById(source.id), { incremental: false });
     assert.equal(full.imported, 3);
     assert.equal(db.prepare('SELECT 1 AS present FROM read_books WHERE username = ? AND book_id = ?').get('tester', first.id)?.present, 1);
@@ -219,6 +238,10 @@ test('indexMetabib streams .jsonl.gz, .jsonl.zst (when available) and .zip with 
     const zipResult = await indexMetabib(zipSource, { incremental: false });
     assert.equal(zipResult.imported, 1);
     assert.equal(db.prepare('SELECT title FROM books WHERE source_id = ?').get(zipSource.id).title, 'Zip Book');
+
+    fs.writeFileSync(gzPath, 'bad gzip');
+    await assert.rejects(indexMetabib(getSourceById(gzSource.id), { incremental: false }));
+    assert.equal(db.prepare('SELECT title FROM books WHERE source_id = ?').get(gzSource.id)?.title, 'Gzip Book');
 
     // Unsupported extension and missing JSONL inside ZIP give clear errors.
     const bad = path.join(dir, 'books.txt');

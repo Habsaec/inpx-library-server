@@ -241,12 +241,12 @@ export function sanitizeTemplateSegment(raw, { fallback = '' } = {}) {
     .replace(/\.{2,}/g, '.')
     .replace(/^\.+/, '');
   if (!segment || segment === '.' || segment === '..') return fallback;
-  if (WIN_RESERVED_TEMPLATE.test(segment)) segment = `${segment}_`;
+  if (WIN_RESERVED_TEMPLATE.test(segment)) segment = segment.replace(/^[^.]+/, '$&_');
   if (segment.length > MAX_DOWNLOAD_TEMPLATE_SEGMENT_LENGTH) {
     const ext = path.posix.extname(segment);
     const keepExt = ext && ext.length <= 20 ? ext : '';
     const base = keepExt ? segment.slice(0, segment.length - keepExt.length) : segment;
-    segment = `${base.slice(0, MAX_DOWNLOAD_TEMPLATE_SEGMENT_LENGTH - keepExt.length)}${keepExt}`
+    segment = `${base.slice(0, MAX_DOWNLOAD_TEMPLATE_SEGMENT_LENGTH - keepExt.length).replace(/[\uD800-\uDBFF]$/, '')}${keepExt}`
       .replace(/[. ]+$/g, '');
   }
   return segment;
@@ -289,13 +289,14 @@ export function uniqueTemplateArchivePath(used, relativePath) {
   const key = (name) => (dir ? `${dir}/${name}` : name);
   let candidate = fileName;
   let n = 2;
-  while (used.has(key(candidate))) {
+  while (used.has(key(candidate)) || used.has(key(candidate).toLowerCase())) {
     candidate = `${base} (${n})${ext}`;
     n += 1;
   }
   const full = key(candidate);
-  if (typeof used.add === 'function') used.add(full);
-  else if (typeof used.set === 'function') used.set(full, 1);
+  // Windows treats differently cased ZIP paths as the same destination.
+  if (typeof used.add === 'function') used.add(full.toLowerCase());
+  else if (typeof used.set === 'function') used.set(full.toLowerCase(), 1);
   return full;
 }
 

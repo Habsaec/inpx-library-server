@@ -627,7 +627,44 @@ html[data-lite="1"] .page-link-active {
   color: var(--lite-accent-fg) !important;
 }
 
+html[data-lite="1"] .page-picker {
+  position: relative;
+}
+
+html[data-lite="1"] .page-picker summary {
+  cursor: pointer;
+}
+
+html[data-lite="1"] .page-picker summary::after {
+  content: ' ▾';
+  margin-left: 6px;
+}
+
+html[data-lite="1"] .page-jump {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  z-index: 5;
+  margin: 0 0 6px;
+  padding: 10px;
+  background: var(--lite-surface);
+  border: 2px solid var(--lite-line);
+  width: 210px;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+html[data-lite="1"] .page-jump label {
+  min-width: 0;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
 html[data-lite="1"] .page-jump-input {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
   min-width: var(--lite-touch);
   min-height: var(--lite-touch);
   border: 2px solid var(--lite-line);

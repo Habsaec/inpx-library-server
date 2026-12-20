@@ -1,3 +1,5 @@
+import { groupReadBooks } from '../read-groups.js';
+import { readGroupRows } from '../inpx-library-views.js';
 import { config } from '../config.js';
 import { catalogBooks, authorEditions } from './catalog-editions.js';
 import { t, tp, getLocale } from '../i18n.js';
@@ -514,7 +516,18 @@ export function registerLibraryRoutes(app, deps) {
       page, pageSize, sort, order, genre, genreMode,
       lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
     };
-    const rawResult = canUseSharedCache
+    const group = view === 'read' && type !== 'series'
+      ? (['all', 'author', 'date'].includes(req.query.group) ? req.query.group : 'series') : '';
+    const groupedPage = () => {
+      const rows = readGroupRows(username);
+      const groups = groupReadBooks(rows, group);
+      const readGroups = groups.slice((page - 1) * pageSize, page * pageSize);
+      const ids = readGroups.flatMap(g => g.books.map(book => book.id));
+      const books = getBooksByIds(ids);
+      for (const g of readGroups) g.books = g.books.map(b => books.get(b.id)).filter(Boolean);
+      return { readGroups, groupCount: groups.length, total: rows.length, items: [...books.values()] };
+    };
+    const rawResult = group && group !== 'all' ? groupedPage() : canUseSharedCache
       ? getStaleOrSchedule(
         `library:${view}:grouped:sort:${sort}:${order}:f:${filterKey}:page:${page}:size:${pageSize}`,
         () => getLibraryView(view, libraryOpts),
@@ -564,7 +577,7 @@ export function registerLibraryRoutes(app, deps) {
         })
         : [];
     res.send(renderLibraryView({
-      view,
+      view, group,
       title: titles[view] || t('library.titleFallback'),
       subtitle: subtitles[view] || '',
       ...result,

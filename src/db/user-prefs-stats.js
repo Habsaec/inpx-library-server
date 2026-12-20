@@ -556,7 +556,7 @@ export function createUserPrefsStatsStore({
     const y = allTime ? '' : String(Math.trunc(Number(year)) || new Date().getFullYear());
     _yearReviewStmts ??= {
       books: db.prepare(`
-        SELECT b.id AS id, b.title AS title, b.authors AS authors, rb.created_at AS readAt
+        SELECT b.id AS id, b.title AS title, b.authors AS authors, b.series, b.series_no AS seriesNo, rb.created_at AS readAt
         FROM read_books rb
         JOIN active_books b ON b.id = rb.book_id
         WHERE rb.username = ? AND (? = '' OR substr(rb.created_at, 1, 4) = ?)
@@ -672,7 +672,7 @@ export function createUserPrefsStatsStore({
       busiestYear: allTime && byYear.length ? byYear.reduce((best, r) => (r.count > best.count ? r : best)).year : null,
       first: brief(books[books.length - 1]),
       last: brief(books[0]),
-      covers: books.slice(0, YEAR_REVIEW_COVERS).map(brief),
+      covers: books.slice(0, YEAR_REVIEW_COVERS).map(b => ({ ...brief(b), ...(b.series ? { series: b.series, seriesNo: b.seriesNo } : {}) })),
       topAuthors: _yearReviewStmts.authors.all(username, y, y),
       topGenres: withGenreNameEn(_yearReviewStmts.genres.all(username, y, y).map((g) => ({ ...g, displayName: formatGenreLabel(g.name) }))),
       topSeries: _yearReviewStmts.series.all(username, y, y),

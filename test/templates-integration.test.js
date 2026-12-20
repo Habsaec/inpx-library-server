@@ -50,10 +50,12 @@ test('browse pagination keeps the requested order', async () => {
     sort: 'name',
     order: 'desc',
   });
-  assert.match(html, /[?&]order=desc/);
-  const links = [...html.matchAll(/class="page-link[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
+  const links = [...html.matchAll(/<a class="page-link[^"]*"[^>]* href="([^"]+)"/g)];
   assert.ok(links.length > 0);
-  for (const href of links) assert.match(href, /[?&]order=desc/);
+  for (const [, href] of links) {
+    const url = new URL(href.replaceAll('&amp;', '&'), 'http://localhost');
+    assert.deepEqual(url.searchParams.getAll('order'), ['desc']);
+  }
 });
 
 test('server.js imports every template it passes to the routes', async () => {

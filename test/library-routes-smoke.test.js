@@ -7,6 +7,7 @@
  * what this test is for.
  */
 import test from 'node:test';
+import { runWithLocaleLang } from '../src/i18n.js';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
@@ -52,6 +53,7 @@ test('browser pages render on a minimal catalog', async (t) => {
   db.prepare('INSERT INTO book_series (book_id, series_id, series_no) VALUES (?, ?, ?)').run('s1:1', seriesId, '1');
 
   const app = express();
+  app.use((_req, _res, next) => runWithLocaleLang('ru', next));
   /* The route modules expect req.user from `attachSessionUser`, which server.js installs before
      them; here a fixed admin plays that part. */
   app.use((req, res, next) => { req.user = { username: 'admin', role: 'admin' }; next(); });
@@ -115,4 +117,32 @@ test('browser pages render on a minimal catalog', async (t) => {
 
   const search = await (await fetch(`${base}/catalog?q=${encodeURIComponent('вне серий')}`)).text();
   assert.ok(search.includes('Книга вне серий'), 'free-text search finds the title');
+
+  const mark = db.prepare("INSERT INTO read_books(username, book_id, created_at) VALUES ('admin', ?, ?)");
+  mark.run('s1:2', '2025-02-01 10:00:00');
+  for (let i = 1; i <= 26; i++) {
+    insertBook('vol' + i, 'Том ' + i, 'Фабер Ник', 'Адвокат империи', String(i));
+    mark.run('vol' + i, '2026-03-01 10:00:00');
+  }
+  const read = async (group = '') => {
+    const response = await fetch(base + '/library/read' + (group ? '?group=' + group : ''));
+    assert.equal(response.status, 200);
+    return response.text();
+  };
+  const grouped = await read();
+  assert.equal((grouped.match(/<details class="read-group"/g) || []).length, 2);
+  assert.ok(grouped.includes('Том 26') && grouped.indexOf('Том 2') < grouped.indexOf('Том 10'));
+  assert.ok(grouped.includes('Отдельные произведения'));
+  // Node 20 has no Map.groupBy. Exercise the real author view on newer runtimes too.
+  const groupBy = Object.getOwnPropertyDescriptor(Map, 'groupBy');
+  if (groupBy) {
+    t.after(() => Object.defineProperty(Map, 'groupBy', groupBy));
+    delete Map.groupBy;
+  }
+  assert.ok((await read('author')).includes('<h3>Адвокат империи</h3>'));
+  const dated = await read('date');
+  assert.ok(dated.includes('март 2026') && dated.indexOf('март 2026') < dated.indexOf('февраль 2025'));
+  const flat = await read('all');
+  assert.match(flat, /class="button is-active" href="\/library\/read\?[^"]*group=all[^"]*" aria-current="true"/);
+  assert.ok(!flat.includes('class="read-group"') && flat.includes('group=all'));
 });

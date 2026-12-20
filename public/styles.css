@@ -3786,11 +3786,30 @@ html[data-eink="1"] .ui-decor {
   color: var(--accent-contrast);
 }
 
-.year-mosaic {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
-  gap: 6px;
-  margin: 8px 0 6px;
+.read-library .read-badge { display: none; }
+.read-modes { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0; }
+.read-group { border-bottom: 1px solid var(--border); min-width: 0; }
+.read-group > summary { display: flex; align-items: center; gap: 14px; padding: 12px 4px; cursor: pointer; list-style: none; }
+.read-group > summary::-webkit-details-marker { display: none; }
+.read-group > summary::after { content: ''; width: 7px; height: 7px; margin: 0 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.read-group[open] > summary::after { transform: rotate(225deg); }
+.read-group[open] { padding-bottom: 20px; }
+.read-group > summary:hover .read-name { color: var(--accent-text, var(--accent)); }
+.read-stack { display: flex; flex-direction: row-reverse; justify-content: flex-end; width: 68px; }
+.read-stack img { width: 38px; height: 56px; object-fit: cover; background: var(--card-cover-bg); border-radius: 3px; box-shadow: 1px 1px 4px #0005; }
+.read-stack img + img { margin-right: -24px; }
+.read-name { flex: 1; font-weight: 650; overflow-wrap: anywhere; }
+.read-name::first-letter { text-transform: uppercase; }
+.read-name small { display: block; color: var(--muted); font-weight: 400; margin-top: 4px; }
+.read-group > summary .muted { font-size: .85rem; font-weight: 400; }
+.read-year-book { display: flex; align-items: center; gap: 12px; padding: 6px 4px; color: var(--text); }
+.read-year-book:hover { background: var(--surface-hover); }
+.read-year-book img { width: 32px; height: 48px; object-fit: cover; border-radius: 3px; }
+.read-year-book span { flex: 1; overflow-wrap: anywhere; }
+.read-year-book small { display: block; }
+@media (max-width: 500px) {
+  .read-group > summary { gap: 8px; }
+  .read-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); text-align: center; }
 }
 
 .year-cover {
@@ -5677,57 +5696,123 @@ html[data-theme="light"] .page-link-active {
   user-select: none;
 }
 
-/* The current page is an input (type a number, Enter): an accent-tinted field with an accent frame — pale in the light
-   theme, deep in the dark one — so it reads as a place to type, not as a pressed button. No fake blinking caret: with
-   the real caret of whatever field was clicked there were two blinking on the page. */
-.page-jump {
-  position: relative;
-  display: inline-flex;
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
+.page-nav {
+  container-type: inline-size;
   font-variant-numeric: tabular-nums;
 }
 
-/* Colours come from the theme tokens only (surface, text, accent), so a custom palette from Admin → Appearance
-   tints the field too: the theme surface with a share of the accent, the theme text colour. */
-.page-jump-input {
-  --page-jump-bg: color-mix(in srgb, var(--accent) 20%, var(--surface));
-  --page-jump-fg: var(--text);
+.page-nav .page-link {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 5px 9px;
+}
+
+.page-nav .page-arrow {
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.page-nav [aria-disabled] {
+  opacity: 0.45;
+}
+
+.page-nav span.page-link {
+  pointer-events: none;
+}
+
+.page-picker {
+  position: relative;
+  margin-right: 4px;
+}
+
+.page-picker summary {
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  white-space: nowrap;
+}
+
+.page-picker summary::-webkit-details-marker {
+  display: none;
+}
+
+.page-picker summary::after {
+  content: '';
+  border: 4px solid transparent;
+  border-bottom: 0;
+  border-top: 5px solid currentColor;
+}
+
+.page-picker[open] summary::after {
+  transform: rotate(180deg);
+}
+
+.page-jump {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: 210px;
+  padding: 12px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+}
+
+.page-picker-up .page-jump {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.page-jump label {
+  min-width: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .page-jump-input {
-  min-width: 2.75rem;
-  min-height: 32px;
-  padding: 6px 8px;
-  border-radius: var(--radius-button, 999px);
-  border: 1.5px solid var(--accent);
-  background-color: var(--page-jump-bg);
-  color: var(--page-jump-fg);
-  caret-color: var(--page-jump-fg);
-  cursor: text;
-  font: inherit;
-  font-size: inherit;
-  font-weight: inherit;
-  font-variant-numeric: inherit;
-  text-align: center;
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-
-.page-jump-input:hover {
-  border-color: color-mix(in srgb, var(--accent) 80%, var(--page-jump-fg));
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 8px;
+  margin-top: 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--field-bg);
+  color: var(--text);
+  font-size: 16px;
 }
 
 .page-jump-input:focus {
   outline: none;
-  border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
 
-.page-jump-input::selection {
-  background: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--page-jump-fg);
+.page-nav .page-jump button {
+  min-width: 44px;
+  min-height: 36px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+@container (max-width: 620px) {
+  .page-nav .page-distant { display: none; }
+}
+
+@container (max-width: 460px) {
+  .page-nav .page-number { display: none; }
+  .page-nav .page-link { padding-inline: 6px; min-height: 40px; }
+}
+
+@container (max-width: 355px) {
+  .page-nav .page-edge { display: none; }
 }
 
 /* ?? Card detail page (book page uses wider card) ?? */
@@ -10627,15 +10712,6 @@ html[data-theme="light"] .sidebar-overlay {
     flex-wrap: wrap;
   }
 
-  .page-jump,
-  .page-jump-input {
-    font-size: 16px;
-  }
-
-  .page-jump-input {
-    min-height: 40px;
-  }
-
   .topbar-lang-link {
     min-height: 40px;
     padding: 8px 10px;
@@ -10698,6 +10774,13 @@ html[data-theme="light"] .sidebar-overlay {
 
   .empty-state strong {
     font-size: 0.9375rem;
+  }
+}
+
+@media (max-width: 420px) {
+  /* Keep the fixed scroll-to-top control clear of the last page link. */
+  nav.pagination {
+    margin-bottom: 44px;
   }
 }
 

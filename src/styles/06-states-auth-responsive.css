@@ -1730,15 +1730,6 @@ html[data-theme="light"] .sidebar-overlay {
     flex-wrap: wrap;
   }
 
-  .page-jump,
-  .page-jump-input {
-    font-size: 16px;
-  }
-
-  .page-jump-input {
-    min-height: 40px;
-  }
-
   .topbar-lang-link {
     min-height: 40px;
     padding: 8px 10px;
@@ -1801,6 +1792,13 @@ html[data-theme="light"] .sidebar-overlay {
 
   .empty-state strong {
     font-size: 0.9375rem;
+  }
+}
+
+@media (max-width: 420px) {
+  /* Keep the fixed scroll-to-top control clear of the last page link. */
+  nav.pagination {
+    margin-bottom: 44px;
   }
 }
 

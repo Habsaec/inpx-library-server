@@ -34,6 +34,8 @@ in `docs/agents/<topic>.md` plus one row in the table below.
 
 ## Unified ecosystem (server + Android reader)
 
+Web, Lite and Android pagination open the page input from the total page count. The current page is a separate highlighted number. Navigation uses the existing pagination contract.
+
 Web and Android use GET/POST /api/ereader-email and POST /api/send-to-ereader/:id. Only accepted attachments enter the personal sent list in GET /api/reading-stats/year. See docs/agents/conversion-delivery.md.
 
 Android password and QR login use independent sessions. No device management UI or per-account device limit. Keep logout and existing tokens compatible (docs/agents/auth.md).
@@ -63,7 +65,7 @@ Selection dictionary and spoiler-safe previous mentions share public/reader-shar
 
 Book-scoped bookmark and annotation mutations require the matching book id. An already absent row returns 404, which both clients treat as a completed deletion.
 
-Shelf INPX export (`GET /api/shelves/:id/export-inpx`) is paired: Web `/shelves` and `/shelves/:id` buttons plus Android `fetchShelfInpxExport` + `ShelfCard`/`LibraryCollections`/open-shelf actions; see `docs/agents/shelves-collections.md`. Magic-byte format sniffing, `.fbd` sidecars, `overwrite_fb2_info`, `download_filename_template` and `metabib` indexing are server/admin-only features (no Android client changes required).
+Shelf INPX export (`GET /api/shelves/:id/export-inpx`) is paired: Web `/shelves` and `/shelves/:id` buttons plus Android `fetchShelfInpxExport` (streams to the configured folder via BookStorage) + `ShelfCard`/`LibraryCollections`/open-shelf actions; see `docs/agents/shelves-collections.md`. Magic-byte format sniffing, `.fbd` sidecars, `overwrite_fb2_info`, `download_filename_template` and `metabib` indexing are server/admin-only features (no Android client changes required).
 
 TTS player/voice selection and speech errors are shared by web and Android in `public/reader-shared/reader-tts.js`. Android screen-off playback, media volume keys and foreground-service lifecycle are native-only; see `docs/agents/android-app.md`. These require no server API.
 
@@ -446,3 +448,5 @@ Production startup uses **`runtime\node.exe`** (Node 24) via `start-server.cmd` 
 ### Recovering work
 
 Before assuming work is lost, check: `git branch -a`, `git stash list`, `git reflog`, and uncommitted files on `master`.
+
+Web /library/read and Android MyBooksTab group finished books by series by default. Modes are series, author, date (month from /api/library/read items[].readAt) and all (flat). ProfileYearReview and web year/all-time reviews show collapsed series with counts and individually linked volumes using /api/reading-stats/year covers[].series and seriesNo. The preview includes up to 60 books. Missing series go in a separate group.

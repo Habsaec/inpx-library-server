@@ -28,7 +28,12 @@ test('year review: totals, months, first / last, favourite, other years', () => 
   read.run('yr-user', 'yr-old', '2023-05-01 10:00:00');
   db.prepare('INSERT OR REPLACE INTO book_ratings (username, book_id, rating) VALUES (?, ?, ?)').run('yr-user', 'yr-2', 5);
 
+  db.exec("UPDATE books SET series = 'Cycle', series_no = CASE id WHEN 'yr-1' THEN '10' ELSE '2' END WHERE id IN ('yr-1','yr-2')");
   const r = getUserYearReview('yr-user', 2025);
+  const groups = renderYearReviewBody(r).split('<section class="read-year"')[1].split('</section>')[0];
+  assert.equal((groups.match(/<details class="read-group">/g) || []).length, 2);
+  assert.ok(groups.includes('Cycle') && groups.includes('Beta') && groups.indexOf('Beta') < groups.indexOf('Alpha'));
+  assert.equal((groups.match(/class="read-year-book"/g) || []).length, 3);
   assert.equal(r.total, 3);
   assert.equal(r.byMonth[1], 2);
   assert.equal(r.byMonth[6], 1);

@@ -208,10 +208,10 @@ test('lite pagination keeps exactly one q in every page link', () => {
     user: null,
   });
   for (const html of [catalog, browse]) {
-    const hrefs = [...html.matchAll(/class="page-link[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
+    const hrefs = [...html.matchAll(/<a class="page-link[^"]*"[^>]* href="([^"]+)"/g)].map((m) => m[1].replaceAll('&amp;', '&'));
     assert.ok(hrefs.length > 0, 'pager rendered');
     for (const href of hrefs) {
-      assert.equal((href.match(/[?&]q=/g) || []).length, 1, `one q in ${href}`);
+      assert.deepEqual(new URL(href, 'http://localhost').searchParams.getAll('q'), ['а'], `one q in ${href}`);
     }
   }
 });

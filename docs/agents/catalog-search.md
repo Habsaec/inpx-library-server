@@ -1,5 +1,7 @@
 # Catalog, search and facets
 
+In web, Lite and Android pagination, the page count opens a compact jump form. OK or Enter submits the page number while preserving filters and sorting. Keep the current page highlighted separately. Narrow layouts reduce the number of shortcuts to fit.
+
 Part of the INPX Library Server agent spec. The rules every task must obey are in
 [`AGENTS.md`](../../AGENTS.md); this file is the detailed reference of one subsystem.
 Read it before changing that area and update it in the same commit as the code.

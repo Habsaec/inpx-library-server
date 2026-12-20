@@ -85,3 +85,5 @@ A changed index pass invalidates query totals, pages, book details and rendered 
 
 - Each runtime.log and index.log queue accepts up to 8 MiB of pending UTF-8 bytes per file. Reject an entire line if it would exceed the limit. The current write is separate from the waiting batch.
 - Plain catalog browse (`!query.trim()`) flips second-half pages (`offset > total / 2` with an exact fresh `total`) to walk the same ordering index backwards (`reverseOrderSql` + JS `.reverse()`, or empty for `offset >= total`), and deep pages (`offset >= 2400`) in `/catalog` and `/api/catalog` warm via `warmBrowsePage` on the query worker so middle-catalog offsets never block the event loop; regression `test/catalog-deep-page-tail-flip.test.js`.
+
+Large shelves use getBooksByIds in batches of at most 900 IDs to bound the SQL parameters for books, series and cover tones.

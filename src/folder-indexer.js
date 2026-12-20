@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
+import { makeFolderBookId as makeBookId } from './folder-book-id.js';
 import unzipper from 'unzipper';
 import { listArchiveFiles, readArchiveEntryBuffer } from './archives.js';
 import { parseEnvTimeoutMs, promiseWithTimeout } from './utils/async-timeout.js';
@@ -210,10 +210,6 @@ function createAttentionCollector() {
       };
     }
   };
-}
-
-function makeBookId(sourceId, relativePath) {
-  return crypto.createHash('sha256').update(`${sourceId}:${relativePath}`).digest('hex').slice(0, 32);
 }
 
 /** Рекурсивный обход дерева; уступки циклу событий — иначе на больших зеркалах (Флибуста) HTTP «висит» минутами. */
@@ -720,16 +716,7 @@ function parseMobiMetadata(buf) {
 }
 
 function parseFb2FromBuffer(raw) {
-  const head = raw.slice(0, 200).toString('latin1');
-  const encMatch = head.match(/encoding\s*=\s*["']([^"']+)["']/i);
-  const declared = (encMatch?.[1] || 'utf-8').toLowerCase().replace(/\s/g, '');
-  let content;
-  if (declared === 'windows-1251' || declared === 'cp1251' || declared === 'win-1251') {
-    content = iconv.decode(raw, 'win1251');
-  } else {
-    content = raw.toString('utf8');
-  }
-  return parseFb2Metadata(content);
+  return parseFb2Metadata(decodeXmlBuffer(raw));
 }
 
 /**

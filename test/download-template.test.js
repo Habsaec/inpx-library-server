@@ -80,7 +80,9 @@ test('segments are sanitized: forbidden Windows chars, controls, reserved names,
   assert.ok(!/[<>:"|?*\u0000-\u001f]/.test(out));
   assert.equal(out, 'a_b_c_d_e_f_g_h i');
   assert.equal(sanitizeTemplateSegment('CON'), 'CON_');
-  assert.equal(sanitizeTemplateSegment('nul.txt'), 'nul.txt_');
+  assert.equal(sanitizeTemplateSegment('CON.fb2'), 'CON_.fb2');
+  assert.doesNotThrow(() => encodeURIComponent(sanitizeTemplateSegment('a'.repeat(115) + '📖.fb2')));
+  assert.equal(sanitizeTemplateSegment('nul.txt'), 'nul_.txt');
   assert.equal(sanitizeTemplateSegment('LPT1'), 'LPT1_');
   assert.equal(sanitizeTemplateSegment('  trailing. . '), 'trailing');
   assert.equal(sanitizeTemplateSegment('..'), '');
@@ -100,6 +102,7 @@ test('uniqueTemplateArchivePath deduplicates collisions with (2), (3) while pres
   assert.equal(uniqueTemplateArchivePath(used, 'Shelf/Book.fb2'), 'Shelf/Book (3).fb2');
   assert.equal(uniqueTemplateArchivePath(used, 'Book.fb2'), 'Book.fb2');
   assert.equal(uniqueTemplateArchivePath(used, 'Book.fb2'), 'Book (2).fb2');
+  assert.equal(uniqueTemplateArchivePath(used, 'shelf/BOOK.fb2'), 'shelf/BOOK (4).fb2');
   const occupied = new Set(['d/Book (2).fb2']);
   assert.equal(uniqueTemplateArchivePath(occupied, 'd/Book.fb2'), 'd/Book.fb2');
   assert.equal(uniqueTemplateArchivePath(occupied, 'd/Book.fb2'), 'd/Book (3).fb2');

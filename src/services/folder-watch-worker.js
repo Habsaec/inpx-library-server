@@ -12,7 +12,7 @@ import path from 'node:path';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 const BOOK_EXTENSIONS = new Set([
-  'fb2', 'fbz', 'epub', 'mobi', 'azw3', 'zip', '7z', 'pdf', 'djvu', 'djv', 'cbz', 'cbr', 'cb7', 'txt', 'rtf', 'docx', 'opf'
+  'fb2', 'fbz', 'epub', 'mobi', 'azw3', 'zip', '7z', 'pdf', 'djvu', 'djv', 'cbz', 'cbr', 'cb7', 'txt', 'rtf', 'docx', 'opf', 'fbd'
 ]);
 const COVER_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp']);
 /* Extensions that stay irrelevant when a missing path cannot be stat'ed (e.g. its deletion event). */

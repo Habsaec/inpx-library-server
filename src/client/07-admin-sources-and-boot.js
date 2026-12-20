@@ -2128,48 +2128,40 @@ function initAppPairingUi() {
   });
 }
 
-document.querySelectorAll('.page-jump').forEach((form) => {
+document.querySelectorAll('.page-picker').forEach((picker) => {
+  const form = picker.querySelector('.page-jump');
   const input = form.querySelector('.page-jump-input');
-  if (!input) return;
-  // The whole number is selected on focus: typing replaces it and Backspace clears it, wherever the click put the
-  // caret (a click on the left of the centred digits left it before them, so Backspace deleted nothing).
-  let mouseFocus = false;
-  input.addEventListener('mousedown', () => {
-    mouseFocus = document.activeElement !== input;
-  });
-  const selectAll = () => {
-    try { input.select(); } catch { /* ignore */ }
+  const summary = picker.querySelector('summary');
+  const close = () => {
+    picker.open = false;
+    summary.focus({ preventScroll: true });
   };
-  input.addEventListener('focus', () => {
-    selectAll();
-    setTimeout(selectAll, 0); // after the click has placed its caret
+  picker.addEventListener('toggle', () => {
+    if (!picker.open) return;
+    const rect = summary.getBoundingClientRect();
+    const bottom = document.querySelector('.bottom-nav')?.getBoundingClientRect();
+    const limit = bottom?.height ? bottom.top : window.innerHeight;
+    picker.classList.toggle('page-picker-up', rect.bottom + form.offsetHeight + 12 > limit && rect.top > form.offsetHeight);
+    input.value = input.dataset.page;
+    input.focus({ preventScroll: true });
+    input.select();
   });
-  input.addEventListener('mouseup', (event) => {
-    if (!mouseFocus) return;
-    mouseFocus = false;
-    event.preventDefault(); // keep the selection the click would drop
+  document.addEventListener('click', (event) => {
+    if (picker.open && !picker.contains(event.target)) picker.open = false;
   });
-  // Digits only; clamp to 1…last page; an empty field restores the current page instead of submitting.
+  picker.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && picker.open) close();
+  });
   form.addEventListener('submit', (event) => {
-    const max = Number(input.dataset.max) || Infinity;
-    const current = input.dataset.page || '1';
-    const digits = String(input.value || '').replace(/\D/g, '');
-    if (!digits) {
+    if (!input.value) {
       event.preventDefault();
-      input.value = current;
-      input.select();
+      input.focus();
       return;
     }
-    input.value = String(Math.min(max, Math.max(1, Number(digits))));
-    if (input.value === current) {
+    input.value = String(Math.min(Number(input.dataset.max), Math.max(1, Number(input.value))));
+    if (input.value === input.dataset.page) {
       event.preventDefault();
-      input.blur();
-    }
-  });
-  input.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      input.value = input.dataset.page || input.value;
-      input.blur();
+      close();
     }
   });
 });

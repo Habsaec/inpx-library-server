@@ -4,6 +4,7 @@
  * Файл читается построчно через readline; в памяти держится только текущий батч.
  */
 import fs from 'node:fs';
+import Database from 'better-sqlite3';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import readline from 'node:readline';
@@ -171,7 +172,8 @@ export async function* iterateMetabibLines(filePath) {
       'Unsupported metabib source format; expected .jsonl, .jsonl.gz, .jsonl.zst or .zip with .jsonl inside'
     );
   }
-  let stream = fs.createReadStream(filePath);
+  const input = fs.createReadStream(filePath);
+  let stream = input;
   if (lower.endsWith('.gz')) {
     stream = stream.pipe(zlib.createGunzip());
   } else if (lower.endsWith('.zst')) {
@@ -184,23 +186,15 @@ export async function* iterateMetabibLines(filePath) {
     }
     stream = stream.pipe(zlib.createZstdDecompress());
   }
+  if (stream !== input) input.on('error', (err) => stream.destroy(err));
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
   try {
     for await (const line of rl) yield line;
   } finally {
     rl.close();
+    input.destroy();
     try { stream.destroy(); } catch { /* ignore */ }
   }
-}
-
-function deleteBooksForSource(sourceId) {
-  runWithForeignKeysOff(() => db.transaction(() => {
-    const idsSql = '(SELECT id FROM books WHERE source_id = ?)';
-    for (const table of ['book_details_cache', 'book_reviews', 'book_authors', 'book_series', 'book_genres', 'book_files']) {
-      try { db.prepare(`DELETE FROM ${table} WHERE book_id IN ${idsSql}`).run(sourceId); } catch { /* optional table */ }
-    }
-    db.prepare('DELETE FROM books WHERE source_id = ?').run(sourceId);
-  })());
 }
 
 function deleteBooksByIds(sourceId, ids) {
@@ -266,30 +260,28 @@ export async function indexMetabib(source, { incremental = true, onProgress = nu
   const sourceLabel = source.name || `metabib #${source.id}`;
   const label = path.basename(filePath);
   beginExclusiveOperation('indexing');
-  let seenTable = null;
+  let staging;
+  const seenTable = `_metabib_seen_${Number(source.id)}`;
   try {
     logSystemEvent('info', 'index', 'metabib index started', {
       sourceId: source.id, name: sourceLabel, path: filePath, incremental: !fullReplace, fingerprint
     });
-    if (fullReplace) {
-      const previousIds = db.prepare('SELECT id FROM books WHERE source_id = ?').all(source.id).map((r) => r.id);
-      stashUserDataRefsForSource(source.id);
-      deleteBooksForSource(source.id);
-      if (previousIds.length) invalidateCoverThumbCachesMany(previousIds);
-      await new Promise((resolve) => setImmediate(resolve));
-    } else {
-      seenTable = `_metabib_seen_${Number(source.id)}`;
-      db.exec(`CREATE TEMP TABLE IF NOT EXISTS ${seenTable} (id TEXT PRIMARY KEY); DELETE FROM ${seenTable};`);
-    }
+    // Validate the entire input (including compressed stream trailers) before touching live rows.
+    // The main connection uses temp_store=MEMORY. Keep bulky payloads in a disposable disk database.
+    staging = new Database('');
+    staging.exec('CREATE TABLE staged (id TEXT PRIMARY KEY, payload TEXT); BEGIN');
+    const stage = staging.prepare('INSERT OR REPLACE INTO staged(id, payload) VALUES (?, ?)');
+    db.exec(`CREATE TEMP TABLE ${seenTable} (id TEXT PRIMARY KEY)`);
+    const seen = db.prepare(`INSERT OR IGNORE INTO ${seenTable}(id) VALUES (?)`);
     const writer = prepareBookCatalogWriter();
     const existingStmt = db.prepare('SELECT 1 FROM books WHERE id = ? LIMIT 1');
     const deleteDetailsStmt = db.prepare('DELETE FROM book_details_cache WHERE book_id = ?');
-    const seenInsert = seenTable ? db.prepare(`INSERT OR IGNORE INTO ${seenTable}(id) VALUES (?)`) : null;
     const suppressedIds = getSuppressedBookIds();
     let batch = [];
     let lineNumber = 0;
     let lastProgress = Date.now();
 
+    const changedIds = [];
     const flush = () => {
       if (!batch.length) return;
       const rows = batch;
@@ -298,7 +290,10 @@ export async function indexMetabib(source, { incremental = true, onProgress = nu
         for (const row of rows) {
           row.sourceId = source.id;
           const existed = Boolean(existingStmt.get(row.id));
-          if (!fullReplace && existed) deleteDetailsStmt.run(row.id);
+          if (existed) {
+            changedIds.push(row.id);
+            deleteDetailsStmt.run(row.id);
+          }
           writer.upsertBook(row);
           writer.unlinkAuthors(row.id);
           writer.unlinkSeries(row.id);
@@ -320,7 +315,7 @@ export async function indexMetabib(source, { incremental = true, onProgress = nu
         onProgress?.({
           processed: lineNumber,
           total: 0,
-          imported: diagnostics.importedRows,
+          imported: diagnostics.parsedRows,
           currentArchive: `${sourceLabel}: ${label} — строк ${lineNumber}`
         });
       }
@@ -355,32 +350,47 @@ export async function indexMetabib(source, { incremental = true, onProgress = nu
         continue;
       }
       diagnostics.parsedRows += 1;
-      const row = enrichBookRow(mapped.row);
+      const row = mapped.row;
       if (row.deleted) diagnostics.deletedRows += 1;
-      if (seenInsert) seenInsert.run(row.id);
+      seen.run(row.id);
       if (suppressedIds.has(row.id)) {
         diagnostics.suppressedRows += 1;
         continue;
       }
-      batch.push(row);
-      if (batch.length >= METABIB_BATCH_SIZE) {
-        flush();
-        await new Promise((resolve) => setImmediate(resolve));
-        throwIfCancelled();
-      }
+      stage.run(row.id, JSON.stringify(row));
       if (Date.now() - lastProgress > 500) {
         lastProgress = Date.now();
         onProgress?.({
           processed: lineNumber,
           total: 0,
-          imported: diagnostics.importedRows,
-          currentArchive: `${sourceLabel}: ${label} — импорт ~${diagnostics.importedRows}`
+          imported: diagnostics.parsedRows,
+          currentArchive: `${sourceLabel}: ${label} — проверено ${diagnostics.parsedRows}`
         });
       }
     }
-    flush();
+    throwIfCancelled();
+    if (!diagnostics.parsedRows && (diagnostics.invalidLines ||
+        db.prepare('SELECT 1 FROM books WHERE source_id = ? LIMIT 1').get(source.id))) {
+      throw metabibError('METABIB_EMPTY', 'Metabib source contains no valid records');
+    }
+    staging.exec('COMMIT');
+    setMeta(fingerprintKey, '');
+    const staged = staging.prepare('SELECT rowid, payload FROM staged WHERE rowid > ? ORDER BY rowid LIMIT ?');
+    let cursor = 0;
+    for (;;) {
+      throwIfCancelled();
+      await waitIfPaused();
+      const rows = staged.all(cursor, METABIB_BATCH_SIZE);
+      if (!rows.length) break;
+      batch = rows.map(({ payload }) => enrichBookRow(JSON.parse(payload)));
+      flush();
+      cursor = rows.at(-1).rowid;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
 
-    if (seenTable) {
+    if (changedIds.length) await invalidateCoverThumbCachesMany(changedIds);
+    // A malformed line could be the only reference to an existing book.
+    if (!diagnostics.invalidLines) {
       const staleIds = db.prepare(
         `SELECT id FROM books WHERE source_id = ? AND id NOT IN (SELECT id FROM ${seenTable})`
       ).all(source.id).map((row) => row.id);
@@ -411,9 +421,8 @@ export async function indexMetabib(source, { incremental = true, onProgress = nu
       diagnostics
     };
   } finally {
-    if (seenTable) {
-      try { db.exec(`DROP TABLE IF EXISTS temp.${seenTable}`); } catch { /* ignore */ }
-    }
+    staging?.close();
+    try { db.exec(`DROP TABLE IF EXISTS temp.${seenTable}`); } catch { /* ignore */ }
     endExclusiveOperation('indexing');
   }
 }

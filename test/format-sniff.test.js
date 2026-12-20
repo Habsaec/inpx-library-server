@@ -167,6 +167,11 @@ test('folder indexing and reading use real magic bytes for misnamed FB2 and EPUB
   const utf8Fb2 = Buffer.from(fb2('FB2 без расширения'), 'utf8');
   fs.writeFileSync(path.join(folder, 'wrong.bin'), cp1251Fb2);
   fs.writeFileSync(path.join(folder, 'noext'), utf8Fb2);
+  fs.writeFileSync(path.join(folder, 'noext.fb2'), fb2('Sibling'));
+  for (const endian of ['le', 'be']) {
+    const raw = Buffer.from('\uFEFF' + fb2('UTF16-' + endian, 'utf-16'), 'utf16le');
+    fs.writeFileSync(path.join(folder, endian + '.bin'), endian === 'le' ? raw : raw.swap16());
+  }
   const epubBuffer = buildZip([
     { name: 'mimetype', data: 'application/epub+zip' },
     { name: 'META-INF/container.xml', data: '<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>' },
@@ -179,9 +184,21 @@ test('folder indexing and reading use real magic bytes for misnamed FB2 and EPUB
   try {
     await indexFolder(source, { incremental: false });
     const books = db.prepare('SELECT id, title, ext, file_name AS fileName FROM books WHERE source_id = ? ORDER BY ext, title').all(source.id);
+    const plain = getBookById(books.find((b) => b.title === 'FB2 без расширения').id);
+    assert.deepEqual(await readBookBuffer(plain), utf8Fb2);
+    fs.unlinkSync(path.join(folder, 'noext'));
+    await assert.rejects(readBookBuffer(plain), { code: 'BOOK_FILE_MISSING' });
+    for (const endian of ['le', 'be']) {
+      const row = books.find((b) => b.fileName === endian + '.bin');
+      assert.equal(row.title, 'UTF16-' + endian);
+      assert.ok((await readBookXml(getBookById(row.id))).includes(row.title));
+    }
     assert.deepEqual(books.map((b) => [b.ext, b.title]), [
       ['epub', 'EPUB как ZIP'],
       ['fb2', 'FB2 без расширения'],
+      ['fb2', 'Sibling'],
+      ['fb2', 'UTF16-be'],
+      ['fb2', 'UTF16-le'],
       ['fb2', 'Подменённый FB2']
     ]);
     // The original on-disk names are preserved for path resolution; no .fbd/.jpg books leak.

@@ -52,6 +52,10 @@ test('GET /api/shelves/:id/export-inpx streams books.zip + valid .inpx that roun
   assert.equal(rows.length, 2);
   const originalBook = [...getBooksByIds(rows.map((r) => r.id)).values()].find((b) => b.title.includes('Первая'));
   assert.ok(originalBook);
+  // A shelf can exceed the SQLite host parameter limit.
+  const large = Array.from({ length: 33000 }, (_, i) => 'missing-' + i);
+  large.push(originalBook.id);
+  assert.equal(getBooksByIds(large).get(originalBook.id)?.id, originalBook.id);
   const shelfId = createShelf('admin', 'Моя полка');
   for (const row of rows) addBookToShelf(shelfId, row.id);
   // Missing on disk after indexing: export must skip it like batch ZIP.
@@ -156,7 +160,7 @@ test('streamShelfInpxExport splits large books into numbered volumes and updates
   const previousLimit = process.env.INPX_EXPORT_VOLUME_BYTES;
   process.env.INPX_EXPORT_VOLUME_BYTES = '100000';
   try {
-    fs.writeFileSync(path.join(dir, 'one.fb2'), sampleFb2('Volume One ' + 'A'.repeat(700)));
+    fs.writeFileSync(path.join(dir, 'one日本.fb2'), sampleFb2('Volume One ' + 'A'.repeat(700)));
     fs.writeFileSync(path.join(dir, 'two.fb2'), sampleFb2('Volume Two ' + 'B'.repeat(700)));
     await indexFolder(source, { incremental: false });
     const books = db.prepare('SELECT id FROM books WHERE source_id = ? ORDER BY title').all(source.id)
@@ -164,6 +168,8 @@ test('streamShelfInpxExport splits large books into numbered volumes and updates
     const chunks = [];
     const { Writable } = await import('node:stream');
     const output = new Writable({ write(chunk, _enc, cb) { chunks.push(Buffer.from(chunk)); cb(); } });
+    const broken = new Writable({ write(_chunk, _enc, cb) { cb(new Error('client disconnected')); } });
+    await assert.rejects(streamShelfInpxExport({ id: 1, name: 'Abort' }, books, broken), /client disconnected/);
     const result = await streamShelfInpxExport({ id: 1, name: 'Volumes' }, books, output);
     assert.equal(result.included, 2);
     assert.equal(result.volumes.length, 1, 'books fit into one volume under a large limit');

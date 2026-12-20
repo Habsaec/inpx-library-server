@@ -7,6 +7,16 @@ import { buildGenreFilterSql, buildCatalogExtraFilters } from './inpx-filters.js
 import { ADDED_AT_PRED } from './inpx-following.js';
 import { languageFilterClause } from './user-content-langs.js';
 
+// Only fetch the grouping fields until the requested page of groups is known.
+export function readGroupRows(username) {
+  if (!username) return [];
+  return db.prepare(`
+    SELECT b.id, b.title, b.authors, b.series, b.series_no AS seriesNo, rb.created_at AS readAt
+    FROM read_books rb JOIN active_books b ON b.id = rb.book_id
+    WHERE rb.username = ? ORDER BY rb.created_at DESC, b.id
+  `).all(username);
+}
+
 export function createInpxLibraryViewsStore({
   applyOrder,
   resolveBookAliasSort,
@@ -552,13 +562,13 @@ export function createInpxLibraryViewsStore({
         ? resolveBookAliasSort(sort, 'b', order)
         : applyOrder('rb.created_at DESC', order);
       const items = db.prepare(`
-        SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
+        SELECT rb.created_at AS readAt, b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
         FROM read_books rb
         JOIN active_books b ON b.id = rb.book_id
         WHERE rb.username = ?
-        ORDER BY ${orderBy}
+        ORDER BY ${orderBy}, b.id
         LIMIT ? OFFSET ?
-      `).all(normalizedUsername, pageSize, offset).map(mapBookListRow);
+      `).all(normalizedUsername, pageSize, offset).map(row => ({ ...mapBookListRow(row), readAt: row.readAt }));
       attachSeriesListsToBooks(items);
       return { total, items };
     }

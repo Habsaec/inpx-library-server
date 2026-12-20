@@ -32,7 +32,8 @@ import { mergedFb2CacheKey, readMergedFb2, storeMergedFb2, withMergedFb2Lock } f
 import { decodeXmlEntitiesOnce, normalizeCachedAnnotation, unwrapEscapedMarkup } from './html-sanitize.js';
 import { isCalibreBook, readCalibreBookDetails } from './calibre.js';
 import { isDocumentFormat } from './utils/book-format.js';
-import { readFolderBookSidecarDetails, parseDjvuMetadata } from './folder-sidecar-meta.js';
+import { makeFolderBookId } from './folder-book-id.js';
+import { decodeXmlBuffer as decodeFb2BufferToString, readFolderBookSidecarDetails, parseDjvuMetadata } from './folder-sidecar-meta.js';
 import { detectFormatFromBuffer } from './format-sniff.js';
 
 /** Кэш по корню источника: есть ли на диске covers|images (без обхода при каждой книге). */
@@ -228,6 +229,7 @@ function decodeFb2ForPatch(buffer) {
   }
   return {
     text,
+    encoding,
     encode(nextText) {
       let out;
       if (encoding === 'win1251') out = iconv.encode(nextText, 'win1251');
@@ -284,7 +286,7 @@ export function patchFb2TitleInfo(fb2Buffer, bookMeta) {
   const original = Buffer.isBuffer(fb2Buffer) ? fb2Buffer : Buffer.from(fb2Buffer ?? '');
   try {
     if (!original.length || !bookMeta || typeof bookMeta !== 'object') return original;
-    const { text, encode } = decodeFb2ForPatch(original);
+    const { text, encoding, encode } = decodeFb2ForPatch(original);
     const xml = text.replace(/^\uFEFF/, '');
     if (!isWellFormedXmlFragment(xml)) return original;
     const descMatch = /<(?:[\w.-]+:)?description\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?description\s*>/i.exec(xml);
@@ -353,8 +355,13 @@ export function patchFb2TitleInfo(fb2Buffer, bookMeta) {
       replacements.push(['annotation', `<annotation><p>${annotation}</p></annotation>`]);
     }
     if (!replacements.length) return original;
-    for (const [tag, replacement] of replacements) {
-      inner = replaceOrInsert(inner, tag, replacement);
+    const prefix = infoMatch[0].match(/^<([\w.-]+:)title-info\b/i)?.[1] || '';
+    for (const [tag, value] of replacements) {
+      // Only scan new metadata, never re-encode each character of the book body.
+      const replacement = encoding !== 'win1251' ? value : value.replace(/[^\x00-\x7f]/gu, (ch) =>
+        iconv.decode(iconv.encode(ch, 'win1251'), 'win1251') === ch ? ch : '&#' + ch.codePointAt(0) + ';');
+      const qualified = prefix ? replacement.replace(/<(\/?)(?=[a-z])/gi, (_, slash) => '<' + slash + prefix) : replacement;
+      inner = replaceOrInsert(inner, tag, qualified);
     }
     const next = `${xml.slice(0, innerStartAbs)}${inner}${xml.slice(innerEndAbs)}`;
     if (next === xml) return original;
@@ -419,7 +426,16 @@ function looseBookPathCandidates(root, book, extOverride = null) {
   const ext = extOverride || book?.ext || 'fb2';
   const fileName = String(book?.fileName || '');
   if (!resolvedRoot || !fileName) return [];
-  const names = [`${fileName}.${ext}`, fileName];
+  // The folder index stores the whole physical name for sniffed/misnamed files.
+  // Never substitute a sibling such as "book.fb2" for "book", even after deletion.
+  const canonical = `${fileName}.${ext}`;
+  let names = [canonical, fileName];
+  if (!extOverride && book?.id && book.sourceId && getSourceById(book.sourceId)?.type === 'folder') {
+    // IDs may have been created before a Windows/Linux migration.
+    const exact = makeFolderBookId(book.sourceId, fileName) === book.id ||
+      (fileName.includes('/') && makeFolderBookId(book.sourceId, fileName.replaceAll('/', '\\')) === book.id);
+    names = [exact ? fileName : canonical];
+  }
   const out = [];
   for (const name of names) {
     const candidate = path.resolve(resolvedRoot, name);
@@ -964,16 +980,6 @@ export async function readBookXml(book) {
     return decodeFb2BufferToString(await readFbzFb2Buffer(buffer));
   }
   return decodeFb2BufferToString(buffer);
-}
-
-function decodeFb2BufferToString(buffer) {
-  const head = buffer.slice(0, 200).toString('latin1');
-  const encMatch = head.match(/encoding\s*=\s*["']([^"']+)["']/i);
-  const declared = (encMatch?.[1] || 'utf-8').toLowerCase().replace(/\s/g, '');
-  if (declared === 'windows-1251' || declared === 'cp1251' || declared === 'win-1251') {
-    return new TextDecoder('windows-1251').decode(buffer);
-  }
-  return buffer.toString('utf8');
 }
 
 /**

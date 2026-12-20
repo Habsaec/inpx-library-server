@@ -2448,6 +2448,15 @@ export function getBookById(id) {
  */
 export function getBooksByIds(ids) {
   if (!ids || ids.length === 0) return new Map();
+  // Bound both this IN clause and the subsequent series and cover lookups.
+  const limit = 900;
+  if (ids.length > limit) {
+    const result = new Map();
+    for (let i = 0; i < ids.length; i += limit) {
+      for (const [id, book] of getBooksByIds(ids.slice(i, i + limit))) result.set(id, book);
+    }
+    return result;
+  }
   const placeholders = ids.map(() => '?').join(',');
   const rows = db.prepare(`
     SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.file_name AS fileName,

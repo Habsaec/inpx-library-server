@@ -79,6 +79,12 @@ test('patchFb2TitleInfo changes only fields present in bookMeta', () => {
   assert.equal(patchFb2TitleInfo(original, {}), original);
 });
 
+test('prefixed FB2 keeps its namespace and Unicode titles in Windows-1251', () => {
+  const xml = '<?xml version="1.0" encoding="windows-1251"?><f:FictionBook xmlns:f="urn:fb2"><f:description><f:title-info><f:book-title>Old</f:book-title></f:title-info></f:description></f:FictionBook>';
+  const patched = patchFb2TitleInfo(Buffer.from(xml), { title: 'Книга 日' });
+  assert.ok(iconv.decode(patched, 'win1251').includes('<f:book-title>Книга &#26085;</f:book-title>'));
+});
+
 test('patchFb2TitleInfo preserves Windows-1251 encoding and BOM', () => {
   const cp = iconv.encode(makeFb2({ encoding: 'windows-1251', title: 'Старое название' }), 'win1251');
   const patched = patchFb2TitleInfo(cp, {

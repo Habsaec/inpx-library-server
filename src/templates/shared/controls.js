@@ -4,7 +4,7 @@ import { BATCH_ZIP_MAX, TELEGRAM_BATCH_MAX } from '../../constants.js';
 import { downloadBookPath } from '../../utils/book-ref.js';
 import { getFollowingNewCount } from '../../inpx.js';
 import { effectiveContentLangs } from '../../user-content-langs.js';
-import { t, tp, getLocale, formatLocaleInt } from '../../i18n.js';
+import { t, tp, getLocale, countLabel, formatLocaleInt } from '../../i18n.js';
 import { escapeHtml, csrfHiddenField, canDownloadInUi, canSendToEmailInUi, canSendToTelegramInUi, safeDomIdPart, bookIdDataAttr } from './helpers.js';
 
 export function renderPagination(basePath, page, pageSize, total, query = '') {
@@ -22,30 +22,38 @@ export function renderPagination(basePath, page, pageSize, total, query = '') {
   const jumpHidden = [...jumpParams.entries()].map(([key, value]) =>
     `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`
   ).join('');
-  const pageNumbers = [];
-  const windowSize = 2;
-  for (let i = Math.max(1, page - windowSize); i <= Math.min(totalPages, page + windowSize); i++) {
-    pageNumbers.push(i);
+  const first = Math.max(1, Math.min(page - 2, totalPages - 5));
+  const links = [];
+  for (let p = first; p <= Math.min(totalPages, first + 5); p++) {
+    links.push(p === page
+      ? `<span class="page-link page-link-active" aria-current="page">${p}</span>`
+      : `<a class="page-link page-number${Math.abs(p - page) > 1 ? ' page-distant' : ''}" href="${escapeHtml(pageHref(p))}">${p}</a>`);
   }
-  if (pageNumbers[0] > 1) {
-    if (pageNumbers[0] > 2) pageNumbers.unshift('...');
-    pageNumbers.unshift(1);
-  }
-  if (pageNumbers[pageNumbers.length - 1] < totalPages) {
-    if (pageNumbers[pageNumbers.length - 1] < totalPages - 1) pageNumbers.push('...');
-    pageNumbers.push(totalPages);
-  }
-  const jumpField = `<form class="page-jump" method="get" action="${escapeHtml(jumpPath || '/')}">${jumpHidden}<input class="page-jump-input" type="text" name="page" value="${page}" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="go" data-page="${page}" data-max="${totalPages}" title="${escapeHtml(tp('pagination.jumpHint', { max: totalPages }))}" aria-label="${escapeHtml(t('pagination.page'))}" aria-current="page" style="width:${Math.max(4, String(totalPages).length + 2)}ch"></form>`;
+  const arrow = (p, key, symbol, rel = '') => {
+    const attrs = `class="page-link page-arrow${rel ? '' : ' page-edge'}" aria-label="${escapeHtml(t('pagination.' + key))}"`;
+    return p === page || p < 1 || p > totalPages
+      ? `<span ${attrs} aria-disabled="true">${symbol}</span>`
+      : `<a ${attrs}${rel ? ' rel="' + rel + '"' : ''} href="${escapeHtml(pageHref(p))}">${symbol}</a>`;
+  };
   return `
-    <nav class="pagination" style="margin-top:20px;" aria-label="${escapeHtml(t('pagination.label'))}">
-      ${page > 1 ? `<a class="page-link page-link-prev" rel="prev" href="${pageHref(page - 1)}" aria-label="${escapeHtml(t('pagination.prev'))}">${escapeHtml(t('pagination.prev'))}</a>` : ''}
-      ${pageNumbers.map((p) => p === '...'
-    ? '<span class="page-ellipsis muted">…</span>'
-    : p === page
-      ? jumpField
-      : `<a class="page-link" href="${pageHref(p)}">${p}</a>`
-  ).join('')}
-      ${page < totalPages ? `<a class="page-link page-link-next" rel="next" href="${pageHref(page + 1)}" aria-label="${escapeHtml(t('pagination.next'))}">${escapeHtml(t('pagination.next'))}</a>` : ''}
+    <nav class="pagination page-nav" aria-label="${escapeHtml(t('pagination.label'))}">
+      <details class="page-picker">
+        <summary class="page-link" title="${escapeHtml(t('pagination.jump'))}">${escapeHtml(countLabel('page', totalPages))}</summary>
+        <form class="page-jump" method="get" action="${escapeHtml(jumpPath || '/')}">
+          ${jumpHidden}
+          <label>${escapeHtml(t('pagination.jump'))}
+            <input class="page-jump-input" type="text" name="page" value="${page}" inputmode="numeric"
+              pattern="[0-9]*" autocomplete="off" enterkeyhint="go" data-page="${page}" data-max="${totalPages}"
+              title="${escapeHtml(tp('pagination.jumpHint', { max: totalPages }))}" aria-label="${escapeHtml(t('pagination.page'))}">
+          </label>
+          <button type="submit" class="page-link">OK</button>
+        </form>
+      </details>
+      ${arrow(1, 'first', '«')}
+      ${arrow(page - 1, 'prev', '‹', 'prev')}
+      ${links.join('')}
+      ${arrow(page + 1, 'next', '›', 'next')}
+      ${arrow(totalPages, 'last', '»')}
     </nav>`;
 }
 
