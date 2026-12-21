@@ -98,7 +98,7 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
   }));
 
   app.post('/admin/conversion', requireAdminWeb, asyncHandler(async (req, res) => {
-    const back = (q) => res.redirect(`/admin/conversion?${q}`);
+    const back = (q) => res.redirect(`/admin/conversion?${q}#converter`);
     if (req.body.reset === '1') {
       setSetting('fb2cng_options', '');
       gcVignetteImages({}).catch(() => {});
@@ -184,25 +184,25 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
   app.post('/admin/conversion/fbc-check', requireAdminWeb, asyncHandler(async (req, res) => {
     try {
       const info = await checkLatestFbc({ force: true });
-      res.redirect('/admin/conversion?flash=' + encodeURIComponent(tp('admin.conv.fbc.checked', { version: info.version })));
+      res.redirect('/admin/conversion?flash=' + encodeURIComponent(tp('admin.conv.fbc.checked', { version: info.version })) + '#converter');
     } catch (error) {
-      res.redirect('/admin/conversion?conversionError=' + encodeURIComponent(String(error.message || error).slice(0, 300)));
+      res.redirect('/admin/conversion?conversionError=' + encodeURIComponent(String(error.message || error).slice(0, 300)) + '#converter');
     }
   }));
 
   app.post('/admin/conversion/fbc-update', requireAdminWeb, asyncHandler(async (req, res) => {
     if (process.env.FB2CNG_PATH) {
-      return res.redirect('/admin/conversion?conversionError=' + encodeURIComponent(t('admin.conv.fbc.envLocked')));
+      return res.redirect('/admin/conversion?conversionError=' + encodeURIComponent(t('admin.conv.fbc.envLocked')) + '#converter');
     }
     try {
       const previous = getFb2cngVersion();
       const result = await installLatestFbc({ validateConfigFor: (version) => writeCurrentConfigForCheck(null, version), previousVersion: previous });
       resetFb2cngVersionCache();
       logSystemEvent('info', 'admin', 'fbc updated', { admin: req.user.username, from: previous || '-', to: result.version });
-      res.redirect('/admin/conversion?flash=' + encodeURIComponent(tp('admin.conv.fbc.updated', { version: result.version })));
+      res.redirect('/admin/conversion?flash=' + encodeURIComponent(tp('admin.conv.fbc.updated', { version: result.version })) + '#converter');
     } catch (error) {
       logSystemEvent('warn', 'admin', 'fbc update failed', { admin: req.user.username, message: String(error.message || error).slice(0, 300) });
-      res.redirect('/admin/conversion?conversionError=' + encodeURIComponent(String(error.message || error).slice(0, 300)));
+      res.redirect('/admin/conversion?conversionError=' + encodeURIComponent(String(error.message || error).slice(0, 300)) + '#converter');
     }
   }));
 
@@ -211,9 +211,9 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
       await resetInstalledFbc();
       resetFb2cngVersionCache();
       logSystemEvent('info', 'admin', 'fbc reset to bundled', { admin: req.user.username, bin: getFb2cngBinaryPath() });
-      res.redirect('/admin/conversion?flash=' + encodeURIComponent(t('admin.conv.fbc.resetDone')));
+      res.redirect('/admin/conversion?flash=' + encodeURIComponent(t('admin.conv.fbc.resetDone')) + '#converter');
     } catch (error) {
-      res.redirect('/admin/conversion?conversionError=' + encodeURIComponent(String(error.message || error).slice(0, 300)));
+      res.redirect('/admin/conversion?conversionError=' + encodeURIComponent(String(error.message || error).slice(0, 300)) + '#converter');
     }
   }));
 
@@ -244,7 +244,7 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
       fb2WebpMode,
       overwriteFb2Info
     });
-    res.redirect('/admin/conversion?flash=' + encodeURIComponent(t('admin.conv.deliverySaved')));
+    res.redirect('/admin/conversion?flash=' + encodeURIComponent(t('admin.conv.deliverySaved')) + '#delivery');
   });
 
   app.post('/admin/content', requireAdminWeb, asyncHandler(async (req, res) => {

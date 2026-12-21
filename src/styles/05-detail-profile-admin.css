@@ -922,7 +922,8 @@
 
 .admin-user-row-summary::after {
   content: '\25BE';
-  margin-left: auto;
+  margin-left: 8px;
+  flex-shrink: 0;
   color: var(--muted);
   transform: rotate(-90deg);
   transition: transform 0.18s ease;
@@ -1114,7 +1115,8 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: min(520px, 60vh);
+  max-height: calc(100dvh - 280px);
+  min-height: 420px;
   overflow-y: auto;
   margin: 0;
   padding: 6px;

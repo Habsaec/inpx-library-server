@@ -137,15 +137,14 @@ function renderEventsListInnerHtml(events) {
   const rows = list.map((event) => {
     const err = event.level === 'error';
     const fresh = event.id === freshestId;
-    return `<div class="admin-events-row table-row ${err ? 'event-error' : ''} ${fresh ? 'event-fresh' : ''}">
-            <div>
-              <span class="event-level-badge ${levelBadgeCls(event.level)}">${escapeHtml(String(event.level || '').toUpperCase())}</span>
-              <span class="admin-event-category">${escapeHtml(String(event.category || ''))}</span>
+    const iso = normalizeIsoUtcTimestamp(event.createdAt);
+    return `<div class="admin-events-row admin-events-grid-row ${err ? 'event-error' : ''} ${fresh ? 'event-fresh' : ''}">
+            <time class="admin-event-time muted" data-admin-local="datetime" datetime="${escapeHtml(iso)}">${escapeHtml(formatEventCreatedAt(event.createdAt))}</time>
+            <span class="event-level-badge ${levelBadgeCls(event.level)}">${escapeHtml(String(event.level || '').toUpperCase())}</span>
+            <span class="admin-event-category">${escapeHtml(String(event.category || ''))}</span>
+            <div class="admin-event-body">
               <span class="admin-events-message">${escapeHtml(String(event.message || ''))}</span>
-              <div class="admin-event-meta">
-                <span class="muted">${escapeHtml(formatEventCreatedAt(event.createdAt))}</span>
-                ${event.details ? `<span class="muted">${formatEventDetails(event.details)}</span>` : ''}
-              </div>
+              ${event.details ? `<div class="admin-event-meta"><span class="muted">${formatEventDetails(event.details)}</span></div>` : ''}
             </div>
           </div>`;
   }).join('');
@@ -1090,7 +1089,14 @@ function attachAdminTabs() {
       }
     };
     const fromHash = decodeURIComponent((location.hash || '').slice(1));
-    let initial = ids.includes(fromHash) ? fromHash : '';
+    const forced = nav.getAttribute('data-admin-tab-force') || '';
+    let initial = ids.includes(fromHash) ? fromHash : (ids.includes(forced) ? forced : '');
+    if (!initial && group === 'users' && location.pathname === '/admin/users') {
+      const qs = new URLSearchParams(location.search || '');
+      if (['selected', 'statsLogUser', 'statsLogPage', 'section', 'bookTab', 'q', 'role', 'status'].some((k) => qs.has(k))) {
+        initial = 'users';
+      }
+    }
     if (!initial) {
       try { initial = sessionStorage.getItem(storeKey) || ''; } catch { initial = ''; }
     }

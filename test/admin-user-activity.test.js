@@ -101,31 +101,47 @@ test('admin user activity shows sign-in and active reading, read and downloaded 
   assert.equal(limited.read[0].id, 'stats-xss');
   assert.equal(limited.stats.readBooksCount, 2, 'counts still describe the whole list');
 
-  const html = renderAdminUsers({
+  const usersList = listUsers();
+  const baseArgs = {
     user: { username: 'admin', role: 'admin' },
     stats: {},
     indexStatus: {},
-    users: listUsers().map((account) => account.username === username
-      ? { ...account, activityDetail: detail, activityLog: getUserActivityLog(username) }
-      : account),
+    users: usersList,
+    selectedUsername: username,
+    selectedActivityDetail: detail,
+    selectedActivityLog: getUserActivityLog(username),
     csrfToken: 'test-token'
-  });
-  assert.match(html, /data-admin-tab="stats"/);
-  assert.match(html, /data-admin-tab-panel="stats"/);
-  assert.ok(html.includes('data-admin-user-activity="activity_user"'));
-  assert.ok(html.includes('<details class="admin-user-row"'));
-  assert.ok(html.includes('admin-user-activity-log-activity_user'));
-  assert.ok(html.includes('data-user-activity-log'));
+  };
+  const activityHtml = renderAdminUsers({ ...baseArgs, explicitSelected: true, selectedSection: 'activity' });
+  assert.match(activityHtml, /data-admin-tab="users"/);
+  assert.match(activityHtml, /data-admin-tab="access"/);
+  assert.match(activityHtml, /data-admin-tab="sso"/);
+  assert.doesNotMatch(activityHtml, /data-admin-tab="stats"/);
+  assert.ok(activityHtml.includes('admin-users-pane is-user-selected'));
+  assert.ok(activityHtml.includes('admin-mobile-back-bar'));
+  assert.ok(activityHtml.includes('data-admin-user-jump'));
+  assert.ok(activityHtml.includes('data-admin-user-activity="activity_user"'));
+  assert.ok(activityHtml.includes('admin-split-workspace'));
+  assert.ok(activityHtml.includes('admin-user-list-item is-active'));
+  assert.ok(activityHtml.includes('admin-user-activity-log-activity_user'));
+  assert.ok(activityHtml.includes('data-user-activity-log'));
   const loginIso = row.lastLoginAt.replace(' ', 'T') + '.000Z';
-  assert.ok(html.includes('<time data-admin-local="datetime" datetime="' + loginIso + '">'));
-  assert.match(html, /class="admin-event-meta"><span class="muted"><time data-admin-local="datetime" datetime="[^"]+Z">/);
-  assert.match(html, /class="admin-activity-meta muted">[^<]*<time data-admin-local="datetime" datetime="[^"]+Z">/);
-  assert.ok(html.includes('admin-events-scroll'));
-  assert.ok(html.includes('Читаемая книга'));
-  assert.ok(html.includes('Прочитанная книга'));
-  assert.ok(html.includes('Скачанная книга'));
-  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'), 'book titles are escaped');
-  assert.ok(!html.includes('<img src=x onerror=alert(1)>'));
+  assert.ok(activityHtml.includes('<time data-admin-local="datetime" datetime="' + loginIso + '">'));
+  assert.match(activityHtml, /class="admin-user-activity-row admin-events-row">\s*<span class="muted"><time data-admin-local="datetime" datetime="[^"]+Z">/);
+  assert.ok(activityHtml.includes('admin-events-scroll'));
+
+  const readingHtml = renderAdminUsers({ ...baseArgs, selectedSection: 'books', selectedBookTab: 'reading' });
+  assert.ok(readingHtml.includes('admin-book-list'));
+  assert.ok(readingHtml.includes('Читаемая книга'));
+  assert.match(readingHtml, /class="admin-book-row-meta admin-activity-meta muted">[^<]*<time data-admin-local="datetime" datetime="[^"]+Z">/);
+
+  const readHtml = renderAdminUsers({ ...baseArgs, selectedSection: 'books', selectedBookTab: 'read' });
+  assert.ok(readHtml.includes('Прочитанная книга'));
+  assert.ok(readHtml.includes('&lt;img src=x onerror=alert(1)&gt;'), 'book titles are escaped');
+  assert.ok(!readHtml.includes('<img src=x onerror=alert(1)>'));
+
+  const downloadedHtml = renderAdminUsers({ ...baseArgs, selectedSection: 'books', selectedBookTab: 'downloaded' });
+  assert.ok(downloadedHtml.includes('Скачанная книга'));
 });
 
 test('user actions are written to a bounded, paginated activity journal', () => {
@@ -177,13 +193,11 @@ test('user actions are written to a bounded, paginated activity journal', () => 
     user: { username: 'admin', role: 'admin' },
     stats: {},
     indexStatus: {},
-    users: listUsers().map((account) => account.username === username
-      ? {
-        ...account,
-        activityDetail: getAdminUserActivity(username, 50),
-        activityLog: getUserActivityLog(username, { page: 1, pageSize: 3 })
-      }
-      : account),
+    users: listUsers(),
+    selectedUsername: username,
+    selectedSection: 'activity',
+    selectedActivityDetail: getAdminUserActivity(username, 50),
+    selectedActivityLog: getUserActivityLog(username, { page: 1, pageSize: 3 }),
     csrfToken: 'test-token'
   });
   assert.ok(pagedHtml.includes('data-admin-user-activity="activity_log_user"'));

@@ -40,8 +40,9 @@ export function isAdminUserScopedFieldsReady(body, username) {
   return isFormFlagEnabled(readAdminUserField(body, username, 'accountFieldsReady'));
 }
 
-function usersFieldRedirect(res, field, message) {
+function usersFieldRedirect(res, field, message, selected = '') {
   const params = new URLSearchParams();
+  if (selected) params.set('selected', selected);
   if (field) params.set('field', field);
   params.set('fieldError', message);
   return res.redirect('/admin/users?' + params.toString());
@@ -71,7 +72,7 @@ export function registerAdminUsersRoutes(app) {
       }
       upsertUser({ username, password, role });
       logSystemEvent('info', 'auth', 'user created', { actor: req.user.username, username, role });
-      res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashSaved', { username })));
+      res.redirect(`/admin/users?selected=${encodeURIComponent(username)}&flash=${encodeURIComponent(tp('admin.users.flashSaved', { username }))}`);
     } catch (error) {
       const message = translateKnownErrorMessage(error.message);
       const field = userErrorField(error.message);
@@ -102,31 +103,31 @@ export function registerAdminUsersRoutes(app) {
       const scopedFieldsReady = isAdminUserScopedFieldsReady(req.body, username);
       const prevEreaderEmail = String(getEreaderEmail(username) || '').trim();
       if (scopedFieldsReady && rawEreaderEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(rawEreaderEmail)) {
-        return usersFieldRedirect(res, scopedField('accountEreaderEmail'), translateKnownErrorMessage('Invalid email'));
+        return usersFieldRedirect(res, scopedField('accountEreaderEmail'), translateKnownErrorMessage('Invalid email'), username);
       }
       if (scopedFieldsReady && rawAccountEmail.toLowerCase() !== String(existing.email || '').trim().toLowerCase()) {
         try {
           assertAccountEmailAvailable(username, rawAccountEmail);
         } catch (error) {
-          return usersFieldRedirect(res, scopedField('accountEmail'), translateKnownErrorMessage(error.message));
+          return usersFieldRedirect(res, scopedField('accountEmail'), translateKnownErrorMessage(error.message), username);
         }
       }
       if (scopedFieldsReady && rawEreaderEmail !== prevEreaderEmail) {
         try {
           assertEreaderEmailAvailable(username, rawEreaderEmail);
         } catch (error) {
-          return usersFieldRedirect(res, scopedField('accountEreaderEmail'), translateKnownErrorMessage(error.message));
+          return usersFieldRedirect(res, scopedField('accountEreaderEmail'), translateKnownErrorMessage(error.message), username);
         }
       }
       if (rawTelegramId !== prevTelegramId && rawTelegramId) {
         const normalizedTg = normalizeTelegramId(rawTelegramId);
         if (!normalizedTg) {
-          return usersFieldRedirect(res, scopedField('accountTelegramId'), translateKnownErrorMessage('Invalid Telegram ID'));
+          return usersFieldRedirect(res, scopedField('accountTelegramId'), translateKnownErrorMessage('Invalid Telegram ID'), username);
         }
         const owner = getUserByTelegramId(normalizedTg);
         if (owner && owner.username !== username) {
           return usersFieldRedirect(res, scopedField('accountTelegramId'),
-            translateKnownErrorMessage('This Telegram account is already linked to another user'));
+            translateKnownErrorMessage('This Telegram account is already linked to another user'), username);
         }
       }
       updateUser({ username, password, role });
@@ -152,14 +153,15 @@ export function registerAdminUsersRoutes(app) {
         telegramBotAllowed: isFormFlagEnabled(req.body.telegramBotAllowed),
         ereaderEmailAllowed: isFormFlagEnabled(req.body.ereaderEmailAllowed),
       });
-      res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashUpdated', { username })));
+      res.redirect(`/admin/users?selected=${encodeURIComponent(username)}&flash=${encodeURIComponent(tp('admin.users.flashUpdated', { username }))}`);
     } catch (error) {
       const message = translateKnownErrorMessage(error.message);
       const field = userErrorField(error.message);
+      const targetUser = readAdminAccountUsername(req.body);
       if (field === 'password') {
-        return usersFieldRedirect(res, adminUserFieldKey('newPassword', readAdminAccountUsername(req.body)), message);
+        return usersFieldRedirect(res, adminUserFieldKey('newPassword', targetUser), message, targetUser);
       }
-      res.redirect('/admin/users?flash=' + encodeURIComponent(message));
+      res.redirect(`/admin/users?${targetUser ? `selected=${encodeURIComponent(targetUser)}&` : ''}flash=${encodeURIComponent(message)}`);
     }
   });
 
@@ -200,12 +202,12 @@ export function registerAdminUsersRoutes(app) {
         unblockUser(username);
         invalidateSessionUserCache(username);
         logSystemEvent('info', 'admin', 'user unblocked', { actor: req.user.username, username });
-        res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashUnblocked', { username })));
+        res.redirect(`/admin/users?selected=${encodeURIComponent(username)}&flash=${encodeURIComponent(tp('admin.users.flashUnblocked', { username }))}`);
       } else {
         blockUser(username);
         invalidateSessionUserCache(username);
         logSystemEvent('info', 'admin', 'user blocked', { actor: req.user.username, username });
-        res.redirect('/admin/users?flash=' + encodeURIComponent(tp('admin.users.flashBlocked', { username })));
+        res.redirect(`/admin/users?selected=${encodeURIComponent(username)}&flash=${encodeURIComponent(tp('admin.users.flashBlocked', { username }))}`);
       }
     } catch (error) {
       res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));

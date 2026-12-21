@@ -7,7 +7,7 @@ import {
 } from '../shared.js';
 import { cspNonceAttr } from '../../middleware/security-headers.js';
 import { getGenreGroups, localizeGenreGroupLabel } from '../../genre-map.js';
-import { renderAdminTabs } from './helpers.js';
+import { renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
 
 export function renderAdminContent({
   user,
@@ -141,133 +141,133 @@ export function renderAdminContent({
       </div>`);
   }
 
-  const content = `
-    ${flash ? renderAlert('success', flash) : ''}
-    <p class="admin-page-intro">${escapeHtml(t('admin.content.intro'))}</p>
-    ${renderAdminTabs('content', [
-    { id: 'catalog', label: t('admin.content.tabCatalog') },
-    { id: 'collections', label: t('admin.content.tabCollections') }
-  ])}
-    <div class="admin-tab-panel" data-admin-tab-group="content" data-admin-tab-panel="catalog" role="tabpanel">
-    <div class="admin-card admin-card--form" style="margin-bottom:16px">
+  const langTitle = `${t('admin.content.langSection')} · ${languages.length}${langExcludedCount > 0 ? ` (−${langExcludedCount})` : ''}`;
+  const langBody = `
+    <div class="admin-card-toolbar">
+      <label class="admin-checkbox-label">
+        <input type="checkbox" id="lang-toggle-all" title="${escapeHtml(t('admin.content.toggleAll'))}">
+        <span class="muted">${escapeHtml(t('admin.content.toggleAll'))}</span>
+      </label>
+      <input type="search" class="admin-list-filter" data-admin-filter="#admin-lang-list" placeholder="${escapeHtml(t('admin.content.filterPlaceholder'))}" aria-label="${escapeHtml(t('admin.content.filterPlaceholder'))}" autocomplete="off">
+    </div>
+    <div id="admin-lang-list">
+      <table class="admin-table acg-table">
+        <thead>
+          <tr>
+            <th style="width:50px;text-align:center"></th>
+            <th>${escapeHtml(t('admin.content.thName'))}</th>
+            <th>${escapeHtml(t('admin.content.thCode'))}</th>
+            <th style="text-align:right">${escapeHtml(t('admin.content.thBooks'))}</th>
+          </tr>
+        </thead>
+        <tbody>${langRows}</tbody>
+      </table>
+    </div>
+  `;
+
+  const genreTitle = `${t('admin.content.genreSection')} · ${genres.length}${genreExcludedCount > 0 ? ` (−${genreExcludedCount})` : ''}`;
+  const genreBody = `
+    <div class="admin-card-toolbar">
+      <label class="admin-checkbox-label">
+        <input type="checkbox" id="genre-toggle-all" title="${escapeHtml(t('admin.content.toggleAll'))}">
+        <span class="muted">${escapeHtml(t('admin.content.toggleAll'))}</span>
+      </label>
+      <input type="search" class="admin-list-filter" data-admin-filter="#admin-genre-list" placeholder="${escapeHtml(t('admin.content.filterPlaceholder'))}" aria-label="${escapeHtml(t('admin.content.filterPlaceholder'))}" autocomplete="off">
+    </div>
+    <div id="admin-genre-list">
+      ${genreGroupsHtml.join('')}
+    </div>
+  `;
+
+  const catalogTabHtml = `
+    <div class="admin-card admin-card--form">
+      <div class="admin-card-title">${escapeHtml(t('admin.defaultLocale'))}</div>
+      <div class="admin-card-subtitle">${escapeHtml(t('admin.defaultLocaleHint'))}</div>
       <form action="/admin/settings/site-name" method="post" data-track-dirty>
         ${csrfHiddenField(csrfToken)}
         <input type="hidden" name="redirectTo" value="/admin/content">
-        <div class="admin-field-group">
-          <label for="admin-default-locale">${escapeHtml(t('admin.defaultLocale'))}</label>
-          <select id="admin-default-locale" name="defaultLocale" style="max-width:280px">
-            <option value="auto" ${defaultLocale === 'auto' || (defaultLocale !== 'ru' && defaultLocale !== 'en') ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleAuto'))}</option>
-            <option value="ru" ${defaultLocale === 'ru' ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleRu'))}</option>
-            <option value="en" ${defaultLocale === 'en' ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleEn'))}</option>
-          </select>
-          <span class="admin-field-hint">${escapeHtml(t('admin.defaultLocaleHint'))}</span>
-        </div>
-        <div class="admin-actions-row">
-          <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
+        <div class="admin-toolbar">
+          <div class="admin-toolbar-group">
+            <label for="admin-default-locale" class="visually-hidden">${escapeHtml(t('admin.defaultLocale'))}</label>
+            <select id="admin-default-locale" name="defaultLocale" style="max-width:280px">
+              <option value="auto" ${defaultLocale === 'auto' || (defaultLocale !== 'ru' && defaultLocale !== 'en') ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleAuto'))}</option>
+              <option value="ru" ${defaultLocale === 'ru' ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleRu'))}</option>
+              <option value="en" ${defaultLocale === 'en' ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleEn'))}</option>
+            </select>
+            <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
+          </div>
         </div>
       </form>
     </div>
-    <p class="admin-compact-btn" style="margin:0 0 14px"><a href="/admin/conversion">${escapeHtml(t('admin.content.conversionLink'))}</a></p>
-    <p class="muted" style="margin:0 0 14px">${escapeHtml(tp('admin.content.statsDesc', { langTotal: languages.length, langExcluded: langExcludedCount, genreTotal: genres.length, genreExcluded: genreExcludedCount }))}</p>
-    <form method="POST" action="/admin/content">
+
+    <form method="POST" action="/admin/content" class="admin-form-stack">
       ${csrfHiddenField(csrfToken)}
-      <div class="admin-card" style="margin-bottom:16px">
+      <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.content.visibilityTitle'))}</div>
-        <div class="admin-subsection">
-          <div class="admin-subsection-title">${escapeHtml(t('admin.content.deletedSection'))}</div>
-          <p class="muted admin-compact-btn" style="margin:4px 0 12px;">${escapeHtml(t('admin.content.deletedHint'))}</p>
-          <label class="admin-check-row" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer">
-            <input type="checkbox" name="show_deleted_books" value="1" ${showDeletedBooks ? 'checked' : ''} style="margin-top:3px">
-            <span>
-              <strong>${escapeHtml(t('admin.content.deletedToggle'))}</strong>
-              <span class="muted" style="display:block;margin-top:4px;font-size:13px">${escapeHtml(t('admin.content.deletedToggleHint'))}</span>
-            </span>
-          </label>
-        </div>
-        <div class="admin-subsection" style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border)">
-          <div class="admin-subsection-title">${escapeHtml(t('admin.content.fantlabSection'))}</div>
-          <p class="muted admin-compact-btn" style="margin:4px 0 12px;">${escapeHtml(t('admin.content.fantlabHint'))}</p>
-          <label class="admin-check-row" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer">
-            <input type="checkbox" name="fantlab_enabled" value="1" ${fantlabEnabled ? 'checked' : ''} style="margin-top:3px">
-            <span>
-              <strong>${escapeHtml(t('admin.content.fantlabToggle'))}</strong>
-              <span class="muted" style="display:block;margin-top:4px;font-size:13px">${escapeHtml(t('admin.content.fantlabToggleHint'))}</span>
-            </span>
-          </label>
-          <label class="admin-check-row" style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin-top:12px">
-            <input type="checkbox" name="litres_enabled" value="1" ${litresEnabled ? 'checked' : ''} style="margin-top:3px">
-            <span>
-              <strong>${escapeHtml(t('admin.content.litresToggle'))}</strong>
-              <span class="muted" style="display:block;margin-top:4px;font-size:13px">${escapeHtml(t('admin.content.litresToggleHint'))}</span>
-            </span>
-          </label>
+        <div class="admin-card-subtitle">${escapeHtml(tp('admin.content.statsDesc', { langTotal: languages.length, langExcluded: langExcludedCount, genreTotal: genres.length, genreExcluded: genreExcludedCount }))}</div>
+        <div class="admin-form-grid admin-form-grid--align-start">
+          <div class="admin-field-group">
+            <div class="admin-subsection-title">${escapeHtml(t('admin.content.deletedSection'))}</div>
+            <span class="admin-field-hint">${escapeHtml(t('admin.content.deletedHint'))}</span>
+            <label class="admin-checkbox-label" style="align-items:flex-start;">
+              <input type="checkbox" name="show_deleted_books" value="1" ${showDeletedBooks ? 'checked' : ''}>
+              <span>
+                <strong>${escapeHtml(t('admin.content.deletedToggle'))}</strong>
+                <span class="admin-field-hint" style="display:block;">${escapeHtml(t('admin.content.deletedToggleHint'))}</span>
+              </span>
+            </label>
+          </div>
+          <div class="admin-field-group">
+            <div class="admin-subsection-title">${escapeHtml(t('admin.content.fantlabSection'))}</div>
+            <span class="admin-field-hint">${escapeHtml(t('admin.content.fantlabHint'))}</span>
+            <label class="admin-checkbox-label" style="align-items:flex-start;">
+              <input type="checkbox" name="fantlab_enabled" value="1" ${fantlabEnabled ? 'checked' : ''}>
+              <span>
+                <strong>${escapeHtml(t('admin.content.fantlabToggle'))}</strong>
+                <span class="admin-field-hint" style="display:block;">${escapeHtml(t('admin.content.fantlabToggleHint'))}</span>
+              </span>
+            </label>
+            <label class="admin-checkbox-label" style="align-items:flex-start;">
+              <input type="checkbox" name="litres_enabled" value="1" ${litresEnabled ? 'checked' : ''}>
+              <span>
+                <strong>${escapeHtml(t('admin.content.litresToggle'))}</strong>
+                <span class="admin-field-hint" style="display:block;">${escapeHtml(t('admin.content.litresToggleHint'))}</span>
+              </span>
+            </label>
+          </div>
         </div>
       </div>
-      <div class="admin-card" style="margin-bottom:16px">
-        <div class="admin-card-title" style="display:flex;align-items:center;gap:12px">
-          ${escapeHtml(t('admin.content.langSection'))}
-          <label style="font-size:13px;font-weight:400;display:flex;align-items:center;gap:4px">
-            <input type="checkbox" id="lang-toggle-all" title="${escapeHtml(t('admin.content.toggleAll'))}">
-            <span class="muted">${escapeHtml(t('admin.content.toggleAll'))}</span>
-          </label>
-          <input type="search" class="admin-list-filter" data-admin-filter="#admin-lang-list" placeholder="${escapeHtml(t('admin.content.filterPlaceholder'))}" aria-label="${escapeHtml(t('admin.content.filterPlaceholder'))}" autocomplete="off">
-        </div>
-        <p class="muted admin-compact-btn" style="margin:4px 0 12px;">${escapeHtml(t('admin.content.langHint'))}</p>
-        <div id="admin-lang-list">
-        <div class="acg" style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden">
-          <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;background:var(--surface)" data-toggle-parent-open="1">
-            <span style="flex:1 1 auto;font-weight:600;font-size:15px">${escapeHtml(tp('admin.content.langListTitle', { total: languages.length }))}</span>
-            <span style="flex:none;font-size:13px;color:var(--muted)">${langExcludedCount > 0 ? '−' + langExcludedCount + ' ' + escapeHtml(t('admin.content.hidden')) : ''}</span>
-            <span class="acg-arrow" style="flex:none;font-size:11px;color:var(--muted);transition:transform .15s">&#9654;</span>
-          </div>
-          <div class="acg-body" style="border-top:1px solid var(--border)">
-            <table class="admin-table acg-table">
-              <thead>
-                <tr>
-                  <th style="width:50px;text-align:center"></th>
-                  <th>${escapeHtml(t('admin.content.thName'))}</th>
-                  <th>${escapeHtml(t('admin.content.thCode'))}</th>
-                  <th style="text-align:right">${escapeHtml(t('admin.content.thBooks'))}</th>
-                </tr>
-              </thead>
-              <tbody>${langRows}</tbody>
-            </table>
-          </div>
-        </div>
-        </div>
-      </div>
-      <div class="admin-card" style="margin-bottom:16px">
-        <div class="admin-card-title" style="display:flex;align-items:center;gap:12px">
-          ${escapeHtml(t('admin.content.genreSection'))}
-          <label style="font-size:13px;font-weight:400;display:flex;align-items:center;gap:4px">
-            <input type="checkbox" id="genre-toggle-all" title="${escapeHtml(t('admin.content.toggleAll'))}">
-            <span class="muted">${escapeHtml(t('admin.content.toggleAll'))}</span>
-          </label>
-          <input type="search" class="admin-list-filter" data-admin-filter="#admin-genre-list" placeholder="${escapeHtml(t('admin.content.filterPlaceholder'))}" aria-label="${escapeHtml(t('admin.content.filterPlaceholder'))}" autocomplete="off">
-        </div>
-        <p class="muted admin-compact-btn" style="margin:4px 0 12px;">${escapeHtml(t('admin.content.genreHint'))}</p>
-        <div id="admin-genre-list">
-        <div class="acg" style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden">
-          <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;background:var(--surface)" data-toggle-parent-open="1">
-            <span style="flex:1 1 auto;font-weight:600;font-size:15px">${escapeHtml(tp('admin.content.genreListTitle', { total: genres.length }))}</span>
-            <span style="flex:none;font-size:13px;color:var(--muted)">${genreExcludedCount > 0 ? '−' + genreExcludedCount + ' ' + escapeHtml(t('admin.content.hidden')) : ''}</span>
-            <span class="acg-arrow" style="flex:none;font-size:11px;color:var(--muted);transition:transform .15s">&#9654;</span>
-          </div>
-          <div class="acg-body acg-list" style="border-top:1px solid var(--border);padding:8px">
-            ${genreGroupsHtml.join('')}
-          </div>
-        </div>
-        </div>
-      </div>
+
+      ${renderCollapsibleAdminCard({
+        id: 'content-languages',
+        title: langTitle,
+        subtitle: t('admin.content.langHint'),
+        body: langBody
+      })}
+
+      ${renderCollapsibleAdminCard({
+        id: 'content-genres',
+        title: genreTitle,
+        subtitle: t('admin.content.genreHint'),
+        body: genreBody
+      })}
+
       <div class="admin-appearance-save">
         <button type="submit" class="button button-primary admin-appearance-save-btn">${escapeHtml(t('admin.content.save'))}</button>
         <span class="muted admin-compact-btn" style="align-self:center">${escapeHtml(t('admin.content.saveHint'))}</span>
       </div>
     </form>
-    </div>
-    <div class="admin-tab-panel" data-admin-tab-group="content" data-admin-tab-panel="collections" role="tabpanel">
-    ${collectionsCardHtml}
-    </div>
+  `;
+
+  const content = `
+    ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.content.intro'))} <a href="/admin/conversion">${escapeHtml(t('admin.content.conversionLink'))}</a></p>
+    ${renderAdminTabs('content', [
+    { id: 'catalog', label: t('admin.content.tabCatalog') },
+    { id: 'collections', label: t('admin.content.tabCollections') }
+  ])}
+    ${renderAdminTabPanel('content', 'catalog', catalogTabHtml)}
+    ${renderAdminTabPanel('content', 'collections', collectionsCardHtml)}
     <script${cspNonceAttr()}>
       document.getElementById('lang-toggle-all')?.addEventListener('change', function() {
         document.querySelectorAll('input[name="enabled_lang"]').forEach(cb => { cb.checked = this.checked; });
@@ -345,16 +345,19 @@ export function renderAdminContent({
 }
 
 export function renderAdminDuplicates({ user, stats, indexStatus, flash = '', csrfToken = '' }) {
-  /* Поиск дубликатов запускается автоматически при заходе на страницу —
-     отдельной кнопки нет. Прогресс-полоска и список рисуются клиентским JS
+  /* Поиск дубликатов и список подавленных книг разнесены по вкладкам;
+     прогресс-полоска, тулбар и списки рисуются клиентским JS
      (см. initDuplicatesPage в public/app.js). */
   const content = `
     ${flash ? renderAlert('success', flash) : ''}
     <p class="admin-page-intro">${escapeHtml(t('admin.duplicates.intro'))}</p>
     <div data-duplicates-page data-page="1">
-      <div id="dup-filter-wrap"></div>
-      <div id="dup-results"></div>
-      <div id="supp-wrap"></div>
+      ${renderAdminTabs('duplicates', [
+        { id: 'duplicates', label: t('admin.duplicates.tabDuplicates') },
+        { id: 'suppressed', label: t('admin.duplicates.tabSuppressed') }
+      ])}
+      ${renderAdminTabPanel('duplicates', 'duplicates', '<div id="dup-filter-wrap"></div><div id="dup-results"></div>')}
+      ${renderAdminTabPanel('duplicates', 'suppressed', '<div id="supp-wrap"></div>')}
     </div>
   `;
   return pageShell({ title: t('admin.nav.duplicates'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.nav.duplicates') }], mode: 'admin', currentPath: '/admin/duplicates', csrfToken });
@@ -370,57 +373,67 @@ export function renderAdminCollectionsCard({ collections = [], matching = false,
       </td>
       <td data-label="${escapeHtml(t('admin.collections.thFound'))}" style="text-align:right;white-space:nowrap">${c.matching ? '…' : `${formatLocaleInt(c.found)} / ${formatLocaleInt(c.total)}`}</td>
       <td data-label="" style="text-align:right;white-space:nowrap">
-        <form method="post" action="/admin/collections/${c.id}/toggle" style="display:inline">
-          ${csrfHiddenField(csrfToken)}
-          <input type="hidden" name="enabled" value="${c.enabled ? '0' : '1'}">
-          <button type="submit" class="button admin-compact-btn">${escapeHtml(c.enabled ? t('admin.collections.disable') : t('admin.collections.enable'))}</button>
-        </form>
-        ${c.builtin ? '' : `<form method="post" action="/admin/collections/${c.id}/delete" style="display:inline" data-confirm="${escapeHtml(tp('admin.collections.deleteConfirm', { title: c.title }))}">
-          ${csrfHiddenField(csrfToken)}
-          <button type="submit" class="button button-danger admin-compact-btn">${escapeHtml(t('admin.collections.delete'))}</button>
-        </form>`}
+        <div class="admin-inline-row" style="justify-content:flex-end;">
+          <form method="post" action="/admin/collections/${c.id}/toggle" class="admin-inline-form">
+            ${csrfHiddenField(csrfToken)}
+            <input type="hidden" name="enabled" value="${c.enabled ? '0' : '1'}">
+            <button type="submit" class="button admin-compact-btn">${escapeHtml(c.enabled ? t('admin.collections.disable') : t('admin.collections.enable'))}</button>
+          </form>
+          ${c.builtin ? '' : `<form method="post" action="/admin/collections/${c.id}/delete" class="admin-inline-form" data-confirm="${escapeHtml(tp('admin.collections.deleteConfirm', { title: c.title }))}">
+            ${csrfHiddenField(csrfToken)}
+            <button type="submit" class="button button-danger admin-compact-btn">${escapeHtml(t('admin.collections.delete'))}</button>
+          </form>`}
+        </div>
       </td>
     </tr>`).join('');
+  const statusBadge = matching
+    ? t('admin.collections.matching')
+    : tp('admin.collections.enabledCount', { count: collections.filter((c) => c.enabled).length });
   return `
-    <div class="admin-card" id="collections">
-      <div class="admin-card-title">${escapeHtml(t('admin.collections.title'))}</div>
-      <p class="muted admin-compact-btn" style="margin:4px 0 12px">${escapeHtml(t('admin.collections.hint'))}</p>
-      ${error ? renderAlert('error', error) : ''}
-      <div class="acg" ${error ? 'data-open="1"' : ''} style="border:1px solid var(--border);border-radius:var(--radius);overflow:hidden">
-        <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;background:var(--surface)" data-toggle-parent-open="1">
-            <span style="flex:1 1 auto;font-weight:600;font-size:15px">${escapeHtml(tp('admin.collections.listTitle', { total: collections.length }))}</span>
-            <span style="flex:none;font-size:13px;color:var(--muted)">${matching ? escapeHtml(t('admin.collections.matching')) : escapeHtml(tp('admin.collections.enabledCount', { count: collections.filter((c) => c.enabled).length }))}</span>
-            <span class="acg-arrow" style="flex:none;font-size:11px;color:var(--muted);transition:transform .15s">&#9654;</span>
+    <div class="admin-layout-2col" id="collections">
+      <div class="admin-card">
+        <div class="admin-card-head">
+          <div>
+            <div class="admin-card-title">${escapeHtml(tp('admin.collections.listTitle', { total: collections.length }))}</div>
+            <div class="admin-card-subtitle">${escapeHtml(t('admin.collections.hint'))}</div>
           </div>
-        <div class="acg-body" style="border-top:1px solid var(--border);padding:12px 14px">
-      ${collections.length ? `<table class="admin-table admin-collections-table">
-        <thead><tr>
-          <th>${escapeHtml(t('admin.collections.thTitle'))}</th>
-          <th style="text-align:right">${escapeHtml(t('admin.collections.thFound'))}</th>
-          <th></th>
-        </tr></thead>
-        <tbody>${rows}</tbody>
-      </table>` : ''}
-      <div class="admin-actions-row">
-        <form method="post" action="/admin/collections/rematch">
-          ${csrfHiddenField(csrfToken)}
-          <button type="submit" class="button" ${matching ? 'disabled' : ''}>${escapeHtml(matching ? t('admin.collections.matching') : t('admin.collections.rematch'))}</button>
-        </form>
-      </div>
-      <form method="post" action="/admin/collections/import" style="margin-top:14px">
-        ${csrfHiddenField(csrfToken)}
-        <div class="admin-field-group">
-          <label for="admin-collection-file">${escapeHtml(t('admin.collections.importLabel'))}</label>
-          <input id="admin-collection-file" type="file" accept=".json,application/json"
-            data-file-to-textarea="json">
-          <textarea name="json" rows="4" placeholder='{"slug":"my-list","title":"…","items":[{"author":"…","title":"…"}]}' aria-label="${escapeHtml(t('admin.collections.importPaste'))}"></textarea>
-          <span class="admin-field-hint">${escapeHtml(t('admin.collections.importHint'))}</span>
+          <span class="admin-chip admin-compact-btn">${escapeHtml(statusBadge)}</span>
         </div>
+        ${error ? renderAlert('error', error) : ''}
+        ${collections.length ? `<div class="admin-table-scroll"><table class="admin-table admin-collections-table" style="width:100%">
+          <thead><tr>
+            <th>${escapeHtml(t('admin.collections.thTitle'))}</th>
+            <th style="text-align:right">${escapeHtml(t('admin.collections.thFound'))}</th>
+            <th></th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>` : ''}
         <div class="admin-actions-row">
-          <button type="submit" class="button button-primary">${escapeHtml(t('admin.collections.import'))}</button>
+          <form method="post" action="/admin/collections/rematch" class="admin-inline-form">
+            ${csrfHiddenField(csrfToken)}
+            <button type="submit" class="button" ${matching ? 'disabled' : ''}>${escapeHtml(matching ? t('admin.collections.matching') : t('admin.collections.rematch'))}</button>
+          </form>
         </div>
-      </form>
-        </div>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.collections.importLabel'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.collections.importHint'))}</div>
+        <form method="post" action="/admin/collections/import">
+          ${csrfHiddenField(csrfToken)}
+          <div class="admin-field-group">
+            <label for="admin-collection-file">${escapeHtml(t('admin.collections.importLabel'))}</label>
+            <input id="admin-collection-file" type="file" accept=".json,application/json"
+              data-file-to-textarea="json">
+          </div>
+          <div class="admin-field-group">
+            <label for="admin-collection-json">${escapeHtml(t('admin.collections.importPaste'))}</label>
+            <textarea id="admin-collection-json" name="json" rows="6" placeholder='{"slug":"my-list","title":"…","items":[{"author":"…","title":"…"}]}'></textarea>
+          </div>
+          <div class="admin-actions-row">
+            <button type="submit" class="button button-primary">${escapeHtml(t('admin.collections.import'))}</button>
+          </div>
+        </form>
       </div>
     </div>`;
 }

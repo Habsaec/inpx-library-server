@@ -149,8 +149,16 @@ test('admin pages render on a minimal install', async (t) => {
   const users = await (await fetch(`${base}/admin/users`)).text();
   assert.ok(users.includes('smokeadmin'), 'the user list shows the admin account');
   assert.match(users, /class="admin-page-intro"/, 'admin pages start with a one-line intro');
-  assert.match(users, /data-admin-tab="stats"/, 'the users page has an activity statistics tab');
-  assert.match(users, /data-admin-user-activity="smokeadmin"/, 'statistics rows expand in place');
+  assert.match(users, /data-admin-tab="users"/, 'the users page has the users tab');
+  assert.match(users, /data-admin-tab="access"/, 'the users page has the access tab');
+  assert.match(users, /data-admin-tab="sso"/, 'the users page has the SSO tab');
+  assert.match(users, /class="admin-users-pane" data-admin-users-pane/, 'bare /admin/users renders mobile list mode without is-user-selected');
+  assert.match(users, /class="admin-split-workspace"/, 'the users tab renders the master-detail workspace');
+  assert.match(users, /data-admin-user-activity="smokeadmin"/, 'the first user inspector still renders for desktop');
+
+  const eventsPage = await (await fetch(`${base}/admin/events`)).text();
+  assert.match(eventsPage, /admin-utility-strip/, 'events page renders compact diagnostics utility strip');
+  assert.match(eventsPage, /admin-toolbar admin-events-bar/, 'events page renders unified toolbar');
 
   /* A failed create redirects with the error attached to the username field, not only a flash. */
   const badCreate = await fetch(`${base}/admin/users/create`, {
@@ -160,6 +168,7 @@ test('admin pages render on a minimal install', async (t) => {
   const badLocation = badCreate.headers.get('location') || '';
   assert.match(badLocation, /field=username/);
   const userErrorPage = await (await fetch(base + badLocation)).text();
+  assert.match(userErrorPage, /id="admin-new-user-card" open/, 'create error reopens the new-user disclosure');
   assert.match(userErrorPage, /class="admin-field-error"/, 'the error is rendered under the field');
   assert.match(userErrorPage, /aria-invalid="true"/, 'the invalid input is marked for assistive tech');
 
@@ -176,13 +185,15 @@ test('admin pages render on a minimal install', async (t) => {
   });
   const pageHtml = async (path) => (await fetch(base + path)).text();
 
-  /* Page 1: the theme list — site content, the cards and the schedule, no editor tabs. */
+  /* Page 1: the theme list — themes/schedule and site content tabs, no editor tabs. */
   let list = await pageHtml('/admin/appearance');
-  assert.match(list, /class="admin-card ui-site-settings-form"/, 'site-wide content has its own form');
+  assert.match(list, /class="admin-card admin-card--form ui-site-settings-form"/, 'site-wide content has its own form');
   assert.match(list, /action="\/admin\/settings\/site"/, 'the site form is independent of a theme');
   assert.match(list, /id="themes"/, 'the list has its theme cards section');
   assert.match(list, /href="\/admin\/appearance\/theme#theme"/, 'the main set opens in the editor');
-  assert.ok(!/data-admin-tab=/.test(list), 'the management page is not an editor tab page');
+  assert.match(list, /data-admin-tab="themes"/, 'the management page has a themes tab');
+  assert.match(list, /data-admin-tab="site"/, 'the management page has a site settings tab');
+  assert.ok(!/data-admin-tab="effects"/.test(list), 'the management page does not render theme editor tabs');
 
   /* Page 2: the editor of the main look — tabs and theme asset controls, no site form. */
   let editor = await pageHtml('/admin/appearance/theme');
@@ -359,12 +370,25 @@ test('admin pages render on a minimal install', async (t) => {
   assert.equal((await postAdmin('/admin/users/create', {
     username: 'smokemember', password: 'SmokeMember1!', role: 'user'
   })).status, 302);
-  const activityPage = await (await fetch(`${base}/admin/users`)).text();
-  assert.match(activityPage, /data-admin-user-activity="smokemember"/, 'each user row is expandable');
-  assert.match(activityPage, /admin-user-activity-log-smokemember/, 'their action journal lives inside the row');
+  const activityPage = await (await fetch(`${base}/admin/users?selected=smokemember&section=activity`)).text();
+  assert.match(activityPage, /class="admin-users-pane is-user-selected"/, 'explicit ?selected= enters mobile detail mode');
+  assert.match(activityPage, /class="admin-mobile-back-bar"/, 'mobile detail mode renders back-to-list bar');
+  assert.match(activityPage, /class="button button-sm admin-mobile-back-btn" href="\/admin\/users"/, 'back-to-list link returns to list view');
+  assert.match(activityPage, /data-admin-user-jump/, 'mobile detail mode renders quick user switcher when multiple users exist');
+  assert.match(activityPage, /data-admin-user-activity="smokemember"/, 'selected user inspector matches requested user');
+  assert.match(activityPage, /admin-user-activity-log-smokemember/, 'activity sub-tab renders the user action journal');
   const openedActivityPage = await (await fetch(`${base}/admin/users?statsLogUser=smokemember`)).text();
-  assert.match(openedActivityPage, /<details class="admin-user-row" data-admin-user-activity="smokemember" open>/,
-    'a journal page link reloads with that user row expanded');
+  assert.match(openedActivityPage, /class="admin-users-pane is-user-selected"/,
+    'legacy statsLogUser link enters mobile detail mode');
+  assert.match(openedActivityPage, /data-admin-user-activity="smokemember"/,
+    'legacy statsLogUser link selects that user in the inspector');
+  assert.match(openedActivityPage, /admin-user-activity-log-smokemember/,
+    'legacy statsLogUser link defaults to the activity log sub-tab');
+  const booksPage = await (await fetch(`${base}/admin/users?selected=smokemember&section=books&bookTab=read`)).text();
+  assert.match(booksPage, /class="admin-segmented"/, 'books sub-tab renders segmented switcher');
+  const filteredUsers = await (await fetch(`${base}/admin/users?q=smokemember&role=user&status=active`)).text();
+  assert.match(filteredUsers, /data-admin-user-activity="smokemember"/, 'filter narrows directory to matching user');
+  assert.doesNotMatch(filteredUsers, /selected=smokeadmin/, 'filter excludes non-matching admin from sidebar list');
   assert.equal((await postAdmin('/admin/users/update', {
     username: 'smokemember', role: 'user', allowTelegramBot: '1', allowEreaderEmail: '1'
   })).status, 302);

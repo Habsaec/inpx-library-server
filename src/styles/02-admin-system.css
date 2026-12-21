@@ -25,6 +25,7 @@ html[data-theme="light"] .topbar-admin {
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
+.admin-card.admin-card-collapsible,
 .admin-card-collapsible {
   padding: 0;
 }
@@ -32,26 +33,39 @@ html[data-theme="light"] .topbar-admin {
 .admin-card-collapsible > summary {
   list-style: none;
   cursor: pointer;
-  padding: 18px 24px;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.admin-card-collapsible > summary::-webkit-details-marker {
+.admin-card-collapsible > summary::-webkit-details-marker,
+.admin-card-collapsible > summary::marker {
   display: none;
+  content: '';
 }
 
 .admin-card-collapsible > summary .admin-card-title {
   margin-bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.admin-card-collapsible > summary .admin-card-subtitle {
+  margin: 0;
 }
 
 .admin-card-collapsible > summary .admin-card-title::after {
   content: '▸';
   margin-left: auto;
+  flex-shrink: 0;
   color: var(--muted);
   font-weight: 400;
-  transition: transform 0.1s;
+  transition: transform 0.12s ease;
 }
 
 .admin-card-collapsible[open] > summary .admin-card-title::after {
@@ -59,7 +73,7 @@ html[data-theme="light"] .topbar-admin {
 }
 
 .admin-card-collapsible-body {
-  padding: 0 24px 18px;
+  padding: 0 20px 18px;
 }
 
 .admin-card:hover {
@@ -128,7 +142,7 @@ html[data-theme="light"] .topbar-admin {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-width: 480px;
+  max-width: 100%;
   margin-top: 12px;
 }
 
@@ -317,6 +331,7 @@ html[data-theme="light"] .topbar-admin {
 
 .admin-form-grid > .admin-field-group {
   margin-top: 0;
+  margin-bottom: 0;
 }
 
 .admin-form-grid + .admin-form-grid {
@@ -331,8 +346,8 @@ html[data-theme="light"] .topbar-admin {
 .admin-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  align-items: end;
+  gap: 14px 16px;
+  align-items: start;
 }
 
 .admin-form-grid--align-start {
@@ -368,8 +383,9 @@ html[data-theme="light"] .topbar-admin {
 
 .admin-action-item>.admin-actions-row {
   flex-shrink: 0;
-  min-width: 260px;
-  justify-content: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 0;
 }
 
 .admin-action-item-info strong {

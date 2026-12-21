@@ -542,6 +542,18 @@ form[data-shelf-create].is-open input:focus {
     padding: 14px;
   }
 
+  .admin-card.admin-card-collapsible {
+    padding: 0;
+  }
+
+  .admin-card-collapsible > summary {
+    padding: 14px;
+  }
+
+  .admin-card-collapsible-body {
+    padding: 0 14px 14px;
+  }
+
   /* Index banner ? stack vertically */
   .index-banner-row {
     flex-direction: column;
@@ -625,7 +637,8 @@ form[data-shelf-create].is-open input:focus {
   .admin-dup-table thead,
   .admin-lang-table thead,
   .acg-table thead,
-  .admin-collections-table thead {
+  .admin-collections-table thead,
+  .admin-backups-table thead {
     display: none;
   }
 
@@ -648,7 +661,11 @@ form[data-shelf-create].is-open input:focus {
   .admin-collections-table,
   .admin-collections-table tbody,
   .admin-collections-table tr,
-  .admin-collections-table td {
+  .admin-collections-table td,
+  .admin-backups-table,
+  .admin-backups-table tbody,
+  .admin-backups-table tr,
+  .admin-backups-table td {
     /* Base .acg-table/.admin-table rules use display:table!important on purpose; the
        phone card view must win, so repeat !important here. */
     display: block !important;
@@ -668,7 +685,8 @@ form[data-shelf-create].is-open input:focus {
   .admin-dup-table tr,
   .admin-lang-table tr,
   .acg-table tr,
-  .admin-collections-table tr {
+  .admin-collections-table tr,
+  .admin-backups-table tr {
     padding: 10px 0;
     border-bottom: 1px solid var(--border);
   }
@@ -677,7 +695,8 @@ form[data-shelf-create].is-open input:focus {
   .admin-dup-table tr:last-child,
   .admin-lang-table tr:last-child,
   .acg-table tr:last-child,
-  .admin-collections-table tr:last-child {
+  .admin-collections-table tr:last-child,
+  .admin-backups-table tr:last-child {
     border-bottom: none;
   }
 
@@ -685,7 +704,8 @@ form[data-shelf-create].is-open input:focus {
   .admin-dup-table td,
   .admin-lang-table td,
   .acg-table td,
-  .admin-collections-table td {
+  .admin-collections-table td,
+  .admin-backups-table td {
     padding: 3px 0;
     border-bottom: none;
     text-align: left !important;
@@ -695,7 +715,8 @@ form[data-shelf-create].is-open input:focus {
   .admin-dup-table td[data-label]:not([data-label=""])::before,
   .admin-lang-table td[data-label]:not([data-label=""])::before,
   .acg-table td[data-label]:not([data-label=""])::before,
-  .admin-collections-table td[data-label]:not([data-label=""])::before {
+  .admin-collections-table td[data-label]:not([data-label=""])::before,
+  .admin-backups-table td[data-label]:not([data-label=""])::before {
     content: attr(data-label) ": ";
     font-weight: 600;
     font-size: .85em;
@@ -723,8 +744,15 @@ form[data-shelf-create].is-open input:focus {
     font-size: .85em;
   }
 
-  .admin-dup-table td {
+  .admin-dup-table td,
+  .admin-backups-table td,
+  .admin-collections-table td {
     white-space: normal !important;
+  }
+
+  .admin-backups-table td .admin-inline-row,
+  .admin-collections-table td .admin-inline-row {
+    justify-content: flex-start !important;
   }
 
   /* Language table ? checkbox alignment */
@@ -768,6 +796,18 @@ form[data-shelf-create].is-open input:focus {
   /* Cards ? minimal padding */
   .admin-card {
     padding: 12px;
+  }
+
+  .admin-card.admin-card-collapsible {
+    padding: 0;
+  }
+
+  .admin-card-collapsible > summary {
+    padding: 12px;
+  }
+
+  .admin-card-collapsible-body {
+    padding: 0 12px 12px;
   }
 
   .admin-card-title {

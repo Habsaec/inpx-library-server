@@ -70,12 +70,13 @@ export function registerAdminCommunicationRoutes(app, {
     const newBooksAnnounceTestCount = Math.max(1, Math.min(99_999, Math.floor(Number(req.body.newBooksAnnounceTestCount) || 3)));
     const token = resolveTelegramTokenForAdmin(rawToken);
 
+    const back = (flash) => res.redirect('/admin/telegram?flash=' + encodeURIComponent(flash) + '#templates');
     if (!token) {
-      return res.redirect('/admin/telegram?flash=' + encodeURIComponent(t('admin.telegram.flashNoToken')));
+      return back(t('admin.telegram.flashNoToken'));
     }
     const templateCheck = validateNewBooksAnnounceTemplate(newBooksAnnounceTemplate);
     if (!templateCheck.ok) {
-      return res.redirect('/admin/telegram?flash=' + encodeURIComponent(templateCheck.warnings.join(' · ')));
+      return back(templateCheck.warnings.join(' · '));
     }
     try {
       const result = await testAnnounceNewBooksInTelegram({
@@ -84,25 +85,21 @@ export function registerAdminCommunicationRoutes(app, {
         token,
       });
       if (result.reason === 'no_chats') {
-        return res.redirect('/admin/telegram?flash=' + encodeURIComponent(t('admin.telegram.flashTestAnnounceNoChats')));
+        return back(t('admin.telegram.flashTestAnnounceNoChats'));
       }
       if (result.skipped && result.reason === 'no_token') {
-        return res.redirect('/admin/telegram?flash=' + encodeURIComponent(t('admin.telegram.flashNoToken')));
+        return back(t('admin.telegram.flashNoToken'));
       }
       if (!result.sent) {
         const apiErr = result.errors?.[0]?.description;
         const flash = apiErr
           ? tp('admin.telegram.flashTestAnnounceErr', { message: apiErr })
           : t('admin.telegram.flashTestAnnounceFailed');
-        return res.redirect('/admin/telegram?flash=' + encodeURIComponent(flash));
+        return back(flash);
       }
-      return res.redirect('/admin/telegram?flash=' + encodeURIComponent(
-        tp('admin.telegram.flashTestAnnounceOk', { sent: result.sent, total: result.totalChats })
-      ));
+      return back(tp('admin.telegram.flashTestAnnounceOk', { sent: result.sent, total: result.totalChats }));
     } catch (err) {
-      return res.redirect('/admin/telegram?flash=' + encodeURIComponent(
-        tp('admin.telegram.flashTestAnnounceErr', { message: err.message })
-      ));
+      return back(tp('admin.telegram.flashTestAnnounceErr', { message: err.message }));
     }
   }
 

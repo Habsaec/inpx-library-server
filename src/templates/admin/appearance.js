@@ -7,7 +7,7 @@ import {
 } from '../shared.js';
 import { buildGlassPanelBackground, adjustLightTextForGlassOpacity, GLASS_WARNING_OPACITY, DEFAULT_GLASS_LIGHT, DEFAULT_GLASS_DARK, MIN_FONT_SIZE_PX, MAX_FONT_SIZE_PX, MIN_HEADING_SCALE, MAX_HEADING_SCALE, MIN_RADIUS_SCALE, MAX_RADIUS_SCALE, THEME_PRESETS } from '../../services/theme-engine.js';
 import { COVER_TITLE_FONTS, MIN_COVER_TITLE_SIZE, MAX_COVER_TITLE_SIZE, MIN_COVER_TITLE_OFFSET, MAX_COVER_TITLE_OFFSET, MIN_COVER_TITLE_SHADOW, MAX_COVER_TITLE_SHADOW, DEFAULT_COVER_TITLE_SHADOW, MIN_HEADER_HEIGHT, MAX_HEADER_HEIGHT, MIN_MANUSCRIPT_INK, MAX_MANUSCRIPT_INK, DEFAULT_MANUSCRIPT_INK, MIN_MANUSCRIPT_SIZE, MAX_MANUSCRIPT_SIZE, DEFAULT_MANUSCRIPT_SIZE, MAX_MANUSCRIPT_TEXT, DEFAULT_MANUSCRIPT_FONT } from '../../services/ui-customization.js';
-import { renderAdminTabs } from './helpers.js';
+import { renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
 
 /** Style vars for a theme card preview: its own colours, background and header. */
 function themeCardStyle({ dark, light, accentDark, accentLight, backgroundUrl = '', headerUrl = '' }) {
@@ -84,7 +84,7 @@ function renderAppearanceEditorHead(editedTheme = null, themeSets = {}, csrfToke
 /** The site-wide content card: its own form, never part of a theme. */
 function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCount = '', homeNewestCountDefault = 12, showAppDownload = true, csrfToken = '' }) {
   return `
-      <form class="admin-card ui-site-settings-form" method="post" action="/admin/settings/site">
+      <form class="admin-card admin-card--form ui-site-settings-form" method="post" action="/admin/settings/site">
         ${csrfHiddenField(csrfToken)}
         <div class="admin-card-title">${escapeHtml(t('admin.ui.siteDetailsTitle'))} <span class="ui-scope-badge">${escapeHtml(t('admin.ui.siteDetailsBadge'))}</span></div>
         <p class="admin-card-subtitle">${escapeHtml(t('admin.ui.siteDetailsHint'))}</p>
@@ -100,13 +100,17 @@ function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCo
         </div>
         <div class="admin-field-group">
           <label for="admin-home-newest-count">${escapeHtml(t('admin.homeNewestCount'))}</label>
-          <input id="admin-home-newest-count" name="homeNewestCount" type="number" min="1" max="200" step="1" value="${escapeHtml(homeNewestCount)}" placeholder="${escapeHtml(String(homeNewestCountDefault))}" autocomplete="off">
+          <input id="admin-home-newest-count" name="homeNewestCount" type="number" min="1" max="200" step="1" value="${escapeHtml(homeNewestCount)}" placeholder="${escapeHtml(String(homeNewestCountDefault))}" class="admin-input-sm" autocomplete="off">
           <span class="admin-field-hint">${escapeHtml(tp('admin.homeNewestCountHint', { default: homeNewestCountDefault }))}</span>
         </div>
-        <label class="admin-checkbox-label">
-          <input type="checkbox" name="showAppDownload" value="1" ${showAppDownload !== false ? 'checked' : ''}>
-          ${escapeHtml(t('admin.ui.showAppDownload'))}
-        </label>
+        <div class="admin-field-group">
+          <div class="admin-checkbox-row">
+            <label class="admin-checkbox-label" for="admin-show-app-download">
+              <input id="admin-show-app-download" type="checkbox" name="showAppDownload" value="1" ${showAppDownload !== false ? 'checked' : ''}>
+              <span>${escapeHtml(t('admin.ui.showAppDownload'))}</span>
+            </label>
+          </div>
+        </div>
         <div class="admin-actions-row">
           <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
         </div>
@@ -257,9 +261,7 @@ function renderScheduleSection({ schedule = {}, upcoming = [] } = {}, csrfToken 
   const upcomingHtml = upcoming.length
     ? `<ul class="ui-theme-set-upcoming">${upcoming.map((c) => `<li><strong>${escapeHtml(fmtAt(c.at, withTime))}</strong> → ${escapeHtml(setName(c.set))}</li>`).join('')}</ul>`
     : '';
-  return `
-      <details class="admin-card ui-set-options">
-        <summary>${escapeHtml(t('admin.ui.sets.scheduleTitle'))}: <span class="muted">${escapeHtml(scheduleLabel)}</span></summary>
+  const body = `
         ${upcomingHtml}
         <form method="post" action="/admin/settings/ui/sets/schedule" class="ui-theme-set-schedule">
           ${csrfHiddenField(csrfToken)}
@@ -269,25 +271,32 @@ function renderScheduleSection({ schedule = {}, upcoming = [] } = {}, csrfToken 
             ${modeRadio('calendar')}
           </div>
           <div class="ui-theme-set-rotate-only">
-          <div class="ui-theme-set-every">
-            <label for="ui-sets-every">${escapeHtml(t('admin.ui.sets.every'))}</label>
-            <input type="number" id="ui-sets-every" name="every" min="1" max="365" value="${escapeHtml(String(schedule.every || 3))}">
-            <select name="unit" aria-label="${escapeHtml(t('admin.ui.sets.every'))}">
-              <option value="hours"${schedule.unit === 'hours' ? ' selected' : ''}>${escapeHtml(t('admin.ui.sets.unitHours'))}</option>
-              <option value="days"${schedule.unit !== 'hours' ? ' selected' : ''}>${escapeHtml(t('admin.ui.sets.unitDays'))}</option>
-            </select>
-          </div>
-          <input type="hidden" name="includeBase" value="0">
-          <label class="admin-checkbox-label">
-            <input type="checkbox" name="includeBase" value="1" ${schedule.includeBase !== false ? 'checked' : ''}>
-            ${escapeHtml(t('admin.ui.sets.includeBase'))}
-          </label>
-          <span class="admin-field-hint">${escapeHtml(t('admin.ui.sets.rotateHint'))}</span>
+            <div class="ui-theme-set-every">
+              <label for="ui-sets-every">${escapeHtml(t('admin.ui.sets.every'))}</label>
+              <input type="number" id="ui-sets-every" name="every" min="1" max="365" value="${escapeHtml(String(schedule.every || 3))}">
+              <select name="unit" aria-label="${escapeHtml(t('admin.ui.sets.every'))}">
+                <option value="hours"${schedule.unit === 'hours' ? ' selected' : ''}>${escapeHtml(t('admin.ui.sets.unitHours'))}</option>
+                <option value="days"${schedule.unit !== 'hours' ? ' selected' : ''}>${escapeHtml(t('admin.ui.sets.unitDays'))}</option>
+              </select>
+            </div>
+            <input type="hidden" name="includeBase" value="0">
+            <label class="admin-checkbox-label">
+              <input type="checkbox" name="includeBase" value="1" ${schedule.includeBase !== false ? 'checked' : ''}>
+              ${escapeHtml(t('admin.ui.sets.includeBase'))}
+            </label>
+            <span class="admin-field-hint">${escapeHtml(t('admin.ui.sets.rotateHint'))}</span>
           </div>
           <span class="admin-field-hint ui-theme-set-calendar-only">${escapeHtml(t('admin.ui.sets.calendarHint'))}</span>
-          <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
-        </form>
-      </details>`;
+          <div class="admin-actions-row">
+            <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
+          </div>
+        </form>`;
+  return renderCollapsibleAdminCard({
+    id: 'appearance-schedule',
+    title: t('admin.ui.sets.scheduleTitle'),
+    subtitle: scheduleLabel,
+    body,
+  });
 }
 
 /** Page 1 of Admin → Appearance: what the site shows, site-wide content, every theme and the schedule. */
@@ -297,13 +306,20 @@ export function renderAdminAppearance({
   themeSets = { sets: [], schedule: { mode: 'off' }, active: null, upcoming: [] },
 }) {
   const flashType = flash === t('admin.ui.sets.errorNotFound') ? 'error' : 'success';
+  const themesPanel = `
+      ${renderThemeCardsSection({ sets: themeSets.sets || [], schedule: themeSets.schedule || {}, active: themeSets.active || null, mainLook, csrfToken })}
+      ${renderScheduleSection({ schedule: themeSets.schedule || {}, upcoming: themeSets.upcoming || [] }, csrfToken)}`;
+  const sitePanel = renderSiteSettingsCard({ siteName, homeSubtitle, homeNewestCount, homeNewestCountDefault, showAppDownload, csrfToken });
   const content = `
     ${flash ? renderAlert(flashType, flash) : ''}
     <div class="admin-appearance-layout">
       <p class="admin-page-intro">${escapeHtml(t('admin.ui.sets.listIntro'))}</p>
-      ${renderSiteSettingsCard({ siteName, homeSubtitle, homeNewestCount, homeNewestCountDefault, showAppDownload, csrfToken })}
-      ${renderThemeCardsSection({ sets: themeSets.sets || [], schedule: themeSets.schedule || {}, active: themeSets.active || null, mainLook, csrfToken })}
-      ${renderScheduleSection({ schedule: themeSets.schedule || {}, upcoming: themeSets.upcoming || [] }, csrfToken)}
+      ${renderAdminTabs('appearance', [
+        { id: 'themes', label: t('admin.appearance.tabThemes') },
+        { id: 'site', label: t('admin.appearance.tabSite') }
+      ])}
+      ${renderAdminTabPanel('appearance', 'themes', themesPanel)}
+      ${renderAdminTabPanel('appearance', 'site', sitePanel)}
     </div>`;
   return pageShell({
     title: t('admin.ui.title'),
@@ -510,272 +526,8 @@ export function renderAdminAppearanceTheme({
         { id: 'brand', label: t('admin.ui.tabBrand') },
         { id: 'effects', label: t('admin.ui.tabEffects') }
       ])}
-      <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="brand" role="tabpanel">
-      <!-- Логотип и шапка набора -->
-      <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionAssets'))}</div>
-        <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionAssetsHint'))}</div>
-        ${assetBlock('logo', t('admin.ui.logoTitle'), t('admin.ui.logoHint'), logoPreview, ui.hasLogo, `
-          <label class="admin-checkbox-label ui-asset-checkbox">
-            <input type="checkbox" form="ui-main-form" name="showLogo" value="1" ${ui.showLogo !== false ? 'checked' : ''}>
-            ${escapeHtml(t('admin.ui.showLogo'))}
-          </label>
-          <label class="admin-checkbox-label ui-asset-checkbox">
-            <input type="checkbox" form="ui-main-form" name="showLogoOnLogin" value="1" ${ui.showLogoOnLogin !== false ? 'checked' : ''}>
-            ${escapeHtml(t('admin.ui.showLogoOnLogin'))}
-          </label>`)}
-        <hr class="admin-divider">
-        ${assetBlock('favicon', t('admin.ui.faviconTitle'), t('admin.ui.faviconHint'), faviconPreview, Boolean(ui.faviconUrl))}
-      </div>
 
-      <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.headerTitle'))}</div>
-        <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.headerHint'))}</div>
-        <label class="admin-checkbox-label">
-          <input type="checkbox" form="ui-main-form" name="showHeader" value="1" ${ui.showHeader !== false ? 'checked' : ''}>
-          ${escapeHtml(t('admin.ui.showHeader'))}
-        </label>
-        ${['light', 'dark'].map((mode) => {
-    const url = ui.headerVariants?.[mode];
-    return `<hr class="admin-divider">${assetBlock(`header-${mode}`, t(`admin.ui.header${mode === 'light' ? 'Light' : 'Dark'}Title`), '',
-      headerPreview(url || ui.headerUrl), Boolean(url))}`;
-  }).join('')}
-        ${`<div data-ui-header-section>`}
-        <hr class="admin-divider">
-        <div class="admin-form-grid admin-form-grid--gap-12">
-          <div class="admin-field-group">
-            <label for="ui-header-height">${escapeHtml(t('admin.ui.headerHeight'))}</label>
-            <input type="range" id="ui-header-height" name="headerHeight" form="ui-main-form" min="${MIN_HEADER_HEIGHT}" max="${MAX_HEADER_HEIGHT}" step="10" value="${ui.headerHeight}">
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.headerHeightHint'))} <strong data-ui-range-value="headerHeight">${ui.headerHeight}</strong></span>
-          </div>
-          <div class="admin-field-group">
-            <label for="ui-headerPosition">${escapeHtml(t('admin.ui.headerPosition'))}</label>
-            ${selectPreset('headerPosition', ui.headerPosition, ['center', 'top', 'bottom'], {
-              center: t('admin.ui.bgPositionCenter'),
-              top: t('admin.ui.bgPositionTop'),
-              bottom: t('admin.ui.bgPositionBottom'),
-            })}
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.headerPositionHint'))}</span>
-          </div>
-        </div>
-        <div class="admin-form-grid admin-form-grid--gap-12">
-          <div class="admin-field-group">
-            <label for="ui-headerSize">${escapeHtml(t('admin.ui.headerSize'))}</label>
-            ${selectPreset('headerSize', ui.headerSize, ['contain', 'cover'], {
-              contain: t('admin.ui.bgSizeContain'),
-              cover: t('admin.ui.bgSizeCover'),
-            })}
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.headerSizeHint'))}</span>
-          </div>
-        </div>
-        </div>
-      </div>
-
-      </div>
-      <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="background" role="tabpanel">
-      <div class="admin-card">
-        ${assetBlock('background', t('admin.ui.backgroundTitle'), t('admin.ui.backgroundHint'), bgPreview, ui.hasBackground)}
-        ${`<div data-ui-bg-section${ui.hasBackground ? '' : ' hidden'}>`}
-        <hr class="admin-divider">
-        <div class="admin-form-grid admin-form-grid--gap-12">
-          <div class="admin-field-group">
-            <label for="ui-bg-blur">${escapeHtml(t('admin.ui.bgBlur'))}</label>
-            <input type="range" id="ui-bg-blur" name="bgBlur" form="ui-main-form" min="0" max="24" step="1" value="${ui.blur}">
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.bgBlurHint'))} <strong data-ui-range-value="bgBlur">${ui.blur}</strong></span>
-          </div>
-          <div class="admin-field-group">
-            <label for="ui-bg-overlay">${escapeHtml(t('admin.ui.bgOverlay'))}</label>
-            <input type="range" id="ui-bg-overlay" name="bgOverlay" form="ui-main-form" min="0" max="80" step="1" value="${ui.bgContrast}">
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.bgOverlayHint'))} <strong data-ui-range-value="bgOverlay">${ui.bgContrast}</strong></span>
-          </div>
-        </div>
-        <div class="admin-form-grid admin-form-grid--gap-12">
-          <div class="admin-field-group">
-            <label for="ui-bg-size">${escapeHtml(t('admin.ui.bgSize'))}</label>
-            ${selectPreset('bgSize', ui.bgSize, ['cover', 'contain', 'tile'], {
-              cover: t('admin.ui.bgSizeCover'),
-              contain: t('admin.ui.bgSizeContain'),
-              tile: t('admin.ui.bgSizeTile'),
-            })}
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.bgSizeHint'))}</span>
-          </div>
-          <div class="admin-field-group">
-            <label for="ui-bg-position">${escapeHtml(t('admin.ui.bgPosition'))}</label>
-            ${selectPreset('bgPosition', ui.bgPosition, ['center', 'top', 'bottom', 'left', 'right'], {
-              center: t('admin.ui.bgPositionCenter'),
-              top: t('admin.ui.bgPositionTop'),
-              bottom: t('admin.ui.bgPositionBottom'),
-              left: t('admin.ui.bgPositionLeft'),
-              right: t('admin.ui.bgPositionRight'),
-            })}
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.bgPositionHint'))}</span>
-          </div>
-        </div>
-        <div class="admin-form-grid admin-form-grid--gap-12">
-          <div class="ui-color-field">
-            <div class="ui-color-field-head">
-              <label for="ui-overlay-dark">${escapeHtml(t('admin.ui.overlayColorDark'))}</label>
-              <label class="admin-checkbox-label ui-accent-auto-label">
-                <input type="checkbox" data-ui-overlay-auto="dark" ${ui.overlayColorAutoDark ? 'checked' : ''}>
-                ${escapeHtml(t('admin.ui.accentAuto'))}
-              </label>
-            </div>
-            <div class="ui-color-field-row">
-              <input type="color" id="ui-overlay-dark" name="overlayColorDark" form="ui-main-form" value="${escapeHtml(ui.overlayColorDark)}" data-ui-overlay="dark"${ui.overlayColorAutoDark ? ' disabled' : ''}>
-              <code data-ui-overlay-hex="dark">${escapeHtml(ui.overlayColorDark)}</code>
-            </div>
-            <input type="hidden" name="overlayColorAutoDark" id="ui-overlay-auto-dark" value="${ui.overlayColorAutoDark ? '1' : '0'}" form="ui-main-form">
-          </div>
-          <div class="ui-color-field">
-            <div class="ui-color-field-head">
-              <label for="ui-overlay-light">${escapeHtml(t('admin.ui.overlayColorLight'))}</label>
-              <label class="admin-checkbox-label ui-accent-auto-label">
-                <input type="checkbox" data-ui-overlay-auto="light" ${ui.overlayColorAutoLight ? 'checked' : ''}>
-                ${escapeHtml(t('admin.ui.accentAuto'))}
-              </label>
-            </div>
-            <div class="ui-color-field-row">
-              <input type="color" id="ui-overlay-light" name="overlayColorLight" form="ui-main-form" value="${escapeHtml(ui.overlayColorLight)}" data-ui-overlay="light"${ui.overlayColorAutoLight ? ' disabled' : ''}>
-              <code data-ui-overlay-hex="light">${escapeHtml(ui.overlayColorLight)}</code>
-            </div>
-            <input type="hidden" name="overlayColorAutoLight" id="ui-overlay-auto-light" value="${ui.overlayColorAutoLight ? '1' : '0'}" form="ui-main-form">
-          </div>
-        </div>
-        </div>
-        ${`<div class="admin-card-reset" data-ui-reset-wrap="sliders"${ui.hasCustomThemeSliders ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="sliders">${escapeHtml(t('admin.ui.resetSliders'))}</button></div>`}
-      </div>
-
-      <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionCover'))}</div>
-        <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionCoverHint'))}</div>
-        <div class="card cover-fallback-sample" aria-hidden="true">
-          <div class="cover cover-fallback-active">
-            <span class="cover-fallback">
-              ${renderCoverFallbackImage()}
-              <span class="cover-fallback-overlay"></span>
-              <span class="cover-fallback-copy">
-                <span class="cover-fallback-title">${escapeHtml(t('admin.ui.coverPreviewTitle'))}</span>
-                <span class="cover-fallback-author">${escapeHtml(t('admin.ui.coverPreviewAuthor'))}</span>
-              </span>
-            </span>
-          </div>
-        </div>
-        ${assetBlock('cover', t('admin.ui.coverImage'), t('admin.ui.coverImageHint'), ui.coverFallbackUrl ? `<img src="${escapeHtml(ui.coverFallbackUrl)}" alt="" class="ui-asset-preview">` : `<span class="muted">${escapeHtml(t('admin.ui.defaultAsset'))}</span>`, ui.hasCustomCover)}
-        <div class="admin-form-grid admin-form-grid--gap-12">
-          <div class="admin-field-group">
-            <label for="ui-cover-title-font">${escapeHtml(t('admin.ui.coverTitleFont'))}</label>
-            <select id="ui-cover-title-font" name="coverTitleFont" form="ui-main-form" class="admin-preset-select">
-              ${Object.keys(COVER_TITLE_FONTS).map((id) => `<option value="${id}"${ui.coverTitleFont === id ? ' selected' : ''}>${escapeHtml(t('admin.ui.coverFont.' + id))}</option>`).join('')}
-            </select>
-          </div>
-          <div class="admin-field-group">
-            <label for="ui-cover-title-color">${escapeHtml(t('admin.ui.coverTitleColor'))}</label>
-            <input type="color" id="ui-cover-title-color" name="coverTitleColor" form="ui-main-form" value="${escapeHtml(ui.coverTitleColor || '#f6f1e6')}">
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleColorHint'))}</span>
-          </div>
-          <div class="admin-field-group">
-            <label for="ui-cover-title-shadow">${escapeHtml(t('admin.ui.coverTitleShadow'))}</label>
-            <input type="range" id="ui-cover-title-shadow" name="coverTitleShadow" form="ui-main-form" min="${MIN_COVER_TITLE_SHADOW}" max="${MAX_COVER_TITLE_SHADOW}" step="1" value="${ui.coverTitleShadow ?? DEFAULT_COVER_TITLE_SHADOW}">
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleShadowHint'))} <strong data-ui-range-value="coverTitleShadow">${ui.coverTitleShadow ?? DEFAULT_COVER_TITLE_SHADOW}</strong></span>
-          </div>
-          <div class="admin-field-group">
-            <label for="ui-cover-title-size">${escapeHtml(t('admin.ui.coverTitleSize'))}</label>
-            <input type="range" id="ui-cover-title-size" name="coverTitleSize" form="ui-main-form" min="${MIN_COVER_TITLE_SIZE}" max="${MAX_COVER_TITLE_SIZE}" step="5" value="${ui.coverTitleSize ?? 100}">
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleSizeHint'))} <strong data-ui-range-value="coverTitleSize">${ui.coverTitleSize ?? 100}</strong></span>
-          </div>
-        </div>
-        <div class="admin-form-grid admin-form-grid--gap-12">
-          <div class="admin-field-group">
-            <label for="ui-cover-title-x">${escapeHtml(t('admin.ui.coverTitleX'))}</label>
-            <input type="range" id="ui-cover-title-x" name="coverTitleX" form="ui-main-form" min="${MIN_COVER_TITLE_OFFSET}" max="${MAX_COVER_TITLE_OFFSET}" step="1" value="${ui.coverTitleX ?? 0}">
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleXHint'))} <strong data-ui-range-value="coverTitleX">${ui.coverTitleX ?? 0}</strong></span>
-          </div>
-          <div class="admin-field-group">
-            <label for="ui-cover-title-y">${escapeHtml(t('admin.ui.coverTitleY'))}</label>
-            <input type="range" id="ui-cover-title-y" name="coverTitleY" form="ui-main-form" min="${MIN_COVER_TITLE_OFFSET}" max="${MAX_COVER_TITLE_OFFSET}" step="1" value="${ui.coverTitleY ?? 0}">
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleYHint'))} <strong data-ui-range-value="coverTitleY">${ui.coverTitleY ?? 0}</strong></span>
-          </div>
-        </div>
-        ${`<div class="admin-card-reset" data-ui-reset-wrap="cover"${ui.hasCustomCoverFallback ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="cover">${escapeHtml(t('admin.ui.resetCover'))}</button></div>`}
-      </div>
-
-      </div>
-      <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="effects" role="tabpanel">
-      <!-- Эффекты и рукопись набора -->
-      <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionEffects'))}</div>
-        <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionEffectsHint'))}</div>
-        <div class="admin-field-group admin-field-group--compact">
-          <label class="admin-checkbox-label ui-asset-checkbox">
-            <input type="checkbox" form="ui-main-form" name="book3d" value="1" ${ui.book3d !== false ? 'checked' : ''}>
-            ${escapeHtml(t('admin.ui.book3d'))}
-          </label>
-          <span class="admin-field-hint">${escapeHtml(t('admin.ui.book3dHint'))}</span>
-        </div>
-        <div class="admin-field-group admin-field-group--compact">
-          <label class="admin-checkbox-label ui-asset-checkbox">
-            <input type="checkbox" form="ui-main-form" name="pageTransitions" value="1" ${ui.pageTransitions !== false ? 'checked' : ''}>
-            ${escapeHtml(t('admin.ui.pageTransitions'))}
-          </label>
-          <span class="admin-field-hint">${escapeHtml(t('admin.ui.pageTransitionsHint'))}</span>
-        </div>
-        <div class="admin-field-group admin-field-group--compact">
-          <label class="admin-checkbox-label ui-asset-checkbox">
-            <input type="checkbox" form="ui-main-form" name="coverDim" value="1" ${ui.coverDim !== false ? 'checked' : ''}>
-            ${escapeHtml(t('admin.ui.coverDim'))}
-          </label>
-          <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverDimHint'))}</span>
-        </div>
-        <div class="admin-field-group admin-field-group--compact">
-          <span class="admin-field-label">${escapeHtml(t('admin.ui.decor'))}</span>
-          <div class="ui-decor-options">
-            ${['snow', 'leaves', 'garland'].map((v) => {
-    const name = `decor${v[0].toUpperCase()}${v.slice(1)}`;
-    const on = String(ui.decor || '').split(',').includes(v);
-    return `<label class="admin-checkbox-label">
-              <input type="checkbox" form="ui-main-form" name="${name}" value="1" ${on ? 'checked' : ''}>
-              ${escapeHtml(t(`admin.ui.decor${v[0].toUpperCase()}${v.slice(1)}`))}
-            </label>`;
-  }).join('')}
-          </div>
-          <span class="admin-field-hint">${escapeHtml(t('admin.ui.decorHint'))}</span>
-        </div>
-        <hr class="admin-divider">
-        <label class="admin-checkbox-label">
-          <input type="checkbox" form="ui-main-form" name="manuscriptWash" value="1" ${ui.manuscriptWash !== false ? 'checked' : ''}>
-          ${escapeHtml(t('admin.ui.manuscriptWash'))}
-        </label>
-        <div data-ui-manuscript-fields${ui.manuscriptWash === false ? ' hidden' : ''}>
-          <div class="admin-form-grid admin-form-grid--gap-12">
-            <div class="admin-field-group">
-              <label for="ui-manuscript-font">${escapeHtml(t('admin.ui.manuscriptFont'))}</label>
-              <select id="ui-manuscript-font" name="manuscriptFont" form="ui-main-form" class="admin-preset-select">
-                ${Object.keys(COVER_TITLE_FONTS).map((id) => `<option value="${id}"${(ui.manuscriptFont || DEFAULT_MANUSCRIPT_FONT) === id ? ' selected' : ''}>${escapeHtml(t('admin.ui.coverFont.' + id))}</option>`).join('')}
-              </select>
-            </div>
-            <div class="admin-field-group">
-              <label for="ui-manuscript-ink">${escapeHtml(t('admin.ui.manuscriptInk'))}</label>
-              <input type="range" id="ui-manuscript-ink" name="manuscriptInk" form="ui-main-form" min="${MIN_MANUSCRIPT_INK}" max="${MAX_MANUSCRIPT_INK}" step="1" value="${ui.manuscriptInk ?? DEFAULT_MANUSCRIPT_INK}">
-              <span class="admin-field-hint">${escapeHtml(t('admin.ui.manuscriptInkHint'))} <strong data-ui-range-value="manuscriptInk">${ui.manuscriptInk ?? DEFAULT_MANUSCRIPT_INK}</strong></span>
-            </div>
-            <div class="admin-field-group">
-              <label for="ui-manuscript-size">${escapeHtml(t('admin.ui.manuscriptSize'))}</label>
-              <input type="range" id="ui-manuscript-size" name="manuscriptSize" form="ui-main-form" min="${MIN_MANUSCRIPT_SIZE}" max="${MAX_MANUSCRIPT_SIZE}" step="5" value="${ui.manuscriptSize ?? DEFAULT_MANUSCRIPT_SIZE}">
-              <span class="admin-field-hint">${escapeHtml(t('admin.ui.manuscriptSizeHint'))} <strong data-ui-range-value="manuscriptSize">${ui.manuscriptSize ?? DEFAULT_MANUSCRIPT_SIZE}</strong></span>
-            </div>
-          </div>
-          <div class="admin-field-group">
-            <label for="ui-manuscript-text">${escapeHtml(t('admin.ui.manuscriptText'))}</label>
-            <textarea id="ui-manuscript-text" name="manuscriptText" form="ui-main-form" rows="5" maxlength="${MAX_MANUSCRIPT_TEXT}" placeholder="${escapeHtml(t('admin.ui.manuscriptTextPlaceholder'))}">${escapeHtml(ui.manuscriptText || '')}</textarea>
-            <span class="admin-field-hint">${escapeHtml(t('admin.ui.manuscriptTextHint'))}</span>
-          </div>
-          ${`<div class="admin-card-reset" data-ui-reset-wrap="manuscript"${ui.hasCustomManuscript ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="manuscript">${escapeHtml(t('admin.ui.resetManuscript'))}</button></div>`}
-        </div>
-      </div>
-
-      </div>
-      <div class="admin-tab-panel" data-admin-tab-group="appearance" data-admin-tab-panel="theme" role="tabpanel">
-
+      ${renderAdminTabPanel('appearance', 'theme', `
       <!-- Цвета, панели, форма и шрифт набора -->
       <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionColors'))}</div>
@@ -881,7 +633,7 @@ export function renderAdminAppearanceTheme({
             </div>
             ${fontUploadField}
           </div>
-          <div class="admin-form-grid admin-form-grid--gap-12">
+          <div class="admin-form-grid admin-form-grid--3 admin-form-grid--gap-12">
             <div class="admin-field-group">
               <label for="ui-font-size">${escapeHtml(t('admin.ui.fontScale'))}</label>
               ${selectFontSize(ui.fontSize)}
@@ -904,9 +656,269 @@ export function renderAdminAppearanceTheme({
           </div>
         </div>
         ${`<div class="admin-card-reset" data-ui-reset-wrap="typography"${ui.hasCustomThemeTypography ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="typography">${escapeHtml(t('admin.ui.resetTypography'))}</button></div>`}
+      </div>`)}
+
+      ${renderAdminTabPanel('appearance', 'background', `
+      <div class="admin-card">
+        ${assetBlock('background', t('admin.ui.backgroundTitle'), t('admin.ui.backgroundHint'), bgPreview, ui.hasBackground)}
+        ${`<div data-ui-bg-section${ui.hasBackground ? '' : ' hidden'}>`}
+        <hr class="admin-divider">
+        <div class="admin-form-grid admin-form-grid--gap-12">
+          <div class="admin-field-group">
+            <label for="ui-bg-blur">${escapeHtml(t('admin.ui.bgBlur'))}</label>
+            <input type="range" id="ui-bg-blur" name="bgBlur" form="ui-main-form" min="0" max="24" step="1" value="${ui.blur}">
+            <span class="admin-field-hint">${escapeHtml(t('admin.ui.bgBlurHint'))} <strong data-ui-range-value="bgBlur">${ui.blur}</strong></span>
+          </div>
+          <div class="admin-field-group">
+            <label for="ui-bg-overlay">${escapeHtml(t('admin.ui.bgOverlay'))}</label>
+            <input type="range" id="ui-bg-overlay" name="bgOverlay" form="ui-main-form" min="0" max="80" step="1" value="${ui.bgContrast}">
+            <span class="admin-field-hint">${escapeHtml(t('admin.ui.bgOverlayHint'))} <strong data-ui-range-value="bgOverlay">${ui.bgContrast}</strong></span>
+          </div>
+        </div>
+        <div class="admin-form-grid admin-form-grid--gap-12">
+          <div class="admin-field-group">
+            <label for="ui-bg-size">${escapeHtml(t('admin.ui.bgSize'))}</label>
+            ${selectPreset('bgSize', ui.bgSize, ['cover', 'contain', 'tile'], {
+              cover: t('admin.ui.bgSizeCover'),
+              contain: t('admin.ui.bgSizeContain'),
+              tile: t('admin.ui.bgSizeTile'),
+            })}
+            <span class="admin-field-hint">${escapeHtml(t('admin.ui.bgSizeHint'))}</span>
+          </div>
+          <div class="admin-field-group">
+            <label for="ui-bg-position">${escapeHtml(t('admin.ui.bgPosition'))}</label>
+            ${selectPreset('bgPosition', ui.bgPosition, ['center', 'top', 'bottom', 'left', 'right'], {
+              center: t('admin.ui.bgPositionCenter'),
+              top: t('admin.ui.bgPositionTop'),
+              bottom: t('admin.ui.bgPositionBottom'),
+              left: t('admin.ui.bgPositionLeft'),
+              right: t('admin.ui.bgPositionRight'),
+            })}
+            <span class="admin-field-hint">${escapeHtml(t('admin.ui.bgPositionHint'))}</span>
+          </div>
+        </div>
+        <div class="admin-form-grid admin-form-grid--gap-12">
+          <div class="ui-color-field">
+            <div class="ui-color-field-head">
+              <label for="ui-overlay-dark">${escapeHtml(t('admin.ui.overlayColorDark'))}</label>
+              <label class="admin-checkbox-label ui-accent-auto-label">
+                <input type="checkbox" data-ui-overlay-auto="dark" ${ui.overlayColorAutoDark ? 'checked' : ''}>
+                ${escapeHtml(t('admin.ui.accentAuto'))}
+              </label>
+            </div>
+            <div class="ui-color-field-row">
+              <input type="color" id="ui-overlay-dark" name="overlayColorDark" form="ui-main-form" value="${escapeHtml(ui.overlayColorDark)}" data-ui-overlay="dark"${ui.overlayColorAutoDark ? ' disabled' : ''}>
+              <code data-ui-overlay-hex="dark">${escapeHtml(ui.overlayColorDark)}</code>
+            </div>
+            <input type="hidden" name="overlayColorAutoDark" id="ui-overlay-auto-dark" value="${ui.overlayColorAutoDark ? '1' : '0'}" form="ui-main-form">
+          </div>
+          <div class="ui-color-field">
+            <div class="ui-color-field-head">
+              <label for="ui-overlay-light">${escapeHtml(t('admin.ui.overlayColorLight'))}</label>
+              <label class="admin-checkbox-label ui-accent-auto-label">
+                <input type="checkbox" data-ui-overlay-auto="light" ${ui.overlayColorAutoLight ? 'checked' : ''}>
+                ${escapeHtml(t('admin.ui.accentAuto'))}
+              </label>
+            </div>
+            <div class="ui-color-field-row">
+              <input type="color" id="ui-overlay-light" name="overlayColorLight" form="ui-main-form" value="${escapeHtml(ui.overlayColorLight)}" data-ui-overlay="light"${ui.overlayColorAutoLight ? ' disabled' : ''}>
+              <code data-ui-overlay-hex="light">${escapeHtml(ui.overlayColorLight)}</code>
+            </div>
+            <input type="hidden" name="overlayColorAutoLight" id="ui-overlay-auto-light" value="${ui.overlayColorAutoLight ? '1' : '0'}" form="ui-main-form">
+          </div>
+        </div>
+        </div>
+        ${`<div class="admin-card-reset" data-ui-reset-wrap="sliders"${ui.hasCustomThemeSliders ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="sliders">${escapeHtml(t('admin.ui.resetSliders'))}</button></div>`}
       </div>
 
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionCover'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionCoverHint'))}</div>
+        <div class="cover-fallback-layout">
+          <div class="card cover-fallback-sample" aria-hidden="true">
+            <div class="cover cover-fallback-active">
+              <span class="cover-fallback">
+                ${renderCoverFallbackImage()}
+                <span class="cover-fallback-overlay"></span>
+                <span class="cover-fallback-copy">
+                  <span class="cover-fallback-title">${escapeHtml(t('admin.ui.coverPreviewTitle'))}</span>
+                  <span class="cover-fallback-author">${escapeHtml(t('admin.ui.coverPreviewAuthor'))}</span>
+                </span>
+              </span>
+            </div>
+          </div>
+          <div class="cover-fallback-controls">
+            ${assetBlock('cover', t('admin.ui.coverImage'), t('admin.ui.coverImageHint'), ui.coverFallbackUrl ? `<img src="${escapeHtml(ui.coverFallbackUrl)}" alt="" class="ui-asset-preview">` : `<span class="muted">${escapeHtml(t('admin.ui.defaultAsset'))}</span>`, ui.hasCustomCover)}
+            <hr class="admin-divider">
+            <div class="admin-form-grid admin-form-grid--gap-12">
+              <div class="admin-field-group">
+                <label for="ui-cover-title-font">${escapeHtml(t('admin.ui.coverTitleFont'))}</label>
+                <select id="ui-cover-title-font" name="coverTitleFont" form="ui-main-form" class="admin-preset-select">
+                  ${Object.keys(COVER_TITLE_FONTS).map((id) => `<option value="${id}"${ui.coverTitleFont === id ? ' selected' : ''}>${escapeHtml(t('admin.ui.coverFont.' + id))}</option>`).join('')}
+                </select>
+              </div>
+              <div class="admin-field-group">
+                <label for="ui-cover-title-color">${escapeHtml(t('admin.ui.coverTitleColor'))}</label>
+                <input type="color" id="ui-cover-title-color" name="coverTitleColor" form="ui-main-form" value="${escapeHtml(ui.coverTitleColor || '#f6f1e6')}">
+                <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleColorHint'))}</span>
+              </div>
+              <div class="admin-field-group">
+                <label for="ui-cover-title-shadow">${escapeHtml(t('admin.ui.coverTitleShadow'))}</label>
+                <input type="range" id="ui-cover-title-shadow" name="coverTitleShadow" form="ui-main-form" min="${MIN_COVER_TITLE_SHADOW}" max="${MAX_COVER_TITLE_SHADOW}" step="1" value="${ui.coverTitleShadow ?? DEFAULT_COVER_TITLE_SHADOW}">
+                <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleShadowHint'))} <strong data-ui-range-value="coverTitleShadow">${ui.coverTitleShadow ?? DEFAULT_COVER_TITLE_SHADOW}</strong></span>
+              </div>
+              <div class="admin-field-group">
+                <label for="ui-cover-title-size">${escapeHtml(t('admin.ui.coverTitleSize'))}</label>
+                <input type="range" id="ui-cover-title-size" name="coverTitleSize" form="ui-main-form" min="${MIN_COVER_TITLE_SIZE}" max="${MAX_COVER_TITLE_SIZE}" step="5" value="${ui.coverTitleSize ?? 100}">
+                <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleSizeHint'))} <strong data-ui-range-value="coverTitleSize">${ui.coverTitleSize ?? 100}</strong></span>
+              </div>
+              <div class="admin-field-group">
+                <label for="ui-cover-title-x">${escapeHtml(t('admin.ui.coverTitleX'))}</label>
+                <input type="range" id="ui-cover-title-x" name="coverTitleX" form="ui-main-form" min="${MIN_COVER_TITLE_OFFSET}" max="${MAX_COVER_TITLE_OFFSET}" step="1" value="${ui.coverTitleX ?? 0}">
+                <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleXHint'))} <strong data-ui-range-value="coverTitleX">${ui.coverTitleX ?? 0}</strong></span>
+              </div>
+              <div class="admin-field-group">
+                <label for="ui-cover-title-y">${escapeHtml(t('admin.ui.coverTitleY'))}</label>
+                <input type="range" id="ui-cover-title-y" name="coverTitleY" form="ui-main-form" min="${MIN_COVER_TITLE_OFFSET}" max="${MAX_COVER_TITLE_OFFSET}" step="1" value="${ui.coverTitleY ?? 0}">
+                <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverTitleYHint'))} <strong data-ui-range-value="coverTitleY">${ui.coverTitleY ?? 0}</strong></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        ${`<div class="admin-card-reset" data-ui-reset-wrap="cover"${ui.hasCustomCoverFallback ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="cover">${escapeHtml(t('admin.ui.resetCover'))}</button></div>`}
+      </div>`)}
+
+      ${renderAdminTabPanel('appearance', 'brand', `
+      <!-- Логотип и шапка набора -->
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionAssets'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionAssetsHint'))}</div>
+        ${assetBlock('logo', t('admin.ui.logoTitle'), t('admin.ui.logoHint'), logoPreview, ui.hasLogo, `
+          <label class="admin-checkbox-label ui-asset-checkbox">
+            <input type="checkbox" form="ui-main-form" name="showLogo" value="1" ${ui.showLogo !== false ? 'checked' : ''}>
+            ${escapeHtml(t('admin.ui.showLogo'))}
+          </label>
+          <label class="admin-checkbox-label ui-asset-checkbox">
+            <input type="checkbox" form="ui-main-form" name="showLogoOnLogin" value="1" ${ui.showLogoOnLogin !== false ? 'checked' : ''}>
+            ${escapeHtml(t('admin.ui.showLogoOnLogin'))}
+          </label>`)}
+        <hr class="admin-divider">
+        ${assetBlock('favicon', t('admin.ui.faviconTitle'), t('admin.ui.faviconHint'), faviconPreview, Boolean(ui.faviconUrl))}
       </div>
+
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.headerTitle'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.headerHint'))}</div>
+        <label class="admin-checkbox-label">
+          <input type="checkbox" form="ui-main-form" name="showHeader" value="1" ${ui.showHeader !== false ? 'checked' : ''}>
+          ${escapeHtml(t('admin.ui.showHeader'))}
+        </label>
+        ${['light', 'dark'].map((mode) => {
+    const url = ui.headerVariants?.[mode];
+    return `<hr class="admin-divider">${assetBlock(`header-${mode}`, t(`admin.ui.header${mode === 'light' ? 'Light' : 'Dark'}Title`), '',
+      headerPreview(url || ui.headerUrl), Boolean(url))}`;
+  }).join('')}
+        ${`<div data-ui-header-section>`}
+        <hr class="admin-divider">
+        <div class="admin-form-grid admin-form-grid--3 admin-form-grid--gap-12">
+          <div class="admin-field-group">
+            <label for="ui-header-height">${escapeHtml(t('admin.ui.headerHeight'))}</label>
+            <input type="range" id="ui-header-height" name="headerHeight" form="ui-main-form" min="${MIN_HEADER_HEIGHT}" max="${MAX_HEADER_HEIGHT}" step="10" value="${ui.headerHeight}">
+            <span class="admin-field-hint">${escapeHtml(t('admin.ui.headerHeightHint'))} <strong data-ui-range-value="headerHeight">${ui.headerHeight}</strong></span>
+          </div>
+          <div class="admin-field-group">
+            <label for="ui-headerPosition">${escapeHtml(t('admin.ui.headerPosition'))}</label>
+            ${selectPreset('headerPosition', ui.headerPosition, ['center', 'top', 'bottom'], {
+              center: t('admin.ui.bgPositionCenter'),
+              top: t('admin.ui.bgPositionTop'),
+              bottom: t('admin.ui.bgPositionBottom'),
+            })}
+            <span class="admin-field-hint">${escapeHtml(t('admin.ui.headerPositionHint'))}</span>
+          </div>
+          <div class="admin-field-group">
+            <label for="ui-headerSize">${escapeHtml(t('admin.ui.headerSize'))}</label>
+            ${selectPreset('headerSize', ui.headerSize, ['contain', 'cover'], {
+              contain: t('admin.ui.bgSizeContain'),
+              cover: t('admin.ui.bgSizeCover'),
+            })}
+            <span class="admin-field-hint">${escapeHtml(t('admin.ui.headerSizeHint'))}</span>
+          </div>
+        </div>
+        </div>
+      </div>`)}
+
+      ${renderAdminTabPanel('appearance', 'effects', `
+      <!-- Эффекты и рукопись набора -->
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionEffects'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionEffectsHint'))}</div>
+        <div class="admin-field-group admin-field-group--compact">
+          <label class="admin-checkbox-label ui-asset-checkbox">
+            <input type="checkbox" form="ui-main-form" name="book3d" value="1" ${ui.book3d !== false ? 'checked' : ''}>
+            ${escapeHtml(t('admin.ui.book3d'))}
+          </label>
+          <span class="admin-field-hint">${escapeHtml(t('admin.ui.book3dHint'))}</span>
+        </div>
+        <div class="admin-field-group admin-field-group--compact">
+          <label class="admin-checkbox-label ui-asset-checkbox">
+            <input type="checkbox" form="ui-main-form" name="pageTransitions" value="1" ${ui.pageTransitions !== false ? 'checked' : ''}>
+            ${escapeHtml(t('admin.ui.pageTransitions'))}
+          </label>
+          <span class="admin-field-hint">${escapeHtml(t('admin.ui.pageTransitionsHint'))}</span>
+        </div>
+        <div class="admin-field-group admin-field-group--compact">
+          <label class="admin-checkbox-label ui-asset-checkbox">
+            <input type="checkbox" form="ui-main-form" name="coverDim" value="1" ${ui.coverDim !== false ? 'checked' : ''}>
+            ${escapeHtml(t('admin.ui.coverDim'))}
+          </label>
+          <span class="admin-field-hint">${escapeHtml(t('admin.ui.coverDimHint'))}</span>
+        </div>
+        <div class="admin-field-group admin-field-group--compact">
+          <span class="admin-field-label">${escapeHtml(t('admin.ui.decor'))}</span>
+          <div class="ui-decor-options">
+            ${['snow', 'leaves', 'garland'].map((v) => {
+    const name = `decor${v[0].toUpperCase()}${v.slice(1)}`;
+    const on = String(ui.decor || '').split(',').includes(v);
+    return `<label class="admin-checkbox-label">
+              <input type="checkbox" form="ui-main-form" name="${name}" value="1" ${on ? 'checked' : ''}>
+              ${escapeHtml(t(`admin.ui.decor${v[0].toUpperCase()}${v.slice(1)}`))}
+            </label>`;
+  }).join('')}
+          </div>
+          <span class="admin-field-hint">${escapeHtml(t('admin.ui.decorHint'))}</span>
+        </div>
+        <hr class="admin-divider">
+        <label class="admin-checkbox-label">
+          <input type="checkbox" form="ui-main-form" name="manuscriptWash" value="1" ${ui.manuscriptWash !== false ? 'checked' : ''}>
+          ${escapeHtml(t('admin.ui.manuscriptWash'))}
+        </label>
+        <div data-ui-manuscript-fields${ui.manuscriptWash === false ? ' hidden' : ''}>
+          <div class="admin-form-grid admin-form-grid--3 admin-form-grid--gap-12">
+            <div class="admin-field-group">
+              <label for="ui-manuscript-font">${escapeHtml(t('admin.ui.manuscriptFont'))}</label>
+              <select id="ui-manuscript-font" name="manuscriptFont" form="ui-main-form" class="admin-preset-select">
+                ${Object.keys(COVER_TITLE_FONTS).map((id) => `<option value="${id}"${(ui.manuscriptFont || DEFAULT_MANUSCRIPT_FONT) === id ? ' selected' : ''}>${escapeHtml(t('admin.ui.coverFont.' + id))}</option>`).join('')}
+              </select>
+            </div>
+            <div class="admin-field-group">
+              <label for="ui-manuscript-ink">${escapeHtml(t('admin.ui.manuscriptInk'))}</label>
+              <input type="range" id="ui-manuscript-ink" name="manuscriptInk" form="ui-main-form" min="${MIN_MANUSCRIPT_INK}" max="${MAX_MANUSCRIPT_INK}" step="1" value="${ui.manuscriptInk ?? DEFAULT_MANUSCRIPT_INK}">
+              <span class="admin-field-hint">${escapeHtml(t('admin.ui.manuscriptInkHint'))} <strong data-ui-range-value="manuscriptInk">${ui.manuscriptInk ?? DEFAULT_MANUSCRIPT_INK}</strong></span>
+            </div>
+            <div class="admin-field-group">
+              <label for="ui-manuscript-size">${escapeHtml(t('admin.ui.manuscriptSize'))}</label>
+              <input type="range" id="ui-manuscript-size" name="manuscriptSize" form="ui-main-form" min="${MIN_MANUSCRIPT_SIZE}" max="${MAX_MANUSCRIPT_SIZE}" step="5" value="${ui.manuscriptSize ?? DEFAULT_MANUSCRIPT_SIZE}">
+              <span class="admin-field-hint">${escapeHtml(t('admin.ui.manuscriptSizeHint'))} <strong data-ui-range-value="manuscriptSize">${ui.manuscriptSize ?? DEFAULT_MANUSCRIPT_SIZE}</strong></span>
+            </div>
+          </div>
+          <div class="admin-field-group">
+            <label for="ui-manuscript-text">${escapeHtml(t('admin.ui.manuscriptText'))}</label>
+            <textarea id="ui-manuscript-text" name="manuscriptText" form="ui-main-form" rows="5" maxlength="${MAX_MANUSCRIPT_TEXT}" placeholder="${escapeHtml(t('admin.ui.manuscriptTextPlaceholder'))}">${escapeHtml(ui.manuscriptText || '')}</textarea>
+            <span class="admin-field-hint">${escapeHtml(t('admin.ui.manuscriptTextHint'))}</span>
+          </div>
+          ${`<div class="admin-card-reset" data-ui-reset-wrap="manuscript"${ui.hasCustomManuscript ? '' : ' hidden'}><button type="button" class="button-danger" data-ui-reset="manuscript">${escapeHtml(t('admin.ui.resetManuscript'))}</button></div>`}
+        </div>
+      </div>`)}
 
       <!-- Основная форма сохранения: пишет в набор, который открыт, или в основной -->
       <form id="ui-main-form" method="post" action="/admin/settings/ui" data-track-dirty>

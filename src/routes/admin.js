@@ -79,7 +79,7 @@ function respondRegistrationInvite(req, res, { token = '', flash, status = 200 }
       flash
     });
   }
-  return res.redirect('/admin/users?flash=' + encodeURIComponent(flash));
+  return res.redirect('/admin/users?flash=' + encodeURIComponent(flash) + '#access');
 }
 
 function isFormFlagEnabled(value) {
@@ -121,9 +121,9 @@ export function registerAdminRoutes(app, deps) {
       const enabled = req.body.enabled === '1';
       setSetting('allow_registration', enabled ? '1' : '0');
       logSystemEvent('info', 'admin', enabled ? 'registration enabled' : 'registration disabled', { admin: req.user.username });
-      res.redirect('/admin/users');
+      res.redirect('/admin/users#access');
     } catch (error) {
-      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
+      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)) + '#access');
     }
   });
 
@@ -173,9 +173,9 @@ export function registerAdminRoutes(app, deps) {
       setAllowAnonymousDownload(download === '1');
       clearPageDataCache();
       logSystemEvent('info', 'admin', 'anonymous access settings updated', { admin: req.user.username, browse, download, opds });
-      res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.flash.anonymousSaved')));
+      res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.flash.anonymousSaved')) + '#access');
     } catch (error) {
-      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
+      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)) + '#access');
     }
   });
 
@@ -187,9 +187,9 @@ export function registerAdminRoutes(app, deps) {
         setSetting('recaptcha_secret_key', encryptValue(newSecretKey));
       }
       logSystemEvent('info', 'admin', 'recaptcha settings updated', { admin: req.user.username });
-      res.redirect('/admin/users?recaptcha=saved');
+      res.redirect('/admin/users?recaptcha=saved#access');
     } catch (error) {
-      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
+      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)) + '#access');
     }
   });
 
@@ -203,9 +203,9 @@ export function registerAdminRoutes(app, deps) {
       setSetting('scan_schedule_hours', String(hours));
       restartScanScheduler();
       logSystemEvent('info', 'admin', 'scan interval updated (legacy form)', { admin: req.user.username, hours });
-      res.redirect('/admin/sources?flash=' + encodeURIComponent(hours ? `Scan interval: ${hours}h` : 'Scan scheduler disabled'));
+      res.redirect('/admin/sources?flash=' + encodeURIComponent(hours ? `Scan interval: ${hours}h` : 'Scan scheduler disabled') + '#automation');
     } catch (error) {
-      res.redirect('/admin/sources?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
+      res.redirect('/admin/sources?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)) + '#automation');
     }
   });
 
@@ -228,9 +228,9 @@ export function registerAdminRoutes(app, deps) {
       logSystemEvent('info', 'admin', 'scan schedule updated', {
         admin: req.user.username, mode, hours, time, dow, full
       });
-      res.redirect('/admin/sources?flash=' + encodeURIComponent(t('admin.schedule.flashSaved') || 'Schedule saved'));
+      res.redirect('/admin/sources?flash=' + encodeURIComponent(t('admin.schedule.flashSaved') || 'Schedule saved') + '#automation');
     } catch (error) {
-      res.redirect('/admin/sources?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
+      res.redirect('/admin/sources?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)) + '#automation');
     }
   });
 
@@ -242,9 +242,9 @@ export function registerAdminRoutes(app, deps) {
       setSetting('folder_watch_quiet_sec', String(quietSec));
       reconcileFolderWatchers();
       logSystemEvent('info', 'admin', 'folder watch settings updated', { admin: req.user.username, enabled, quietSec });
-      res.redirect('/admin/sources?flash=' + encodeURIComponent(t('admin.sources.watch.flashSaved')));
+      res.redirect('/admin/sources?flash=' + encodeURIComponent(t('admin.sources.watch.flashSaved')) + '#automation');
     } catch (error) {
-      res.redirect('/admin/sources?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
+      res.redirect('/admin/sources?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)) + '#automation');
     }
   });
 
@@ -468,17 +468,59 @@ export function registerAdminRoutes(app, deps) {
     const stats = getCachedStats();
     const registrationInviteToken = String(getSetting('registration_invite_token') || '').trim();
     const registrationInviteUrl = buildRegistrationInviteUrl(req, registrationInviteToken);
-    const activityLogUser = String(req.query.statsLogUser || '').trim();
+    const filterQ = String(req.query.q || '').trim();
+    const roleRaw = String(req.query.role || '').trim();
+    const filterRole = roleRaw === 'admin' || roleRaw === 'user' ? roleRaw : '';
+    const statusRaw = String(req.query.status || '').trim();
+    const filterStatus = statusRaw === 'active' || statusRaw === 'blocked' ? statusRaw : '';
+    const allUsers = listUsers();
+    const qLower = filterQ.toLowerCase();
+    const filteredUsers = allUsers.filter((account) => {
+      if (filterRole && account.role !== filterRole) return false;
+      if (filterStatus === 'blocked' && !account.blocked) return false;
+      if (filterStatus === 'active' && account.blocked) return false;
+      if (qLower) {
+        const haystack = [account.username, account.email, account.ereaderEmail, account.telegramId]
+          .map((value) => String(value || '').toLowerCase())
+          .join('\n');
+        if (!haystack.includes(qLower)) return false;
+      }
+      return true;
+    });
+    const statsLogUser = String(req.query.statsLogUser || '').trim();
+    const requestedSelected = String(req.query.selected || statsLogUser || '').trim();
+    const explicitMatch = requestedSelected
+      ? (filteredUsers.find((account) => account.username === requestedSelected)
+        || allUsers.find((account) => account.username === requestedSelected)
+        || null)
+      : null;
+    const selectedAccount = explicitMatch || filteredUsers[0] || null;
+    const explicitSelected = Boolean(explicitMatch);
+    const sectionRaw = String(req.query.section || '').trim();
+    const hasLegacyLogQuery = Boolean(statsLogUser || req.query.statsLogPage);
+    const selectedSection = ['account', 'activity', 'books'].includes(sectionRaw)
+      ? sectionRaw
+      : (hasLegacyLogQuery ? 'activity' : 'account');
+    const bookTabRaw = String(req.query.bookTab || '').trim();
+    const selectedBookTab = ['reading', 'read', 'downloaded'].includes(bookTabRaw) ? bookTabRaw : 'reading';
     const activityLogPage = Math.max(1, Math.trunc(Number(req.query.statsLogPage)) || 1);
-    const users = listUsers().map((account) => ({
-      ...account,
-      activityDetail: getAdminUserActivity(account.username, 50),
-      activityLog: getUserActivityLog(account.username, { page: account.username === activityLogUser ? activityLogPage : 1 }),
-      activityLogOpen: account.username === activityLogUser
-    }));
+    const selectedActivityDetail = selectedAccount ? getAdminUserActivity(selectedAccount.username, 50) : null;
+    const selectedActivityLog = selectedAccount
+      ? getUserActivityLog(selectedAccount.username, { page: activityLogPage })
+      : null;
     res.send(renderAdminUsers({
       user: req.user, stats, indexStatus: getIndexStatus(),
-      users, flash: String(req.query.flash || ''),
+      users: filteredUsers,
+      totalUsersCount: allUsers.length,
+      filters: { q: filterQ, role: filterRole, status: filterStatus },
+      selectedUser: selectedAccount,
+      selectedUsername: selectedAccount?.username || '',
+      explicitSelected,
+      selectedSection,
+      selectedBookTab,
+      selectedActivityDetail,
+      selectedActivityLog,
+      flash: String(req.query.flash || ''),
       fieldError: String(req.query.fieldError || ''),
       errorField: String(req.query.field || ''),
       adminCount: countAdminUsers(),
@@ -516,9 +558,9 @@ export function registerAdminRoutes(app, deps) {
       });
       clearOidcDiscoveryCache();
       logSystemEvent('info', 'admin', 'oidc settings updated', { actor: req.user.username });
-      res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.oidc.saved')));
+      res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.oidc.saved')) + '#sso');
     } catch (error) {
-      res.redirect('/admin/users?flash=' + encodeURIComponent(uiAdminFlashMessage(error)));
+      res.redirect('/admin/users?flash=' + encodeURIComponent(uiAdminFlashMessage(error)) + '#sso');
     }
   });
 

@@ -324,7 +324,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
 
   app.post('/admin/sources/install-cover-tools', requireAdminWeb, asyncHandler(async (req, res) => {
     const isJson = req.headers.accept?.includes('application/json');
-    const back = (msg) => res.redirect('/admin/sources?flash=' + encodeURIComponent(msg));
+    const back = (msg) => res.redirect('/admin/sources?flash=' + encodeURIComponent(msg) + '#tools');
     try {
       const target = ['pdf', 'djvu', 'all'].includes(String(req.body?.target || '')) ? String(req.body.target) : 'all';
       if (isJson) {

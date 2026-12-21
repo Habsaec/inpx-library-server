@@ -9,7 +9,7 @@ export function renderCollapsibleAdminCard({ id, title, subtitle = '', body, ope
     <details class="admin-card admin-card-collapsible" data-admin-collapse="${escapeHtml(id)}"${openAttr}>
       <summary>
         <div class="admin-card-title">${escapeHtml(title)}</div>
-        ${subtitle ? `<div class="admin-card-subtitle" style="margin-bottom:0;">${escapeHtml(subtitle)}</div>` : ''}
+        ${subtitle ? `<div class="admin-card-subtitle">${escapeHtml(subtitle)}</div>` : ''}
       </summary>
       <div class="admin-card-collapsible-body">
         ${body}

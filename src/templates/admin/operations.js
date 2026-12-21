@@ -5,6 +5,7 @@ import {
   escapeHtml, csrfHiddenField, pageShell, renderEmptyState,
   renderAlert, t, tp, getLocale, countLabel, formatLocaleDateShort
 } from '../shared.js';
+import { renderCollapsibleAdminCard, renderAdminTabs, renderAdminTabPanel } from './helpers.js';
 
 export function renderOperations({ user, stats = {}, indexStatus = {}, operations = {}, defaultLocale = 'auto', flash = '', dbMemory = null, csrfToken = '' }) {
   /* Сплошной цвет по тому же градиенту (для одиночных элементов — donut, иконки и т.п.).
@@ -217,117 +218,111 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
         <span class="admin-chip" title="${escapeHtml(t('admin.statsLastIndexTitle'))}"><span data-operations-field="statsLastIndex">${escapeHtml(lastIndexSummary)}</span></span>
         <span class="admin-sep"></span>
         <span class="admin-chip" data-operations-field="uptime">${escapeHtml(tp('admin.uptime', { s: uptimeStr }))}</span>
-        <span class="admin-chip">${escapeHtml(tp('admin.ram', { mb: operations.memoryMB || t('common.dash') }))}</span>
-        <span class="admin-chip">${escapeHtml(tp('admin.db', { mb: dbSizeMB }))}</span>
       </div>
 
       <div class="admin-card">
-        <div class="admin-action-item">
-          <div class="admin-action-item-info">
-            <strong>${escapeHtml(t('admin.sourcesBlock'))}</strong>
-            <span class="muted">${escapeHtml(sourcesLine)}</span>
+        <div class="admin-card-head">
+          <div>
+            <div class="admin-card-title">${escapeHtml(t('admin.monitor.title'))}</div>
+            <div class="admin-card-subtitle">${escapeHtml(t('admin.monitor.hint'))}</div>
           </div>
-          <div class="admin-actions-row">
-            <a href="/admin/sources" class="button">${escapeHtml(t('admin.manage'))}</a>
+          <div class="admin-toolbar-group">
+            <span class="muted admin-compact-btn">${escapeHtml(sourcesLine)}</span>
+            <a href="/admin/sources" class="button admin-compact-btn">${escapeHtml(t('admin.manage'))}</a>
           </div>
         </div>
-        <hr class="admin-divider">
-        <div class="admin-action-item">
-          <div class="admin-action-item-info">
-            <strong>${escapeHtml(t('admin.monitor.title'))}</strong>
-            <span class="muted">${escapeHtml(t('admin.monitor.hint'))}</span>
-            <div class="monitor-grid">
-              <div class="monitor-item monitor-item--graph" data-monitor-key="cpu" title="${escapeHtml(t('admin.monitor.cpuHint'))}">
-                <div class="monitor-item-top">
-                  <span class="monitor-label">${escapeHtml(t('admin.monitor.cpu'))}</span>
-                  <span class="monitor-value" data-operations-field="monitorCpu">${cpuStr}</span>
-                </div>
-                <div class="monitor-meter"><span data-operations-field="monitorCpuBar" style="width:${Number.isFinite(cpuSinglePct) ? cpuSinglePct : 0}%;background:${monitorBarGradient(Number.isFinite(cpuSinglePct) ? cpuSinglePct : 0)}"></span></div>
-                <div class="spark-stats" data-operations-field="monitorCpuStats"></div>
-                <svg class="monitor-spark monitor-spark--lg" data-operations-field="monitorCpuSpark" aria-hidden="true"></svg>
-              </div>
-              <div class="monitor-item monitor-item--graph" data-monitor-key="mem" title="${escapeHtml(t('admin.monitor.memHint'))}">
-                <div class="monitor-item-top">
-                  <span class="monitor-label">${escapeHtml(t('admin.monitor.mem'))}</span>
-                  <span class="monitor-value" data-operations-field="monitorMem">${memStr}</span>
-                </div>
-                <div class="monitor-meter"><span data-operations-field="monitorMemBar" style="width:${memPct.toFixed(1)}%;background:${monitorBarGradient(memPct)}"></span></div>
-                <div class="spark-stats" data-operations-field="monitorMemStats"></div>
-                <svg class="monitor-spark monitor-spark--lg" data-operations-field="monitorMemSpark" aria-hidden="true"></svg>
-              </div>
-              <div class="monitor-item" data-monitor-key="db" title="${escapeHtml(t('admin.monitor.dbHint'))}">
-                <div class="monitor-item-top">
-                  <span class="monitor-label">${escapeHtml(t('admin.monitor.dbTile'))}</span>
-                  <span class="monitor-value" data-operations-field="monitorDb">${dbStr}</span>
-                </div>
-                <div class="db-stacked-bar" data-operations-field="monitorDbStack">${dbSegmentsHtml}</div>
-                <div class="db-legend" data-operations-field="monitorDbLegend">${dbLegendHtml}</div>
-                <small class="monitor-hint">${escapeHtml(t('admin.monitor.dbHint'))}</small>
-              </div>
-              <div class="monitor-item monitor-item--disk" data-monitor-key="disk" title="${escapeHtml(t('admin.monitor.diskHint'))}">
-                <div class="monitor-item-top">
-                  <span class="monitor-label">${escapeHtml(t('admin.monitor.disk'))}</span>
-                  <span class="monitor-value" data-operations-field="monitorDiskPct">${diskPct.toFixed(0)}%</span>
-                </div>
-                <div class="disk-bar-track" data-disk-thresholds aria-hidden="true">
-                  <span class="disk-bar-fill"
-                        data-operations-field="monitorDiskBar"
-                        style="width:${diskPct.toFixed(1)}%;background:${monitorBarGradient(diskPct)}"></span>
-                  <span class="disk-bar-tick disk-bar-tick--warn" style="left:75%"></span>
-                  <span class="disk-bar-tick disk-bar-tick--alert" style="left:90%"></span>
-                </div>
-                <div class="disk-bar-stats">
-                  <span class="disk-bar-stat" data-operations-field="monitorDiskUsed">
-                    <span class="muted">${escapeHtml(t('admin.monitor.diskUsedLabel'))}</span>
-                    <strong>${escapeHtml(diskUsedStr)}</strong>
-                  </span>
-                  <span class="disk-bar-stat" data-operations-field="monitorDiskFree">
-                    <span class="muted">${escapeHtml(t('admin.monitor.diskFreeLabel'))}</span>
-                    <strong>${escapeHtml(diskFreeStr)}</strong>
-                  </span>
-                  <span class="disk-bar-stat" data-operations-field="monitorDiskTotal">
-                    <span class="muted">${escapeHtml(t('admin.monitor.diskTotalLabel'))}</span>
-                    <strong>${escapeHtml(diskTotalStr)}</strong>
-                  </span>
-                </div>
-              </div>
+        <div class="monitor-grid">
+          <div class="monitor-item monitor-item--graph" data-monitor-key="cpu" title="${escapeHtml(t('admin.monitor.cpuHint'))}">
+            <div class="monitor-item-top">
+              <span class="monitor-label">${escapeHtml(t('admin.monitor.cpu'))}</span>
+              <span class="monitor-value" data-operations-field="monitorCpu">${cpuStr}</span>
             </div>
-            <div class="monitor-foot">
-              <span class="muted" data-operations-field="monitorUsers">${escapeHtml(t('admin.monitor.users'))}: ${escapeHtml(tp('admin.monitor.usersFmt', { total: (Number(operations.totalUsers) || 0).toLocaleString(loc), online: (Number(operations.onlineUsers) || 0).toLocaleString(loc) }))}</span>
+            <div class="monitor-meter"><span data-operations-field="monitorCpuBar" style="width:${Number.isFinite(cpuSinglePct) ? cpuSinglePct : 0}%;background:${monitorBarGradient(Number.isFinite(cpuSinglePct) ? cpuSinglePct : 0)}"></span></div>
+            <div class="spark-stats" data-operations-field="monitorCpuStats"></div>
+            <svg class="monitor-spark monitor-spark--lg" data-operations-field="monitorCpuSpark" aria-hidden="true"></svg>
+          </div>
+          <div class="monitor-item monitor-item--graph" data-monitor-key="mem" title="${escapeHtml(t('admin.monitor.memHint'))}">
+            <div class="monitor-item-top">
+              <span class="monitor-label">${escapeHtml(t('admin.monitor.mem'))}</span>
+              <span class="monitor-value" data-operations-field="monitorMem">${memStr}</span>
+            </div>
+            <div class="monitor-meter"><span data-operations-field="monitorMemBar" style="width:${memPct.toFixed(1)}%;background:${monitorBarGradient(memPct)}"></span></div>
+            <div class="spark-stats" data-operations-field="monitorMemStats"></div>
+            <svg class="monitor-spark monitor-spark--lg" data-operations-field="monitorMemSpark" aria-hidden="true"></svg>
+          </div>
+          <div class="monitor-item" data-monitor-key="db" title="${escapeHtml(t('admin.monitor.dbHint'))}">
+            <div class="monitor-item-top">
+              <span class="monitor-label">${escapeHtml(t('admin.monitor.dbTile'))}</span>
+              <span class="monitor-value" data-operations-field="monitorDb">${dbStr}</span>
+            </div>
+            <div class="db-stacked-bar" data-operations-field="monitorDbStack">${dbSegmentsHtml}</div>
+            <div class="db-legend" data-operations-field="monitorDbLegend">${dbLegendHtml}</div>
+            <small class="monitor-hint">${escapeHtml(t('admin.monitor.dbHint'))}</small>
+          </div>
+          <div class="monitor-item monitor-item--disk" data-monitor-key="disk" title="${escapeHtml(t('admin.monitor.diskHint'))}">
+            <div class="monitor-item-top">
+              <span class="monitor-label">${escapeHtml(t('admin.monitor.disk'))}</span>
+              <span class="monitor-value" data-operations-field="monitorDiskPct">${diskPct.toFixed(0)}%</span>
+            </div>
+            <div class="disk-bar-track" data-disk-thresholds aria-hidden="true">
+              <span class="disk-bar-fill"
+                    data-operations-field="monitorDiskBar"
+                    style="width:${diskPct.toFixed(1)}%;background:${monitorBarGradient(diskPct)}"></span>
+              <span class="disk-bar-tick disk-bar-tick--warn" style="left:75%"></span>
+              <span class="disk-bar-tick disk-bar-tick--alert" style="left:90%"></span>
+            </div>
+            <div class="disk-bar-stats">
+              <span class="disk-bar-stat" data-operations-field="monitorDiskUsed">
+                <span class="muted">${escapeHtml(t('admin.monitor.diskUsedLabel'))}</span>
+                <strong>${escapeHtml(diskUsedStr)}</strong>
+              </span>
+              <span class="disk-bar-stat" data-operations-field="monitorDiskFree">
+                <span class="muted">${escapeHtml(t('admin.monitor.diskFreeLabel'))}</span>
+                <strong>${escapeHtml(diskFreeStr)}</strong>
+              </span>
+              <span class="disk-bar-stat" data-operations-field="monitorDiskTotal">
+                <span class="muted">${escapeHtml(t('admin.monitor.diskTotalLabel'))}</span>
+                <strong>${escapeHtml(diskTotalStr)}</strong>
+              </span>
             </div>
           </div>
+        </div>
+        <div class="monitor-foot">
+          <span class="muted" data-operations-field="monitorUsers">${escapeHtml(t('admin.monitor.users'))}: ${escapeHtml(tp('admin.monitor.usersFmt', { total: (Number(operations.totalUsers) || 0).toLocaleString(loc), online: (Number(operations.onlineUsers) || 0).toLocaleString(loc) }))}</span>
         </div>
       </div>
 
-      <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.maintenance.title'))}</div>
+      <div class="admin-layout-2col">
         ${renderDbMemoryForm({ dbMemory, csrfToken })}
-        <div class="admin-action-item">
-          <div class="admin-action-item-info">
-            <strong>${escapeHtml(t('admin.ftsRebuild'))}</strong>
-            <span class="muted">${escapeHtml(t('admin.ftsRebuildHint'))}</span>
+        <div class="admin-card${dbMemory ? '' : ' admin-span-full'}">
+          <div class="admin-card-title">${escapeHtml(t('admin.maintenance.title'))}</div>
+          <div class="admin-action-item">
+            <div class="admin-action-item-info">
+              <strong>${escapeHtml(t('admin.ftsRebuild'))}</strong>
+              <span class="muted">${escapeHtml(t('admin.ftsRebuildHint'))}</span>
+            </div>
+            <div class="admin-actions-row">
+              <button type="button" class="button" data-operation-action="fts-rebuild" data-operation-label="${escapeHtml(t('admin.ftsRebuildBtn'))}" ${operations.ftsRebuildRunning || indexStatus.active ? 'disabled' : ''}>${escapeHtml(t('admin.ftsRebuildBtn'))}</button>
+            </div>
           </div>
-          <div class="admin-actions-row">
-            <button type="button" data-operation-action="fts-rebuild" data-operation-label="${escapeHtml(t('admin.ftsRebuildBtn'))}" ${operations.ftsRebuildRunning || indexStatus.active ? 'disabled' : ''}>${escapeHtml(t('admin.ftsRebuildBtn'))}</button>
+          <div class="admin-action-item">
+            <div class="admin-action-item-info">
+              <strong>${escapeHtml(t('admin.cache'))}</strong>
+              <span class="muted">${escapeHtml(t('admin.cacheHint'))}</span>
+              <span class="muted" data-operations-field="cacheCountInline">${countLabel('record', operations.cacheCount)} · ${cacheMB} ${escapeHtml(t('common.unitMB'))}</span>
+            </div>
+            <div class="admin-actions-row">
+              <button type="button" class="button" data-operation-action="cache-clear" data-operation-label="${escapeHtml(t('admin.cacheClear'))}">${escapeHtml(t('admin.cacheClear'))}</button>
+            </div>
           </div>
-        </div>
-        <div class="admin-action-item">
-          <div class="admin-action-item-info">
-            <strong>${escapeHtml(t('admin.cache'))}</strong>
-            <span class="muted">${escapeHtml(t('admin.cacheHint'))}</span>
-            <span class="muted" data-operations-field="cacheCountInline">${countLabel('record', operations.cacheCount)} · ${cacheMB} ${escapeHtml(t('common.unitMB'))}</span>
-          </div>
-          <div class="admin-actions-row">
-            <button type="button" data-operation-action="cache-clear" data-operation-label="${escapeHtml(t('admin.cacheClear'))}">${escapeHtml(t('admin.cacheClear'))}</button>
-          </div>
-        </div>
-        <div class="admin-action-item">
-          <div class="admin-action-item-info">
-            <strong>${escapeHtml(t('admin.restart'))}</strong>
-            <span class="muted">${escapeHtml(t('admin.restartHint'))}</span>
-          </div>
-          <div class="admin-actions-row">
-            <button type="button" data-operation-action="restart" data-operation-label="${escapeHtml(t('admin.restartBtn'))}" class="button-danger">${escapeHtml(t('admin.restartBtn'))}</button>
+          <div class="admin-action-item">
+            <div class="admin-action-item-info">
+              <strong>${escapeHtml(t('admin.restart'))}</strong>
+              <span class="muted">${escapeHtml(t('admin.restartHint'))}</span>
+            </div>
+            <div class="admin-actions-row">
+              <button type="button" data-operation-action="restart" data-operation-label="${escapeHtml(t('admin.restartBtn'))}" class="button button-danger">${escapeHtml(t('admin.restartBtn'))}</button>
+            </div>
           </div>
         </div>
       </div>
@@ -360,141 +355,198 @@ function renderDbMemoryForm({ dbMemory, csrfToken }) {
                   <td data-label="${escapeHtml(t('admin.dbMemory.colNew'))}"><span class="db-memory-input"><input id="${id}" type="number" name="${name}" value="${now}" min="${min}" max="${max}" step="${step}"><span class="muted">${escapeHtml(t('common.unitMB'))}</span></span></td>
                 </tr>`;
   return `
-        <form action="/admin/settings/db-memory" method="post" data-track-dirty>
-          ${csrfHiddenField(csrfToken)}
-          <div class="admin-action-item admin-action-item--stack">
-            <div class="admin-action-item-info">
-              <strong>${escapeHtml(t('admin.dbMemory.title'))}</strong>
-              <div class="muted">${escapeHtml(t('admin.dbMemory.hint'))}</div>
-              <div class="muted">${escapeHtml(tp('admin.dbMemory.context', { ram: mb(totalMemMb), db: mb(dbSizeMb) }))}</div>
-              <table class="db-memory-table">
-                <thead><tr>
-                  <th scope="col"></th>
-                  <th scope="col">${escapeHtml(t('admin.dbMemory.colNow'))}<span class="db-memory-hint">${escapeHtml(source)}</span></th>
-                  <th scope="col">${escapeHtml(t('admin.dbMemory.colRecommended'))}</th>
-                  <th scope="col">${escapeHtml(t('admin.dbMemory.colNew'))}</th>
-                </tr></thead>
-                <tbody>${row({ id: 'db-cache-mb', name: 'cacheMb', label: t('admin.dbMemory.cacheLabel'), hint: t('admin.dbMemory.cacheHint'), now: cacheMb, rec: recommended.cacheMb, min: limits.cacheMinMb, max: limits.cacheMaxMb, step: 8 })}${row({ id: 'db-mmap-mb', name: 'mmapMb', label: t('admin.dbMemory.mmapLabel'), hint: tp('admin.dbMemory.mmapHint', { max: mb(limits.mmapMaxMb) }), now: mmapMb, rec: recommended.mmapMb, min: limits.mmapMinMb, max: limits.mmapMaxMb, step: 64 })}
-                </tbody>
-              </table>
-              <div class="muted">${escapeHtml(isRecommended ? t('admin.dbMemory.isRecommended') : (custom ? t('admin.dbMemory.notRecommended') : ''))} ${escapeHtml(t('admin.dbMemory.applyNote'))}</div>
-            </div>
+        <div class="admin-card">
+          <div class="admin-card-title">${escapeHtml(t('admin.dbMemory.title'))}</div>
+          <div class="admin-card-subtitle">${escapeHtml(t('admin.dbMemory.hint'))} · ${escapeHtml(tp('admin.dbMemory.context', { ram: mb(totalMemMb), db: mb(dbSizeMb) }))}</div>
+          <form action="/admin/settings/db-memory" method="post" data-track-dirty>
+            ${csrfHiddenField(csrfToken)}
+            <table class="db-memory-table">
+              <thead><tr>
+                <th scope="col"></th>
+                <th scope="col">${escapeHtml(t('admin.dbMemory.colNow'))}<span class="db-memory-hint">${escapeHtml(source)}</span></th>
+                <th scope="col">${escapeHtml(t('admin.dbMemory.colRecommended'))}</th>
+                <th scope="col">${escapeHtml(t('admin.dbMemory.colNew'))}</th>
+              </tr></thead>
+              <tbody>${row({ id: 'db-cache-mb', name: 'cacheMb', label: t('admin.dbMemory.cacheLabel'), hint: t('admin.dbMemory.cacheHint'), now: cacheMb, rec: recommended.cacheMb, min: limits.cacheMinMb, max: limits.cacheMaxMb, step: 8 })}${row({ id: 'db-mmap-mb', name: 'mmapMb', label: t('admin.dbMemory.mmapLabel'), hint: tp('admin.dbMemory.mmapHint', { max: mb(limits.mmapMaxMb) }), now: mmapMb, rec: recommended.mmapMb, min: limits.mmapMinMb, max: limits.mmapMaxMb, step: 64 })}
+              </tbody>
+            </table>
+            <div class="admin-field-hint">${escapeHtml(isRecommended ? t('admin.dbMemory.isRecommended') : (custom ? t('admin.dbMemory.notRecommended') : ''))} ${escapeHtml(t('admin.dbMemory.applyNote'))}</div>
             <div class="admin-actions-row">
               ${isRecommended ? '' : `<button type="submit" name="action" value="recommended" class="button button-primary">${escapeHtml(t('admin.dbMemory.applyRecommended'))}</button>`}
-              <button type="submit" name="action" value="save"${isRecommended ? ' class="button button-primary"' : ''}>${escapeHtml(t('admin.dbMemory.saveCustom'))}</button>
-              ${custom ? `<button type="submit" name="action" value="reset">${escapeHtml(t('admin.dbMemory.reset'))}</button>` : ''}
+              <button type="submit" name="action" value="save" class="button${isRecommended ? ' button-primary' : ''}">${escapeHtml(t('admin.dbMemory.saveCustom'))}</button>
+              ${custom ? `<button type="submit" name="action" value="reset" class="button">${escapeHtml(t('admin.dbMemory.reset'))}</button>` : ''}
             </div>
-          </div>
-        </form>
-        <hr class="admin-divider">`;
+          </form>
+        </div>`;
 }
 
 export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operations = {}, csrfToken = '', inDocker = false, portable = { backups: [], schedule: { enabled: true, keep: 7 }, hasPassword: false } }) {
   const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} ${t('common.unitMB')}` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  const thFile = t('admin.duplicates.thFile');
+  const thSize = t('admin.duplicates.thSize');
+  const thActions = t('admin.sources.thActions');
   const portableRows = (portable.backups || []).map((b) => `
         <tr data-portable-row="${escapeHtml(b.name)}">
-          <td>${escapeHtml(b.name.replace(/^inpx-portable-/, '').replace(/\.jsonl\.gz(\.enc)?$/, ''))}${b.encrypted ? ` <span class="muted">· ${escapeHtml(t('admin.portable.encryptedTag'))}</span>` : ''}</td>
-          <td class="muted">${escapeHtml(fmtSize(b.size))}</td>
-          <td style="text-align:right;white-space:nowrap;">
-            <a class="button" href="/api/operations/portable-backups/${encodeURIComponent(b.name)}">${escapeHtml(t('admin.portable.downloadShort'))}</a>
-            <button type="button" data-portable-restore-file="${escapeHtml(b.name)}">${escapeHtml(t('admin.portable.restore'))}</button>
-            <button type="button" data-portable-delete="${escapeHtml(b.name)}">${escapeHtml(t('admin.portable.delete'))}</button>
+          <td data-label="${escapeHtml(thFile)}">${escapeHtml(b.name.replace(/^inpx-portable-/, '').replace(/\.jsonl\.gz(\.enc)?$/, ''))}${b.encrypted ? ` <span class="muted">· ${escapeHtml(t('admin.portable.encryptedTag'))}</span>` : ''}</td>
+          <td data-label="${escapeHtml(thSize)}" class="muted">${escapeHtml(fmtSize(b.size))}</td>
+          <td data-label="${escapeHtml(thActions)}" style="text-align:right;white-space:nowrap;">
+            <div class="admin-inline-row" style="justify-content:flex-end;">
+              <a class="button admin-compact-btn" href="/api/operations/portable-backups/${encodeURIComponent(b.name)}">${escapeHtml(t('admin.portable.downloadShort'))}</a>
+              <button type="button" class="button admin-compact-btn" data-portable-restore-file="${escapeHtml(b.name)}">${escapeHtml(t('admin.portable.restore'))}</button>
+              <button type="button" class="button button-danger admin-compact-btn" data-portable-delete="${escapeHtml(b.name)}">${escapeHtml(t('admin.portable.delete'))}</button>
+            </div>
           </td>
         </tr>`).join('');
-  const content = `
-    <p class="admin-page-intro">${escapeHtml(t('admin.update.intro'))}</p>
-    <details class="admin-card admin-card-collapsible" data-admin-collapse="portable-backup">
-      <summary>
-        <div class="admin-card-title">${escapeHtml(t('admin.portable.title'))}</div>
-      </summary>
-      <div class="admin-card-collapsible-body">
-      <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.subtitle'))}</div>
-      <div class="admin-field-group" data-portable-password>
-        <span class="admin-field-hint">${escapeHtml(t(portable.hasPassword ? 'admin.portable.pwSet' : 'admin.portable.pwNone'))}</span>
-        <div class="admin-actions-row">
-          <input type="password" id="portable-pw" autocomplete="new-password" placeholder="${escapeHtml(t('admin.portable.pwPlaceholder'))}" style="max-width:280px">
-          <button type="button" id="portable-pw-save">${escapeHtml(t(portable.hasPassword ? 'admin.portable.pwChange' : 'admin.portable.pwSave'))}</button>
-          ${portable.hasPassword ? `<button type="button" id="portable-pw-clear">${escapeHtml(t('admin.portable.pwClear'))}</button>` : ''}
-        </div>
-      </div>
-      <div class="admin-actions-row">
-        <a class="button button-primary" href="/api/operations/portable-backup">${escapeHtml(t('admin.portable.download'))}</a>
-      </div>
-      <form class="admin-field-group" style="margin-top:16px;" data-portable-restore>
-        ${csrfHiddenField(csrfToken)}
-        <strong>${escapeHtml(t('admin.portable.restoreTitle'))}</strong>
-        <span class="admin-field-hint">${escapeHtml(t('admin.portable.restoreHint'))}</span>
-        <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;align-items:flex-start;margin-top:8px;"><input type="checkbox" name="replaceUsers" value="1" style="accent-color:var(--accent);width:16px;height:16px;flex:none;"> <span>${escapeHtml(t('admin.portable.replaceUsers'))}<br><span class="muted">${escapeHtml(t('admin.portable.replaceUsersHint'))}</span></span></label>
-        <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;margin-top:6px;"><input type="checkbox" name="includeSettings" value="1" checked style="accent-color:var(--accent);width:16px;height:16px;flex:none;"> <span>${escapeHtml(t('admin.portable.includeSettings'))}</span></label>
-        <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;margin-top:6px;"><input type="checkbox" name="includeSources" value="1" checked style="accent-color:var(--accent);width:16px;height:16px;flex:none;"> <span>${escapeHtml(t('admin.portable.includeSources'))}</span></label>
-        <input type="password" id="portable-restore-pw" autocomplete="off" placeholder="${escapeHtml(t('admin.portable.restorePwPlaceholder'))}" style="max-width:320px;margin-top:8px;">
-        <div class="admin-actions-row">
-          <label for="portable-restore-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.portable.pick'))}</label>
-          <input type="file" id="portable-restore-input" accept=".gz,application/gzip" style="display:none;">
-          <span id="portable-restore-name" class="muted"></span>
-          <button type="button" id="portable-restore-check" disabled>${escapeHtml(t('admin.portable.check'))}</button>
-          <button type="button" id="portable-restore-apply" class="button button-primary" disabled>${escapeHtml(t('admin.portable.restore'))}</button>
-        </div>
-        <div id="portable-restore-result" class="muted" style="margin-top:10px;white-space:pre-line;"></div>
-      </form>
-      <div class="admin-field-group" style="margin-top:20px;" data-portable-store>
-        <strong>${escapeHtml(t('admin.portable.storedTitle'))}</strong>
-        <span class="admin-field-hint">${escapeHtml(t('admin.portable.storedHint'))}</span>
-        <div class="admin-actions-row">
-          <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;"><input type="checkbox" id="portable-schedule-enabled" style="accent-color:var(--accent);width:16px;height:16px;flex:none;" ${portable.schedule?.enabled ? 'checked' : ''}> <span>${escapeHtml(t('admin.portable.scheduleDaily'))}</span></label>
-          <label class="admin-checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:400;">${escapeHtml(t('admin.portable.keep'))} <input type="number" id="portable-schedule-keep" min="1" max="60" value="${Number(portable.schedule?.keep) || 7}" style="width:70px"></label>
-          <button type="button" id="portable-schedule-save">${escapeHtml(t('admin.save'))}</button>
-          <button type="button" id="portable-make-now" class="button button-primary">${escapeHtml(t('admin.portable.makeNow'))}</button>
-        </div>
-        ${portableRows ? `<div class="admin-table-scroll"><table class="admin-table" style="margin-top:10px;width:100%;"><tbody>${portableRows}</tbody></table></div>` : `${renderEmptyState({ title: t('admin.portable.none'), compact: true })}`}
-      </div>
-      </div>
-    </details>
-    <details class="admin-card">
-      <summary class="admin-card-title" style="cursor:pointer;">${escapeHtml(t('admin.update.legacyTitle'))}</summary>
-      <div class="admin-card-subtitle">${escapeHtml(t('admin.update.legacyHint'))}</div>
+
+  const legacyBody = `
       <div class="admin-actions-row">
         <a class="button" href="/api/operations/users-export">${escapeHtml(t('admin.update.exportUsers'))}</a>
         <a class="button" href="/api/operations/settings-export?download=1">${escapeHtml(t('admin.update.exportJson'))}</a>
       </div>
-      <form class="admin-field-group" style="margin-top:16px;" method="post" action="/api/operations/users-import" enctype="multipart/form-data" data-users-import>
+      <hr class="admin-divider">
+      <form class="admin-field-group" method="post" action="/api/operations/users-import" enctype="multipart/form-data" data-users-import>
         ${csrfHiddenField(csrfToken)}
         <span class="admin-field-hint">${escapeHtml(t('admin.update.importUsersHint'))}</span>
         <div class="admin-actions-row">
           <label for="users-import-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.update.importUsersPick'))}</label>
           <input type="file" id="users-import-input" name="usersJson" accept="application/json,.json" style="display:none;">
           <span id="users-import-name" class="muted"></span>
-          <button type="submit" id="users-import-btn" disabled>${escapeHtml(t('admin.update.importUsers'))}</button>
+          <button type="submit" id="users-import-btn" class="button" disabled>${escapeHtml(t('admin.update.importUsers'))}</button>
         </div>
       </form>
-    </details>
-    ${inDocker ? `<div class="admin-card" data-docker-update-notice>${renderAlert('info', t('admin.update.dockerNotice'))}</div>` : ''}
-    <div class="admin-card">
-      <div class="admin-card-title">${escapeHtml(t('admin.update.checkTitle'))}</div>
-      <div class="admin-card-subtitle">${escapeHtml(t('admin.update.checkSubtitle'))}</div>
-      <div class="admin-inline-row" style="flex-wrap:wrap;">
-        <button type="button" id="update-check-btn">${escapeHtml(t('admin.update.checkBtn'))}</button>
-        <button type="button" id="update-apply-btn" style="display:none;"></button>
-        <span class="muted">${escapeHtml(t('admin.update.currentVersion'))}: v${escapeHtml(String(operations.appVersion || '?'))}</span>
-      </div>
-      <div id="update-check-status" class="muted" style="margin-top:10px;"></div>
-    </div>
-    <div class="admin-card">
-      <div class="admin-card-title">${escapeHtml(t('admin.update.uploadTitle'))}</div>
-      <div class="admin-card-subtitle">${escapeHtml(t('admin.update.uploadSubtitle'))}</div>
-      <div class="admin-inline-row" style="flex-wrap:wrap;">
-        <label for="update-zip-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.update.pickZip'))}</label>
-        <input type="file" id="update-zip-input" accept=".zip" style="display:none;">
-        <span id="update-zip-name" class="muted"></span>
-        <button type="button" id="update-start-btn" disabled>${escapeHtml(t('admin.update.start'))}</button>
-      </div>
-      <div id="update-progress" style="display:none;margin-top:14px;">
-        <div style="background:var(--field-bg);border:1px solid var(--border);border-radius:6px;overflow:hidden;height:6px;margin-bottom:8px;">
-          <div id="update-progress-bar" style="height:100%;background:var(--accent);width:0%;transition:width .3s;"></div>
+  `;
+
+  const backupTabHtml = `
+    <div class="admin-layout-2col">
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.portable.title'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.subtitle'))}</div>
+        <div class="admin-field-group" data-portable-password>
+          <label for="portable-pw">${escapeHtml(t('admin.portable.pwPlaceholder'))}</label>
+          <input type="password" id="portable-pw" autocomplete="new-password" placeholder="${escapeHtml(t('admin.portable.pwPlaceholder'))}">
+          <span class="admin-field-hint">${escapeHtml(t(portable.hasPassword ? 'admin.portable.pwSet' : 'admin.portable.pwNone'))}</span>
+          <div class="admin-actions-row">
+            <button type="button" id="portable-pw-save" class="button">${escapeHtml(t(portable.hasPassword ? 'admin.portable.pwChange' : 'admin.portable.pwSave'))}</button>
+            ${portable.hasPassword ? `<button type="button" id="portable-pw-clear" class="button">${escapeHtml(t('admin.portable.pwClear'))}</button>` : ''}
+          </div>
         </div>
-        <pre id="update-log" style="max-height:260px;overflow-y:auto;font-size:.82em;line-height:1.5;white-space:pre-wrap;word-break:break-word;padding:10px;background:var(--field-bg);border:1px solid var(--border);border-radius:6px;margin:0;color:var(--text);"></pre>
+        <hr class="admin-divider">
+        <div class="admin-actions-row">
+          <a class="button button-primary" href="/api/operations/portable-backup">${escapeHtml(t('admin.portable.download'))}</a>
+        </div>
+      </div>
+
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.portable.restoreTitle'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.restoreHint'))}</div>
+        <form data-portable-restore>
+          ${csrfHiddenField(csrfToken)}
+          <div class="admin-field-group">
+            <label class="admin-checkbox-label" style="align-items:flex-start;">
+              <input type="checkbox" name="replaceUsers" value="1">
+              <span>${escapeHtml(t('admin.portable.replaceUsers'))}<br><span class="muted">${escapeHtml(t('admin.portable.replaceUsersHint'))}</span></span>
+            </label>
+          </div>
+          <div class="admin-field-group">
+            <label class="admin-checkbox-label">
+              <input type="checkbox" name="includeSettings" value="1" checked>
+              <span>${escapeHtml(t('admin.portable.includeSettings'))}</span>
+            </label>
+          </div>
+          <div class="admin-field-group">
+            <label class="admin-checkbox-label">
+              <input type="checkbox" name="includeSources" value="1" checked>
+              <span>${escapeHtml(t('admin.portable.includeSources'))}</span>
+            </label>
+          </div>
+          <div class="admin-field-group">
+            <label for="portable-restore-pw">${escapeHtml(t('admin.portable.restorePwPlaceholder'))}</label>
+            <input type="password" id="portable-restore-pw" autocomplete="off" placeholder="${escapeHtml(t('admin.portable.restorePwPlaceholder'))}">
+          </div>
+          <div class="admin-actions-row">
+            <label for="portable-restore-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.portable.pick'))}</label>
+            <input type="file" id="portable-restore-input" accept=".gz,application/gzip" style="display:none;">
+            <span id="portable-restore-name" class="muted"></span>
+            <button type="button" id="portable-restore-check" class="button" disabled>${escapeHtml(t('admin.portable.check'))}</button>
+            <button type="button" id="portable-restore-apply" class="button button-primary" disabled>${escapeHtml(t('admin.portable.restore'))}</button>
+          </div>
+          <div id="portable-restore-result" class="muted" style="margin-top:10px;white-space:pre-line;"></div>
+        </form>
+      </div>
+
+      <div class="admin-card admin-span-full" data-portable-store>
+        <div class="admin-card-title">${escapeHtml(t('admin.portable.storedTitle'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.storedHint'))}</div>
+        <div class="admin-toolbar">
+          <div class="admin-toolbar-group">
+            <label class="admin-checkbox-label">
+              <input type="checkbox" id="portable-schedule-enabled" ${portable.schedule?.enabled ? 'checked' : ''}>
+              <span>${escapeHtml(t('admin.portable.scheduleDaily'))}</span>
+            </label>
+            <label class="admin-checkbox-label">
+              <span>${escapeHtml(t('admin.portable.keep'))}</span>
+              <input type="number" id="portable-schedule-keep" class="admin-input-xs" min="1" max="60" value="${Number(portable.schedule?.keep) || 7}">
+            </label>
+            <button type="button" id="portable-schedule-save" class="button">${escapeHtml(t('admin.save'))}</button>
+          </div>
+          <div class="admin-toolbar-group">
+            <button type="button" id="portable-make-now" class="button button-primary">${escapeHtml(t('admin.portable.makeNow'))}</button>
+          </div>
+        </div>
+        ${portableRows ? `<div class="admin-table-scroll"><table class="admin-table admin-backups-table" style="width:100%;"><thead><tr><th>${escapeHtml(thFile)}</th><th>${escapeHtml(thSize)}</th><th style="text-align:right;">${escapeHtml(thActions)}</th></tr></thead><tbody>${portableRows}</tbody></table></div>` : `${renderEmptyState({ title: t('admin.portable.none'), compact: true })}`}
+      </div>
+
+      <div class="admin-span-full">
+        ${renderCollapsibleAdminCard({
+          id: 'legacy-backup',
+          title: t('admin.update.legacyTitle'),
+          subtitle: t('admin.update.legacyHint'),
+          body: legacyBody
+        })}
       </div>
     </div>
+  `;
+
+  const updatesTabHtml = `
+    <div class="admin-layout-2col">
+      ${inDocker ? `<div class="admin-card admin-span-full" data-docker-update-notice>${renderAlert('info', t('admin.update.dockerNotice'))}</div>` : ''}
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.update.checkTitle'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.update.checkSubtitle'))}</div>
+        <div class="admin-actions-row">
+          <button type="button" id="update-check-btn" class="button button-primary">${escapeHtml(t('admin.update.checkBtn'))}</button>
+          <button type="button" id="update-apply-btn" class="button" style="display:none;"></button>
+          <span class="muted">${escapeHtml(t('admin.update.currentVersion'))}: v${escapeHtml(String(operations.appVersion || '?'))}</span>
+        </div>
+        <div id="update-check-status" class="muted" style="margin-top:10px;"></div>
+      </div>
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.update.uploadTitle'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.update.uploadSubtitle'))}</div>
+        <div class="admin-actions-row">
+          <label for="update-zip-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.update.pickZip'))}</label>
+          <input type="file" id="update-zip-input" accept=".zip" style="display:none;">
+          <span id="update-zip-name" class="muted"></span>
+          <button type="button" id="update-start-btn" class="button button-primary" disabled>${escapeHtml(t('admin.update.start'))}</button>
+        </div>
+        <div id="update-progress" style="display:none;margin-top:14px;">
+          <div style="background:var(--field-bg);border:1px solid var(--border);border-radius:6px;overflow:hidden;height:6px;margin-bottom:8px;">
+            <div id="update-progress-bar" style="height:100%;background:var(--accent);width:0%;transition:width .3s;"></div>
+          </div>
+          <pre id="update-log" style="max-height:260px;overflow-y:auto;font-size:.82em;line-height:1.5;white-space:pre-wrap;word-break:break-word;padding:10px;background:var(--field-bg);border:1px solid var(--border);border-radius:6px;margin:0;color:var(--text);"></pre>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const content = `
+    <p class="admin-page-intro">${escapeHtml(t('admin.update.intro'))}</p>
+    ${renderAdminTabs('update', [
+      { id: 'backup', label: t('admin.update.tabBackup') },
+      { id: 'updates', label: t('admin.update.tabUpdates') }
+    ])}
+    ${renderAdminTabPanel('update', 'backup', backupTabHtml)}
+    ${renderAdminTabPanel('update', 'updates', updatesTabHtml)}
   `;
   return pageShell({ title: t('admin.nav.backup'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.nav.backup') }], mode: 'admin', currentPath: '/admin/update', csrfToken });
 }

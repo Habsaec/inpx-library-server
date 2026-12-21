@@ -418,7 +418,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   ${readBookIds && readBookIds.size ? `<script type="application/json" id="ui-read-ids">${JSON.stringify([...readBookIds]).replace(/</g, '\\u003c')}</script>` : ''}
   ${renderReadProgressJson(user, isAdmin)}
   <a class="skip-to-content" href="#main-content">${escapeHtml(t('skipToContent'))}</a>
-  <div class="shell">
+  <div class="shell${isAdmin ? ' shell--admin' : ''}">
     ${isAdmin
       ? renderAdminSidebar(currentPath, { user, csrfToken })
       : renderUserSidebar({ query, field, stats, user, currentPath, canAccessAdmin, csrfToken })}
@@ -448,7 +448,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
     ${flash ? renderAlert('success', flash) : ''}
     ${renderBreadcrumbs(breadcrumbs)}
     <div class="layout">
-      <main id="main-content" class="panel">${canAccessAdmin ? renderThemeSetPreviewBanner(user, csrfToken) : ''}${content}</main>
+      <main id="main-content" class="panel${isAdmin ? ' panel--admin' : ''}">${canAccessAdmin ? renderThemeSetPreviewBanner(user, csrfToken) : ''}${content}</main>
     </div>
     </div>
   </div>

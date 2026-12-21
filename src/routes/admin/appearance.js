@@ -240,9 +240,9 @@ export function registerAdminAppearanceRoutes(app, {
         homeSubtitle: subtitle || '(default)',
         showAppDownload,
       });
-      res.redirect(listPath(t('admin.ui.flashSaved')));
+      res.redirect(listPath(t('admin.ui.flashSaved'), '#site'));
     } catch (error) {
-      res.redirect(listPath(uiAdminFlashMessage(error)));
+      res.redirect(listPath(uiAdminFlashMessage(error), '#site'));
     }
   });
 

@@ -9,12 +9,24 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
 
 ---
 
+- **Admin shell & container rhythm**: `pageShell` (`mode === 'admin'`) adds `.shell--admin` on `.shell` and
+  `.panel--admin` on `<main id="main-content">`, capping the admin workspace at `max-width: 1280px`
+  (`margin-inline: auto`; padding `24px 28px 48px` → `20px 22px 40px` at ≤1280px → `12px 14px 32px` at ≤768px)
+  with `.admin-page-intro` capped at `72ch` and single-column settings cards using `.admin-card--form` (`max-width: 880px`).
+- **Shared layout primitives**:
+  - `.admin-layout-2col` (`repeat(2, minmax(0, 1fr))`, `gap: 16px`, collapses to `1fr` at ≤1024px) with `.admin-span-full`.
+  - `.admin-split-workspace` (`minmax(280px, 340px) minmax(0, 1fr)`, sticky `.admin-split-sidebar` + `.admin-split-main`, collapses ≤1024px) for master–detail screens.
+  - `.admin-split-preview` (`minmax(0, 1fr) minmax(360px, 460px)`, sticky `.admin-split-preview-pane`, collapses ≤1100px) for editor + live preview screens.
+  - `.admin-form-grid` (`align-items: start; gap: 14px 16px`, child margins zeroed), `.admin-form-grid--3` (3 → 2 at ≤1024px → 1 at ≤640px), `.admin-form-grid--port` (`140px minmax(0, 1fr)` → 1 at ≤640px), `.admin-field-group--full`, and `.admin-checkbox-row` / `.admin-checkbox-label` (never inline flex styles for checkboxes).
+  - `.admin-toolbar`, `.admin-card-toolbar`, `.admin-toolbar-group` (uniform `min-height: 34px` controls wrapping cleanly on narrow viewports) and `.admin-utility-strip` (compact top action bar for diagnostics / converter status).
+  - `.admin-events-grid-row` (`152px 76px 104px minmax(0, 1fr)`) and `.admin-user-activity-row` (`140px 116px minmax(0, 1fr)`) for dense tabular-nums timelines; `.cover-fallback-layout` (`220px minmax(0, 1fr)` with sticky `.cover-fallback-sample`) for the cover editor.
 - **Spacing comes from classes, not inline styles.** `.admin-card + .admin-card` = 16px,
   `.admin-field-group + .admin-field-group` = 12px (a hosting `.admin-form-grid` resets its own children to
   the grid gap), `.admin-form-grid + .admin-form-grid` = 12px, `.admin-actions-row` = 10px with
   `flex-wrap` and centred items. New markup uses these; `style="margin-top:…"` is only acceptable for a
-  one-off hidden/output element, never for regular card/field spacing. The appearance editor is the one
-  sticky exception: its `.admin-appearance-save` bar is fixed at the bottom of the theme editor.
+  one-off hidden/output element, never for regular card/field spacing. Long multi-section admin forms
+  (appearance theme editor, content catalog, Telegram, and conversion) may use the sticky
+  `.admin-appearance-save` bar at the bottom of the form.
 - **Primary buttons** are `class="button button-primary"` everywhere. The bare `button-primary` class
   relies on the `:is(.button, button)` compatibility rule and renders differently between pages.
 - **A save row** is `<div class="admin-actions-row"><button type="submit" class="button button-primary">…`.
@@ -38,7 +50,7 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
 - **Tables on phones**: a data-heavy table gets the card-view fallback (hide `thead`, block `tr`/`td`,
   `td[data-label]::before` prints the column name) — add its class to the selector group in the
   `@media (max-width: 768px)` block of `public/styles.css` (sources / duplicates / languages / genre
-  groups / collections use it). A small table without labels is wrapped in `.admin-table-scroll` instead
+  groups / collections / stored backups `.admin-backups-table` use it). A small table without labels is wrapped in `.admin-table-scroll` instead
   of being clipped. The narrow "Память базы данных" table (`table.db-memory-table`) has its own
   card-view block at `@media (max-width: 600px)` and needs `data-label` on every `<td>`.
 - **Inline-hidden rows in a card-view table**: the `display: block !important` of the phone card view
@@ -65,16 +77,21 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   `pageShell`) still use `t()` for every visible label and start with an `<h1>`; strings substituted by
   the page's own inline script are passed as a JSON i18n block
   (`<script type="application/json" id="live-logs-i18n">`) instead of hardcoded English.
-- **Admin → Users → «Статистика»** (tab id `stats`, `/admin/users`) uses the standard admin building
-  blocks: every account is a native `<details class="admin-user-row" data-admin-user-activity="<username>">`
-  accordion like the Users tab (summary: last sign-in, counters, created date; body: action journal +
-  `renderCollapsibleAdminCard` for the newest 50 reading/read/downloaded books, only `active_books` rows).
-  All user bodies are server-rendered — expanding shows details in place; there is no selected-user
-  mode or reset button. The 50-per-page journal uses the same `.admin-events-scroll` /
-  `.admin-events-row` timeline as Admin → Events (`getUserActivityLog`; a page link
-  `/admin/users?statsLogUser=<username>&statsLogPage=N#stats` reloads and opens that account via `open`).
-  User creation, last login, journal and book timestamps use UTC ISO values in <time> elements. The browser formats each instant in the viewing administrator’s time zone, with server-local text as the no-JavaScript fallback.
-  The journal is `user_activity_log`: `login`, `open_book`, `read_book`, `unread_book`,
+- **Admin → Users (`/admin/users`)** uses 3 top tabs (`users`, `access`, `sso`). The `users` tab uses the
+  master–detail `.admin-split-workspace` pattern: top `.admin-toolbar` (search `q`, `role`, `status` filter +
+  toggleable New User panel), sticky left `.admin-split-sidebar` (`.admin-user-list` / `.admin-user-list-item`
+  2-line SSR links preserving filter params, `tabular-nums` reading/read/downloaded counters), and right
+  `.admin-split-main` inspector (`.admin-inspector-header` + `.admin-subtabs` for `section=account|activity|books`,
+  `.admin-danger-zone` separated from Save, `.admin-user-activity-row` journal loaded only for the selected user,
+  and `.admin-segmented` + flat `.admin-book-list` / `.admin-book-row` for books without nested accordions).
+  Backward-compatible `?statsLogUser=<username>&statsLogPage=N` selects that user and opens `section=activity`
+  (keeping `data-admin-user-activity="<username>"` on the inspector/activity container). On narrow viewports
+  (`≤ 1024px`), `/admin/users` switches to a two-step list → detail flow (`.admin-users-pane.is-user-selected`
+  hides the list/toolbar and shows `.admin-mobile-back-bar` with a back-to-list link and `[data-admin-user-jump]`
+  user switcher) so large user directories never push the selected account down the screen.
+  User creation, last login, journal and book timestamps use UTC ISO values in `<time data-admin-local>` elements.
+  The browser formats each instant in the viewing administrator’s time zone, with server-local text as the
+  no-JavaScript fallback. The journal is `user_activity_log`: `login`, `open_book`, `read_book`, `unread_book`,
   `unread_series`, `download_book`, `send_book`, max 500 per user (`USER_ACTIVITY_MAX_PER_USER`) with a
   book-title snapshot. The summary counts come from `listUsers()` (`readingNowCount`, `readBooksCount`,
   `downloadedCount`, `lastLoginAt`). The page is admin-only and web-only; no Android counterpart.
