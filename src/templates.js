@@ -43,7 +43,8 @@ export {
   renderAdminSmtp,
   renderAdminTelegram,
   renderAdminAppearance,
-  renderAdminAppearanceTheme
+  renderAdminAppearanceTheme,
+  renderAdminHelp
 } from './templates/admin.js';
 
 // OPDS templates

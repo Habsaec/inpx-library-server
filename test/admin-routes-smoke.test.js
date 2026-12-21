@@ -89,7 +89,7 @@ test('admin pages render on a minimal install', async (t) => {
     templates: Object.fromEntries([
       'renderOperations', 'renderAdminUsers', 'renderAdminUpdate', 'renderAdminSmtp', 'renderAdminTelegram',
       'renderAdminEvents', 'renderAdminSources', 'renderAdminDuplicates', 'renderAdminContent',
-      'renderAdminAppearance', 'renderAdminAppearanceTheme'
+      'renderAdminAppearance', 'renderAdminAppearanceTheme', 'renderAdminHelp'
     ].map((name) => [name, templates[name]]))
   });
   const server = await new Promise((resolve) => {
@@ -122,7 +122,8 @@ test('admin pages render on a minimal install', async (t) => {
     '/admin/conversion',
     '/admin/smtp',
     '/admin/telegram',
-    '/admin/events'
+    '/admin/events',
+    '/admin/help'
   ];
   for (const path of pages) {
     const res = await fetch(base + path, { redirect: 'manual' });
@@ -176,6 +177,54 @@ test('admin pages render on a minimal install', async (t) => {
   assert.match(contentPage, /data-admin-tab="catalog"/, 'content page groups catalog and collections in tabs');
   const conversionPage = await (await fetch(`${base}/admin/conversion`)).text();
   assert.match(conversionPage, /data-admin-tab="delivery"/, 'conversion page groups download and converter in tabs');
+  assert.match(conversionPage, /class="topbar-help-btn"[^>]*href="\/admin\/help\?section=conversion"/, 'admin pages render contextual help link');
+
+  const helpPage = await (await fetch(`${base}/admin/help`)).text();
+  assert.match(helpPage, /data-admin-help-root/, 'help page renders interactive workspace root');
+  assert.match(helpPage, /id="admin-help-search"/, 'help page renders search input');
+  assert.match(helpPage, /id="admin-help-mobile-jump"/, 'help page renders mobile jump selector');
+  assert.match(helpPage, /class="admin-help-results-bar" data-help-results-bar hidden/, 'results bar is hidden during normal single-chapter reading');
+  assert.match(helpPage, /<section class="admin-help-subsection"/, 'subsections render as flat editorial sections');
+  assert.match(helpPage, /class="admin-help-item"/, 'options render as clean vertical editorial items');
+  assert.match(helpPage, /class="admin-help-lead-note"/, 'chapters render calm editorial lead notes');
+  assert.match(helpPage, /class="admin-help-jump-link"[^>]*data-help-section-link="/, 'overview tasks render inline chapter jump links');
+  assert.match(helpPage, /class="admin-help-shot admin-help-shot--dark"[^>]*src="\/help\/overview-(?:ru|en)-dark\.webp\?v=/, 'help page renders dark WebP screenshots with cache-busting version');
+  assert.match(helpPage, /class="admin-help-shot admin-help-shot--light"[^>]*src="\/help\/overview-(?:ru|en)-light\.webp\?v=/, 'help page renders light WebP screenshots with cache-busting version');
+  assert.match(helpPage, /<dialog class="admin-help-lightbox" id="admin-help-lightbox"/, 'help page renders native screenshot lightbox dialog');
+  assert.doesNotMatch(helpPage, /class="admin-help-svg"|class="admin-help-diagram"/, 'legacy inline SVG diagrams are removed');
+  assert.doesNotMatch(helpPage, /admin-help-options-header/, 'legacy 3-column options table header is removed');
+  assert.doesNotMatch(helpPage, /data-help-expand-all|data-help-collapse-all/, 'expand/collapse-all buttons are removed');
+  assert.doesNotMatch(helpPage, /admin-help-toc-dot|admin-help-filter-count/, 'cryptic TOC dots and noisy filter counters are removed');
+  assert.doesNotMatch(helpPage, /class="topbar-help-btn"/, 'help page does not show redundant self-help topbar button');
+  assert.doesNotMatch(helpPage.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ''), /\bon(click|change|submit|input|keydown|keyup)\s*=/i, 'help page has no inline event handlers');
+
+  const helpConversionRes = await fetch(`${base}/admin/help?section=conversion`);
+  assert.equal(helpConversionRes.status, 200);
+  const helpConversion = await helpConversionRes.text();
+  assert.match(helpConversion, /data-active-section="conversion"/, 'help route honors ?section=conversion');
+  assert.match(helpConversion, /id="help-sec-conversion"/, 'help page renders conversion chapter');
+  assert.match(helpConversion, /class="admin-help-figure admin-help-figure--sub"/, 'tabbed chapters render per-subsection screenshots');
+  assert.match(helpConversion, /src="\/help\/conversion-converter-(?:ru|en)-dark\.webp\?v=/, 'conversion chapter includes converter tab screenshot');
+
+  const helpThemeEditorRes = await fetch(`${base}/admin/help?section=theme-editor`);
+  assert.equal(helpThemeEditorRes.status, 200);
+  const helpThemeEditor = await helpThemeEditorRes.text();
+  assert.match(helpThemeEditor, /data-active-section="theme-editor"/, 'help route honors ?section=theme-editor');
+  assert.match(helpThemeEditor, /id="help-sec-theme-editor"/, 'help page renders theme-editor chapter');
+  assert.match(helpThemeEditor, /src="\/help\/appearance-theme-style-(?:ru|en)-dark\.webp\?v=/, 'theme-editor chapter includes style tab screenshot');
+  assert.match(helpThemeEditor, /src="\/help\/appearance-theme-effects-(?:ru|en)-light\.webp\?v=/, 'theme-editor chapter includes effects tab screenshot');
+
+  const helpLiveLogsRes = await fetch(`${base}/admin/help?section=live-logs`);
+  assert.equal(helpLiveLogsRes.status, 200);
+  const helpLiveLogs = await helpLiveLogsRes.text();
+  assert.match(helpLiveLogs, /data-active-section="live-logs"/, 'help route honors ?section=live-logs');
+  assert.match(helpLiveLogs, /id="help-sec-live-logs"/, 'help page renders live-logs chapter');
+  assert.match(helpLiveLogs, /class="admin-help-shot admin-help-shot--light"[^>]*src="\/help\/live-logs-(?:ru|en)-dark\.webp\?v=/, 'dark-only live-logs screenshot reuses -dark.webp for light theme');
+
+  const helpAllRes = await fetch(`${base}/admin/help?section=all`);
+  assert.equal(helpAllRes.status, 200);
+  const helpAll = await helpAllRes.text();
+  assert.match(helpAll, /class="admin-help-results-bar" data-help-results-bar>/, 'results bar is visible when viewing all sections');
 
   setSetting('ui_theme_sets', '');
   setSetting('ui_theme_schedule', '');
@@ -201,6 +250,7 @@ test('admin pages render on a minimal install', async (t) => {
   assert.match(editor, /data-admin-tab="effects"/, 'effects are their own tab');
   assert.match(editor, /data-ui-theme=""/, 'the editor starts on the main set');
   assert.match(editor, /href="\/admin\/appearance#themes"/, 'the editor links back to the list');
+  assert.match(editor, /class="topbar-help-btn"[^>]*href="\/admin\/help\?section=theme-editor"/, 'theme editor contextual help links directly to theme-editor chapter');
   assert.ok(!/ui-site-settings-form/.test(editor), 'site content is not part of the theme editor');
 
   /* Creating from the list opens the editor of the new set. */

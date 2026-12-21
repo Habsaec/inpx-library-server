@@ -9,6 +9,7 @@ import { currentThemeSetPreview } from '../../services/theme-sets.js';
 import { csrfTokenForSession } from '../../services/session.js';
 import { escapeHtml, csrfHiddenField, renderAlert, renderIndexStatus, renderAdminIndexControls, siteTitleForDisplay, canDownloadInUi, coverFallbackPair, getPackageVersion, STATIC_ASSET_VERSION, APP_ASSET_FILE, CSS_ASSET_FILE } from './helpers.js';
 import { renderBreadcrumbs, renderSidebarNavigation, renderTopbarSearch, renderChromeAccountTools } from './controls.js';
+import { resolveHelpSectionForPath } from '../../help/admin-help-schema.js';
 
 
 export function renderSiteLogoImg(className = 'brand-logo') {
@@ -309,6 +310,7 @@ function renderAdminSidebar(currentPath = '/admin', { user = null, csrfToken = '
           <div class="sidenav-group-label">${escapeHtml(t('admin.nav.groupSystem'))}</div>
           ${link('/admin/events', t('admin.nav.events'))}
           ${link('/admin/update', t('admin.nav.backup'))}
+          ${link('/admin/help', `<svg class="sidenav-link-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.5a2.7 2.7 0 0 1 5.2 1c0 1.8-2.6 2.2-2.6 3.7"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg><span>${escapeHtml(t('admin.nav.help'))}</span>`)}
         </div>
       </div>
       <div class="admin-sidebar-footer">
@@ -385,6 +387,10 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   const siteDisplay = siteTitleForDisplay();
   const pageUi = getUiCustomization();
   const topbarLogo = renderBrandLogoImg('topbar-brand-logo');
+  const adminHelpSection = isAdmin ? resolveHelpSectionForPath(currentPath) : null;
+  const adminHelpButton = adminHelpSection
+    ? `<a class="topbar-help-btn" href="/admin/help?section=${encodeURIComponent(adminHelpSection)}" title="${escapeHtml(t('admin.nav.helpButtonTitle'))}" aria-label="${escapeHtml(t('admin.nav.helpButtonTitle'))}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.5a2.7 2.7 0 0 1 5.2 1c0 1.8-2.6 2.2-2.6 3.7"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg></a>`
+    : '';
   return `<!doctype html>
 <html lang="${htmlLang}"${uiHtmlRootAttrs()}>
 <head>
@@ -432,6 +438,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
         ${isAdmin && title ? `<h1 class="topbar-page-title">${escapeHtml(title)}</h1>` : ''}
         ${!isAdmin ? `<div class="topbar-main">${renderTopbarSearch(query, field)}</div>` : ''}
         <div class="topbar-right">
+          ${adminHelpButton}
           ${!isAdmin ? `<button type="button" class="topbar-search-toggle" data-topbar-search-toggle aria-label="${escapeHtml(t('topbar.searchToggle'))}" aria-expanded="false" aria-controls="global-search-input" title="${escapeHtml(t('topbar.searchToggle'))}">⌕</button>` : ''}
           ${isAuthenticated && userLabel ? `<a class="topbar-user-chip${String(currentPath || '').startsWith('/profile') ? ' is-active' : ''}" href="/profile"${String(currentPath || '').startsWith('/profile') ? ' aria-current="page"' : ''} title="${escapeHtml(userLabel)}" aria-label="${escapeHtml(`${Array.from(String(userLabel))[0]?.toUpperCase() || '?'} ${userLabel}`)}"><span class="topbar-user-initial" aria-hidden="true">${escapeHtml(Array.from(String(userLabel))[0]?.toUpperCase() || '?')}</span> <span class="topbar-user-name">${escapeHtml(userLabel)}</span></a>` : ''}
           ${renderChromeAccountTools({

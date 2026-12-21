@@ -144,6 +144,7 @@ import {
   renderAdminSources,
   renderAdminAppearance,
   renderAdminAppearanceTheme,
+  renderAdminHelp,
   renderReader,
   renderMaintenance,
   setSiteName,
@@ -1013,7 +1014,7 @@ registerAdminRoutes(app, {
   templates: {
     renderOperations, renderAdminUsers, renderAdminUpdate, renderAdminSmtp,
     renderAdminTelegram, renderAdminEvents, renderAdminSources, renderAdminDuplicates, renderAdminContent,
-    renderAdminAppearance, renderAdminAppearanceTheme
+    renderAdminAppearance, renderAdminAppearanceTheme, renderAdminHelp
   }
 });
 

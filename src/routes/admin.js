@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
-import { t, tp, translateKnownErrorMessage, setDefaultLocale } from '../i18n.js';
+import { t, tp, getLocale, translateKnownErrorMessage, setDefaultLocale } from '../i18n.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { requireAdminWeb, requireAdminApi } from '../middleware/auth.js';
 import { clearPageDataCache } from '../services/cache.js';
@@ -53,6 +53,8 @@ import { registerAdminAppearanceRoutes, uiAdminFlashMessage } from './admin/appe
 import { registerAdminOperationsRoutes } from './admin/operations.js';
 import { registerAdminSourcesRoutes } from './admin/sources.js';
 import { registerAdminUsersRoutes, isAdminUserScopedFieldsReady } from './admin/users.js';
+import { ADMIN_HELP_LEVELS, ADMIN_HELP_SECTIONS, getAdminHelpModel } from '../help/admin-help-schema.js';
+import { renderAdminHelp as defaultRenderAdminHelp } from '../templates/admin/help.js';
 
 export { isAdminUserScopedFieldsReady };
 
@@ -110,7 +112,8 @@ export function registerAdminRoutes(app, deps) {
     templates: {
       renderOperations, renderAdminUsers, renderAdminUpdate, renderAdminSmtp,
       renderAdminTelegram, renderAdminEvents, renderAdminSources, renderAdminDuplicates, renderAdminContent,
-      renderAdminAppearance, renderAdminAppearanceTheme
+      renderAdminAppearance, renderAdminAppearanceTheme,
+      renderAdminHelp = defaultRenderAdminHelp
     }
   } = deps;
 
@@ -645,6 +648,36 @@ export function registerAdminRoutes(app, deps) {
       retainCount: SYSTEM_EVENTS_RETAIN_COUNT, maxCount: SYSTEM_EVENTS_MAX_COUNT,
       debugLogging: isDebugLoggingEnabled(),
       flash: String(req.query.flash || ''), csrfToken: req.csrfToken || ''
+    }));
+  });
+
+  app.get('/admin/help', requireAdminWeb, (req, res) => {
+    const locale = getLocale();
+    const helpModel = getAdminHelpModel(locale);
+    const validSections = new Set(
+      (Array.isArray(ADMIN_HELP_SECTIONS) && ADMIN_HELP_SECTIONS.length
+        ? ADMIN_HELP_SECTIONS.map((item) => (typeof item === 'string' ? item : item?.id))
+        : (helpModel?.sections || []).map((section) => section.id)
+      ).filter(Boolean)
+    );
+    const validLevels = new Set(Array.isArray(ADMIN_HELP_LEVELS) ? ADMIN_HELP_LEVELS : ['core', 'optional', 'advanced']);
+    const rawSection = String(req.query.section || '').trim();
+    const activeSection = rawSection === 'all'
+      ? 'all'
+      : (validSections.has(rawSection) ? rawSection : (helpModel?.sections?.[0]?.id || 'overview'));
+    const rawLevel = String(req.query.level || '').trim();
+    const activeLevel = validLevels.has(rawLevel) ? rawLevel : 'all';
+    const searchQuery = String(req.query.q || '').trim().slice(0, 120);
+    res.send(renderAdminHelp({
+      user: req.user,
+      stats: getCachedStats(),
+      indexStatus: getIndexStatus(),
+      helpModel,
+      activeSection,
+      activeLevel,
+      searchQuery,
+      flash: String(req.query.flash || ''),
+      csrfToken: req.csrfToken || ''
     }));
   });
 

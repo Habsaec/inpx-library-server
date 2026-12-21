@@ -944,7 +944,7 @@ export function renderAdminAppearanceTheme({
     indexStatus,
     breadcrumbs: [{ label: t('admin.ui.title') }],
     mode: 'admin',
-    currentPath: '/admin/appearance',
+    currentPath: '/admin/appearance/theme',
     csrfToken
   });
 }

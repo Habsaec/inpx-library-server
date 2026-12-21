@@ -1023,6 +1023,7 @@ attachTopbarSearchToggle();
 attachGooeySearch();
 attachAdminTabs();
 attachAdminFilters();
+initAdminHelp();
 attachTopbarAutoHide();
 attachThemeToggle();
 attachCatalogFilters();
@@ -2251,5 +2252,326 @@ document.querySelectorAll('.page-picker').forEach((picker) => {
     }
   });
 });
+
+function initAdminHelp() {
+  const root = document.querySelector('[data-admin-help-root]');
+  if (!root) return;
+
+  const searchInput = root.querySelector('[data-help-search]');
+  const clearBtn = root.querySelector('[data-help-search-clear]');
+  const mobileJump = root.querySelector('[data-help-mobile-jump]');
+  const levelButtons = [...root.querySelectorAll('[data-help-level-filter]')];
+  const sectionLinks = [...root.querySelectorAll('[data-help-section-link]')];
+  const tocSectionLinks = [...root.querySelectorAll('.admin-help-toc [data-help-section-link]')];
+  const subLinks = [...root.querySelectorAll('[data-help-sub-link]')];
+  const tocItems = [...root.querySelectorAll('[data-help-toc-item]')];
+  const chaptersWrap = root.querySelector('[data-help-chapters]');
+  const chapters = [...root.querySelectorAll('[data-help-section]')];
+  const emptyBox = root.querySelector('[data-help-empty]');
+  const resultsBar = root.querySelector('[data-help-results-bar]');
+  const resultsCountEl = root.querySelector('[data-help-results-count]');
+  const resetBtns = [...root.querySelectorAll('[data-help-reset]')];
+  const zoomBtns = [...root.querySelectorAll('[data-help-zoom-btn]')];
+  const lightbox = root.querySelector('#admin-help-lightbox');
+  const lightboxImg = lightbox?.querySelector('[data-help-lightbox-img]');
+  const lightboxCaption = lightbox?.querySelector('[data-help-lightbox-caption]');
+  const lightboxClose = lightbox?.querySelector('[data-help-lightbox-close]');
+
+  if (!chapters.length) return;
+
+  const chapterIds = new Set(chapters.map((el) => el.dataset.helpSection));
+  let activeSection = root.dataset.activeSection || chapters[0].dataset.helpSection || 'overview';
+  if (activeSection !== 'all' && !chapterIds.has(activeSection)) {
+    activeSection = chapters[0].dataset.helpSection || 'overview';
+  }
+  let activeLevel = root.dataset.activeLevel || 'all';
+  if (!['all', 'core', 'optional', 'advanced'].includes(activeLevel)) activeLevel = 'all';
+
+  root.classList.add('is-js-ready');
+
+  const prefersReducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function syncUrl(hash = '') {
+    try {
+      const url = new URL(window.location.href);
+      if (activeSection) url.searchParams.set('section', activeSection);
+      else url.searchParams.delete('section');
+      if (activeLevel && activeLevel !== 'all') url.searchParams.set('level', activeLevel);
+      else url.searchParams.delete('level');
+      const qVal = (searchInput?.value || '').trim();
+      if (qVal) url.searchParams.set('q', qVal);
+      else url.searchParams.delete('q');
+      url.hash = hash || '';
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch { /* ignore history errors in restricted contexts */ }
+  }
+
+  function updateControlsState(hasQuery) {
+    if (clearBtn) clearBtn.hidden = !(searchInput?.value || '');
+    levelButtons.forEach((btn) => {
+      const active = btn.dataset.helpLevelFilter === activeLevel;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    const showSingleHighlight = !hasQuery && activeLevel === 'all';
+    tocSectionLinks.forEach((link) => {
+      const target = link.dataset.helpSectionLink;
+      const isCurrent = showSingleHighlight && target === activeSection;
+      link.classList.toggle('is-active', isCurrent);
+      if (isCurrent) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    tocItems.forEach((item) => {
+      const isCurrent = showSingleHighlight && item.dataset.helpTocItem === activeSection;
+      item.classList.toggle('is-active', isCurrent);
+    });
+    if (mobileJump && mobileJump.value !== activeSection) {
+      mobileJump.value = activeSection;
+    }
+    const hasFilters = hasQuery || activeLevel !== 'all';
+    resetBtns.forEach((btn) => { btn.hidden = !hasFilters; });
+  }
+
+  function applyView({ updateHistory = false, hash = '' } = {}) {
+    const rawQuery = (searchInput?.value || '').trim().toLowerCase();
+    const tokens = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : [];
+    const hasQuery = tokens.length > 0;
+    const isFiltering = hasQuery || activeLevel !== 'all';
+    const showAllChapters = isFiltering || activeSection === 'all';
+
+    let visibleChapters = 0;
+    let visibleOptions = 0;
+
+    chapters.forEach((chap) => {
+      const secId = chap.dataset.helpSection || '';
+      if (!showAllChapters && secId !== activeSection) {
+        chap.hidden = true;
+        return;
+      }
+
+      const chapBlob = chap.dataset.helpSearchText || '';
+      const subsections = [...chap.querySelectorAll('[data-help-subsection]')];
+      let chapterVisibleSubs = 0;
+      let chapterVisibleOpts = 0;
+
+      subsections.forEach((sub) => {
+        const subBlob = sub.dataset.helpSearchText || '';
+        const options = [...sub.querySelectorAll('[data-help-option]')];
+        let subVisibleOpts = 0;
+
+        options.forEach((opt) => {
+          const optLevel = opt.dataset.helpLevel || 'optional';
+          const levelOk = activeLevel === 'all' || optLevel === activeLevel;
+          let queryOk = true;
+          if (hasQuery) {
+            const combined = `${chapBlob} ${subBlob} ${opt.dataset.helpSearchText || ''}`;
+            queryOk = tokens.every((tk) => combined.includes(tk));
+          }
+          const showOpt = levelOk && queryOk;
+          opt.hidden = !showOpt;
+          if (showOpt) subVisibleOpts += 1;
+        });
+
+        let showSub = subVisibleOpts > 0;
+        if (!options.length && activeLevel === 'all') {
+          const combinedSub = `${chapBlob} ${subBlob}`;
+          showSub = !hasQuery || tokens.every((tk) => combinedSub.includes(tk));
+        }
+
+        sub.hidden = !showSub;
+        if (showSub) {
+          chapterVisibleSubs += 1;
+          chapterVisibleOpts += subVisibleOpts;
+        }
+      });
+
+      const showChapter = chapterVisibleSubs > 0
+        || (!subsections.length && activeLevel === 'all' && (!hasQuery || tokens.every((tk) => chapBlob.includes(tk))));
+
+      chap.hidden = !showChapter;
+      if (showChapter) {
+        visibleChapters += 1;
+        visibleOptions += chapterVisibleOpts;
+      }
+    });
+
+    if (chaptersWrap) chaptersWrap.hidden = visibleChapters === 0;
+    if (emptyBox) emptyBox.hidden = visibleChapters > 0;
+    if (resultsBar) {
+      resultsBar.hidden = !showAllChapters || visibleChapters === 0;
+    }
+    if (resultsCountEl) {
+      resultsCountEl.textContent = uiTp('admin.help.resultsCount', {
+        sections: visibleChapters,
+        options: visibleOptions
+      });
+    }
+
+    updateControlsState(hasQuery);
+    if (updateHistory) syncUrl(hash);
+  }
+
+  function scrollToTarget(el) {
+    if (!el) return;
+    const behavior = prefersReducedMotion() ? 'auto' : 'smooth';
+    el.scrollIntoView({ behavior, block: 'start' });
+  }
+
+  function selectSection(sectionId, { scroll = true, subTargetId = '' } = {}) {
+    if (sectionId !== 'all' && !chapterIds.has(sectionId)) return;
+    activeSection = sectionId;
+    if (searchInput && searchInput.value.trim()) {
+      searchInput.value = '';
+    }
+    if (activeLevel !== 'all' && !subTargetId) {
+      activeLevel = 'all';
+    }
+    applyView({ updateHistory: true, hash: subTargetId ? `#${subTargetId}` : '' });
+    if (subTargetId) {
+      const subEl = document.getElementById(subTargetId);
+      if (subEl) {
+        scrollToTarget(subEl);
+        return;
+      }
+    }
+    if (scroll) {
+      const activeChapterEl = activeSection !== 'all'
+        ? document.getElementById(`help-sec-${activeSection}`)
+        : root.querySelector('.admin-help-main');
+      scrollToTarget(activeChapterEl || root.querySelector('.admin-help-main') || root);
+    }
+  }
+
+  let searchTimer = 0;
+  searchInput?.addEventListener('input', () => {
+    window.clearTimeout(searchTimer);
+    if (clearBtn) clearBtn.hidden = !searchInput.value;
+    searchTimer = window.setTimeout(() => {
+      applyView({ updateHistory: true });
+    }, 100);
+  });
+
+  searchInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && searchInput.value) {
+      event.preventDefault();
+      searchInput.value = '';
+      applyView({ updateHistory: true });
+    }
+  });
+
+  clearBtn?.addEventListener('click', () => {
+    if (!searchInput) return;
+    searchInput.value = '';
+    searchInput.focus();
+    applyView({ updateHistory: true });
+  });
+
+  levelButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.helpLevelFilter || 'all';
+      activeLevel = next === activeLevel && next !== 'all' ? 'all' : next;
+      applyView({ updateHistory: true });
+    });
+  });
+
+  sectionLinks.forEach((link) => {
+    link.addEventListener('click', (event) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      selectSection(link.dataset.helpSectionLink || 'overview');
+    });
+  });
+
+  subLinks.forEach((link) => {
+    link.addEventListener('click', (event) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      selectSection(link.dataset.helpSubLink || activeSection, {
+        scroll: true,
+        subTargetId: link.dataset.helpSubTarget || ''
+      });
+    });
+  });
+
+  mobileJump?.addEventListener('change', () => {
+    selectSection(mobileJump.value || 'overview', { scroll: true });
+  });
+
+  resetBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (searchInput) searchInput.value = '';
+      activeLevel = 'all';
+      applyView({ updateHistory: true });
+    });
+  });
+
+  if (lightbox && lightboxImg && zoomBtns.length) {
+    let lastTrigger = null;
+
+    const pickVisibleShot = (btn) => {
+      const html = document.documentElement;
+      const useLight = html.dataset.theme === 'light' || html.dataset.eink === '1';
+      const preferred = btn.querySelector(useLight ? '.admin-help-shot--light' : '.admin-help-shot--dark');
+      if (preferred && window.getComputedStyle(preferred).display !== 'none') return preferred;
+      const imgs = [...btn.querySelectorAll('img.admin-help-shot')];
+      return imgs.find((img) => window.getComputedStyle(img).display !== 'none') || preferred || imgs[0] || null;
+    };
+
+    const openLightbox = (btn) => {
+      const shot = pickVisibleShot(btn);
+      if (!shot) return;
+      lastTrigger = btn;
+      lightboxImg.src = shot.currentSrc || shot.getAttribute('src') || '';
+      lightboxImg.alt = shot.getAttribute('alt') || '';
+      if (lightboxCaption) {
+        lightboxCaption.textContent = btn.dataset.helpCaption || '';
+      }
+      if (typeof lightbox.showModal === 'function') {
+        if (!lightbox.open) lightbox.showModal();
+      } else {
+        lightbox.setAttribute('open', '');
+      }
+      lightboxClose?.focus({ preventScroll: true });
+    };
+
+    const closeLightbox = () => {
+      if (typeof lightbox.close === 'function') {
+        if (lightbox.open) lightbox.close();
+      } else {
+        lightbox.removeAttribute('open');
+      }
+    };
+
+    zoomBtns.forEach((btn) => {
+      btn.addEventListener('click', () => openLightbox(btn));
+    });
+
+    lightboxClose?.addEventListener('click', closeLightbox);
+
+    lightbox.addEventListener('click', (event) => {
+      if (event.target === lightbox) closeLightbox();
+    });
+
+    lightbox.addEventListener('close', () => {
+      if (lastTrigger && typeof lastTrigger.focus === 'function') {
+        lastTrigger.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  applyView({ updateHistory: false });
+
+  if (window.location.hash && window.location.hash.startsWith('#help-sub-')) {
+    const target = document.getElementById(window.location.hash.slice(1));
+    if (target) {
+      const parentChapter = target.closest('[data-help-section]');
+      if (parentChapter && parentChapter.dataset.helpSection && parentChapter.dataset.helpSection !== activeSection) {
+        activeSection = parentChapter.dataset.helpSection;
+        applyView({ updateHistory: false });
+      }
+      scrollToTarget(target);
+    }
+  }
+}
 
 // PWA: Service Worker registered by pageShell with versioned URL

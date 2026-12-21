@@ -7,3 +7,4 @@ export { renderAdminContent, renderAdminDuplicates, renderAdminCollectionsCard }
 export { renderAdminSources } from './admin/sources.js';
 export { renderAdminSmtp, renderAdminTelegram, renderAdminConversionCard, renderAdminConversion, renderAdminDeliveryCard } from './admin/integrations.js';
 export { renderAdminAppearance, renderAdminAppearanceTheme } from './admin/appearance.js';
+export { renderAdminHelp } from './admin/help.js';
