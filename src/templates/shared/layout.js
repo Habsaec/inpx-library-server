@@ -8,7 +8,7 @@ import { APP_DOWNLOAD_URL, appDownloadQrSvg } from '../../app-download-qr.js';
 import { currentThemeSetPreview } from '../../services/theme-sets.js';
 import { csrfTokenForSession } from '../../services/session.js';
 import { escapeHtml, csrfHiddenField, renderAlert, renderIndexStatus, renderAdminIndexControls, siteTitleForDisplay, canDownloadInUi, coverFallbackPair, getPackageVersion, STATIC_ASSET_VERSION, APP_ASSET_FILE, CSS_ASSET_FILE } from './helpers.js';
-import { renderBreadcrumbs, renderSidebarNavigation, renderTopbarSearch, renderChromeAccountTools } from './controls.js';
+import { renderBreadcrumbs, renderSidebarNavigation, renderTopbarSearch, renderChromeAccountTools, renderLangToggle } from './controls.js';
 import { resolveHelpSectionForPath } from '../../help/admin-help-schema.js';
 
 
@@ -575,10 +575,8 @@ export function renderLoginScreen({
       ${beforeFormHtml}
       ${formFields}
       ${extraHtml}
-      <div class="login-lang" aria-label="${escapeHtml(t('aria.langSwitch'))}">
-        <a href="/set-lang?lang=ru" class="topbar-lang-link${getLocale() === 'ru' ? ' is-active' : ''}" hreflang="ru">${escapeHtml(t('nav.langRu'))}</a>
-        <span class="muted">·</span>
-        <a href="/set-lang?lang=en" class="topbar-lang-link${getLocale() === 'en' ? ' is-active' : ''}" hreflang="en">${escapeHtml(t('nav.langEn'))}</a>
+      <div class="login-lang">
+        ${renderLangToggle()}
       </div>
     </${hideForm ? 'div' : 'form'}>
   </main>

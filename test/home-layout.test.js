@@ -189,3 +189,43 @@ test('reorderVisibleCollections keeps disabled collection slugs in their stored 
   assert.deepEqual(reordered.collectionOrder, ['c', 'b', 'a']);
   assert.equal(reorderVisibleCollections(layout, ['a', 'b'], ['b']), layout, 'not a visible permutation');
 });
+
+test('language toggle renders a single RU/EN button and catalog filter bar has no wrapper background', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const { runWithLocaleLang } = await import('../src/i18n.js');
+  const { renderHome } = await import('../src/templates/library.js');
+  const { renderLoginScreen } = await import('../src/templates/shared.js');
+  const { renderLiteLogin } = await import('../src/templates/lite.js');
+
+  const homeRu = runWithLocaleLang('ru', () => renderHome({
+    user: { username: 'layout_user', role: 'user' }, stats: {}, sections: { newest: [] }
+  }));
+  assert.equal(homeRu.includes('topbar-lang'), false, 'no split .topbar-lang wrapper in RU');
+  assert.match(homeRu, /<a href="\/set-lang\?lang=en" class="lang-toggle" hreflang="en"[^>]*>RU<\/a>/);
+  assert.equal(homeRu.includes('/set-lang?lang=ru'), false, 'RU view toggles only to EN');
+
+  const homeEn = runWithLocaleLang('en', () => renderHome({
+    user: { username: 'layout_user', role: 'user' }, stats: {}, sections: { newest: [] }
+  }));
+  assert.equal(homeEn.includes('topbar-lang'), false, 'no split .topbar-lang wrapper in EN');
+  assert.match(homeEn, /<a href="\/set-lang\?lang=ru" class="lang-toggle" hreflang="ru"[^>]*>EN<\/a>/);
+  assert.equal(homeEn.includes('/set-lang?lang=en'), false, 'EN view toggles only to RU');
+
+  const authRu = runWithLocaleLang('ru', () => renderLoginScreen({ title: 'Login', subtitle: 'Sub' }));
+  assert.equal(authRu.includes('topbar-lang'), false, 'auth page has no split .topbar-lang');
+  assert.match(authRu, /<div class="login-lang">\s*<a href="\/set-lang\?lang=en" class="lang-toggle" hreflang="en"[^>]*>RU<\/a>\s*<\/div>/);
+
+  const liteRu = runWithLocaleLang('ru', () => renderLiteLogin({}));
+  assert.equal(liteRu.includes('lite-lang-sep'), false, 'lite login has no split RU / EN separator');
+  assert.match(liteRu, /<a class="lite-lang-link" href="\/set-lang\?lang=en" hreflang="en"[^>]*>RU<\/a>/);
+
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const css = fs.readFileSync(path.join(root, 'public', 'styles.css'), 'utf8');
+  const filterBarBlocks = css.match(/\.catalog-filter-bar\s*\{[^}]*\}/g) || [];
+  assert.ok(filterBarBlocks.length > 0, '.catalog-filter-bar rule exists in public/styles.css');
+  for (const block of filterBarBlocks) {
+    assert.doesNotMatch(block, /background\s*:/i, '.catalog-filter-bar must not wrap the filter button in a background box');
+  }
+});

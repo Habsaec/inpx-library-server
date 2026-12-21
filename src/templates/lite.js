@@ -51,10 +51,11 @@ function liteCssHref() {
 
 function liteLangSwitch() {
   const current = getLocale() === 'en' ? 'en' : 'ru';
-  const link = (lang, label) => (lang === current
-    ? `<span class="lite-lang-current" aria-current="true">${label}</span>`
-    : `<a class="lite-lang-link" href="/set-lang?lang=${lang}">${label}</a>`);
-  return `<span class="lite-lang">${link('ru', 'RU')}<span class="lite-lang-sep">/</span>${link('en', 'EN')}</span>`;
+  const next = current === 'ru' ? 'en' : 'ru';
+  const curLabel = current === 'ru' ? t('nav.langRu') : t('nav.langEn');
+  const nextLabel = next === 'ru' ? t('nav.langRu') : t('nav.langEn');
+  const label = `${t('aria.langSwitch')}: ${curLabel} → ${nextLabel}`;
+  return `<a class="lite-lang-link" href="/set-lang?lang=${next}" hreflang="${next}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${escapeHtml(curLabel)}</a>`;
 }
 
 function liteFooter(user, csrfToken = '') {

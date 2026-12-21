@@ -530,7 +530,7 @@
   height: 44px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-button);
   background: var(--button-bg);
   color: var(--text);
   font-size: 1.125rem;
@@ -552,7 +552,7 @@
   max-width: 8.5rem;
   padding: 0 10px 0 4px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-button);
   background: var(--button-bg);
   color: var(--text);
   font-size: 0.8125rem;
@@ -630,38 +630,45 @@
   padding: 5px 10px;
 }
 
-.topbar-lang {
+.lang-toggle,
+.topbar-right a.lang-toggle {
+  min-width: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  margin-right: 2px;
+  justify-content: center;
+  flex-shrink: 0;
   font-size: 0.75rem;
-}
-
-.topbar-lang-link {
-  color: var(--link);
-  text-decoration: none;
-  opacity: 1;
-  padding: 6px 8px;
-  min-height: 32px;
-  display: inline-flex;
-  align-items: center;
-  border-radius: 4px;
-  transition: opacity 0.15s, transform 0.1s;
-}
-
-.topbar-lang-link:hover {
-  opacity: 1;
-  text-decoration: underline;
-}
-
-.topbar-lang-link:active {
-  transform: scale(0.95);
-}
-
-.topbar-lang-link.is-active {
   font-weight: 700;
-  opacity: 1;
+  line-height: 1;
+  color: var(--text);
+  background: var(--button-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s ease;
+}
+
+.lang-toggle:hover,
+.topbar-right a.lang-toggle:hover {
+  background: color-mix(in srgb, var(--button-bg-hover) 85%, transparent);
+  border-color: var(--button-border-hover);
+  color: var(--link-hover);
+  text-decoration: none;
+}
+
+.lang-toggle:active,
+.topbar-right a.lang-toggle:active {
+  transform: scale(0.94);
+}
+
+.lang-toggle:focus-visible,
+.topbar-right a.lang-toggle:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
 }
 
 .brand-home-link {
@@ -692,7 +699,7 @@
   color: var(--text);
   background: var(--button-bg);
   border: 1px solid var(--border);
-  border-radius: 50%;
+  border-radius: var(--radius-button);
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s ease;
 }
@@ -710,7 +717,6 @@
 .theme-toggle:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 2px;
-  border-radius: 50%;
 }
 
 .theme-toggle span {

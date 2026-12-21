@@ -427,9 +427,7 @@ html[data-theme="light"] .alert-info {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   margin-top: 18px;
-  font-size: 0.8125rem;
 }
 
 /* ?? Browse page filter form ?? */
@@ -869,7 +867,7 @@ html[data-theme="light"] .table-row.event-error {
   height: 44px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-button);
   background: var(--button-bg);
   color: var(--text);
   font-size: 1.125rem;
@@ -1046,11 +1044,7 @@ html[data-theme="light"] .sidebar-overlay {
     border-top: 1px solid var(--border);
   }
 
-  .sidebar-tools .topbar-lang {
-    justify-content: center;
-    margin: 0;
-  }
-
+  .sidebar-tools .lang-toggle,
   .sidebar-tools .theme-toggle {
     align-self: center;
   }
@@ -1728,11 +1722,6 @@ html[data-theme="light"] .sidebar-overlay {
   .pagination {
     gap: 4px;
     flex-wrap: wrap;
-  }
-
-  .topbar-lang-link {
-    min-height: 40px;
-    padding: 8px 10px;
   }
 
   .download-menu-trigger {

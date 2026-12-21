@@ -466,6 +466,16 @@ export function renderTopbarSearch(query = '', field = 'all') {
     </form>`;
 }
 
+/** Однокнопочный переключатель RU ↔ EN (показывает активную локаль, переключает на другую). */
+export function renderLangToggle() {
+  const current = getLocale() === 'en' ? 'en' : 'ru';
+  const next = current === 'ru' ? 'en' : 'ru';
+  const curLabel = current === 'ru' ? t('nav.langRu') : t('nav.langEn');
+  const nextLabel = next === 'ru' ? t('nav.langRu') : t('nav.langEn');
+  const label = `${t('aria.langSwitch')}: ${curLabel} → ${nextLabel}`;
+  return `<a href="/set-lang?lang=${next}" class="lang-toggle" hreflang="${next}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${escapeHtml(curLabel)}</a>`;
+}
+
 /** Язык / тема / аккаунт — в topbar (desktop) и в сайдбаре (mobile). */
 export function renderChromeAccountTools({
   isAdmin = false,
@@ -477,11 +487,7 @@ export function renderChromeAccountTools({
 } = {}) {
   return `
     <div class="${escapeHtml(className)}">
-      <span class="topbar-lang" aria-label="${escapeHtml(t('aria.langSwitch'))}">
-        <a href="/set-lang?lang=ru" class="topbar-lang-link${getLocale() === 'ru' ? ' is-active' : ''}" hreflang="ru">${escapeHtml(t('nav.langRu'))}</a>
-        <span class="muted">·</span>
-        <a href="/set-lang?lang=en" class="topbar-lang-link${getLocale() === 'en' ? ' is-active' : ''}" hreflang="en">${escapeHtml(t('nav.langEn'))}</a>
-      </span>
+      ${renderLangToggle()}
       <button type="button" class="theme-toggle" data-theme-toggle aria-label="${escapeHtml(t('themeToggle'))}" title="${escapeHtml(t('themeToggle'))}"><span data-theme-toggle-label>☀</span></button>
       ${!isAdmin ? `${canAccessAdmin ? `<a class="button" href="/admin">${escapeHtml(t('nav.admin'))}</a>` : ''}` : `<a class="button" href="/">${escapeHtml(t('nav.library'))}</a>`}
       ${isAuthenticated

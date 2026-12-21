@@ -1004,7 +1004,7 @@ html[data-ui-typography="1"] .shell :is(input, select, textarea,
 }
 
 html[data-ui-typography="1"] .shell :is(.muted, .admin-field-hint, .admin-card-subtitle,
-  .topbar-right a, .topbar-lang, .suggest-item-sub,
+  .topbar-right a:not(.lang-toggle), .suggest-item-sub,
   .meta .author, .card-series, .sidenav-section,
   .admin-sidebar-badge, .role-badge-admin, .role-badge-user) {
   font-size: var(--font-size-sm);
@@ -1500,10 +1500,24 @@ html[data-eink="1"] textarea {
 }
 
 html[data-eink="1"] .theme-toggle,
-html[data-eink="1"] .eink-toggle {
+html[data-eink="1"] .eink-toggle,
+html[data-eink="1"] .lang-toggle,
+html[data-eink="1"] .topbar-right a.topbar-help-btn {
+  width: 36px;
+  height: 36px;
   min-height: 36px;
   min-width: 36px;
   border-width: 2px !important;
+}
+
+html[data-eink="1"] .lang-toggle,
+html[data-eink="1"] .topbar-right a.topbar-help-btn {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  text-decoration: none !important;
 }
 
 html[data-eink="1"] .eink-toggle.is-active {
@@ -1532,11 +1546,6 @@ html[data-eink="1"] .ereader-sent {
   background: #ffffff !important;
   border: 1px solid #000000 !important;
   color: #000000 !important;
-}
-
-html[data-eink="1"] .catalog-filter-bar {
-  background: #ffffff !important;
-  border: 1px solid #000000 !important;
 }
 
 html[data-eink="1"] .catalog-filter-chip {
@@ -1638,11 +1647,6 @@ html[data-eink="1"] .cover-rating-badge .star-active {
 html[data-eink="1"] .spinner {
   border-color: rgba(0, 0, 0, 0.15) !important;
   border-top-color: #000000 !important;
-}
-
-html[data-eink="1"] .topbar-lang-link.is-active {
-  font-weight: 700;
-  text-decoration: underline;
 }
 
 /* Catalog header matches novinki / recommendations: title left, controls on the right.
@@ -1825,9 +1829,6 @@ html[data-eink="1"] .topbar-lang-link.is-active {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
-  padding: 8px 12px;
-  border-radius: var(--radius-lg);
-  background: var(--panel-soft-bg);
 }
 
 .catalog-filter-shell {
@@ -5093,7 +5094,7 @@ html[data-ui-typography="1"] .shell .admin-card.admin-utility-strip {
   min-width: 32px;
   min-height: 32px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-button);
   border: 1px solid var(--border);
   background: var(--button-bg);
   color: var(--text);

@@ -175,27 +175,12 @@ html[data-lite="1"] *::after {
   color: var(--lite-line-soft);
 }
 
-.lite-lang {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .lite-lang-link {
   color: var(--lite-ink);
   font-weight: 600;
   text-decoration: none;
   border-bottom: 1px solid var(--lite-line);
   padding-bottom: 1px;
-}
-
-.lite-lang-current {
-  font-weight: 700;
-  color: var(--lite-ink);
-}
-
-.lite-lang-sep {
-  color: var(--lite-line-soft);
 }
 
 /* —— Home hero —— */
