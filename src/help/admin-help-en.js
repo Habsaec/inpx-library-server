@@ -63,7 +63,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               name: '3. Turn on daily backups',
               level: 'core',
               description: 'In "Backups & updates", enable automatic daily backups to protect accounts, shelves, bookmarks, and reading progress.',
-              advice: 'Best turned on right away so your reading history is safe if a drive fails.',
+              advice: 'Keep a downloaded copy on a separate drive in case the server drive fails.',
               keywords: 'backup portable schedule data safety',
               targetSection: 'update'
             }
@@ -117,7 +117,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'task-backup-migrate',
               name: 'How to back up shelves and bookmarks before moving',
               level: 'core',
-              description: 'Download a password-protected portable backup to restore everything cleanly on a new computer or NAS.',
+              description: 'Download a password-protected portable backup. Copy book files and archives separately. Check source paths on the new server and run indexing.',
               keywords: 'migrate move backup shelves bookmarks restore',
               targetSection: 'update'
             },
@@ -144,7 +144,7 @@ export const ADMIN_HELP_CONTENT_EN = {
           id: 'ecosystem',
           tabLabel: '',
           title: 'Where you can read',
-          intro: 'Everything you configure here applies automatically across the website and connected apps.',
+          intro: 'Use your server address to access the catalog. Reading apps can have their own appearance and settings.',
           options: [
             {
               id: 'web-and-lite',
@@ -159,7 +159,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               name: 'In the INPX Book Reader Android app',
               level: 'optional',
               description: 'Offline reading, quick QR code sign-in, and automatic sync for reading position, bookmarks, and shelves.',
-              advice: 'You can show or hide the sidebar QR download widget under "Appearance".',
+              advice: 'The sidebar QR code downloads the app. Open “App sign-in” on the website and scan the one-time code in INPX Book Reader.',
               keywords: 'android apk app qr sync offline',
               targetSection: 'appearance'
             },
@@ -179,6 +179,47 @@ export const ADMIN_HELP_CONTENT_EN = {
               description: 'Send books straight to Kindle or PocketBook by email, or search and download books inside Telegram.',
               keywords: 'mail smtp kindle pocketbook telegram bot',
               targetSection: 'telegram'
+            }
+          ],
+          callouts: []
+        },
+        {
+          id: 'faq',
+          tabLabel: '',
+          title: 'Frequently asked questions',
+          intro: 'If something goes wrong, start with these checks.',
+          options: [
+            {
+              id: 'faq-empty',
+              name: 'Why is the catalog empty?',
+              level: 'core',
+              description: 'Check that the source is enabled and indexing has finished. In Docker, verify the path inside the container. If books are indexed, check language and genre filters under Content and the languages in your profile.',
+              keywords: 'faq empty catalog missing books docker',
+              targetSection: 'sources'
+            },
+            {
+              id: 'faq-archives',
+              name: 'Why can I see an INPX book but not download it?',
+              level: 'core',
+              description: 'The .inpx file contains the catalog. Downloads also require the book archives. Check that the server can read the relevant ZIP or 7z file. In Docker, mount the folder containing the archives along with the index.',
+              keywords: 'faq inpx archives not found download zip 7z',
+              targetSection: 'sources'
+            },
+            {
+              id: 'faq-formats',
+              name: 'Why is EPUB or AZW3 missing from the download menu?',
+              level: 'optional',
+              description: 'Conversion requires an FB2 source. Check that the output format is enabled and fbc is installed. AZW3 requires fbc 2.0 or later.',
+              keywords: 'faq download conversion fb2 epub azw3',
+              targetSection: 'conversion'
+            },
+            {
+              id: 'faq-logs',
+              name: 'Where can I find out what went wrong?',
+              level: 'core',
+              description: 'In Events, select Errors and look for the time of the failure. If you can reproduce the problem, open Live logs in another tab and repeat the action.',
+              keywords: 'faq error diagnostics logs',
+              targetSection: 'events'
             }
           ],
           callouts: []
@@ -355,14 +396,14 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'docker-paths',
               name: 'Paths when running in Docker',
               level: 'core',
-              description: 'Inside Docker, enter the path mounted in the container (such as /library/books), not the folder path on your Windows or Linux host.',
+              description: 'With /volume1/books:/library:ro mounted, enter /library for the folder or /library/books.inpx for a file named books.inpx inside it. When editing a source, click “Check” to verify access.',
               keywords: 'docker volume path container mount library'
             },
             {
               id: 'source-inline-edit',
               name: 'Inline editing, path check, and pause toggle',
               level: 'core',
-              description: 'Click "Edit" on any row to rename the source, update its folder or archive path, verify access with "Check path", or adjust options without recreating it. Use the On/Off switch to temporarily hide a source without removing it.',
+              description: 'Click "Edit" on any row to rename the source, update its folder or archive path, verify access with "Check", or adjust options without recreating it. Use the On/Off switch to temporarily hide a source without removing it.',
               advice: 'Handy when moving a folder to another drive or pausing one collection for a while.',
               keywords: 'edit inline check path enable disable pause source'
             },
@@ -370,7 +411,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'source-delete',
               name: '"Update", "Full", and safe deletion',
               level: 'core',
-              description: '"Update" quickly scans only new books; "Full" re-reads the entire source. Deleting a source never touches files on disk and preserves your shelves, notes, and reading progress.',
+              description: '“Update” checks for changes. “Full” rereads the entire source. Removing a source leaves files on disk. Progress and notes become available again when the server can match the books during reindexing.',
               advice: 'Use "Update" for routine additions and "Full" only after editing details inside existing files.',
               keywords: 'delete source reindex full incremental reattach safety'
             },
@@ -1441,7 +1482,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'diagnostics-download',
               name: '"Download diagnostics" button',
               level: 'advanced',
-              description: 'Saves a summary of your server version, settings, and recent log entries. Passwords, tokens, and secrets are automatically stripped out.',
+              description: 'The report includes the server and Node.js versions, library statistics, recent events and log entries. The server masks recognized passwords and tokens.',
               keywords: 'diagnostics report download bug support'
             },
             {
@@ -1530,7 +1571,7 @@ export const ADMIN_HELP_CONTENT_EN = {
           callouts: [
             {
               type: 'tip',
-              text: 'When sharing troubleshooting info publicly or asking for support, prefer "Download diagnostics" under "Events" — it automatically removes passwords and tokens.'
+              text: 'For support, choose “Download diagnostics” under “Events”. Before sharing, review the report and remove personal information, file paths and any remaining secrets.'
             }
           ]
         }
@@ -1556,16 +1597,16 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'portable-backup',
               name: 'Portable backup and encryption password',
               level: 'core',
-              description: 'Saves accounts, reading progress, bookmarks, notes, shelves, settings, and source definitions. Setting a password also safely encrypts mail, Telegram bot, and SSO secrets.',
-              advice: 'Without a password, secrets are left out — set a password if you want a complete backup before moving servers.',
+              description: 'The backup includes accounts, reading progress, bookmarks, notes, shelves, settings and source definitions. It excludes book files and archives.',
+              advice: 'A password encrypts the entire file. Without one, the backup is unencrypted and you will need to re-enter email, Telegram and SSO credentials.',
               keywords: 'portable backup aes-256-gcm password secrets smtp telegram oidc'
             },
             {
               id: 'portable-restore',
               name: 'Restore — "Check" and "Restore" buttons',
               level: 'core',
-              description: 'Choose what to restore (accounts, settings, sources) and click "Check" first to see a full summary without changing anything in your live library.',
-              advice: 'Always click "Check" before "Restore" so there are no surprises.',
+              description: 'Choose whether to import settings and sources. New users will be added. Existing accounts keep their passwords and roles by default.',
+              advice: 'Enable “Replace existing accounts” only to restore passwords and roles from the backup. Click “Check” to review the report before clicking “Restore”. Repeating the import may duplicate bookmarks and notes.',
               keywords: 'restore dry-run check replaceUsers includeSettings includeSources'
             },
             {
@@ -1626,7 +1667,7 @@ export const ADMIN_HELP_CONTENT_EN = {
           callouts: [
             {
               type: 'tip',
-              text: 'Click "Make now" on the Backups tab before any major upgrade — it takes a few seconds and gives you a clean rollback point.'
+              text: 'Click "Make now" on the Backups tab before any major upgrade and wait for the file to appear in the list.'
             }
           ]
         }

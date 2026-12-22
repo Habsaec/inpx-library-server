@@ -22,7 +22,7 @@ Once signed in, complete the initial setup with the illustrated [Admin guide](..
 
 ## Backup
 
-Portable backups save users, settings, sources, shelves, reading positions, bookmarks, and notes (without the book files themselves), with automatic daily rotation and optional AES-256-GCM encryption for secrets. See [Backups & updates](../admin-guide/update/) for creating, scheduling, checking, and restoring copies.
+Portable backups save users, settings, sources, shelves, reading positions, bookmarks, and notes (without the book files themselves), with automatic daily rotation. A password encrypts the entire file with AES-256-GCM. Without a password, integration secrets are omitted. See [Backups & updates](../admin-guide/update/) for creating, scheduling, checking, and restoring copies.
 
 <Aside type="note">
 There is deliberately no full-database copy in the app: on a multi-gigabyte file it froze the server. To copy the file itself, stop the server and copy `data/library.db`.
@@ -32,6 +32,6 @@ There is deliberately no full-database copy in the app: on a multi-gigabyte file
 
 | What | Where |
 |---|---|
-| Database, settings, cover cache | `data/` (the `inpx-data` volume in Docker) |
+| Database, settings, cover cache | `data/` (in Docker, the volume or directory mounted at `/app/data`) |
 | Server log | `data/runtime.log` |
 | Health check | `http://<server>:3000/health` |

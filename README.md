@@ -211,7 +211,7 @@ On Android, open a book or its actions menu and choose **Send to e-reader**. Sav
 
 Behind HTTPS / a reverse proxy (nginx, Caddy, Traefik), set `TRUST_PROXY=1` and `SESSION_SECURE_COOKIE=true`.
 
-For a visual walkthrough of every admin screen and setting, see the online [Admin guide](https://habsaec.github.io/inpx-library-server/admin-guide/) — the same guide is also built into your server at `/admin/help`.
+The [Admin guide](https://habsaec.github.io/inpx-library-server/admin-guide/) includes frequently asked questions and illustrated instructions. On your server, open `/admin/help` or click **?** on an admin page to jump to its chapter.
 
 ## Docker & Synology FAQ
 
