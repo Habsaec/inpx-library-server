@@ -4,7 +4,10 @@
   "type": "module",
   "version": "1.0.0",
   "scripts": {
+    "sync:admin-guide": "node scripts/sync-admin-guide.mjs",
+    "predev": "npm run sync:admin-guide",
     "dev": "astro dev",
+    "prebuild": "npm run sync:admin-guide",
     "build": "astro build",
     "preview": "astro preview"
   },

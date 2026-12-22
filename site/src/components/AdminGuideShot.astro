@@ -1,0 +1,52 @@
+---
+interface Props {
+  id: string;
+  locale: 'en' | 'ru';
+  darkOnly?: boolean;
+  alt: string;
+  caption?: string;
+}
+
+const { id, locale, darkOnly = false, alt, caption = '' } = Astro.props;
+
+const rawBase = import.meta.env.BASE_URL || '/';
+const basePrefix = rawBase === '/' ? '' : rawBase.replace(/\/+$/, '');
+const darkSrc = `${basePrefix}/help/${id}-${locale}-dark.webp`;
+const lightSrc = darkOnly ? darkSrc : `${basePrefix}/help/${id}-${locale}-light.webp`;
+---
+
+<figure class="ag-figure">
+  {darkOnly ? (
+    <img
+      class="shot ag-shot"
+      src={darkSrc}
+      alt={alt}
+      width="1200"
+      height="720"
+      loading="lazy"
+      decoding="async"
+    />
+  ) : (
+    <>
+      <img
+        class="shot ag-shot ag-shot-dark"
+        src={darkSrc}
+        alt={alt}
+        width="1200"
+        height="720"
+        loading="lazy"
+        decoding="async"
+      />
+      <img
+        class="shot ag-shot ag-shot-light"
+        src={lightSrc}
+        alt={alt}
+        width="1200"
+        height="720"
+        loading="lazy"
+        decoding="async"
+      />
+    </>
+  )}
+  {caption && <figcaption class="ag-caption">{caption}</figcaption>}
+</figure>

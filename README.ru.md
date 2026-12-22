@@ -29,6 +29,7 @@
   <a href="#opds-и-koreader">OPDS и KOReader</a> ·
   <a href="#настройка">Настройка</a> ·
   <a href="CHANGELOG.md">Изменения</a> ·
+  <a href="https://habsaec.github.io/inpx-library-server/ru/admin-guide/">Справочник админки</a> ·
   <a href="https://habsaec.github.io/inpx-library-server/ru/">Сайт</a>
 </p>
 
@@ -210,6 +211,8 @@ sudo ./install.sh
 
 За HTTPS / reverse proxy (nginx, Caddy, Traefik) задайте `TRUST_PROXY=1` и `SESSION_SECURE_COOKIE=true`.
 
+Подробный разбор всех разделов и настроек со скриншотами доступен в онлайн-[Справочнике админки](https://habsaec.github.io/inpx-library-server/ru/admin-guide/) — эта же справка встроена в сервер по адресу `/admin/help`.
+
 ## FAQ по Docker и Synology
 
 - **Разные точки монтирования для `.inpx` и папок с книгами:** Монтируйте папку с `.inpx` и архивами в `/library`, а отдельные папки с книгами — в другой путь внутри контейнера (например, `/books`). **Никогда** не монтируйте две папки хоста в один и тот же путь контейнера — иначе одна перекроет другую.
@@ -291,7 +294,7 @@ flowchart LR
 
 ## Настройка
 
-Почти всё настраивается в админке. Переменные окружения задают значения по умолчанию; полный список с комментариями — в [`.env.example`](.env.example) (скопируйте в `.env`).
+Почти всё настраивается в админке — подробности по каждому разделу собраны в [Справочнике админки](https://habsaec.github.io/inpx-library-server/ru/admin-guide/) (он же встроен в сервер по адресу `/admin/help`). Переменные окружения задают значения по умолчанию; полный список с комментариями — в [`.env.example`](.env.example) (скопируйте в `.env`).
 
 <details>
 <summary><b>Основные переменные окружения</b></summary>

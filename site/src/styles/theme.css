@@ -64,3 +64,93 @@ h1, h2, h3, .site-title { font-family: var(--sl-font-heading); letter-spacing: 0
 .hero .sl-link-button.donate svg { color: var(--donate); }
 .hero .sl-link-button.donate:hover { background: color-mix(in srgb, var(--donate) 18%, transparent); color: inherit; }
 :root[data-theme='dark'] .hero .sl-link-button.donate { --donate: #e0705f; }
+
+/* Admin Guide */
+.ag-lead-note {
+  font-size: var(--sl-text-sm);
+  color: var(--sl-color-gray-2);
+  border-inline-start: 2px solid var(--sl-color-gray-5);
+  padding-inline-start: 0.9rem;
+  margin-block: 0.75rem 1.25rem;
+}
+
+.ag-tab-pill {
+  display: inline-block;
+  font-size: var(--sl-text-xs);
+  color: var(--sl-color-gray-2);
+  background: var(--sl-color-gray-6);
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 999px;
+  padding: 0.15rem 0.7rem;
+  margin-block: 0.25rem 0.75rem;
+}
+
+.ag-figure {
+  margin-block: 1.25rem 1.75rem;
+}
+
+.ag-shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 0;
+}
+
+:root[data-theme='light'] .ag-shot-dark { display: none; }
+:root:not([data-theme='light']) .ag-shot-light { display: none; }
+
+.ag-caption {
+  margin-top: 0.5rem;
+  font-size: var(--sl-text-sm);
+  color: var(--sl-color-gray-3);
+  text-align: center;
+}
+
+.ag-options {
+  margin-block: 1rem 1.5rem;
+  border-bottom: 1px solid var(--sl-color-gray-5);
+}
+
+.sl-markdown-content .ag-option {
+  margin-top: 0;
+  padding-block: 0.9rem;
+  border-top: 1px solid var(--sl-color-gray-5);
+}
+
+.ag-option-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ag-option-title {
+  color: var(--sl-color-white);
+  font-weight: 600;
+}
+
+.sl-markdown-content .ag-option-desc {
+  margin-top: 0.35rem;
+  margin-bottom: 0;
+  color: var(--sl-color-gray-1);
+}
+
+.sl-markdown-content .ag-option-advice {
+  margin-top: 0.35rem;
+  margin-bottom: 0;
+  font-size: var(--sl-text-sm);
+  color: var(--sl-color-gray-3);
+}
+
+.sl-markdown-content .ag-jump {
+  display: inline-block;
+  margin-top: 0.45rem;
+  font-size: var(--sl-text-sm);
+  font-weight: 500;
+  text-decoration: none;
+  color: var(--sl-color-accent-high);
+}
+
+.sl-markdown-content .ag-jump:hover {
+  text-decoration: underline;
+}
