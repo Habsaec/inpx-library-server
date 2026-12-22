@@ -3,7 +3,7 @@ title: Calibre libraries
 description: How to add a Calibre library as a book source.
 ---
 
-Keep your books in [Calibre](https://calibre-ebook.com)? Add the library folder (the one with `metadata.db`) as a source: the admin panel recognizes it and adds it as a **Calibre library**.
+Keep your books in [Calibre](https://calibre-ebook.com)? Add the library folder (the one with `metadata.db`) in [**Book sources**](../admin-guide/sources/): the admin panel recognizes it and adds it as a **Calibre library**.
 
 - **The catalog comes from `metadata.db`** — the titles and authors you fixed in Calibre, series and series numbers, tags, ratings, languages, publisher, description, ISBN and `cover.jpg`. Book files are not opened during indexing, so even a large library indexes in minutes.
 - **One catalog entry per Calibre book.** The reader opens the first of EPUB → AZW3 → MOBI → FB2; every other format the book has in Calibre (AZW3, PDF…) is offered too — in the download menu, when sending to an e-reader and in OPDS — and served as is, without conversion.

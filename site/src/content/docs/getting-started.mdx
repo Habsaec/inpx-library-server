@@ -1,41 +1,28 @@
 ---
 title: Getting started
-description: What to do after installing the server — book source, users, mail, Telegram, backup.
+description: First login as admin, initial setup checklist, backups, and where files live on the host.
 ---
 
-import { Steps, Aside } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
-<Steps>
+## 1. Sign in as `admin`
 
-1. Sign in as **admin**.
+If you used `install.cmd` or `install.sh`, enter the password you chose during installation. After an upgrade, use your existing password.
 
-   If you used `install.cmd` or `install.sh`, enter the password you chose during installation. After an upgrade, use your existing password.
+For Docker or unattended setup, use `INPX_BOOTSTRAP_ADMIN_PASSWORD` if you set it. Otherwise, copy the generated password from `.initial-admin-password` in the data directory (the startup log prints the full path). After signing in, change the generated password in your profile and delete the file.
 
-   For Docker or unattended setup, use `INPX_BOOTSTRAP_ADMIN_PASSWORD` if you set it. Otherwise, copy the generated password from `.initial-admin-password` in the data directory. The startup log gives the full path. After signing in, change the generated password in your profile and delete the file.
+## 2. Configure the server in the admin panel
 
-2. **Add a source.** Admin → **Book sources → Add source**: the path to a `.inpx` file, to a Calibre library or to a folder with books. In Docker, use the path inside the container, e.g. `/library`.
+Once signed in, complete the initial setup with the illustrated [Admin guide](../admin-guide/) (also built into your server at `/admin/help`):
 
-3. **Wait for indexing.** Progress is shown in the admin panel; a collection of hundreds of thousands of books takes about 45 minutes. The server keeps responding meanwhile.
-
-4. **Create users** in **Admin → Users**, or turn on anonymous access there.
-
-5. **Mail and Telegram** (optional). To send books to e-readers, fill in **Admin → Mail**; for the bot, **Admin → Telegram bot**.
-
-6. **Backup.** **Admin → Backup** — a portable copy of user data (see below).
-
-</Steps>
-
-<Aside type="tip">
-Need details on any screen or setting? Open the [Admin guide](../admin-guide/) — the same illustrated guide is built into your server at `/admin/help`.
-</Aside>
+- **Add a book source and start indexing** (`.inpx`, Calibre, or a folder — in Docker use the container path, e.g. `/library`) — [Book sources](../admin-guide/sources/).
+- **Create users** or enable anonymous access — [Users](../admin-guide/users/).
+- **Set up mail or Telegram** *(optional)* for sending books to e-readers or searching via bot — [Mail](../admin-guide/smtp/) and [Telegram bot](../admin-guide/telegram/).
+- **Review daily backups and updates** — [Backups & updates](../admin-guide/update/).
 
 ## Backup
 
-The catalog can always be rebuilt from the sources, so a backup holds the **user data**: users, settings, sources, shelves and smart shelves, favorites, finished books, reading positions, bookmarks and notes. Books are matched by a file fingerprint, so a backup also works after a full reindex.
-
-- A daily copy with rotation is on by default (the last 7 are kept).
-- A **backup password** encrypts every copy (AES-256-GCM) and only then carries secrets — SMTP, bot token, OIDC. Without a password the file is plain and has no secrets.
-- Restore from an uploaded file or a stored copy; there is a dry-run check that writes nothing.
+Portable backups save users, settings, sources, shelves, reading positions, bookmarks, and notes (without the book files themselves), with automatic daily rotation and optional AES-256-GCM encryption for secrets. See [Backups & updates](../admin-guide/update/) for creating, scheduling, checking, and restoring copies.
 
 <Aside type="note">
 There is deliberately no full-database copy in the app: on a multi-gigabyte file it froze the server. To copy the file itself, stop the server and copy `data/library.db`.

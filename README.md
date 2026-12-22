@@ -207,7 +207,7 @@ On a fresh installation, choose a password for **admin** and enter it twice. Use
 5. To send books to e-readers, fill in **Admin → Mail**; for Telegram, **Admin → Telegram bot**.
 
 On Android, open a book or its actions menu and choose **Send to e-reader**. Save the e-reader email address if prompted, choose a format and confirm. **Profile → Statistics → Sent to e-reader** shows the last successful send per book across all years, including web batch sends. History starts with the server update. Mail server acceptance does not confirm delivery to the device.
-6. Backup: **Admin → Backups & updates → Download DB backup** (or copy `data/library.db`).
+6. Backup: **Admin → Backups & updates** — portable backup of user data (users, shelves, bookmarks, reading positions, and settings) with daily rotation (to copy the raw database file itself, stop the server and copy `data/library.db`).
 
 Behind HTTPS / a reverse proxy (nginx, Caddy, Traefik), set `TRUST_PROXY=1` and `SESSION_SECURE_COOKIE=true`.
 

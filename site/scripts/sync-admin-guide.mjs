@@ -18,6 +18,8 @@ const LOCALE_CONFIG = [
     locale: 'en',
     outDir: path.join(SITE_DIR, 'src', 'content', 'docs', 'admin-guide'),
     shotImport: '../../../components/AdminGuideShot.astro',
+    overviewTitle: 'Admin panel overview',
+    overviewSidebarLabel: 'Overview',
     tabPill: (name) => `${name} tab`,
     jumpLabel: (targetTitle) => `Read more: ${targetTitle} →`
   },
@@ -25,6 +27,8 @@ const LOCALE_CONFIG = [
     locale: 'ru',
     outDir: path.join(SITE_DIR, 'src', 'content', 'docs', 'ru', 'admin-guide'),
     shotImport: '../../../../components/AdminGuideShot.astro',
+    overviewTitle: 'Обзор админки',
+    overviewSidebarLabel: 'Обзор',
     tabPill: (name) => `Вкладка «${name}»`,
     jumpLabel: (targetTitle) => `Подробнее: ${targetTitle} →`
   }
@@ -90,14 +94,19 @@ function renderSectionMdx(section, index, model, cfg, sectionsById) {
     }
   }
 
+  const isOverview = section.id === 'overview';
+  const pageTitle = isOverview ? cfg.overviewTitle : section.title;
+  const sidebarLabel = isOverview ? cfg.overviewSidebarLabel : (section.navTitle || section.title);
+  const sidebarOrder = isOverview ? 0 : index + 1;
+
   const lines = [
     '---',
-    `title: ${JSON.stringify(section.title)}`,
+    `title: ${JSON.stringify(pageTitle)}`,
     `description: ${JSON.stringify(section.summary)}`,
     'editUrl: false',
     'sidebar:',
-    `  label: ${JSON.stringify(section.navTitle || section.title)}`,
-    `  order: ${index + 1}`,
+    `  label: ${JSON.stringify(sidebarLabel)}`,
+    `  order: ${sidebarOrder}`,
     '---',
     ''
   ];

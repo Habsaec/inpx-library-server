@@ -1,5 +1,5 @@
 ---
-title: Configuration
+title: Environment & tuning
 description: Environment variables, large libraries and low-end hardware.
 ---
 
@@ -24,9 +24,9 @@ Almost everything is configured in the admin panel — see the [Admin guide](../
 ## Large libraries and low-end hardware
 
 - Indexing and heavy recounts run in background threads — the server keeps responding during an import.
-- On devices with ≤ 2 GB of RAM a lean profile is used; the database cache is set in **Admin → Dashboard → Maintenance → Database memory**.
-- INPX builds with PPMd archives and WebP images are supported. For older e-readers, turn on **Admin → Content → Books with WebP images** (recode to PNG).
-- Added a second copy of the same collection? Run **Admin → Duplicates → Auto-clean duplicates**.
+- On devices with ≤ 2 GB of RAM a lean profile is used; the database cache is set in [**Admin → Dashboard → Database memory**](../admin-guide/dashboard/).
+- INPX builds with PPMd archives and WebP images are supported. For older e-readers, turn on **Images in FB2 for older e-readers** under [**Admin → Conversion → Download**](../admin-guide/conversion/) (recode WebP to PNG).
+- Added a second copy of the same collection? Run [**Admin → Duplicates → Auto-clean duplicates**](../admin-guide/duplicates/).
 - Rebuilding the index or removing a source never loses users' bookmarks, positions or shelves.
 
 ## How it works

@@ -18,6 +18,9 @@ const legacyEnRedirects = Object.fromEntries([
 export default defineConfig({
   site: SITE,
   base: BASE,
+  build: {
+    inlineStylesheets: 'always',
+  },
   redirects: legacyEnRedirects,
   integrations: [
     starlight({
@@ -59,8 +62,8 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Setup',
-          translations: { ru: 'Настройка' },
+          label: 'Server',
+          translations: { ru: 'Сервер' },
           items: [
             { slug: 'configuration' },
             { slug: 'troubleshooting' },
