@@ -6,6 +6,8 @@ Read it before changing that area and update it in the same commit as the code.
 
 Scope: the user's own ordering of the catalog
 
+Web `/shelves/:id?page=N` uses the series pager for personal and shared shelves. Count visible books and fetch 24 at a time, newest shelf additions first with book ID as the tie-breaker. Clamp out-of-range pages after removals. The shelf export and full-shelf download still cover the whole shelf. Smart shelves use catalog pagination.
+
 ---
 
 ## Collections

@@ -5416,7 +5416,11 @@ function attachShelfActions() {
           card.style.display = 'none';
           const removeTimer = window.setTimeout(() => {
             if (card.dataset.pendingShelfRemove === '1' && card.style.display === 'none') {
+              const grid = card.parentElement;
               card.remove();
+              if (grid && !grid.querySelector('.card') && document.querySelector('.pagination')) {
+                window.location.reload();
+              }
             }
           }, 5500);
           showToast(uiT('app.removedFromShelf'), 'success', {

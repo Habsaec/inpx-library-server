@@ -3,7 +3,7 @@
  */
 import {
   escapeHtml, csrfHiddenField, pageShell,
-  renderBookGrid, renderCardCover, renderEmptyState,
+  renderBookGrid, renderCardCover, renderEmptyState, renderPagination,
   renderDownloadMenu, renderBatchDownloadToolbar, renderBookFlibustaList,
   renderListRemoveBtn, bookCardDataAttrs, batchBookIdDataAttr,
   uniqueBooksById, batchSelectInputAttrs,
@@ -256,7 +256,7 @@ export function renderCollection({ collection, listView = false, user, stats, in
   });
 }
 
-export function renderShelfDetail({ shelf, books = [], user, stats, indexStatus, csrfToken = '', readBookIds = null }) {
+export function renderShelfDetail({ shelf, books = [], page = 1, pageSize = 24, total = books.length, user, stats, indexStatus, csrfToken = '', readBookIds = null }) {
   const uniqueBooks = uniqueBooksById(books);
   const isOwner = shelf.isOwner !== false;
   const shelfBatch = Boolean(uniqueBooks.length && canDownloadInUi(user));
@@ -270,9 +270,9 @@ export function renderShelfDetail({ shelf, books = [], user, stats, indexStatus,
       <div class="page-intro-copy">
         <h1>${escapeHtml(shelf.name)}</h1>
         ${ownerLine}
-        ${shelf.description ? `<p>${escapeHtml(shelf.description)}</p>` : `<p class="muted">${countLabel('book', uniqueBooks.length)} ${escapeHtml(t('shelves.onShelf'))}</p>`}
+        ${shelf.description ? `<p>${escapeHtml(shelf.description)}</p>` : `<p class="muted">${countLabel('book', total)} ${escapeHtml(t('shelves.onShelf'))}</p>`}
       </div>
-      ${isOwner ? `<div class="page-intro-actions">${renderShelfSharedForm(`/shelves/${shelf.id}/shared`, shelf.isShared, csrfToken, `/shelves/${shelf.id}`)}</div>` : ''}
+      ${isOwner ? `<div class="page-intro-actions">${renderShelfSharedForm(`/shelves/${shelf.id}/shared`, shelf.isShared, csrfToken, `/shelves/${shelf.id}${page > 1 ? `?page=${page}` : ''}`)}</div>` : ''}
     </section>
     ${shelfBatch ? renderBatchDownloadToolbar({ shelf: shelf.id }, { user, extraActions: exportInpxAction }) : ''}
     ${uniqueBooks.length ? `
@@ -294,6 +294,7 @@ export function renderShelfDetail({ shelf, books = [], user, stats, indexStatus,
         `).join('')}
       </div>
     ` : renderEmptyState({ kind: 'shelf', title: t('shelfDetail.emptyTitle'), text: t('shelfDetail.emptyText'), actionHref: '/catalog', actionLabel: t('favorites.toCatalog'), secondaryHref: '/shelves', secondaryLabel: t('shelves.listTitle') })}
-    ${shelfBatch ? '</div>' : ''}`;
+    ${shelfBatch ? '</div>' : ''}
+    ${renderPagination(`/shelves/${shelf.id}`, page, pageSize, total)}`;
   return pageShell({ title: shelf.name, content, user, stats, indexStatus, breadcrumbs: [{ label: t('nav.home'), href: '/' }, { label: t('shelves.title'), href: '/shelves' }, { label: shelf.name }], currentPath: '/shelves', csrfToken, readBookIds });
 }

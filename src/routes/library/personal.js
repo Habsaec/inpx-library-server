@@ -8,7 +8,7 @@ import { buildSimilarBooks } from '../../services/recommendations.js';
 import { bookPagePath } from '../../utils/book-ref.js';
 import { safePage } from '../../utils/safe-int.js';
 import {
-  getUserShelves, getSharedShelves, getVisibleShelfById, getVisibleShelfBooks, setShelfOnHome, setShelfShared, getReadBookIdSet, getFullyReadSeriesNames, getUserStats,
+  getUserShelves, getSharedShelves, getVisibleShelfById, getVisibleShelfBooks, getVisibleShelfBooksCount, setShelfOnHome, setShelfShared, getReadBookIdSet, getFullyReadSeriesNames, getUserStats,
   getAllReaderBookmarksPage, queryReaderAnnotations, getReaderAnnotationFacets,
   getUserByUsername, resolveTelegramRuntimeConfig, isTelegramBotAllowedForUser, getBookRating, getSetting
 } from '../../db.js';
@@ -174,7 +174,7 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
   app.post('/shelves/:id/shared', requireWebAuth, (req, res) => {
     setShelfShared(Number(req.params.id), req.user.username, req.body?.on === '1');
     const next = String(req.body?.next || '');
-    const safeNext = /^\/shelves(\/\d+)?$/.test(next) ? next : '/shelves';
+    const safeNext = /^\/shelves(\/\d+(\?page=\d+)?)?$/.test(next) ? next : '/shelves';
     res.redirect(303, safeNext);
   });
 
@@ -225,8 +225,11 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
     const shelf = getVisibleShelfById(Number(req.params.id), req.user.username);
     if (!shelf) return res.status(404).send(t('shelf.notFound'));
     const stats = getCachedStats();
-    const books = getVisibleShelfBooks(shelf.id, req.user.username);
-    res.send(renderShelfDetail({ shelf, books, user: req.user, stats, indexStatus: getIndexStatus(), csrfToken: req.csrfToken || '', readBookIds: getReadBookIdSet(req.user.username) }));
+    const pageSize = 24;
+    const total = getVisibleShelfBooksCount(shelf.id, req.user.username);
+    const page = Math.min(safePage(req.query.page), Math.max(1, Math.ceil(total / pageSize)));
+    const books = getVisibleShelfBooks(shelf.id, req.user.username, { limit: pageSize, offset: (page - 1) * pageSize });
+    res.send(renderShelfDetail({ shelf, books, page, pageSize, total, user: req.user, stats, indexStatus: getIndexStatus(), csrfToken: req.csrfToken || '', readBookIds: getReadBookIdSet(req.user.username) }));
   });
 
 }

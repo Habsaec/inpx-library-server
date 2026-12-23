@@ -165,7 +165,7 @@ export function createShelvesStore({ db }) {
         s.username = ? OR (s.is_shared = 1 AND EXISTS (SELECT 1 FROM users u WHERE u.username = s.username AND COALESCE(u.blocked, 0) = 0))
       )
       WHERE sb.shelf_id = ?
-      ORDER BY sb.added_at DESC
+      ORDER BY sb.added_at DESC, sb.book_id DESC
       LIMIT ? OFFSET ?
     `);
     const safeLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : -1;

@@ -11,7 +11,7 @@ import { runWithLocaleLang } from '../src/i18n.js';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
-import { initDb, db } from '../src/db.js';
+import { initDb, db, createShelf, addBookToShelf, createUser, setShelfShared } from '../src/db.js';
 import { registerLibraryRoutes } from '../src/routes/library.js';
 import * as templates from '../src/templates.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
@@ -145,4 +145,35 @@ test('browser pages render on a minimal catalog', async (t) => {
   const flat = await read('all');
   assert.match(flat, /class="button is-active" href="\/library\/read\?[^"]*group=all[^"]*" aria-current="true"/);
   assert.ok(!flat.includes('class="read-group"') && flat.includes('group=all'));
+
+  const shelf = createShelf('admin', 'Большая полка');
+  const shelfPage = async (id, page) => {
+    const response = await fetch(base + '/shelves/' + id + '?page=' + page);
+    assert.equal(response.status, 200);
+    return response.text();
+  };
+  const ids = html => Array.from(html.matchAll(/data-shelf-remove-book="([^"]+)"/g), match => match[1]);
+  assert.doesNotMatch(await shelfPage(shelf, 1), /class="page-picker"/);
+  for (let i = 0; i < 49; i++) {
+    if (i === 24) assert.doesNotMatch(await shelfPage(shelf, 1), /class="page-picker"/);
+    insertBook('shelf-' + i, 'Том ' + i, AUTHOR_DISPLAY);
+    addBookToShelf(shelf, 'shelf-' + i);
+  }
+  db.prepare("UPDATE shelf_books SET added_at = '2026-01-01' WHERE shelf_id = ?").run(shelf);
+  const first = await shelfPage(shelf, 1);
+  const second = await shelfPage(shelf, 2);
+  const third = await shelfPage(shelf, 3);
+  assert.deepEqual([first, second, third].map(html => ids(html).length), [24, 24, 1]);
+  assert.equal(new Set([...ids(first), ...ids(second), ...ids(third)]).size, 49);
+  assert.ok(first.includes('/shelves/' + shelf + '?page=2'));
+  assert.match(second, /aria-current="page">2</);
+  assert.deepEqual(ids(await shelfPage(shelf, 999)), ids(third));
+  createUser({ username: 'shelfowner', password: 'TestPass123!', role: 'user' });
+  const shared = createShelf('shelfowner', 'Общая');
+  for (const id of [...ids(first), ...ids(second)]) addBookToShelf(shared, id);
+  assert.equal((await fetch(base + '/shelves/' + shared + '?page=2')).status, 404);
+  setShelfShared(shared, 'shelfowner', true);
+  const readOnly = await shelfPage(shared, 2);
+  assert.equal((readOnly.match(/<article class="card"/g) || []).length, 24);
+  assert.doesNotMatch(readOnly, /data-shelf-remove-book/);
 });
