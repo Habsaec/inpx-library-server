@@ -1,0 +1,11 @@
+---
+import Sidebar from '@astrojs/starlight/components/Sidebar.astro';
+---
+
+<!-- Navigation is already localized. Keep browser translators from merging adjacent links. -->
+<div translate="no" class="notranslate wiki-sidebar">
+  <Sidebar />
+</div>
+<style>
+  .wiki-sidebar { display: contents; }
+</style>

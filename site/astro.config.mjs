@@ -15,6 +15,11 @@ const legacyEnRedirects = Object.fromEntries([
   ...DOC_PAGES.map((page) => [`/en/${page}`, withBase(`/${page}/`)]),
 ]);
 
+// The index and the sidebar share the same localized Starlight entries.
+const group = (label, ru, slugs) => ({
+  label, translations: { ru }, items: slugs.map(slug => ({ slug })),
+});
+
 export default defineConfig({
   site: SITE,
   base: BASE,
@@ -40,57 +45,28 @@ export default defineConfig({
       editLink: { baseUrl: 'https://github.com/Habsaec/inpx-library-server/edit/master/site/' },
       customCss: ['./src/styles/theme.css'],
       // Header with theme / language / links visible on phones too.
-      components: { Header: './src/components/Header.astro' },
+      components: { Header: './src/components/Header.astro', Sidebar: './src/components/Sidebar.astro' },
       // Our own src/content/docs/404.md is rendered by the docs route as /404 → 404.html.
       disable404Route: true,
       sidebar: [
-        {
-          label: 'Start',
-          translations: { ru: 'Начало' },
-          items: [
-            { slug: 'install' },
-            { slug: 'getting-started' },
-          ],
-        },
-        {
-          label: 'Features',
-          translations: { ru: 'Возможности' },
-          items: [
-            { slug: 'calibre' },
-            { slug: 'android' },
-            { slug: 'opds' },
-          ],
-        },
-        {
-          label: 'Server',
-          translations: { ru: 'Сервер' },
-          items: [
-            { slug: 'configuration' },
-            { slug: 'troubleshooting' },
-            { slug: 'developers' },
-          ],
-        },
-        {
-          label: 'Admin guide',
-          translations: { ru: 'Справочник админки' },
-          collapsed: true,
-          items: [
-            { slug: 'admin-guide' },
-            { slug: 'admin-guide/dashboard' },
-            { slug: 'admin-guide/sources' },
-            { slug: 'admin-guide/duplicates' },
-            { slug: 'admin-guide/content' },
-            { slug: 'admin-guide/conversion' },
-            { slug: 'admin-guide/users' },
-            { slug: 'admin-guide/smtp' },
-            { slug: 'admin-guide/telegram' },
-            { slug: 'admin-guide/appearance' },
-            { slug: 'admin-guide/theme-editor' },
-            { slug: 'admin-guide/events' },
-            { slug: 'admin-guide/live-logs' },
-            { slug: 'admin-guide/update' },
-          ],
-        },
+        { slug: 'admin-guide' },
+        group('Getting started', 'Начало работы', ['install', 'getting-started']),
+        group('Books and catalog', 'Книги и каталог', [
+          'admin-guide/sources', 'calibre', 'admin-guide/content', 'admin-guide/duplicates',
+        ]),
+        group('Reading and delivery', 'Чтение и доставка', [
+          'reading', 'android', 'opds', 'admin-guide/conversion', 'admin-guide/smtp', 'admin-guide/telegram',
+        ]),
+        group('Library settings', 'Настройки библиотеки', [
+          'admin-guide/users', 'admin-guide/appearance', 'admin-guide/theme-editor',
+        ]),
+        group('Server maintenance', 'Обслуживание сервера', [
+          'admin-guide/dashboard', 'configuration', 'admin-guide/update',
+        ]),
+        group('Diagnostics', 'Диагностика', [
+          'troubleshooting', 'admin-guide/events', 'admin-guide/live-logs',
+        ]),
+        { slug: 'developers' },
       ],
     }),
   ],

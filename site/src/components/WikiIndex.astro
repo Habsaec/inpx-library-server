@@ -1,0 +1,45 @@
+---
+import { getCollection } from 'astro:content';
+const { sidebar, locale } = Astro.locals.starlightRoute;
+
+// Every topic must have one navigation entry and a real translation in each language.
+const links = sidebar.flatMap(entry => entry.type === 'group' ? entry.entries : [entry]);
+const paths = new Set(links.map(entry => entry.href));
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const russian = locale === 'ru';
+const pages = (await getCollection('docs')).filter(page =>
+  page.data.template !== 'splash' && page.id.startsWith('ru/') === russian
+);
+if (paths.size !== links.length || pages.length !== paths.size ||
+    pages.some(page => !paths.has(base + '/' + page.id + '/')) ||
+    links.some(link => !/[\p{L}\p{N}]/u.test(link.label))) {
+  throw new Error('Wiki pages and sidebar entries differ for ' + (locale || 'en') + ': ' + JSON.stringify({ pages: pages.map(p=>p.id), paths: [...paths] }));
+}
+---
+
+<nav class="wiki-index" translate="no" aria-label={locale === 'ru' ? 'Разделы вики' : 'Wiki sections'}>
+  {sidebar.map(entry => entry.type === 'group' ? (
+    <section>
+      <h3>{entry.label}</h3>
+      <ul>
+        {entry.entries.map(item => item.type === 'link' && <li><a href={item.href}>{item.label}</a></li>)}
+      </ul>
+    </section>
+  ) : !entry.isCurrent && <a href={entry.href}>{entry.label}</a>)}
+</nav>
+
+<style>
+  .wiki-index {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+    gap: 1.5rem;
+  }
+  .wiki-index section {
+    border-top: 1px solid var(--sl-color-gray-5);
+    margin: 0;
+    padding-top: 0.8rem;
+  }
+  .wiki-index h3 { font-size: 1.1rem; margin: 0; }
+  .wiki-index ul { list-style: none; padding: 0; margin-top: 0.5rem; }
+  .wiki-index a { display: inline-block; padding-block: 0.15rem; }
+</style>

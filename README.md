@@ -29,7 +29,7 @@
   <a href="#opds-and-koreader">OPDS and KOReader</a> ·
   <a href="#configuration">Configuration</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="https://habsaec.github.io/inpx-library-server/admin-guide/">FAQ</a> ·
+  <a href="https://habsaec.github.io/inpx-library-server/admin-guide/">Wiki</a> ·
   <a href="https://habsaec.github.io/inpx-library-server/">Website</a>
 </p>
 
@@ -218,7 +218,7 @@ On Android, open a book or its actions menu and choose **Send to e-reader**. Sav
 
 Behind HTTPS / a reverse proxy (nginx, Caddy, Traefik), set `TRUST_PROXY=1` and `SESSION_SECURE_COOKIE=true`.
 
-The [Admin guide](https://habsaec.github.io/inpx-library-server/admin-guide/) includes frequently asked questions and illustrated instructions. On your server, open `/admin/help` or click **?** on an admin page to jump to its chapter.
+The [wiki](https://habsaec.github.io/inpx-library-server/admin-guide/) includes frequently asked questions and illustrated instructions. On your server, open `/admin/help` or click **?** on an admin page to jump to its chapter.
 
 ## Docker & Synology FAQ
 
@@ -301,7 +301,7 @@ Metadata (series, authors, genres) comes from the index and is served through `/
 
 ## Configuration
 
-Almost everything is configured in the admin panel — see the [Admin guide](https://habsaec.github.io/inpx-library-server/admin-guide/) (also built into `/admin/help`). Environment variables set the defaults; the full list with comments is in [`.env.example`](.env.example) (copy it to `.env`).
+Almost everything is configured in the admin panel — see the [wiki](https://habsaec.github.io/inpx-library-server/admin-guide/) (admin topics are also available at `/admin/help`). Environment variables set the defaults; the full list with comments is in [`.env.example`](.env.example) (copy it to `.env`).
 
 <details>
 <summary><b>Main environment variables</b></summary>

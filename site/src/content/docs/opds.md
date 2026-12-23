@@ -3,6 +3,8 @@ title: OPDS and KOReader
 description: Connect e-reader apps through OPDS and sync KOReader progress.
 ---
 
+Use your actual server address if you use HTTPS or a different port. In Guided mode, the [setup wizard](../getting-started/) shows OPDS addresses and lets you create a KOReader password.
+
 ## OPDS
 
 The catalog address is `http://<server>:3000/opds` (OPDS 2: `/opds/v2`). Sign in with a library user's login and password. Works with KOReader, FBReader, Moon+ Reader, Librera, Lector.

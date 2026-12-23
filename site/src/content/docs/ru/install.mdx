@@ -22,13 +22,7 @@ docker run -d \
   habsaec/inpx-library-server:latest
 ```
 
-Откройте [http://localhost:3000](http://localhost:3000) и войдите как **admin** с паролем из файла `data/.initial-admin-password` (или из `INPX_BOOTSTRAP_ADMIN_PASSWORD`, если он задан).
-
-Если в Docker используется стандартный путь к данным, прочитайте файл с паролем с хоста командой ниже.
-
-```sh
-docker exec inpx-library cat /app/data/.initial-admin-password
-```
+Откройте [http://localhost:3000](http://localhost:3000). [Как получить пароль и войти в первый раз](../getting-started/).
 
 - `inpx-data` — база, настройки и кэш. Именно её нужно бэкапить.
 - `inpx-app` — код приложения. При запуске нового образа код в томе обновляется сам.
@@ -74,14 +68,16 @@ docker compose up -d
 1. Создайте папку для данных: `mkdir -p /volume1/docker/inpx-library-data`.
 2. В `docker-compose.yml` раскомментируйте строку с томом книг и укажите путь, например `- /volume1/books/library:/library:ro`.
 3. **Container Manager → Project → Create**, выберите папку с `docker-compose.yml` → **Apply**.
-4. Откройте `http://<IP-NAS>:3000` → **admin** с паролем из файла `data/.initial-admin-password` (или из `INPX_BOOTSTRAP_ADMIN_PASSWORD`, если он задан).
+4. Откройте `http://<IP-NAS>:3000`. Для [первого входа](../getting-started/) используйте пароль из `/volume1/docker/inpx-library-data/.initial-admin-password`, если не задали свой.
 
 </TabItem>
 <TabItem label="Windows">
 
+### Setup.exe
+
 Если у вас есть **Setup.exe**, запустите его, выберите пустую папку сервера, каталог данных, порт и пароль администратора. Автозапуск при входе в Windows доступен по желанию. Для установки зависимостей нужен интернет.
 
-Установка из ZIP
+### Установка из ZIP
 
 1. Скачайте `inpx-library-server-<версия>.zip` из [последнего релиза](https://github.com/Habsaec/inpx-library-server/releases/latest) и распакуйте, например, в `D:\inpx-library-server`.
 2. Запустите **`install.cmd`**. Он проверит Node.js, при необходимости установит его и загрузит зависимости и конвертер. При чистой интерактивной установке выберите свободный порт (по умолчанию 3000), папку данных и пароль **admin**. Порт и путь сохраняются в `.env`. Существующие настройки и пароль сохраняются. Согласитесь на запуск в конце установки или запустите сервер позже.
@@ -129,4 +125,4 @@ sudo ./install.sh
 
 За HTTPS / обратным прокси (nginx, Caddy, Traefik) задайте `TRUST_PROXY=1` и `SESSION_SECURE_COOKIE=true`.
 
-Дальше — [первые шаги](../getting-started/).
+Дальше — [первый вход и настройка](../getting-started/).

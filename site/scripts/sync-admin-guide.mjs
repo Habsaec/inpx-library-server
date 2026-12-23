@@ -18,8 +18,14 @@ const LOCALE_CONFIG = [
     locale: 'en',
     outDir: path.join(SITE_DIR, 'src', 'content', 'docs', 'admin-guide'),
     shotImport: '../../../components/AdminGuideShot.astro',
-    overviewTitle: 'Admin panel overview',
-    overviewSidebarLabel: 'Overview',
+    overviewTitle: 'INPX Library Server wiki',
+    overviewSidebarLabel: 'Wiki index',
+    overviewDescription: 'Installation, catalog management, reading, backups and troubleshooting.',
+    start: [
+      '[Install the server](../install/) on your computer, NAS or in Docker.',
+      '[Sign in and run the setup wizard](../getting-started/) to add books and choose who can access them.',
+      '[Open the catalog](../reading/) and check that you can read a book. [Schedule backups](./update/) to protect your settings and reading data.',
+    ],
     tabPill: (name) => `${name} tab`,
     jumpLabel: (targetTitle) => `Read more: ${targetTitle} →`
   },
@@ -27,8 +33,14 @@ const LOCALE_CONFIG = [
     locale: 'ru',
     outDir: path.join(SITE_DIR, 'src', 'content', 'docs', 'ru', 'admin-guide'),
     shotImport: '../../../../components/AdminGuideShot.astro',
-    overviewTitle: 'Обзор админки',
-    overviewSidebarLabel: 'Обзор',
+    overviewTitle: 'Вики INPX Library Server',
+    overviewSidebarLabel: 'Оглавление вики',
+    overviewDescription: 'Установка, управление каталогом, чтение, резервные копии и диагностика.',
+    start: [
+      '[Установите сервер](../install/) на компьютер, NAS или в Docker.',
+      '[Войдите и пройдите мастер настройки](../getting-started/). Добавьте книги и выберите, кому доступна библиотека.',
+      '[Откройте каталог](../reading/) и проверьте, что книга читается. [Настройте резервные копии](./update/), чтобы сохранить настройки и данные читателей.',
+    ],
     tabPill: (name) => `Вкладка «${name}»`,
     jumpLabel: (targetTitle) => `Подробнее: ${targetTitle} →`
   }
@@ -102,7 +114,7 @@ function renderSectionMdx(section, index, model, cfg, sectionsById) {
   const lines = [
     '---',
     `title: ${JSON.stringify(pageTitle)}`,
-    `description: ${JSON.stringify(section.summary)}`,
+    `description: ${JSON.stringify(isOverview ? cfg.overviewDescription : section.summary)}`,
     'editUrl: false',
     'sidebar:',
     `  label: ${JSON.stringify(sidebarLabel)}`,
@@ -117,6 +129,9 @@ function renderSectionMdx(section, index, model, cfg, sectionsById) {
   if (starlightImports.length > 0) {
     lines.push(`import { ${starlightImports.join(', ')} } from '@astrojs/starlight/components';`);
   }
+  if (isOverview) {
+    lines.push(`import WikiIndex from ${JSON.stringify(cfg.shotImport.replace('AdminGuideShot', 'WikiIndex'))};`);
+  }
   if (usesShot) {
     lines.push(`import AdminGuideShot from ${JSON.stringify(cfg.shotImport)};`);
   }
@@ -124,17 +139,17 @@ function renderSectionMdx(section, index, model, cfg, sectionsById) {
     lines.push('');
   }
 
-  if (section.summary) {
+  if (!isOverview && section.summary) {
     lines.push(escapeMdxText(section.summary));
     lines.push('');
   }
 
-  if (section.leadNote) {
+  if (!isOverview && section.leadNote) {
     lines.push(`<p class="ag-lead-note">${escapeMdxText(section.leadNote)}</p>`);
     lines.push('');
   }
 
-  if (section.illustration) {
+  if (!isOverview && section.illustration) {
     lines.push(renderShot(section.illustration, locale));
     lines.push('');
   }
@@ -142,6 +157,16 @@ function renderSectionMdx(section, index, model, cfg, sectionsById) {
   for (const sub of section.subsections) {
     lines.push(`## ${escapeMdxText(sub.title)}`);
     lines.push('');
+
+    if (isOverview && sub.id === 'quickstart') {
+      lines.push(...cfg.start.map((step, i) => (i + 1) + '. ' + step), '');
+      continue;
+    }
+    if (isOverview && sub.id === 'common-tasks') {
+      lines.push('<WikiIndex />', '');
+      if (section.illustration) lines.push(renderShot(section.illustration, locale), '');
+      continue;
+    }
 
     if (sub.tabLabel) {
       lines.push(`<p class="ag-tab-pill">${escapeMdxText(cfg.tabPill(sub.tabLabel))}</p>`);
@@ -181,7 +206,15 @@ function renderSectionMdx(section, index, model, cfg, sectionsById) {
         if (opt.advice) {
           lines.push(`    <p class="ag-option-advice">${escapeMdxText(opt.advice)}</p>`);
         }
-        if (opt.targetSection) {
+        const readerPage = isOverview && {
+          'web-and-lite': ['reading', 'Чтение в браузере', 'Reading in a browser'],
+          'android-app': ['android', 'Приложение для Android', 'Android app'],
+          'opds-koreader': ['opds', 'OPDS и KOReader', 'OPDS and KOReader']
+        }[opt.id];
+        if (readerPage) {
+          const [slug, ru, en] = readerPage;
+          lines.push(`    <a class="ag-jump" href="../${slug}/">${cfg.jumpLabel(locale === 'ru' ? ru : en)}</a>`);
+        } else if (opt.targetSection) {
           const target = sectionsById.get(opt.targetSection);
           if (!target) {
             throw new Error(

@@ -12,3 +12,5 @@ Keep your books in [Calibre](https://calibre-ebook.com)? Add the library folder 
 - **Tags** become genres by default. If your tags are mostly workflow labels («to read», «kobo»), switch the source to «search only» or «ignore».
 - Renaming a book or an author in Calibre **does not break** reading positions, bookmarks or shelves: books are identified by Calibre's book UUID, not by the file path.
 - The server **only reads** the library: it copies `metadata.db` to its `data/calibre` folder and reads that copy (roughly 1–3 KB per book), so Calibre can stay open and the folder can be mounted read-only. With folder watching on, a change in Calibre is picked up after the quiet period; otherwise run an incremental index or use the schedule.
+
+[Add a source and schedule indexing](../admin-guide/sources/) · [Check new arrivals](../reading/)

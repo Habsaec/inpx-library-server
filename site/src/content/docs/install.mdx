@@ -22,13 +22,7 @@ docker run -d \
   habsaec/inpx-library-server:latest
 ```
 
-Open [http://localhost:3000](http://localhost:3000) and sign in as **admin** with the password from `data/.initial-admin-password` (or from `INPX_BOOTSTRAP_ADMIN_PASSWORD` if set).
-
-If Docker is using the default data path, read the password file from the host with:
-
-```sh
-docker exec inpx-library cat /app/data/.initial-admin-password
-```
+Open [http://localhost:3000](http://localhost:3000). [Find the password and sign in](../getting-started/).
 
 - `inpx-data` — database, settings and cache. This is the one to back up.
 - `inpx-app` — application code. When a new image starts, the code in the volume updates itself.
@@ -74,14 +68,16 @@ The repository has a ready-made [`docker-compose.yml`](https://github.com/Habsae
 1. Create the data folder: `mkdir -p /volume1/docker/inpx-library-data`.
 2. In `docker-compose.yml`, uncomment the books volume line and set your path, e.g. `- /volume1/books/library:/library:ro`.
 3. **Container Manager → Project → Create**, pick the folder with `docker-compose.yml` → **Apply**.
-4. Open `http://<NAS-IP>:3000` → **admin** with the password from `data/.initial-admin-password` (or from `INPX_BOOTSTRAP_ADMIN_PASSWORD` if set).
+4. Open `http://<NAS-IP>:3000`. For [first sign-in](../getting-started/), use the password in `/volume1/docker/inpx-library-data/.initial-admin-password` unless you set your own.
 
 </TabItem>
 <TabItem label="Windows">
 
+### Setup.exe
+
 If you have **Setup.exe**, choose an empty server folder, data directory, port and administrator password. Startup at Windows sign-in is optional. Internet access is required to install dependencies.
 
-Installing from a ZIP
+### Installing from a ZIP
 
 1. Download `inpx-library-server-<version>.zip` from the [latest release](https://github.com/Habsaec/inpx-library-server/releases/latest) and unpack it, e.g. to `D:\inpx-library-server`.
 2. Run **`install.cmd`**. It checks Node.js, installs it if needed and downloads dependencies and the converter. For a fresh interactive installation, choose a free port (default 3000), data folder and **admin** password. The installer stores the port and path in `.env`. Existing settings and passwords are preserved. Start the server when prompted or launch it later.

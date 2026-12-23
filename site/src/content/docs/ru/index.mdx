@@ -16,9 +16,9 @@ hero:
       link: https://github.com/Habsaec/inpx-library-server/releases/latest
       icon: external
       variant: secondary
-    - text: GitHub
-      link: https://github.com/Habsaec/inpx-library-server
-      icon: github
+    - text: Вики
+      link: ./admin-guide/
+      icon: open-book
       variant: secondary
     - text: Поддержать проект
       link: https://boosty.to/habsaec/donate
@@ -99,21 +99,13 @@ import homeDark from '../../../assets/screens/home-dark.webp';
 
 Скриншоты сделаны на вымышленной демо-библиотеке. Интерфейс доступен на русском и английском.
 
-## Быстрый старт
+## С чего начать
 
-```bash
-docker run -d \
-  --name inpx-library \
-  --restart unless-stopped \
-  -p 3000:3000 \
-  -v inpx-app:/app \
-  -v inpx-data:/app/data \
-  -v /path/to/library:/library:ro \
-  -e LIBRARY_ROOT=/library \
-  habsaec/inpx-library-server:latest
-```
+1. [Установите сервер](./install/) на NAS, Windows, Linux или macOS.
+2. [Войдите и добавьте книги](./getting-started/) через мастер настройки.
+3. [Откройте книгу в браузере](./reading/) или подключите [Android](./android/) и [другие читалки](./opds/).
 
-Для входа в этот Docker-контейнер используйте логин **admin**. [Как получить пароль и открыть библиотеку](./install/), а после установки загляните в [Справочник админки](./admin-guide/) (он же встроен в сервер по адресу `/admin/help`).
+[Все разделы вики и частые вопросы →](./admin-guide/)
 
 ## Проект
 

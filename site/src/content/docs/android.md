@@ -17,3 +17,5 @@ Reading position, bookmarks, notes, Reading, Want to read, ratings, shelves and 
 You can keep several accounts and switch between them in **Profile → Switch**: downloaded books are shared, while each account's data is kept separately.
 
 Select a word in the book and choose **Dictionary / Translation** or **Earlier mentions** in the web or Android reader. The dictionary uses Wiktionary / Free Dictionary through the server and caches the result. Definitions or translations follow the interface language when available, with an English fallback. Earlier mentions shows up to 40 nearest matches before the selection, with excerpts clipped at the same boundary. On Android this search works offline, while dictionary lookup needs a server connection.
+
+You can also get the one-time pairing code in the [setup wizard](../getting-started/) in Guided mode. To continue reading [in a browser](../reading/), use the same account and edition.

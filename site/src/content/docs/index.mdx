@@ -16,9 +16,9 @@ hero:
       link: https://github.com/Habsaec/inpx-library-server/releases/latest
       icon: external
       variant: secondary
-    - text: GitHub
-      link: https://github.com/Habsaec/inpx-library-server
-      icon: github
+    - text: Wiki
+      link: ./admin-guide/
+      icon: open-book
       variant: secondary
     - text: Support the project
       link: https://boosty.to/habsaec/donate
@@ -99,21 +99,13 @@ import homeDark from '../../assets/screens/home-dark.webp';
 
 The screenshots show the Russian interface and a fictional demo library. The web interface is also available in English.
 
-## Quick start
+## Getting started
 
-```bash
-docker run -d \
-  --name inpx-library \
-  --restart unless-stopped \
-  -p 3000:3000 \
-  -v inpx-app:/app \
-  -v inpx-data:/app/data \
-  -v /path/to/library:/library:ro \
-  -e LIBRARY_ROOT=/library \
-  habsaec/inpx-library-server:latest
-```
+1. [Install the server](./install/) on a NAS, Windows, Linux or macOS.
+2. [Sign in and add books](./getting-started/) with the setup wizard.
+3. [Read in a browser](./reading/) or connect [Android](./android/) and [other readers](./opds/).
 
-Sign in to this Docker container as **admin**. [Get the password and open your library](./install/), then walk through the [Admin guide](./admin-guide/) (the same illustrated guide is built into your server at `/admin/help`).
+[All wiki sections and frequently asked questions →](./admin-guide/)
 
 ## The project
 

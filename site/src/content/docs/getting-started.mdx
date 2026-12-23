@@ -1,39 +1,32 @@
 ---
-title: Getting started
-description: First login as admin, initial setup checklist, backups, and where files live on the host.
+title: First sign-in and setup
+description: Find the administrator password, add books, set access rules and check the library.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+## Sign in as admin
 
-## 1. Sign in as `admin`
+Open the address from [Installation](../install/). On the server with the default port, use `http://localhost:3000`. From another device, replace `localhost` with the server address.
 
-If you used `install.cmd` or `install.sh`, enter the password you chose during installation. After an upgrade, use your existing password.
+- **Setup.exe, install.cmd or install.sh** — enter the password you chose during installation.
+- **Docker or unattended installation** — use the password set in `INPX_BOOTSTRAP_ADMIN_PASSWORD`. If you did not set it, read `.initial-admin-password` in the data directory. For the example container, run `docker exec inpx-library cat /app/data/.initial-admin-password` on the host. Change the generated password in the wizard or your profile and delete the file.
+- **After an upgrade**, use your existing password. See [Troubleshooting](../troubleshooting/) if you forgot it.
 
-For Docker or unattended setup, use `INPX_BOOTSTRAP_ADMIN_PASSWORD` if you set it. Otherwise, copy the generated password from `.initial-admin-password` in the data directory (the startup log prints the full path). After signing in, change the generated password in the wizard or your profile and delete the file.
+## Run the setup wizard
 
-## 2. Configure the server in the admin panel
+The wizard opens automatically for a new library. Use **Continue later** to pause and **Admin → Setup wizard** (`/admin/setup`) to return to the saved step.
 
-The first administrator sign-in on a new library opens the **Setup wizard**. Start fresh or restore a portable backup. Quick mode covers the library name, sources, indexing, access and backups. Both modes let you change your password and create users. Choose Family and friends to get an invitation link in the summary. Guided mode lets you set up schedules, languages and genres, SMTP, Telegram and an e-reader address within the wizard. You can also generate a KOReader password, find OPDS addresses and open the Android pairing QR code. Save changes in each section separately. **Continue later** saves the current step. After an upgrade, open **Admin → Setup wizard** (`/admin/setup`) manually.
+1. Start a new library or [restore a backup](../admin-guide/update/). When moving servers, connect the book files separately.
+2. Set the library name and language. Change the administrator password if needed.
+3. [Add a book source](../admin-guide/sources/) and start indexing. In Docker use the path inside the container, such as `/library`. For [Calibre](../calibre/), select the folder containing `metadata.db`.
+4. Choose [access rules](../admin-guide/users/). You can create users here. For **Family and friends**, copy the invitation link from the summary.
+5. [Schedule backups](../admin-guide/update/). A portable backup saves settings and reader data. Back up your book files separately.
 
-Once signed in, complete the initial setup with the illustrated [Admin guide](../admin-guide/) (also built into your server at `/admin/help`):
+Quick mode covers these steps. Guided mode also lets you schedule scans, choose [languages and genres](../admin-guide/content/), set up [mail](../admin-guide/smtp/) and [Telegram](../admin-guide/telegram/), and connect [Android](../android/) or [KOReader](../opds/). Save changes in each section separately.
 
-- **Add a book source and start indexing** (`.inpx`, Calibre, or a folder — in Docker use the container path, e.g. `/library`) — [Book sources](../admin-guide/sources/).
-- **Create users** or enable anonymous access — [Users](../admin-guide/users/).
-- **Set up mail or Telegram** *(optional)* for sending books to e-readers or searching via bot — [Mail](../admin-guide/smtp/) and [Telegram bot](../admin-guide/telegram/).
-- **Review daily backups and updates** — [Backups & updates](../admin-guide/update/).
+## Check the result
 
-## Backup
-
-Portable backups save users, settings, sources, shelves, reading positions, bookmarks, and notes (without the book files themselves), with automatic daily rotation. A password encrypts the entire file with AES-256-GCM. Without a password, integration secrets are omitted. See [Backups & updates](../admin-guide/update/) for creating, scheduling, checking, and restoring copies.
-
-<Aside type="note">
-There is deliberately no full-database copy in the app: on a multi-gigabyte file it froze the server. To copy the file itself, stop the server and copy `data/library.db`.
-</Aside>
+After indexing, [find and open a book](../reading/). If the catalog is empty, check the [dashboard](../admin-guide/dashboard/) and follow [Troubleshooting](../troubleshooting/). For help with an admin screen, select **?** or open `/admin/help`.
 
 ## Where things live
 
-| What | Where |
-|---|---|
-| Database, settings, cover cache | `data/` (in Docker, the volume or directory mounted at `/app/data`) |
-| Server log | `data/runtime.log` |
-| Health check | `http://<server>:3000/health` |
+The configured data directory (default `data/`, or `/app/data` in Docker) contains the database `library.db`, cover cache and `runtime.log`. Stop the server before copying the database file.

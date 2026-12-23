@@ -4,7 +4,7 @@ description: Common problems and how to fix them.
 ---
 
 - **The server doesn't respond.** `curl -sS http://127.0.0.1:3000/health` should return `"ok":true`.
-- **The catalog is empty.** Is the source added and has indexing finished? In Docker, the source path is inside the container (`/library`, `/sources/…`).
+- **The catalog is empty.** Check [sources and indexing](../admin-guide/sources/), the path inside the container, [catalog filters](../admin-guide/content/) and your profile languages. If the books only appear in the catalog, check [how new arrivals are selected](../reading/).
 - **«Archives not found» after an INPX import.** The `.zip` / `.7z` archives must sit next to the `.inpx`; check the mount.
 - **No EPUB / AZW3 / KFX under Download.** Conversion requires an FB2 source. Check the enabled formats and fbc version under [Conversion](../admin-guide/conversion/). AZW3 requires fbc 2.0 or later.
 - **`better-sqlite3` / `NODE_MODULE_VERSION` error.** Run `install.cmd` / `install.sh` again.
