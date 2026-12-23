@@ -1,3 +1,4 @@
+import { adminFormResult, isSetupForm } from './form-result.js';
 import { config, parseTelegramApiBase } from '../../config.js';
 import { validateNewBooksAnnounceTemplate } from '../../telegram-bot-defaults.js';
 import { parseBotButtons } from '../../telegram-bot-buttons.js';
@@ -38,7 +39,7 @@ export function registerAdminCommunicationRoutes(app, {
       setSmtpSettings(settings);
       try {
         await verifySmtpConnection();
-        return res.redirect('/admin/smtp?flash=' + encodeURIComponent(t('admin.smtp.flashOk')));
+        return adminFormResult(req, res, '/admin/smtp', t('admin.smtp.flashOk'));
       } catch (err) {
         setSmtpSettings(previousSmtp);
         logSystemEvent('warn', 'smtp', 'smtp connection check failed', {
@@ -47,11 +48,11 @@ export function registerAdminCommunicationRoutes(app, {
           port: Number(port) || 587,
           ...formatSmtpErrorMeta(err)
         });
-        return res.redirect('/admin/smtp?flash=' + encodeURIComponent(tp('admin.smtp.flashErr', { message: err.message })));
+        return adminFormResult(req, res, '/admin/smtp', tp('admin.smtp.flashErr', { message: err.message }), false);
       }
     }
     setSmtpSettings(settings);
-    res.redirect('/admin/smtp?flash=' + encodeURIComponent(t('admin.smtp.flashSaved')));
+    adminFormResult(req, res, '/admin/smtp', t('admin.smtp.flashSaved'));
   }));
 
   app.get('/admin/telegram', requireAdminWeb, (req, res) => {
@@ -117,33 +118,33 @@ export function registerAdminCommunicationRoutes(app, {
     const announceButtons = String(req.body.announceButtons ?? '').trim().slice(0, 2000);
     const enabled = req.body.enabled === '1';
     const newBooksAnnounceEnabled = req.body.newBooksAnnounceEnabled === '1';
-    const isTest = req.body.test === '1';
+    const isTest = [req.body.test].flat().includes('1');
 
     const apiUrlRaw = String(req.body.telegramApiUrl ?? '').trim();
     const apiUrl = parseTelegramApiBase(apiUrlRaw);
     if (apiUrlRaw && !apiUrl) {
-      return res.redirect('/admin/telegram?flash=' + encodeURIComponent(t('admin.telegram.flashApiUrlInvalid')));
+      return adminFormResult(req, res, '/admin/telegram', t('admin.telegram.flashApiUrlInvalid'), false);
     }
 
     const buttonErrors = [...parseBotButtons(welcomeButtons).errors.map((e) => `Приветствие, ${e}`), ...parseBotButtons(announceButtons).errors.map((e) => `Анонс, ${e}`)];
     if (!req.body.test && buttonErrors.length) {
-      return res.redirect('/admin/telegram?flash=' + encodeURIComponent('Кнопки не сохранены: ' + buttonErrors.join(' · ')));
+      return adminFormResult(req, res, '/admin/telegram', 'Кнопки не сохранены: ' + buttonErrors.join(' · '), false);
     }
 
     const token = resolveTelegramTokenForAdmin(rawToken);
 
     if (isTest) {
       if (!token) {
-        return res.redirect('/admin/telegram?flash=' + encodeURIComponent(t('admin.telegram.flashNoToken')));
+        return adminFormResult(req, res, '/admin/telegram', t('admin.telegram.flashNoToken'), false);
       }
       try {
         const resp = await fetch(`${apiUrl || resolveTelegramApiBase()}/bot${token}/getMe`, { signal: AbortSignal.timeout(15000) });
         const data = await resp.json();
         if (!data.ok) throw new Error(data.description || 'Telegram API error');
         const username = data.result?.username ?? '?';
-        return res.redirect('/admin/telegram?flash=' + encodeURIComponent(tp('admin.telegram.flashTestOk', { username })));
+        return adminFormResult(req, res, '/admin/telegram', tp('admin.telegram.flashTestOk', { username }));
       } catch (err) {
-        return res.redirect('/admin/telegram?flash=' + encodeURIComponent(tp('admin.telegram.flashTestErr', { message: err.message })));
+        return adminFormResult(req, res, '/admin/telegram', tp('admin.telegram.flashTestErr', { message: isSetupForm(req) ? t('app.networkError') : err.message }), false);
       }
     }
 
@@ -151,13 +152,11 @@ export function registerAdminCommunicationRoutes(app, {
       ...(rawToken ? { token: rawToken } : {}),
       allowedUsers,
       accessMode,
-      welcomeMessage,
-      welcomeButtons,
-      announceButtons,
-      profileDescription,
-      profileShortDescription,
-      newBooksAnnounceEnabled,
-      newBooksAnnounceTemplate: normalizeNewBooksAnnounceTemplate(newBooksAnnounceTemplate),
+      ...(req.body.connectionOnly === '1' ? {} : {
+        welcomeMessage, welcomeButtons, announceButtons, profileDescription, profileShortDescription,
+        newBooksAnnounceEnabled,
+        newBooksAnnounceTemplate: normalizeNewBooksAnnounceTemplate(newBooksAnnounceTemplate)
+      }),
       enabled,
       apiUrl,
     });
@@ -165,6 +164,6 @@ export function registerAdminCommunicationRoutes(app, {
     restartTelegramBot().catch((err) => {
       logSystemEvent('warn', 'telegram-bot', 'ошибка перезапуска из админки', { error: err.message });
     });
-    res.redirect('/admin/telegram?flash=' + encodeURIComponent(t('admin.telegram.flashSaved')));
+    adminFormResult(req, res, '/admin/telegram', t('admin.telegram.flashSaved'));
   }));
 }

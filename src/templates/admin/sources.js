@@ -10,7 +10,7 @@ import { cspNonceAttr } from '../../middleware/security-headers.js';
 import { renderAdminTabs, renderAdminTabPanel } from './helpers.js';
 
 /* ── Форма расписания сканирования (Off / Каждые N часов / Ежедневно / По дням недели) ── */
-function renderScanScheduleForm({ csrfToken, scanSchedule, scanScheduleNextRunAt, scanScheduleLog = [], scanIntervalHours = 0 }) {
+export function renderScanScheduleForm({ setup = false, csrfToken, scanSchedule, scanScheduleNextRunAt, scanScheduleLog = [], scanIntervalHours = 0 }) {
   const cfg = scanSchedule || { mode: scanIntervalHours > 0 ? 'interval' : 'off', hours: scanIntervalHours, time: '03:00', dow: [], full: false };
   const mode = cfg.mode || 'off';
   const hours = Number(cfg.hours) || (scanIntervalHours || 24);
@@ -55,6 +55,7 @@ function renderScanScheduleForm({ csrfToken, scanSchedule, scanScheduleNextRunAt
       <div class="admin-card-subtitle">${escapeHtml(t('admin.schedule.hint'))}</div>
       <form action="/admin/settings/scan-schedule" method="post" data-track-dirty data-scan-schedule-form>
         ${csrfHiddenField(csrfToken)}
+        ${setup ? '<input type="hidden" name="setup" value="1">' : ''}
         <div class="scan-schedule-fields">
           <div class="admin-field-group">
             <label for="scan-schedule-mode">${escapeHtml(t('admin.schedule.modeLabel'))}</label>
@@ -309,6 +310,66 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
   `;
 }
 
+const calibreTagOptions = (s) => ['genres', 'keywords', 'ignore'].map((mode) => `<option value="${mode}"${(s?.calibreTags || 'genres') === mode ? ' selected' : ''}>${escapeHtml(t(`admin.sources.calibreTags${mode[0].toUpperCase()}${mode.slice(1)}`))}</option>`).join('');
+
+export function renderAddSourceForm(picker = '') {
+  return `
+    <div class="admin-card">
+      <div class="admin-card-title">${escapeHtml(t('admin.sources.addTitle'))}</div>
+      ${picker}
+      <form id="add-source-form">
+        <div class="admin-form-grid admin-form-grid--3 admin-form-grid--align-start">
+          <div class="admin-field-group">
+            <label for="source-name">${escapeHtml(t('admin.sources.name'))}</label>
+            <input id="source-name" name="name" placeholder="${escapeHtml(t('admin.sources.placeholderName'))}" autocomplete="off" required>
+          </div>
+          <div class="admin-field-group">
+            <label for="source-type">${escapeHtml(t('admin.sources.typeLabel'))}</label>
+            <select id="source-type" name="type">
+              <option value="auto">${escapeHtml(t('admin.sources.typeAuto'))}</option>
+              <option value="folder">${escapeHtml(t('admin.sources.typeFolder'))}</option>
+              <option value="inpx">INPX</option>
+              <option value="calibre">${escapeHtml(t('admin.sources.typeCalibre'))}</option>
+              <option value="metabib">${escapeHtml(t('admin.sources.typeMetabib'))}</option>
+            </select>
+            <span class="admin-field-hint">${escapeHtml(t('admin.sources.typeHint'))}</span>
+          </div>
+          <div class="admin-field-group">
+            <label for="source-path">${escapeHtml(t('admin.sources.path'))}</label>
+            <input id="source-path" name="path" placeholder="${escapeHtml(t('admin.sources.placeholderPath'))}" autocomplete="off" required>
+            <span class="admin-field-hint">${escapeHtml(t('admin.sources.pathHint'))}</span>
+          </div>
+        </div>
+        <div class="admin-form-grid admin-form-grid--align-start">
+          <div class="admin-field-group">
+            <label class="admin-checkbox-label">
+              <input type="checkbox" id="source-fast-scan" name="fast_scan" value="1">
+              <span>${escapeHtml(t('admin.sources.fastScanLabel'))}</span>
+            </label>
+            <span class="admin-field-hint">${escapeHtml(t('admin.sources.fastScanHint'))}</span>
+          </div>
+          <div class="admin-field-group" id="source-folder-series-group">
+            <label class="admin-checkbox-label">
+              <input type="checkbox" id="source-folder-series" name="folder_series" value="1">
+              <span>${escapeHtml(t('admin.sources.folderSeriesLabel'))}</span>
+            </label>
+            <span class="admin-field-hint">${escapeHtml(t('admin.sources.folderSeriesHint'))}</span>
+          </div>
+        </div>
+        <div class="admin-field-group" id="source-calibre-options" hidden>
+          <label for="source-calibre-tags">${escapeHtml(t('admin.sources.calibreTagsLabel'))}</label>
+          <select id="source-calibre-tags" name="calibre_tags">${calibreTagOptions(null)}</select>
+          <span class="admin-field-hint" id="source-calibre-detected"></span>
+          <span class="admin-field-hint">${escapeHtml(t('admin.sources.calibreTagsHint'))}</span>
+        </div>
+        <div class="admin-actions-row">
+          <button type="submit" id="add-source-btn" class="button button-primary">${escapeHtml(t('admin.sources.addBtn'))}</button>
+        </div>
+      </form>
+    </div>
+  `;
+}
+
 export function renderAdminSources({ user, stats, indexStatus, sources = [], flash = '', csrfToken = '', scanIntervalHours = 0, scanSchedule = null, scanScheduleNextRunAt = null, scanScheduleLog = [], folderWatch = null, coverToolsStatus = null, coverWidth = 220, coverHeight = 320, coverQuality = 86 }) {
   const typeBadge = (stype) => {
     if (stype === 'inpx') return '<span class="admin-chip admin-compact-btn">INPX</span>';
@@ -316,7 +377,7 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
       : stype === 'metabib' ? 'admin.sources.typeMetabib' : 'admin.sources.typeFolder';
     return `<span class="admin-chip admin-compact-btn">${escapeHtml(t(labelKey))}</span>`;
   };
-  const calibreTagOptions = (s) => ['genres', 'keywords', 'ignore'].map((mode) => `<option value="${mode}"${(s?.calibreTags || 'genres') === mode ? ' selected' : ''}>${escapeHtml(t(`admin.sources.calibreTags${mode[0].toUpperCase()}${mode.slice(1)}`))}</option>`).join('');
+
   const fmtDate = (d) => formatLocaleDateTimeShort(d);
 
   const renderScanReport = (report) => {
@@ -473,58 +534,7 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
       ` : `${renderEmptyState({ title: t('admin.sources.empty'), compact: true })}`}
     </div>
 
-    <div class="admin-card">
-      <div class="admin-card-title">${escapeHtml(t('admin.sources.addTitle'))}</div>
-      <form id="add-source-form">
-        <div class="admin-form-grid admin-form-grid--3 admin-form-grid--align-start">
-          <div class="admin-field-group">
-            <label for="source-name">${escapeHtml(t('admin.sources.name'))}</label>
-            <input id="source-name" name="name" placeholder="${escapeHtml(t('admin.sources.placeholderName'))}" autocomplete="off" required>
-          </div>
-          <div class="admin-field-group">
-            <label for="source-type">${escapeHtml(t('admin.sources.typeLabel'))}</label>
-            <select id="source-type" name="type">
-              <option value="auto">${escapeHtml(t('admin.sources.typeAuto'))}</option>
-              <option value="folder">${escapeHtml(t('admin.sources.typeFolder'))}</option>
-              <option value="inpx">INPX</option>
-              <option value="calibre">${escapeHtml(t('admin.sources.typeCalibre'))}</option>
-              <option value="metabib">${escapeHtml(t('admin.sources.typeMetabib'))}</option>
-            </select>
-            <span class="admin-field-hint">${escapeHtml(t('admin.sources.typeHint'))}</span>
-          </div>
-          <div class="admin-field-group">
-            <label for="source-path">${escapeHtml(t('admin.sources.path'))}</label>
-            <input id="source-path" name="path" placeholder="${escapeHtml(t('admin.sources.placeholderPath'))}" autocomplete="off" required>
-            <span class="admin-field-hint">${escapeHtml(t('admin.sources.pathHint'))}</span>
-          </div>
-        </div>
-        <div class="admin-form-grid admin-form-grid--align-start">
-          <div class="admin-field-group">
-            <label class="admin-checkbox-label">
-              <input type="checkbox" id="source-fast-scan" name="fast_scan" value="1">
-              <span>${escapeHtml(t('admin.sources.fastScanLabel'))}</span>
-            </label>
-            <span class="admin-field-hint">${escapeHtml(t('admin.sources.fastScanHint'))}</span>
-          </div>
-          <div class="admin-field-group" id="source-folder-series-group">
-            <label class="admin-checkbox-label">
-              <input type="checkbox" id="source-folder-series" name="folder_series" value="1">
-              <span>${escapeHtml(t('admin.sources.folderSeriesLabel'))}</span>
-            </label>
-            <span class="admin-field-hint">${escapeHtml(t('admin.sources.folderSeriesHint'))}</span>
-          </div>
-        </div>
-        <div class="admin-field-group" id="source-calibre-options" hidden>
-          <label for="source-calibre-tags">${escapeHtml(t('admin.sources.calibreTagsLabel'))}</label>
-          <select id="source-calibre-tags" name="calibre_tags">${calibreTagOptions(null)}</select>
-          <span class="admin-field-hint" id="source-calibre-detected"></span>
-          <span class="admin-field-hint">${escapeHtml(t('admin.sources.calibreTagsHint'))}</span>
-        </div>
-        <div class="admin-actions-row">
-          <button type="submit" id="add-source-btn" class="button button-primary">${escapeHtml(t('admin.sources.addBtn'))}</button>
-        </div>
-      </form>
-    </div>
+    ${renderAddSourceForm()}
   `;
 
   const automationTabHtml = `

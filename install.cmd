@@ -1,5 +1,7 @@
 @echo off
 setlocal DisableDelayedExpansion
+:: Use the Windows PowerShell modules even when launched by PowerShell 7.
+set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules;%ProgramFiles%\WindowsPowerShell\Modules"
 cd /d "%~dp0"
 title INPX Library - Installation
 
@@ -27,7 +29,8 @@ if /i "%PROCESSOR_ARCHITEW6432%"=="ARM64" set "NODE_ARCH=arm64"
 if /i "%PROCESSOR_ARCHITEW6432%"=="ARM64" set "PLATFORM_ARCH=arm64"
 
 set "NODE_EXE=node"
-set "NPM_CMD=npm"
+set "NPM_CMD=npm.cmd"
+for %%N in (npm.cmd) do if not "%%~$PATH:N"=="" set "NPM_CMD=%%~$PATH:N"
 if exist "runtime\node.exe" (
   set "NODE_EXE=%~dp0runtime\node.exe"
   set "NPM_CMD=%~dp0runtime\npm.cmd"
@@ -41,7 +44,9 @@ if not "%ERRORLEVEL%"=="0" goto :install_node
 
 set "SERVER_PORT=3000"
 if exist ".env" for /f "usebackq tokens=1,* delims==" %%A in (".env") do if /i "%%A"=="PORT" set "SERVER_PORT=%%B"
-if exist "data\server-process-%SERVER_PORT%.json" (
+set "SERVER_DATA=data"
+if exist ".env" for /f "usebackq tokens=1,* delims==" %%A in (".env") do if /i "%%A"=="DATA_DIR" set "SERVER_DATA=%%~B"
+if exist "%SERVER_DATA%\server-process-%SERVER_PORT%.json" (
   echo    Stopping the running server before updating files...
   "%NODE_EXE%" scripts\server-control.js stop "%SERVER_PORT%"
   if errorlevel 1 (
@@ -302,6 +307,9 @@ if exist "converter\fbc.exe" (
 :: ── Done ────────────────────────────────────────────────────────────
 
 :done
+if /i "%~1"=="--setup" exit /b 0
+"%NODE_EXE%" scripts\install-options.mjs --en
+if errorlevel 1 goto :fail
 "%NODE_EXE%" scripts\setup-admin.mjs --en
 if errorlevel 1 goto :fail
 echo.
@@ -311,11 +319,15 @@ echo  =============================================
 echo.
 echo   Next steps:
 echo     1. Run:  start-server.cmd
-echo     2. Open: http://localhost:3000
+echo     2. Open the address printed by start-server.cmd
 echo     3. Log in as admin. Enter your password.
-echo     4. Set library path and .inpx in admin panel
+echo     4. Follow the setup wizard or open Admin - Setup wizard.
 echo.
-pause
+if defined INPX_BOOTSTRAP_ADMIN_PASSWORD exit /b 0
+choice /C YN /N /M "Start automatically at Windows sign-in? [Y/N] "
+if not errorlevel 2 powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $p=Join-Path ([Environment]::GetFolderPath('Startup')) 'INPX Library Server.lnk'; if(Test-Path -LiteralPath $p){throw 'Shortcut already exists'}; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($p); $s.TargetPath=(Resolve-Path '.\start-server.cmd').Path; $s.Arguments='--background'; $s.WorkingDirectory=(Get-Location).Path; $s.WindowStyle=7; $s.Save()"
+choice /C YN /N /M "Start now and open the browser? [Y/N] "
+if not errorlevel 2 call start-server.cmd
 exit /b 0
 
 :fail
@@ -328,5 +340,5 @@ echo  =============================================
 echo   Installation FAILED — see errors above.
 echo  =============================================
 echo.
-pause
+if /i not "%~1"=="--setup" pause
 exit /b 1

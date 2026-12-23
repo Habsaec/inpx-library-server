@@ -1,3 +1,4 @@
+import { adminFormResult } from './form-result.js';
 import express from 'express';
 import { getConfiguredDownloadFormats, getFb2cngConvertibleFormats, setDisabledDownloadFormats, normalizeDownloadFilenameTemplate } from '../../download-formats.js';
 import { normalizeDownloadFilenameStyle, setDownloadFilenameStyle } from '../../download-filename.js';
@@ -26,24 +27,27 @@ import { asyncHandler } from '../../utils/async-handler.js';
 
 const CONTENT_LANG_GENRE_CACHE_TTL_MS = 60_000;
 
+export function catalogFilterData() {
+  const allLangs = getCachedPageData('admin:distinct-langs', () => getDistinctLanguages(), CONTENT_LANG_GENRE_CACHE_TTL_MS);
+  const excludedLangs = getSetting('excluded_languages');
+  const excludedLangSet = new Set(
+    excludedLangs ? excludedLangs.split(',').map((s) => s.trim()).filter(Boolean) : []
+  );
+  const allGenres = getCachedPageData('admin:distinct-genres', () => getDistinctGenres(), CONTENT_LANG_GENRE_CACHE_TTL_MS);
+  const excludedGenres = getSetting('excluded_genres');
+  const excludedGenreSet = new Set(
+    excludedGenres ? excludedGenres.split(',').map((s) => s.trim()).filter(Boolean) : []
+  );
+  return { languages: allLangs, excludedLangSet, genres: allGenres, excludedGenreSet };
+}
+
 export function registerAdminConversionContentRoutes(app, { getCachedStats, renderAdminContent, broadcastSettingsChanged = null }) {
   app.get('/admin/languages', requireAdminWeb, (req, res) => res.redirect('/admin/content'));
 
   app.get('/admin/content', requireAdminWeb, (req, res) => {
-    const allLangs = getCachedPageData('admin:distinct-langs', () => getDistinctLanguages(), CONTENT_LANG_GENRE_CACHE_TTL_MS);
-    const excludedLangs = getSetting('excluded_languages');
-    const excludedLangSet = new Set(
-      excludedLangs ? excludedLangs.split(',').map((s) => s.trim()).filter(Boolean) : []
-    );
-    const allGenres = getCachedPageData('admin:distinct-genres', () => getDistinctGenres(), CONTENT_LANG_GENRE_CACHE_TTL_MS);
-    const excludedGenres = getSetting('excluded_genres');
-    const excludedGenreSet = new Set(
-      excludedGenres ? excludedGenres.split(',').map((s) => s.trim()).filter(Boolean) : []
-    );
     res.send(renderAdminContent({
       user: req.user, stats: getCachedStats(), indexStatus: getIndexStatus(),
-      languages: allLangs, excludedLangSet,
-      genres: allGenres, excludedGenreSet,
+      ...catalogFilterData(),
       showDeletedBooks: getSetting('show_deleted_books') === '1',
       fantlabEnabled: getSetting('fantlab_enabled') === '1',
       litresEnabled: getSetting('litres_enabled') === '1',
@@ -249,7 +253,7 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
 
   app.post('/admin/content', requireAdminWeb, asyncHandler(async (req, res) => {
     if (getIndexStatus().active) {
-      return res.redirect('/admin/content?flash=' + encodeURIComponent(t('admin.content.busyIndexing')));
+      return adminFormResult(req, res, '/admin/content', t('admin.content.busyIndexing'), false);
     }
     const prevExcludedLangs = getSetting('excluded_languages') || '';
     const prevExcludedGenres = getSetting('excluded_genres') || '';
@@ -263,18 +267,27 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
       const rawLang = req.body.enabled_lang || [];
       const enabledLang = new Set(Array.isArray(rawLang) ? rawLang : [rawLang]);
       const excludedLang = allLangCodes.filter((code) => !enabledLang.has(code));
-      setSetting('excluded_languages', excludedLang.join(','));
 
       const allGenres = getDistinctGenres();
       const allGenreCodes = allGenres.map((g) => g.code);
+      // A scan may have added codes since the wizard displayed its checkboxes.
+      if (req.body.filtersOnly === '1' && (
+        req.body.listedLanguages !== allLangCodes.sort().join(',') ||
+        req.body.listedGenres !== allGenreCodes.sort().join(',')
+      )) {
+        return adminFormResult(req, res, '/admin/content', t('admin.content.filtersChanged'), false);
+      }
+      setSetting('excluded_languages', excludedLang.join(','));
       const rawGenre = req.body.enabled_genre || [];
       const enabledGenre = new Set(Array.isArray(rawGenre) ? rawGenre : [rawGenre]);
       const excludedGenre = allGenreCodes.filter((code) => !enabledGenre.has(code));
       setSetting('excluded_genres', excludedGenre.join(','));
 
-      setSetting('show_deleted_books', req.body.show_deleted_books === '1' ? '1' : '0');
-      setSetting('fantlab_enabled', req.body.fantlab_enabled === '1' ? '1' : '0');
-      setSetting('litres_enabled', req.body.litres_enabled === '1' ? '1' : '0');
+      if (req.body.filtersOnly !== '1') {
+        setSetting('show_deleted_books', req.body.show_deleted_books === '1' ? '1' : '0');
+        setSetting('fantlab_enabled', req.body.fantlab_enabled === '1' ? '1' : '0');
+        setSetting('litres_enabled', req.body.litres_enabled === '1' ? '1' : '0');
+      }
 
       await rebuildActiveBooksView();
       invalidateDuplicatesCache();
@@ -287,7 +300,7 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
         excludedGenres: excludedGenre.join(','),
         showDeletedBooks: getSetting('show_deleted_books') === '1'
       });
-      res.redirect('/admin/content?flash=' + encodeURIComponent(t('admin.content.saved')));
+      adminFormResult(req, res, '/admin/content', t('admin.content.saved'));
     } catch (error) {
       if (!committed) {
         try {
@@ -308,7 +321,7 @@ export function registerAdminConversionContentRoutes(app, { getCachedStats, rend
       logSystemEvent('error', 'admin', 'content filter update failed', {
         admin: req.user.username, error: error.message
       });
-      res.redirect('/admin/content?flash=' + encodeURIComponent(error.message));
+      adminFormResult(req, res, '/admin/content', error.message, false);
     }
   }));
 }

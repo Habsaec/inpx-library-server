@@ -157,9 +157,13 @@ The image is built for **amd64** and **arm64**.
 
 ### Windows
 
+If you have **Setup.exe**, choose an empty server folder, data directory, port and administrator password. Startup at Windows sign-in is optional. Internet access is required to install dependencies.
+
+Installing from a ZIP
+
 1. Download `inpx-library-server-<version>.zip` from the [latest release](https://github.com/Habsaec/inpx-library-server/releases/latest) and unpack it, e.g. to `D:\inpx-library-server`.
-2. Run **`install.cmd`**. It downloads a portable Node.js 24 into the `runtime` folder, installs the dependencies and the fb2cng converter. No system Node.js is needed. On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
-3. Run **`start-server.cmd`** and open http://localhost:3000.
+2. Run **`install.cmd`**. It checks Node.js, installs it if needed and downloads dependencies and the converter. For a fresh interactive installation, choose a free port (default 3000), data folder and **admin** password. The installer stores the port and path in `.env`. Existing settings and passwords are preserved. Start the server when prompted or launch it later.
+3. For manual startup use **`start-server.cmd`**. Sign in as **admin** at the address printed by the server.
 
 Stop with `stop-server.cmd`, restart with `restart-server.cmd`. The easiest way to set the books path is in the admin panel when you add a source.
 
@@ -168,11 +172,11 @@ Stop with `stop-server.cmd`, restart with `restart-server.cmd`. The easiest way 
 ```bash
 git clone https://github.com/Habsaec/inpx-library-server.git
 cd inpx-library-server
-sudo ./install.sh    # Node.js 20, dependencies, converter; offers a systemd service
-./start.sh
+sudo ./install.sh
+# If you skipped startup and do not use systemd, run ./start.sh
 ```
 
-On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
+For a fresh interactive installation, choose a free port (default 3000), data folder and **admin** password. The installer stores the port and path in `.env`. Existing settings and passwords are preserved. Start the server when prompted or launch it later.
 
 If you enabled the service during installation:
 
@@ -189,10 +193,10 @@ You need the Xcode Command Line Tools and Node.js 20.9+ (Homebrew or the install
 git clone https://github.com/Habsaec/inpx-library-server.git
 cd inpx-library-server
 sudo ./install.sh
-./start.sh
+# If you skipped startup and do not use systemd, run ./start.sh
 ```
 
-On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
+For a fresh interactive installation, choose a free port (default 3000), data folder and **admin** password. The installer stores the port and path in `.env`. Existing settings and passwords are preserved. Start the server when prompted or launch it later.
 
 ## Getting started
 
@@ -200,7 +204,10 @@ On a fresh installation, choose a password for **admin** and enter it twice. Use
 
    If you used `install.cmd` or `install.sh`, enter the password you chose during installation. After an upgrade, use your existing password.
 
-   For Docker or unattended setup, use `INPX_BOOTSTRAP_ADMIN_PASSWORD` if you set it. Otherwise, copy the generated password from `.initial-admin-password` in the data directory. The startup log gives the full path. After signing in, change the generated password in your profile and delete the file.
+   For Docker or unattended setup, use `INPX_BOOTSTRAP_ADMIN_PASSWORD` if you set it. Otherwise, copy the generated password from `.initial-admin-password` in the data directory. The startup log gives the full path. After signing in, change the generated password in the wizard or your profile and delete the file.
+
+   The first administrator sign-in on a new library opens the **Setup wizard**. Start fresh or restore a portable backup. Quick mode covers the library name, sources, indexing, access and backups. Both modes let you change your password and create users. Choose Family and friends to get an invitation link in the summary. Guided mode lets you set up schedules, languages and genres, SMTP, Telegram and an e-reader address within the wizard. You can also generate a KOReader password, find OPDS addresses and open the Android pairing QR code. Save changes in each section separately. **Continue later** saves the current step. After an upgrade, open **Admin → Setup wizard** (`/admin/setup`) manually.
+
 2. **Admin → Book sources → Add source**: the path to a `.inpx` file, to a Calibre library or to a folder with books (in Docker, the path inside the container, e.g. `/library`).
 3. Wait for indexing. Progress is shown in the admin panel; a collection of hundreds of thousands of books takes about 45 minutes.
 4. Create users in **Admin → Users**, or turn on anonymous access there.
@@ -331,7 +338,7 @@ Almost everything is configured in the admin panel — see the [Admin guide](htt
 - **The server doesn't respond:** `curl -sS http://127.0.0.1:3000/health` should return `"ok":true`.
 - **The catalog is empty:** is the source added and has indexing finished? In Docker, the source path is inside the container (`/library`, `/sources/…`).
 - **«Archives not found» after an INPX import:** the `.zip` / `.7z` archives must sit next to the `.inpx`; check the mount.
-- **No EPUB / MOBI under «Download»:** the converter is not installed — run `install.cmd` / `install.sh` again.
+- **No EPUB download.** Check the FB2 source, converter version and enabled formats under Conversion.
 - **`better-sqlite3` / `NODE_MODULE_VERSION` error:** run `install.cmd` / `install.sh` again.
 - **Forgot the admin password:** `reset-admin.cmd` (Windows) or `./reset-admin.sh`.
 - **The server «freezes»:** look for `[perf] event loop stalled` in `data/runtime.log`; response times are at `/health/perf` (signed in as an admin).

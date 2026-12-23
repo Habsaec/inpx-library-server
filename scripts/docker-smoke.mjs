@@ -30,6 +30,7 @@ const login = await request('/login', {
   body: new URLSearchParams({ username: 'admin', password: process.env.SMOKE_ADMIN_PASSWORD || '' })
 });
 assert.equal(login.status, 302, 'fresh-install admin login');
+assert.equal(login.headers.get('location'), mode === 'seed' ? '/admin/setup' : '/', 'initial setup prompt persists across container recreation');
 const cookie = login.headers.getSetCookie().find((value) => value.startsWith('session='))?.split(';')[0];
 assert.ok(cookie, 'session cookie issued');
 const authenticated = { cookie, 'accept-language': 'en' };
@@ -40,6 +41,13 @@ if (mode === 'seed') {
   const csrf = (await page.text()).match(/name="csrf-token" content="([^"]+)"/)?.[1];
   assert.ok(csrf, 'admin page CSRF token');
   const headers = { ...authenticated, accept: 'application/json', 'x-csrf-token': csrf };
+  const wizard = await request('/admin/setup', { headers: authenticated });
+  assert.equal(wizard.status, 200);
+  assert.match(await wizard.text(), /data-setup="welcome"/);
+  const paused = await request('/admin/setup', {
+    method: 'POST', headers, body: new URLSearchParams({ step: 'welcome', action: 'pause' })
+  });
+  assert.equal(paused.status, 303);
   const added = await request('/admin/sources/add', {
     method: 'POST', headers,
     body: new URLSearchParams({ name: title, path: process.env.SMOKE_BOOKS_PATH || '/smoke-books', type: 'folder' })

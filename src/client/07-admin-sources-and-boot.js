@@ -705,6 +705,19 @@ function attachAddSourceForm() {
 
     try {
       const chosenType = typeSelect?.value || 'auto';
+      if (form.closest('[data-setup]') && (chosenType !== 'auto' || /\.inpx$/i.test(sourcePath))) {
+        const probe = await fetch('/api/sources/probe', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: sourcePath })
+        }).then(r => r.json());
+        const valid = chosenType === 'folder' ? !probe.isFile
+          : chosenType === 'calibre' ? probe.isCalibre
+            : chosenType === 'metabib' ? probe.isMetabib : probe.isInpx;
+        if (!probe.exists || !valid) {
+          showToast(probe.error || uiT('app.adminPathMissing'), 'error');
+          return;
+        }
+      }
       if (chosenType === 'metabib') {
         const probe = await fetch('/api/sources/probe', {
           method: 'POST',
@@ -2205,13 +2218,15 @@ function initAppPairingUi() {
     root.querySelector('[data-app-pair-refresh]')?.addEventListener('click', () => {
       fetchPairing(true).then(() => paintAll());
     });
-    if (root.getAttribute('data-app-pair-autoload') === '1') {
+    function loadPairing() {
       setQr(root.querySelector('[data-app-pair-qr]'), '');
       fetchPairing(false).then(() => {
         paintAll();
         startTicker();
       });
     }
+    if (root.dataset.appPairAutoload === '1') loadPairing();
+    else root.closest('details')?.addEventListener('toggle', loadPairing, { once: true });
   });
 }
 

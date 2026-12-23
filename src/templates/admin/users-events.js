@@ -19,6 +19,36 @@ function renderAdminLocalTime(value, mode = 'datetime') {
 
 const MOBILE_BACK_ARROW_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"/></svg>';
 
+export function renderCreateUserForm(csrfToken, invalidAttr = () => '', fieldErrorFor = () => '') {
+  return `
+  <form action="/admin/users/create" method="post">
+    ${csrfHiddenField(csrfToken)}
+    <div class="admin-form-grid admin-form-grid--3">
+      <div class="admin-field-group">
+        <label for="new-username">${escapeHtml(t('login.username'))}</label>
+        <input id="new-username" name="username" autocomplete="off"${invalidAttr('username')}>
+        ${fieldErrorFor('username')}
+      </div>
+      <div class="admin-field-group">
+        <label for="new-password">${escapeHtml(t('login.password'))}</label>
+        <input id="new-password" type="password" name="password" autocomplete="new-password"${invalidAttr('password')}>
+        ${fieldErrorFor('password')}
+      </div>
+      <div class="admin-field-group">
+        <label for="new-role">${escapeHtml(t('admin.users.role'))}</label>
+        <select id="new-role" name="role">
+          <option value="user">user</option>
+          <option value="admin">admin</option>
+        </select>
+      </div>
+    </div>
+    <div class="admin-actions-row">
+      <button type="submit" class="button button-primary">${escapeHtml(t('admin.users.create'))}</button>
+    </div>
+  </form>
+  `;
+}
+
 export function renderAdminUsers({
   user, stats, indexStatus, users = [], totalUsersCount = null, filters = {},
   selectedUser = null, selectedUsername = '', explicitSelected = false, selectedSection = 'account', selectedBookTab = 'reading',
@@ -444,31 +474,7 @@ export function renderAdminUsers({
             <div class="admin-card-title">${escapeHtml(t('admin.users.addUserBtn'))}</div>
           </summary>
           <div class="admin-card-collapsible-body">
-            <form action="/admin/users/create" method="post">
-              ${csrfHiddenField(csrfToken)}
-              <div class="admin-form-grid admin-form-grid--3">
-                <div class="admin-field-group">
-                  <label for="new-username">${escapeHtml(t('login.username'))}</label>
-                  <input id="new-username" name="username" autocomplete="off"${invalidAttr('username')}>
-                  ${fieldErrorFor('username')}
-                </div>
-                <div class="admin-field-group">
-                  <label for="new-password">${escapeHtml(t('login.password'))}</label>
-                  <input id="new-password" type="password" name="password" autocomplete="new-password"${invalidAttr('password')}>
-                  ${fieldErrorFor('password')}
-                </div>
-                <div class="admin-field-group">
-                  <label for="new-role">${escapeHtml(t('admin.users.role'))}</label>
-                  <select id="new-role" name="role">
-                    <option value="user">user</option>
-                    <option value="admin">admin</option>
-                  </select>
-                </div>
-              </div>
-              <div class="admin-actions-row">
-                <button type="submit" class="button button-primary">${escapeHtml(t('admin.users.create'))}</button>
-              </div>
-            </form>
+            ${renderCreateUserForm(csrfToken, invalidAttr, fieldErrorFor)}
           </div>
         </details>
 

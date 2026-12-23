@@ -79,3 +79,7 @@ On Unix, setup initializes the database as the service user after fixing applica
   with `details.method` (`web`, `admin`, `lite`, `register`, `oidc`, `device`, `pairing`, `basic`).
   Admin → Users → Statistics shows it in the summary and action journal; regression
   `test/admin-user-activity.test.js`.
+
+## Initial setup
+
+Only creation of the users table marks a new library for setup. Local web, admin and OIDC sign-in redirect administrators to `/admin/setup` while `admin_setup_pending=1`. Pausing or finishing clears the prompt. No unauthenticated first-user endpoint. Docker and headless bootstrap stay unchanged. Inline administrator profile forms still require the authenticated session and CSRF checks. Refresh the wizard CSRF token after changing the password. Generate the Android pairing code only when the panel opens.

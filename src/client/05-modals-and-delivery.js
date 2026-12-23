@@ -759,7 +759,7 @@ function attachSendBatchToTelegram() {
 
 function attachUsersImport() {
   const portableForm = document.querySelector('[data-portable-restore]');
-  if (portableForm) {
+  if (portableForm || document.querySelector('[data-portable-store]')) {
     const input = document.getElementById('portable-restore-input');
     const nameSpan = document.getElementById('portable-restore-name');
     const checkBtn = document.getElementById('portable-restore-check');

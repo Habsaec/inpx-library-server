@@ -9,9 +9,11 @@ import { Aside } from '@astrojs/starlight/components';
 
 If you used `install.cmd` or `install.sh`, enter the password you chose during installation. After an upgrade, use your existing password.
 
-For Docker or unattended setup, use `INPX_BOOTSTRAP_ADMIN_PASSWORD` if you set it. Otherwise, copy the generated password from `.initial-admin-password` in the data directory (the startup log prints the full path). After signing in, change the generated password in your profile and delete the file.
+For Docker or unattended setup, use `INPX_BOOTSTRAP_ADMIN_PASSWORD` if you set it. Otherwise, copy the generated password from `.initial-admin-password` in the data directory (the startup log prints the full path). After signing in, change the generated password in the wizard or your profile and delete the file.
 
 ## 2. Configure the server in the admin panel
+
+The first administrator sign-in on a new library opens the **Setup wizard**. Start fresh or restore a portable backup. Quick mode covers the library name, sources, indexing, access and backups. Both modes let you change your password and create users. Choose Family and friends to get an invitation link in the summary. Guided mode lets you set up schedules, languages and genres, SMTP, Telegram and an e-reader address within the wizard. You can also generate a KOReader password, find OPDS addresses and open the Android pairing QR code. Save changes in each section separately. **Continue later** saves the current step. After an upgrade, open **Admin → Setup wizard** (`/admin/setup`) manually.
 
 Once signed in, complete the initial setup with the illustrated [Admin guide](../admin-guide/) (also built into your server at `/admin/help`):
 

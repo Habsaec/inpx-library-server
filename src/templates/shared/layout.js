@@ -219,9 +219,9 @@ function renderAppDownloadWidget() {
 /**
  * Profile QR for one-time app sign-in (filled by public/app.js).
  */
-export function renderAppPairWidget() {
+export function renderAppPairWidget({ autoload = true } = {}) {
   return `
-    <div class="app-pair-panel" data-app-pair-root data-app-pair-variant="panel" data-app-pair-autoload="1">
+    <div class="app-pair-panel" data-app-pair-root data-app-pair-variant="panel" data-app-pair-autoload="${autoload ? 1 : 0}">
       <strong>${escapeHtml(t('profile.appPair.title'))}</strong>
       <p class="muted app-pair-hint">${escapeHtml(t('profile.appPair.hint'))}</p>
       <p class="app-pair-app-link"><a href="${escapeHtml(APP_DOWNLOAD_URL)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('profile.appPair.appLink'))}</a></p>
@@ -310,6 +310,7 @@ function renderAdminSidebar(currentPath = '/admin', { user = null, csrfToken = '
           <div class="sidenav-group-label">${escapeHtml(t('admin.nav.groupSystem'))}</div>
           ${link('/admin/events', t('admin.nav.events'))}
           ${link('/admin/update', t('admin.nav.backup'))}
+          ${link('/admin/setup', `<svg class="sidenav-link-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 5l2 2 4-4M3 13l2 2 4-4M12 5h9M12 13h9M3 21h18"/></svg><span>${escapeHtml(t('admin.nav.setup'))}</span>`)}
           ${link('/admin/help', `<svg class="sidenav-link-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.5a2.7 2.7 0 0 1 5.2 1c0 1.8-2.6 2.2-2.6 3.7"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg><span>${escapeHtml(t('admin.nav.help'))}</span>`)}
         </div>
       </div>

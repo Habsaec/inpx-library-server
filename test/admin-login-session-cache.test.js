@@ -38,7 +38,7 @@ test('/admin/login invalidates the cached session user before issuing a fresh co
     body: new URLSearchParams({ username: 'admin', password: 'NewAdminPass1!' }).toString()
   });
   assert.equal(loginRes.status, 302);
-  assert.equal(loginRes.headers.get('location'), '/admin');
+  assert.equal(loginRes.headers.get('location'), '/admin/setup');
   const setCookie = loginRes.headers.get('set-cookie') || '';
   const newCookie = /(?:^|;\s*)session=([^;]+)/.exec(setCookie)?.[1] || '';
   assert.ok(newCookie, 'a fresh session cookie was issued');

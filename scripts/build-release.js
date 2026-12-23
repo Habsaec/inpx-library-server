@@ -21,7 +21,7 @@ const version = pkg.version || '0.0.0';
 const archiveName = `inpx-library-server-${version}.zip`;
 const prefix = `inpx-library-server-${version}`;
 
-const outDir = path.join(PROJECT, 'release');
+const outDir = path.join(PROJECT, 'release', process.argv.includes('--setup') ? 'setup' : '');
 fs.mkdirSync(outDir, { recursive: true });
 const outPath = path.join(outDir, archiveName);
 

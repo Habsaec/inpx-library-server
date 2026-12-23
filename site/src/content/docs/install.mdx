@@ -79,9 +79,13 @@ The repository has a ready-made [`docker-compose.yml`](https://github.com/Habsae
 </TabItem>
 <TabItem label="Windows">
 
+If you have **Setup.exe**, choose an empty server folder, data directory, port and administrator password. Startup at Windows sign-in is optional. Internet access is required to install dependencies.
+
+Installing from a ZIP
+
 1. Download `inpx-library-server-<version>.zip` from the [latest release](https://github.com/Habsaec/inpx-library-server/releases/latest) and unpack it, e.g. to `D:\inpx-library-server`.
-2. Run **`install.cmd`**. It downloads a portable Node.js 24 into the `runtime` folder and installs the dependencies and the fb2cng converter. No system Node.js is needed. On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
-3. Run **`start-server.cmd`** and open [http://localhost:3000](http://localhost:3000).
+2. Run **`install.cmd`**. It checks Node.js, installs it if needed and downloads dependencies and the converter. For a fresh interactive installation, choose a free port (default 3000), data folder and **admin** password. The installer stores the port and path in `.env`. Existing settings and passwords are preserved. Start the server when prompted or launch it later.
+3. For manual startup use **`start-server.cmd`**. Sign in as **admin** at the address printed by the server.
 
 Stop with `stop-server.cmd`, restart with `restart-server.cmd`. The easiest way to set the books path is in the admin panel when you add a source.
 
@@ -93,11 +97,11 @@ Debian / Ubuntu / Raspberry Pi OS / OpenMediaVault:
 ```bash
 git clone https://github.com/Habsaec/inpx-library-server.git
 cd inpx-library-server
-sudo ./install.sh    # Node.js 20, dependencies, converter; offers a systemd service
-./start.sh
+sudo ./install.sh
+# If you skipped startup and do not use systemd, run ./start.sh
 ```
 
-On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
+For a fresh interactive installation, choose a free port (default 3000), data folder and **admin** password. The installer stores the port and path in `.env`. Existing settings and passwords are preserved. Start the server when prompted or launch it later.
 
 If you enabled the service during installation:
 
@@ -115,10 +119,10 @@ You need the Xcode Command Line Tools and Node.js 20.9+ (Homebrew or the install
 git clone https://github.com/Habsaec/inpx-library-server.git
 cd inpx-library-server
 sudo ./install.sh
-./start.sh
+# If you skipped startup and do not use systemd, run ./start.sh
 ```
 
-On a fresh installation, choose a password for **admin** and enter it twice. Use it to sign in after starting the server.
+For a fresh interactive installation, choose a free port (default 3000), data folder and **admin** password. The installer stores the port and path in `.env`. Existing settings and passwords are preserved. Start the server when prompted or launch it later.
 
 </TabItem>
 </Tabs>

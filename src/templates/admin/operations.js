@@ -380,7 +380,7 @@ function renderDbMemoryForm({ dbMemory, csrfToken }) {
         </div>`;
 }
 
-export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operations = {}, csrfToken = '', inDocker = false, portable = { backups: [], schedule: { enabled: true, keep: 7 }, hasPassword: false } }) {
+export function renderBackupPanel(portable, csrfToken, setup = '') {
   const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} ${t('common.unitMB')}` : `${Math.max(1, Math.round(n / 1024))} KB`);
   const thFile = t('admin.duplicates.thFile');
   const thSize = t('admin.duplicates.thSize');
@@ -392,7 +392,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
           <td data-label="${escapeHtml(thActions)}" style="text-align:right;white-space:nowrap;">
             <div class="admin-inline-row" style="justify-content:flex-end;">
               <a class="button admin-compact-btn" href="/api/operations/portable-backups/${encodeURIComponent(b.name)}">${escapeHtml(t('admin.portable.downloadShort'))}</a>
-              <button type="button" class="button admin-compact-btn" data-portable-restore-file="${escapeHtml(b.name)}">${escapeHtml(t('admin.portable.restore'))}</button>
+              ${setup ? '' : `<button type="button" class="button admin-compact-btn" data-portable-restore-file="${escapeHtml(b.name)}">${escapeHtml(t('admin.portable.restore'))}</button>`}
               <button type="button" class="button button-danger admin-compact-btn" data-portable-delete="${escapeHtml(b.name)}">${escapeHtml(t('admin.portable.delete'))}</button>
             </div>
           </td>
@@ -416,8 +416,9 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
       </form>
   `;
 
-  const backupTabHtml = `
+  return `
     <div class="admin-layout-2col">
+      ${setup === 'restore' ? '' : `
       <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.portable.title'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.subtitle'))}</div>
@@ -436,7 +437,8 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
         </div>
       </div>
 
-      <div class="admin-card">
+      `}
+      ${setup === 'backup' ? '' : `<div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.portable.restoreTitle'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.restoreHint'))}</div>
         <form data-portable-restore>
@@ -465,7 +467,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
           </div>
           <div class="admin-actions-row">
             <label for="portable-restore-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.portable.pick'))}</label>
-            <input type="file" id="portable-restore-input" accept=".gz,application/gzip" style="display:none;">
+            <input type="file" id="portable-restore-input" accept=".gz,.enc,application/gzip" style="display:none;">
             <span id="portable-restore-name" class="muted"></span>
             <button type="button" id="portable-restore-check" class="button" disabled>${escapeHtml(t('admin.portable.check'))}</button>
             <button type="button" id="portable-restore-apply" class="button button-primary" disabled>${escapeHtml(t('admin.portable.restore'))}</button>
@@ -474,7 +476,8 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
         </form>
       </div>
 
-      <div class="admin-card admin-span-full" data-portable-store>
+      `}
+      ${setup === 'restore' ? '' : `<div class="admin-card admin-span-full" data-portable-store>
         <div class="admin-card-title">${escapeHtml(t('admin.portable.storedTitle'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.storedHint'))}</div>
         <div class="admin-toolbar">
@@ -496,17 +499,21 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
         ${portableRows ? `<div class="admin-table-scroll"><table class="admin-table admin-backups-table" style="width:100%;"><thead><tr><th>${escapeHtml(thFile)}</th><th>${escapeHtml(thSize)}</th><th style="text-align:right;">${escapeHtml(thActions)}</th></tr></thead><tbody>${portableRows}</tbody></table></div>` : `${renderEmptyState({ title: t('admin.portable.none'), compact: true })}`}
       </div>
 
-      <div class="admin-span-full">
+      `}
+      ${setup ? '' : `<div class="admin-span-full">
         ${renderCollapsibleAdminCard({
           id: 'legacy-backup',
           title: t('admin.update.legacyTitle'),
           subtitle: t('admin.update.legacyHint'),
           body: legacyBody
         })}
-      </div>
+      </div>`}
     </div>
   `;
+}
 
+export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operations = {}, csrfToken = '', inDocker = false, portable = { backups: [], schedule: { enabled: true, keep: 7 }, hasPassword: false } }) {
+  const backupTabHtml = renderBackupPanel(portable, csrfToken);
   const updatesTabHtml = `
     <div class="admin-layout-2col">
       ${inDocker ? `<div class="admin-card admin-span-full" data-docker-update-notice>${renderAlert('info', t('admin.update.dockerNotice'))}</div>` : ''}

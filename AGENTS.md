@@ -71,6 +71,10 @@ TTS player/voice selection and speech errors are shared by web and Android in `p
 
 ---
 
+## First-run setup
+
+The web-only admin wizard uses /admin/setup. For Windows build the per-user graphical installer from the repository root with `pwsh -File tools/build-setup.ps1` (release/setup/Setup.exe, .NET Framework compiler). CLI installers offer port and data directory on clean interactive installs. Keep unattended and Docker bootstrap compatible.
+
 ## Project Overview
 
 This repository is a self-hosted ebook library server.

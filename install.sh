@@ -39,11 +39,34 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
-setup_admin() {
+as_service_user() {
   if [ -n "$SERVICE_USER" ] && [ "$SERVICE_USER" != root ]; then
-    sudo --preserve-env=DATA_DIR,INPX_BOOTSTRAP_ADMIN_PASSWORD,SESSION_SECRET -u "$SERVICE_USER" -- "$(command -v node)" scripts/setup-admin.mjs
+    sudo --preserve-env=DATA_DIR,PORT,INPX_BOOTSTRAP_ADMIN_PASSWORD,SESSION_SECRET -u "$SERVICE_USER" -- "$@"
   else
-    node scripts/setup-admin.mjs
+    "$@"
+  fi
+}
+
+setup_admin() {
+  local node_bin
+  node_bin="$(command -v node)"
+  as_service_user "$node_bin" scripts/install-options.mjs
+  as_service_user "$node_bin" scripts/setup-admin.mjs
+  SERVER_PORT="$(as_service_user "$node_bin" --input-type=module -e "import './src/load-env.js'; console.log(process.env.PORT || 3000)" | tail -n 1)"
+}
+
+offer_start() {
+  if [ -t 0 ] && [ -z "${INPX_BOOTSTRAP_ADMIN_PASSWORD:-}" ]; then
+    if read -rp "Запустить сервер сейчас? [Y/n] " REPLY && [[ ! "$REPLY" =~ ^[NnНн] ]]; then
+      if [ "$KERNEL" = Linux ] && [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; then
+        systemctl start "$SERVICE_NAME"
+      else
+        as_service_user "$(command -v node)" scripts/server-control.js start
+      fi
+      if [ "$KERNEL" = Darwin ]; then
+        as_service_user open "http://localhost:$SERVER_PORT" || true
+      fi
+    fi
   fi
 }
 
@@ -211,12 +234,13 @@ install_macos() {
   info "     (или от пользователя с правами: node src/server-entry.js)"
   MAC_IP="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)"
   if [ -n "$MAC_IP" ]; then
-    info "  2. Браузер: http://${MAC_IP}:3000  или  http://localhost:3000"
+    info "  2. Браузер: http://${MAC_IP}:${SERVER_PORT}  или  http://localhost:${SERVER_PORT}"
   else
-    info "  2. Браузер: http://localhost:3000"
+    info "  2. Браузер: http://localhost:${SERVER_PORT}"
   fi
   info "  3. Войдите как admin. Введите свой пароль."
-  info "  4. Путь к библиотеке и .inpx — в админ-панели"
+  info "  4. Пройдите мастер настройки. Повторный запуск — в админке."
+  offer_start
   echo ""
 }
 
@@ -269,7 +293,7 @@ apt-get update -qq
 
 PACKAGES_TO_INSTALL=()
 
-for pkg in curl wget ca-certificates gnupg build-essential python3 unzip; do
+for pkg in curl wget ca-certificates gnupg build-essential python3 unzip lsof procps; do
   if ! dpkg -s "$pkg" &>/dev/null; then
     PACKAGES_TO_INSTALL+=("$pkg")
   fi
@@ -481,7 +505,8 @@ if has_cmd systemctl && [ -f "/etc/systemd/system/${SERVICE_NAME}.service" ]; th
 else
   info "       cd ${APP_DIR} && ./start.sh"
 fi
-info "  2. Откройте в браузере: http://$(hostname -I 2>/dev/null | awk '{print $1}' || echo 'IP-адрес'):3000"
+info "  2. Откройте в браузере: http://$(hostname -I 2>/dev/null | awk '{print $1}' || echo 'IP-адрес'):${SERVER_PORT}"
 info "  3. Войдите как admin. Введите свой пароль."
-info "  4. Укажите путь к библиотеке и .inpx в админ-панели"
+info "  4. Пройдите мастер настройки. Повторный запуск — в админке."
+offer_start
 echo ""

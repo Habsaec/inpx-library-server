@@ -1,3 +1,4 @@
+import { isSetupForm } from './form-result.js';
 import { t, tp, translateKnownErrorMessage } from '../../i18n.js';
 import { requireAdminWeb, invalidateSessionUserCache } from '../../middleware/auth.js';
 import { logSystemEvent } from '../../services/system-events.js';
@@ -57,26 +58,30 @@ function userErrorField(message) {
 
 export function registerAdminUsersRoutes(app) {
   app.post('/admin/users/create', requireAdminWeb, (req, res) => {
+    const invalid = (field, message) => isSetupForm(req)
+      ? res.status(400).json({ ok: false, flash: message })
+      : usersFieldRedirect(res, field, message);
     try {
       const username = readAdminAccountUsername(req.body);
       const password = String(req.body.newPassword || req.body.password || '');
       const role = req.body.role === 'admin' ? 'admin' : 'user';
       if (!username) {
-        return usersFieldRedirect(res, 'username', t('admin.users.flashNeedCredentials'));
+        return invalid('username', t('admin.users.flashNeedCredentials'));
       }
       if (!password) {
-        return usersFieldRedirect(res, 'password', t('admin.users.flashNeedCredentials'));
+        return invalid('password', t('admin.users.flashNeedCredentials'));
       }
       if (getUserByUsername(username)) {
-        return usersFieldRedirect(res, 'username', tp('admin.users.flashExists', { username }));
+        return invalid('username', tp('admin.users.flashExists', { username }));
       }
       upsertUser({ username, password, role });
       logSystemEvent('info', 'auth', 'user created', { actor: req.user.username, username, role });
+      if (isSetupForm(req)) return res.json({ ok: true, flash: tp('admin.users.flashSaved', { username }) });
       res.redirect(`/admin/users?selected=${encodeURIComponent(username)}&flash=${encodeURIComponent(tp('admin.users.flashSaved', { username }))}`);
     } catch (error) {
       const message = translateKnownErrorMessage(error.message);
       const field = userErrorField(error.message);
-      if (field) return usersFieldRedirect(res, field, message);
+      if (field || isSetupForm(req)) return invalid(field, message);
       res.redirect('/admin/users?flash=' + encodeURIComponent(message));
     }
   });

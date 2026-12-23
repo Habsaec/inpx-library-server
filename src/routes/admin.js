@@ -1,3 +1,4 @@
+import { registerSetupRoutes } from './admin/setup.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -117,6 +118,8 @@ export function registerAdminRoutes(app, deps) {
     }
   } = deps;
 
+  registerSetupRoutes(app, deps, buildRegistrationInviteUrl);
+
   // --- Settings (web form POSTs) ---
 
   app.post('/admin/settings/registration', requireAdminWeb, (req, res) => {
@@ -231,6 +234,7 @@ export function registerAdminRoutes(app, deps) {
       logSystemEvent('info', 'admin', 'scan schedule updated', {
         admin: req.user.username, mode, hours, time, dow, full
       });
+      if (req.body.setup === '1') return res.redirect(303, '/admin/setup');
       res.redirect('/admin/sources?flash=' + encodeURIComponent(t('admin.schedule.flashSaved') || 'Schedule saved') + '#automation');
     } catch (error) {
       res.redirect('/admin/sources?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)) + '#automation');

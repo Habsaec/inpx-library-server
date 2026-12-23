@@ -1,3 +1,4 @@
+import { getMeta } from '../db.js';
 /**
  * OIDC routes: /auth/oidc/start, /auth/oidc/callback
  */
@@ -112,7 +113,7 @@ export function registerOidcRoutes(app) {
         username: user.username,
         role: user.role
       });
-      return res.redirect(safeOidcReturnTo(flow.returnTo));
+      return res.redirect(user.role === 'admin' && getMeta('admin_setup_pending') === '1' ? '/admin/setup' : safeOidcReturnTo(flow.returnTo));
     } catch (err) {
       clearFlow();
       const code = mapOidcError(err);

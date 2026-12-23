@@ -23,12 +23,9 @@ import {
 } from '../../telegram-bot-defaults.js';
 import { renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
 
-export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordResetEnabled = false, publicBaseUrl = '', flash = '', csrfToken = '' }) {
+export function renderSmtpForm(smtp, csrfToken) {
   const hasSavedPassword = Boolean(smtp.hasPassword || smtp.pass);
-  const content = `
-    ${flash ? renderAlert('success', flash) : ''}
-    <p class="admin-page-intro">${escapeHtml(t('admin.smtp.intro'))}</p>
-    <div class="admin-layout-2col">
+  return `
       <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.smtp.cardTitle'))}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.smtp.cardSubtitle'))}</div>
@@ -78,45 +75,13 @@ export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordR
           </div>
         </form>
       </div>
-
-      <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.smtp.passwordResetTitle'))}</div>
-        <div class="admin-card-subtitle">${escapeHtml(t('admin.smtp.passwordResetHint'))}</div>
-        <form method="POST" action="/admin/settings/password-reset" data-track-dirty>
-          ${csrfHiddenField(csrfToken)}
-          <div class="admin-field-group">
-            <div class="admin-checkbox-row">
-              <label class="admin-checkbox-label" for="admin-password-reset-enabled">
-                <input type="hidden" name="enabled" value="0">
-                <input id="admin-password-reset-enabled" type="checkbox" name="enabled" value="1" ${passwordResetEnabled ? 'checked' : ''}>
-                <span>${escapeHtml(t('admin.smtp.passwordResetEnabled'))}</span>
-              </label>
-            </div>
-          </div>
-          <div class="admin-field-group">
-            <label for="admin-publicBaseUrl">${escapeHtml(t('admin.smtp.publicBaseUrl'))}</label>
-            <input id="admin-publicBaseUrl" type="url" name="publicBaseUrl" value="${escapeHtml(publicBaseUrl || '')}" placeholder="https://books.example.com" autocomplete="off">
-            <span class="admin-field-hint">${escapeHtml(t('admin.smtp.publicBaseUrlHint'))}</span>
-          </div>
-          <div class="admin-actions-row">
-            <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
-          </div>
-        </form>
-      </div>
-    </div>`;
-  return pageShell({ title: t('admin.smtp.title'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.smtp.title') }], mode: 'admin', currentPath: '/admin/smtp', csrfToken });
+  `;
 }
 
-export function renderAdminTelegram({ user, stats, indexStatus, tg = {}, botRunning = false, flash = '', csrfToken = '' }) {
+export function renderTelegramConnection(tg, botRunning) {
   const statusLabel = botRunning ? escapeHtml(t('admin.telegram.statusRunning')) : escapeHtml(t('admin.telegram.statusStopped'));
   const tokenSaved = Boolean(tg.token);
-  const profileDescription = tg.profileDescription || TELEGRAM_DEFAULT_PROFILE_DESCRIPTION;
-  const profileShortDescription = tg.profileShortDescription || TELEGRAM_DEFAULT_PROFILE_SHORT;
-  const welcomeMessage = tg.welcomeMessage || TELEGRAM_DEFAULT_WELCOME;
-  const newBooksAnnounceTemplate = tg.newBooksAnnounceTemplate || TELEGRAM_DEFAULT_NEW_BOOKS_ANNOUNCE;
-  const announceChatCount = Number(tg.announceChatCount) || 0;
-
-  const connectionPanel = `
+  return `
     <div class="admin-layout-2col">
       <div class="admin-card">
         <div class="admin-card-title">${escapeHtml(t('admin.telegram.connectionTitle'))}</div>
@@ -163,7 +128,51 @@ export function renderAdminTelegram({ user, stats, indexStatus, tg = {}, botRunn
         </div>
       </div>
     </div>`;
+}
 
+export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordResetEnabled = false, publicBaseUrl = '', flash = '', csrfToken = '' }) {
+  const content = `
+    ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.smtp.intro'))}</p>
+    <div class="admin-layout-2col">
+      ${renderSmtpForm(smtp, csrfToken)}
+
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.smtp.passwordResetTitle'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(t('admin.smtp.passwordResetHint'))}</div>
+        <form method="POST" action="/admin/settings/password-reset" data-track-dirty>
+          ${csrfHiddenField(csrfToken)}
+          <div class="admin-field-group">
+            <div class="admin-checkbox-row">
+              <label class="admin-checkbox-label" for="admin-password-reset-enabled">
+                <input type="hidden" name="enabled" value="0">
+                <input id="admin-password-reset-enabled" type="checkbox" name="enabled" value="1" ${passwordResetEnabled ? 'checked' : ''}>
+                <span>${escapeHtml(t('admin.smtp.passwordResetEnabled'))}</span>
+              </label>
+            </div>
+          </div>
+          <div class="admin-field-group">
+            <label for="admin-publicBaseUrl">${escapeHtml(t('admin.smtp.publicBaseUrl'))}</label>
+            <input id="admin-publicBaseUrl" type="url" name="publicBaseUrl" value="${escapeHtml(publicBaseUrl || '')}" placeholder="https://books.example.com" autocomplete="off">
+            <span class="admin-field-hint">${escapeHtml(t('admin.smtp.publicBaseUrlHint'))}</span>
+          </div>
+          <div class="admin-actions-row">
+            <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
+          </div>
+        </form>
+      </div>
+    </div>`;
+  return pageShell({ title: t('admin.smtp.title'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.smtp.title') }], mode: 'admin', currentPath: '/admin/smtp', csrfToken });
+}
+
+export function renderAdminTelegram({ user, stats, indexStatus, tg = {}, botRunning = false, flash = '', csrfToken = '' }) {
+  const profileDescription = tg.profileDescription || TELEGRAM_DEFAULT_PROFILE_DESCRIPTION;
+  const profileShortDescription = tg.profileShortDescription || TELEGRAM_DEFAULT_PROFILE_SHORT;
+  const welcomeMessage = tg.welcomeMessage || TELEGRAM_DEFAULT_WELCOME;
+  const newBooksAnnounceTemplate = tg.newBooksAnnounceTemplate || TELEGRAM_DEFAULT_NEW_BOOKS_ANNOUNCE;
+  const announceChatCount = Number(tg.announceChatCount) || 0;
+
+  const connectionPanel = renderTelegramConnection(tg, botRunning);
   const templatesPanel = `
     <div class="admin-layout-2col">
       <div class="admin-card">

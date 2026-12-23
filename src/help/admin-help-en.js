@@ -30,7 +30,7 @@ export const ADMIN_HELP_CONTENT_EN = {
       title: 'Getting started',
       navTitle: 'Getting started',
       summary: 'A quick, plain-language guide to setting up your library. Most settings already work out of the box — just follow the three steps below.',
-      leadNote: 'You do not need to configure every section on day one. Come back to the other pages only when you want a specific feature.',
+      leadNote: 'The setup wizard opens on the first administrator sign-in for a new library. Reopen it from the admin sidebar to restore a backup, choose Quick or Guided mode, or resume a saved step. Change passwords and create users in either mode. Guided mode also includes filters, delivery and reading apps. Save each section separately.',
       illustrationCaption: 'The admin panel layout: all sections are listed in the left sidebar, with the library overview on the right.',
       illustrationAlt: 'Screenshot of the INPX Library Server admin panel showing the left section navigation menu and the library status overview.',
       subsections: [

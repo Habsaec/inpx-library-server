@@ -1,3 +1,4 @@
+import { isSetupForm } from './admin/form-result.js';
 /**
  * Маршруты аутентификации: login, logout, register, profile.
  */
@@ -12,7 +13,7 @@ import { DUMMY_PASSWORD_HASH } from '../constants.js';
 import { getIndexStatus } from '../inpx.js';
 import { getUserContentLangs, setUserContentLangs, normalizeContentLangList, listEnabledContentLangs, effectiveContentLangs } from '../user-content-langs.js';
 import {
-  getUserByUsername, getSetting, createUser, changePassword,
+  getUserByUsername, getMeta, getSetting, createUser, changePassword,
   setEreaderEmail, getEreaderEmail, setUserAccountEmail, getUserStats, getReadingTimeSummary,
   getUserBrowseViewPrefs, setUserBrowseViewPrefs,
   getUserYearReview, decryptValue,
@@ -238,7 +239,7 @@ export function registerAuthRoutes(app, deps) {
     recordUserLogin(user.username, 'web');
     logSystemEvent('info', 'auth', 'login successful', { client: getClientKey(req), username: user.username, role: user.role });
     res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
-    res.redirect('/');
+    res.redirect(freshUser.role === 'admin' && getMeta('admin_setup_pending') === '1' ? '/admin/setup' : '/');
   });
 
   app.post('/admin/login', (req, res) => {
@@ -269,7 +270,7 @@ export function registerAuthRoutes(app, deps) {
     recordUserLogin(user.username, 'admin');
     logSystemEvent('info', 'auth', 'admin login successful', { client: getClientKey(req), username: user.username, role: user.role });
     res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
-    res.redirect('/admin');
+    res.redirect(getMeta('admin_setup_pending') === '1' ? '/admin/setup' : '/admin');
   });
 
   app.post('/logout', (req, res) => {
@@ -450,21 +451,28 @@ export function registerAuthRoutes(app, deps) {
     res.redirect(302, `/profile/settings?${qs.toString()}`);
   });
 
+  function accountResult(req, res, flash, status = 200, csrfToken = req.csrfToken || '', user = req.user) {
+    if (isSetupForm(req)) {
+      return res.set('Cache-Control', 'no-store').status(status).json({ ok: status === 200, flash, csrfToken });
+    }
+    return res.status(status).send(renderSettingsPage(req, flash, csrfToken, 'account', user));
+  }
+
   app.post('/profile/email', requireWebAuth, (req, res) => {
     const rawEmail = String(req.body.ereaderEmail || '').trim();
     if (rawEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(rawEmail)) {
-      return res.status(400).send(renderSettingsPage(req, t('profile.invalidEmail'), req.csrfToken || '', 'account'));
+      return accountResult(req, res, t('profile.invalidEmail'), 400);
     }
     const fullUser = getUserByUsername(req.user.username);
     if (!isEreaderEmailAllowedForUser(fullUser)) {
-      return res.status(403).send(renderSettingsPage(req, t('profile.ereaderEmail.accessDenied'), req.csrfToken || '', 'account'));
+      return accountResult(req, res, t('profile.ereaderEmail.accessDenied'), 403);
     }
     try {
       setEreaderEmail(req.user.username, rawEmail);
-      res.send(renderSettingsPage(req, t('profile.emailSaved'), req.csrfToken || '', 'account'));
+      accountResult(req, res, t('profile.emailSaved'));
     } catch (error) {
       const status = /^(Invalid email|Email already in use)$/.test(error.message) ? 400 : 500;
-      res.status(status).send(renderSettingsPage(req, translateKnownErrorMessage(error.message), req.csrfToken || '', 'account'));
+      accountResult(req, res, translateKnownErrorMessage(error.message), status);
     }
   });
 
@@ -481,12 +489,12 @@ export function registerAuthRoutes(app, deps) {
   app.post('/profile/kosync-password', requireWebAuth, (req, res) => {
     const password = createKosyncPassword(req.user.username);
     logSystemEvent('info', 'auth', 'kosync password created', { username: req.user.username });
-    res.send(renderSettingsPage(req, tp('profile.kosync.created', { password }), req.csrfToken || '', 'account'));
+    accountResult(req, res, tp('profile.kosync.created', { password }));
   });
 
   app.post('/profile/kosync-password/revoke', requireWebAuth, (req, res) => {
     revokeKosyncPassword(req.user.username);
-    res.send(renderSettingsPage(req, t('profile.kosync.revoked'), req.csrfToken || '', 'account'));
+    accountResult(req, res, t('profile.kosync.revoked'));
   });
 
   app.post('/profile/content-langs', requireWebAuth, (req, res) => {
@@ -579,7 +587,7 @@ export function registerAuthRoutes(app, deps) {
 
   app.post('/profile/password', requireWebAuth, (req, res) => {
     const { currentPassword, newPassword, confirmPassword } = req.body;
-    const renderErr = (msg) => res.status(400).send(renderSettingsPage(req, msg, req.csrfToken || '', 'account'));
+    const renderErr = (msg) => accountResult(req, res, msg, 400);
 
     const fullUser = getUserByUsername(req.user.username);
     const hasLocal = Number(fullUser?.hasLocalPassword ?? 1) !== 0;
@@ -599,7 +607,7 @@ export function registerAuthRoutes(app, deps) {
       logSystemEvent('info', 'auth', 'password changed', { username: req.user.username });
       const okMsg = hasLocal ? t('profile.passwordChanged') : t('profile.passwordSet');
       const nextCsrf = csrfTokenForSession(freshUser.username, freshUser.sessionGen || 0);
-      res.send(renderSettingsPage(req, okMsg, nextCsrf, 'account', freshUser));
+      accountResult(req, res, okMsg, 200, nextCsrf, freshUser);
     } catch (error) {
       return renderErr(translateKnownErrorMessage(error.message));
     }

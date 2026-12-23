@@ -10,7 +10,7 @@ import {
   initDb,
   db,
   createUser,
-  setSetting,
+  setSetting, getMeta, deleteMeta,
   createPasswordResetToken,
   changePassword
 } from '../src/db.js';
@@ -60,6 +60,16 @@ test('auth and profile routes render templates and process forms', async (t) => 
     assert.ok(body.length > 150, `${p}: page looks empty`);
     assert.doesNotMatch(body, /Cannot read propert|is not a function|SQLITE_/i, `${p}: leaked internals`);
   }
+
+  assert.equal(getMeta('admin_setup_pending'), '1');
+  const admin = { username: 'admin', password: 'AdminPass123!' };
+  for (const login of ['/login', '/admin/login']) {
+    assert.equal((await postForm(login, admin)).headers.get('location'), '/admin/setup');
+  }
+  deleteMeta('admin_setup_pending');
+  initDb();
+  assert.equal((await postForm('/login', admin)).headers.get('location'), '/');
+  assert.equal((await postForm('/admin/login', admin)).headers.get('location'), '/admin');
 
   // Login POST: invalid, blocked, valid
   assert.equal((await postForm('/login', { username: 'alice', password: 'wrong' })).status, 401);

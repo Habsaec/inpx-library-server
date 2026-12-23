@@ -1445,6 +1445,7 @@ function updateProjectedBookSql(id, oldId = id) {
 }
 
 export function initDb() {
+  const newLibrary = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").get();
   db.exec(`
     CREATE TABLE IF NOT EXISTS books (
       id TEXT PRIMARY KEY,
@@ -1988,6 +1989,7 @@ WHERE rp.progress >= 99
   scheduleBootFtsRecoveryIfNeeded();
 
   seedDefaultAdmin();
+  if (newLibrary) setMeta('admin_setup_pending', '1');
   migrateInpxToSources();
 }
 

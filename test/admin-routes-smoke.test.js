@@ -82,7 +82,7 @@ test('admin pages render on a minimal install', async (t) => {
     gracefulExit: noop,
     setAllowAnonymousDownload: noop,
     setSiteName: noop,
-    restartTelegramBot: noop,
+    restartTelegramBot: async () => {},
     isTelegramBotRunning: () => false,
     testAnnounceNewBooksInTelegram: async () => ({}),
     syncTelegramBotProfilePhoto: async () => ({}),
@@ -97,6 +97,94 @@ test('admin pages render on a minimal install', async (t) => {
   });
   t.after(() => { server.close(); stopQueryWorker(); });
   const base = `http://127.0.0.1:${server.address().port}`;
+
+  const setupPage = async step => {
+    const res = await fetch(base + '/admin/setup');
+    const page = await res.text();
+    assert.equal(res.status, 200, page.slice(0, 400));
+    assert.ok(page.includes('data-setup="' + step + '"'), step);
+    return page;
+  };
+  const advance = async (step, values = {}) => {
+    const res = await fetch(base + '/admin/setup', {
+      method: 'POST', redirect: 'manual', body: new URLSearchParams({ step, action:'next', ...values })
+    });
+    assert.equal(res.status, 303);
+    return res.headers.get('location');
+  };
+  await setupPage('welcome');
+  await advance('welcome', { mode: 'full', start: 'restore' });
+  assert.match(await setupPage('restore'), /data-portable-restore/);
+  await advance('restore');
+  assert.match(await setupPage('library'), /action="\/profile\/password"/);
+  const inline = async (path, values, status = 200) => {
+    const res = await fetch(base + path, {
+      method: 'POST', redirect: 'manual', headers: { 'X-Setup-Form': '1' }, body: new URLSearchParams(values)
+    });
+    assert.equal(res.status, status, path);
+    assert.equal((await res.json()).ok, status === 200);
+  };
+  await advance('library', { name: 'Home', locale: 'ru' });
+  assert.equal(getSetting('site_name'), 'Home');
+  await advance('library', { name: 'Stale', locale: 'en' });
+  assert.equal(getSetting('site_name'), 'Home');
+  assert.match(await setupPage('sources'), /data-setup-picker/);
+  const folders = path => fetch(base + '/admin/setup/folders', {method:'POST', body:new URLSearchParams({path})});
+  assert.equal((await folders('../')).status, 400);
+  assert.equal((await folders(process.env.DATA_DIR)).status, 200);
+  await advance('sources');
+  assert.match(await setupPage('catalog'), /data-scan-schedule-form/);
+  setSetting('fantlab_enabled', '1');
+  const filters = { filtersOnly: '1' };
+  const catalog = await setupPage('catalog');
+  for (const key of ['listedLanguages', 'listedGenres']) {
+    filters[key] = catalog.match(new RegExp('name="' + key + '" value="([^"]*)"'))?.[1] || '';
+  }
+  await inline('/admin/content', { ...filters, listedGenres: 'stale' }, 400);
+  await inline('/admin/content', filters);
+  assert.equal(getSetting('fantlab_enabled'), '1');
+  setSetting('fantlab_enabled', '0');
+  await advance('catalog');
+  assert.match(await setupPage('access'), /action="\/admin\/users\/create"/);
+  const account = { username: 'wizarduser', password: 'TestPass123!', role: 'user' };
+  await inline('/admin/users/create', account);
+  await inline('/admin/users/create', account, 400);
+  await advance('access', {access:'family'});
+  assert.equal(getSetting('allow_registration'), '1');
+  assert.ok(getSetting('registration_invite_token'));
+  assert.equal(getSetting('allow_anonymous_download'), '0');
+  const extras = await setupPage('extras');
+  assert.match(extras, /data-app-pair-autoload="0"/);
+  for (const path of ['/admin/smtp', '/admin/telegram', '/profile/email', '/profile/kosync-password']) {
+    assert.ok(extras.includes('action="' + path + '"'), path);
+  }
+  setSetting('telegram_welcome_message', 'Keep this greeting');
+  await inline('/admin/telegram', { connectionOnly: '1' });
+  assert.equal(getSetting('telegram_welcome_message'), 'Keep this greeting');
+  await inline('/admin/telegram', { connectionOnly: '1', test: '1' }, 400);
+  await inline('/admin/smtp', { host: 'smtp.example.org', port: '587' });
+  await advance('extras');
+  assert.match(await setupPage('backup'), /data-portable-store/);
+  await advance('backup', { action: 'pause' });
+  assert.equal(getMeta('admin_setup_pending'), '0');
+  await setupPage('backup');
+  await advance('backup');
+  assert.match(await setupPage('summary'), /data-setup-invite/);
+  assert.equal(await advance('summary', {action:'finish',target:'app'}), '/profile/settings');
+  await setupPage('welcome');
+  await advance('welcome');
+  await advance('library', {name:'Home', locale:'ru'});
+  await advance('sources');
+  await setupPage('access');
+  await advance('access', {access:'keep'});
+  assert.equal(getSetting('allow_registration'), '1');
+  await setupPage('backup');
+  await advance('backup');
+  assert.equal(await advance('summary', {action:'finish',target:'home'}), '/');
+  setSetting('registration_invite_token', '');
+  setSetting('allow_registration', '0');
+  setSetting('site_name', '');
+  setSetting('default_locale', 'auto');
 
   const rebuild = () => fetch(base + '/api/operations/fts-rebuild', { method: 'POST' });
   const held = claimFtsRebuild();

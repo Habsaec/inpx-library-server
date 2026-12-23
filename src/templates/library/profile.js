@@ -597,6 +597,53 @@ function renderHomeLayoutForm(layout, csrfToken) {
       </div>`;
 }
 
+export function renderPasswordForm(hasLocalPassword, csrfToken) {
+  return `
+  <div class="muted" style="margin:4px 0 8px;font-size:12px;">${escapeHtml(hasLocalPassword ? t('profile.passwordRules') : t('profile.setPasswordHint'))}</div>
+  <form method="post" action="/profile/password" class="vertical-form">
+    ${csrfHiddenField(csrfToken)}
+    ${hasLocalPassword
+      ? `<div><input type="password" name="currentPassword" placeholder="${escapeHtml(t('profile.currentPassword'))}" autocomplete="current-password" required></div>`
+      : ''}
+    <div><input type="password" name="newPassword" placeholder="${escapeHtml(t('profile.newPassword'))}" autocomplete="new-password" required></div>
+    <div><input type="password" name="confirmPassword" placeholder="${escapeHtml(t('profile.confirmPassword'))}" autocomplete="new-password" required></div>
+    <div class="actions"><button type="submit" class="button-primary">${escapeHtml(hasLocalPassword ? t('profile.changeBtn') : t('profile.setPasswordBtn'))}</button></div>
+  </form>
+  `;
+}
+
+export function renderEreaderForm(ereaderEmailAllowed, ereaderEmail, csrfToken) {
+  return `
+  ${ereaderEmailAllowed
+    ? `<form method="post" action="/profile/email" class="vertical-form" style="margin-top:8px;">
+         ${csrfHiddenField(csrfToken)}
+         <div><input type="email" name="ereaderEmail" value="${escapeHtml(ereaderEmail)}" placeholder="kindle@kindle.com"></div>
+         <div class="actions"><button type="submit" class="button-primary">${escapeHtml(t('profile.save'))}</button></div>
+       </form>`
+    : `<p class="muted" style="margin:4px 0 0;font-size:12px;">${escapeHtml(t('profile.ereaderEmail.accessDenied'))}</p>`}
+  `;
+}
+
+export function renderKosyncForm(user, kosyncUrl, kosyncHasPassword, csrfToken) {
+  return `
+  <p class="muted" style="margin:4px 0 8px;font-size:12px;">${escapeHtml(t('profile.kosync.hint'))}</p>
+  <p style="margin:0 0 4px;">${escapeHtml(t('profile.kosync.url'))}: <code>${escapeHtml(kosyncUrl)}</code></p>
+  <p style="margin:0 0 8px;">${escapeHtml(t('profile.kosync.username'))}: <code>${escapeHtml(user.username)}</code> · <span class="muted">${escapeHtml(t(kosyncHasPassword ? 'profile.kosync.status.on' : 'profile.kosync.status.off'))}</span></p>
+  <div class="actions">
+    <form method="post" action="/profile/kosync-password" class="admin-inline-form">
+      ${csrfHiddenField(csrfToken)}
+      <button type="submit" class="button-primary">${escapeHtml(t(kosyncHasPassword ? 'profile.kosync.reset' : 'profile.kosync.create'))}</button>
+    </form>
+    ${kosyncHasPassword
+      ? `<form method="post" action="/profile/kosync-password/revoke" class="admin-inline-form" data-confirm="${escapeHtml(t('profile.kosync.revokeConfirm'))}">
+           ${csrfHiddenField(csrfToken)}
+           <button type="submit" class="button-danger">${escapeHtml(t('profile.kosync.revoke'))}</button>
+         </form>`
+      : ''}
+  </div>
+  `;
+}
+
 export function renderProfileSettings({
   user, stats, indexStatus, userStats,
   ereaderEmail = '', accountEmail = '', telegramId = '', telegramLinkedAt = '',
@@ -671,48 +718,19 @@ export function renderProfileSettings({
       <div class="table-row table-row-stack profile-form-row">
         <div>
           <strong>${escapeHtml(t('profile.kosync.title'))}</strong>
-          <p class="muted" style="margin:4px 0 8px;font-size:12px;">${escapeHtml(t('profile.kosync.hint'))}</p>
-          <p style="margin:0 0 4px;">${escapeHtml(t('profile.kosync.url'))}: <code>${escapeHtml(kosyncUrl)}</code></p>
-          <p style="margin:0 0 8px;">${escapeHtml(t('profile.kosync.username'))}: <code>${escapeHtml(user.username)}</code> · <span class="muted">${escapeHtml(t(kosyncHasPassword ? 'profile.kosync.status.on' : 'profile.kosync.status.off'))}</span></p>
-          <div class="actions">
-            <form method="post" action="/profile/kosync-password" class="admin-inline-form">
-              ${csrfHiddenField(csrfToken)}
-              <button type="submit" class="button-primary">${escapeHtml(t(kosyncHasPassword ? 'profile.kosync.reset' : 'profile.kosync.create'))}</button>
-            </form>
-            ${kosyncHasPassword
-              ? `<form method="post" action="/profile/kosync-password/revoke" class="admin-inline-form" data-confirm="${escapeHtml(t('profile.kosync.revokeConfirm'))}">
-                   ${csrfHiddenField(csrfToken)}
-                   <button type="submit" class="button-danger">${escapeHtml(t('profile.kosync.revoke'))}</button>
-                 </form>`
-              : ''}
-          </div>
+          ${renderKosyncForm(user, kosyncUrl, kosyncHasPassword, csrfToken)}
         </div>
       </div>
       <div class="table-row table-row-stack profile-form-row">
         <div>
           <strong>${escapeHtml(t('profile.ereaderEmail'))}</strong>
-          ${ereaderEmailAllowed
-            ? `<form method="post" action="/profile/email" class="vertical-form" style="margin-top:8px;">
-                 ${csrfHiddenField(csrfToken)}
-                 <div><input type="email" name="ereaderEmail" value="${escapeHtml(ereaderEmail)}" placeholder="kindle@kindle.com"></div>
-                 <div class="actions"><button type="submit" class="button-primary">${escapeHtml(t('profile.save'))}</button></div>
-               </form>`
-            : `<p class="muted" style="margin:4px 0 0;font-size:12px;">${escapeHtml(t('profile.ereaderEmail.accessDenied'))}</p>`}
+          ${renderEreaderForm(ereaderEmailAllowed, ereaderEmail, csrfToken)}
         </div>
       </div>
       <div class="table-row table-row-stack profile-form-row">
         <div>
           <strong>${escapeHtml(hasLocalPassword ? t('profile.changePassword') : t('profile.setPassword'))}</strong>
-          <div class="muted" style="margin:4px 0 8px;font-size:12px;">${escapeHtml(hasLocalPassword ? t('profile.passwordRules') : t('profile.setPasswordHint'))}</div>
-          <form method="post" action="/profile/password" class="vertical-form">
-            ${csrfHiddenField(csrfToken)}
-            ${hasLocalPassword
-              ? `<div><input type="password" name="currentPassword" placeholder="${escapeHtml(t('profile.currentPassword'))}" autocomplete="current-password" required></div>`
-              : ''}
-            <div><input type="password" name="newPassword" placeholder="${escapeHtml(t('profile.newPassword'))}" autocomplete="new-password" required></div>
-            <div><input type="password" name="confirmPassword" placeholder="${escapeHtml(t('profile.confirmPassword'))}" autocomplete="new-password" required></div>
-            <div class="actions"><button type="submit" class="button-primary">${escapeHtml(hasLocalPassword ? t('profile.changeBtn') : t('profile.setPasswordBtn'))}</button></div>
-          </form>
+          ${renderPasswordForm(hasLocalPassword, csrfToken)}
         </div>
       </div>
     </div>`;

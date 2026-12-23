@@ -1540,9 +1540,8 @@ function attachCatalogFilters() {
 function attachThemeToggle() {
   const root = document.documentElement;
   const buttons = [...document.querySelectorAll('[data-theme-toggle]')];
-  if (!buttons.length) {
-    return;
-  }
+  const setupTheme = document.getElementById('setup-theme');
+  if (!buttons.length && !setupTheme) return;
 
   const readPreference = () => {
     try {
@@ -1564,6 +1563,7 @@ function attachThemeToggle() {
 
   const render = () => {
     const pref = readPreference();
+    if (setupTheme) setupTheme.value = pref;
     const label = `${uiT(LABEL[pref])}. ${uiT('app.themeToggleHint')}`;
     for (const button of document.querySelectorAll('[data-theme-toggle]')) {
       const labelNode = button.querySelector('[data-theme-toggle-label]');
@@ -1601,19 +1601,18 @@ function attachThemeToggle() {
     }
   }
 
-  for (const button of buttons) {
-    button.addEventListener('click', () => {
-      const next = NEXT[readPreference()];
-      try {
-        if (next === 'system') localStorage.removeItem('theme-preference');
-        else localStorage.setItem('theme-preference', next);
-      } catch {
-        console.error('Could not persist theme preference');
-      }
-      root.dataset.theme = resolve(next);
-      render();
-    });
-  }
+  const chooseTheme = (next) => {
+    try {
+      if (next === 'system') localStorage.removeItem('theme-preference');
+      else localStorage.setItem('theme-preference', next);
+    } catch {
+      console.error('Could not persist theme preference');
+    }
+    root.dataset.theme = resolve(next);
+    render();
+  };
+  setupTheme?.addEventListener('change', () => chooseTheme(setupTheme.value));
+  for (const button of buttons) button.addEventListener('click', () => chooseTheme(NEXT[readPreference()]));
 }
 
 const _downloadMenuCloseTimers = new WeakMap();

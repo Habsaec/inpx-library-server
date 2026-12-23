@@ -5,7 +5,8 @@ echo.
 
 :: --- Bundled Node.js (always prefer runtime over system Node 22+) ---
 set "NODE_EXE=node"
-set "NPM_CMD=npm"
+set "NPM_CMD=npm.cmd"
+for %%N in (npm.cmd) do if not "%%~$PATH:N"=="" set "NPM_CMD=%%~$PATH:N"
 if exist "%~dp0runtime\node.exe" (
   set "NODE_EXE=%~dp0runtime\node.exe"
   set "PATH=%~dp0runtime;%PATH%"
@@ -75,6 +76,7 @@ echo.
 echo   Stop:    stop-server.cmd
 echo   Restart: restart-server.cmd
 echo  ======================================
+if /i "%~1"=="--background" exit /b 0
 start "" "http://localhost:%SERVER_PORT%"
 goto :end
 

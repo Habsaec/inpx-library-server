@@ -11,6 +11,7 @@ import { renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from
 
 export function renderAdminContent({
   user,
+  filtersOnly = false,
   stats,
   indexStatus,
   languages = [],
@@ -179,65 +180,7 @@ export function renderAdminContent({
     </div>
   `;
 
-  const catalogTabHtml = `
-    <div class="admin-card admin-card--form">
-      <div class="admin-card-title">${escapeHtml(t('admin.defaultLocale'))}</div>
-      <div class="admin-card-subtitle">${escapeHtml(t('admin.defaultLocaleHint'))}</div>
-      <form action="/admin/settings/site-name" method="post" data-track-dirty>
-        ${csrfHiddenField(csrfToken)}
-        <input type="hidden" name="redirectTo" value="/admin/content">
-        <div class="admin-toolbar">
-          <div class="admin-toolbar-group">
-            <label for="admin-default-locale" class="visually-hidden">${escapeHtml(t('admin.defaultLocale'))}</label>
-            <select id="admin-default-locale" name="defaultLocale" style="max-width:280px">
-              <option value="auto" ${defaultLocale === 'auto' || (defaultLocale !== 'ru' && defaultLocale !== 'en') ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleAuto'))}</option>
-              <option value="ru" ${defaultLocale === 'ru' ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleRu'))}</option>
-              <option value="en" ${defaultLocale === 'en' ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleEn'))}</option>
-            </select>
-            <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
-          </div>
-        </div>
-      </form>
-    </div>
-
-    <form method="POST" action="/admin/content" class="admin-form-stack">
-      ${csrfHiddenField(csrfToken)}
-      <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.content.visibilityTitle'))}</div>
-        <div class="admin-card-subtitle">${escapeHtml(tp('admin.content.statsDesc', { langTotal: languages.length, langExcluded: langExcludedCount, genreTotal: genres.length, genreExcluded: genreExcludedCount }))}</div>
-        <div class="admin-form-grid admin-form-grid--align-start">
-          <div class="admin-field-group">
-            <div class="admin-subsection-title">${escapeHtml(t('admin.content.deletedSection'))}</div>
-            <span class="admin-field-hint">${escapeHtml(t('admin.content.deletedHint'))}</span>
-            <label class="admin-checkbox-label" style="align-items:flex-start;">
-              <input type="checkbox" name="show_deleted_books" value="1" ${showDeletedBooks ? 'checked' : ''}>
-              <span>
-                <strong>${escapeHtml(t('admin.content.deletedToggle'))}</strong>
-                <span class="admin-field-hint" style="display:block;">${escapeHtml(t('admin.content.deletedToggleHint'))}</span>
-              </span>
-            </label>
-          </div>
-          <div class="admin-field-group">
-            <div class="admin-subsection-title">${escapeHtml(t('admin.content.fantlabSection'))}</div>
-            <span class="admin-field-hint">${escapeHtml(t('admin.content.fantlabHint'))}</span>
-            <label class="admin-checkbox-label" style="align-items:flex-start;">
-              <input type="checkbox" name="fantlab_enabled" value="1" ${fantlabEnabled ? 'checked' : ''}>
-              <span>
-                <strong>${escapeHtml(t('admin.content.fantlabToggle'))}</strong>
-                <span class="admin-field-hint" style="display:block;">${escapeHtml(t('admin.content.fantlabToggleHint'))}</span>
-              </span>
-            </label>
-            <label class="admin-checkbox-label" style="align-items:flex-start;">
-              <input type="checkbox" name="litres_enabled" value="1" ${litresEnabled ? 'checked' : ''}>
-              <span>
-                <strong>${escapeHtml(t('admin.content.litresToggle'))}</strong>
-                <span class="admin-field-hint" style="display:block;">${escapeHtml(t('admin.content.litresToggleHint'))}</span>
-              </span>
-            </label>
-          </div>
-        </div>
-      </div>
-
+  const filters = `
       ${renderCollapsibleAdminCard({
         id: 'content-languages',
         title: langTitle,
@@ -254,20 +197,9 @@ export function renderAdminContent({
 
       <div class="admin-appearance-save">
         <button type="submit" class="button button-primary admin-appearance-save-btn">${escapeHtml(t('admin.content.save'))}</button>
-        <span class="muted admin-compact-btn" style="align-self:center">${escapeHtml(t('admin.content.saveHint'))}</span>
-      </div>
-    </form>
-  `;
-
-  const content = `
-    ${flash ? renderAlert('success', flash) : ''}
-    <p class="admin-page-intro">${escapeHtml(t('admin.content.intro'))} <a href="/admin/conversion">${escapeHtml(t('admin.content.conversionLink'))}</a></p>
-    ${renderAdminTabs('content', [
-    { id: 'catalog', label: t('admin.content.tabCatalog') },
-    { id: 'collections', label: t('admin.content.tabCollections') }
-  ])}
-    ${renderAdminTabPanel('content', 'catalog', catalogTabHtml)}
-    ${renderAdminTabPanel('content', 'collections', collectionsCardHtml)}
+        <span class="muted admin-compact-btn" style="align-self:center">${escapeHtml(t(filtersOnly ? 'admin.content.filtersHint' : 'admin.content.saveHint'))}</span>
+      </div>`;
+  const controls = `
     <script${cspNonceAttr()}>
       document.getElementById('lang-toggle-all')?.addEventListener('change', function() {
         document.querySelectorAll('input[name="enabled_lang"]').forEach(cb => { cb.checked = this.checked; });
@@ -330,6 +262,89 @@ export function renderAdminContent({
       }
       updateGlobalGenreToggle();
     </script>`;
+  if (filtersOnly) {
+    return `<form method="post" action="/admin/content" class="admin-form-stack">
+      ${csrfHiddenField(csrfToken)}
+      <input type="hidden" name="filtersOnly" value="1">
+      <input type="hidden" name="listedLanguages" value="${escapeHtml(languages.map(l => l.code).sort().join(','))}">
+      <input type="hidden" name="listedGenres" value="${escapeHtml(genres.map(g => g.code).sort().join(','))}">
+      ${filters}
+    </form>${controls}`;
+  }
+
+  const catalogTabHtml = `
+    <div class="admin-card admin-card--form">
+      <div class="admin-card-title">${escapeHtml(t('admin.defaultLocale'))}</div>
+      <div class="admin-card-subtitle">${escapeHtml(t('admin.defaultLocaleHint'))}</div>
+      <form action="/admin/settings/site-name" method="post" data-track-dirty>
+        ${csrfHiddenField(csrfToken)}
+        <input type="hidden" name="redirectTo" value="/admin/content">
+        <div class="admin-toolbar">
+          <div class="admin-toolbar-group">
+            <label for="admin-default-locale" class="visually-hidden">${escapeHtml(t('admin.defaultLocale'))}</label>
+            <select id="admin-default-locale" name="defaultLocale" style="max-width:280px">
+              <option value="auto" ${defaultLocale === 'auto' || (defaultLocale !== 'ru' && defaultLocale !== 'en') ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleAuto'))}</option>
+              <option value="ru" ${defaultLocale === 'ru' ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleRu'))}</option>
+              <option value="en" ${defaultLocale === 'en' ? 'selected' : ''}>${escapeHtml(t('admin.defaultLocaleEn'))}</option>
+            </select>
+            <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <form method="POST" action="/admin/content" class="admin-form-stack">
+      ${csrfHiddenField(csrfToken)}
+      <div class="admin-card">
+        <div class="admin-card-title">${escapeHtml(t('admin.content.visibilityTitle'))}</div>
+        <div class="admin-card-subtitle">${escapeHtml(tp('admin.content.statsDesc', { langTotal: languages.length, langExcluded: langExcludedCount, genreTotal: genres.length, genreExcluded: genreExcludedCount }))}</div>
+        <div class="admin-form-grid admin-form-grid--align-start">
+          <div class="admin-field-group">
+            <div class="admin-subsection-title">${escapeHtml(t('admin.content.deletedSection'))}</div>
+            <span class="admin-field-hint">${escapeHtml(t('admin.content.deletedHint'))}</span>
+            <label class="admin-checkbox-label" style="align-items:flex-start;">
+              <input type="checkbox" name="show_deleted_books" value="1" ${showDeletedBooks ? 'checked' : ''}>
+              <span>
+                <strong>${escapeHtml(t('admin.content.deletedToggle'))}</strong>
+                <span class="admin-field-hint" style="display:block;">${escapeHtml(t('admin.content.deletedToggleHint'))}</span>
+              </span>
+            </label>
+          </div>
+          <div class="admin-field-group">
+            <div class="admin-subsection-title">${escapeHtml(t('admin.content.fantlabSection'))}</div>
+            <span class="admin-field-hint">${escapeHtml(t('admin.content.fantlabHint'))}</span>
+            <label class="admin-checkbox-label" style="align-items:flex-start;">
+              <input type="checkbox" name="fantlab_enabled" value="1" ${fantlabEnabled ? 'checked' : ''}>
+              <span>
+                <strong>${escapeHtml(t('admin.content.fantlabToggle'))}</strong>
+                <span class="admin-field-hint" style="display:block;">${escapeHtml(t('admin.content.fantlabToggleHint'))}</span>
+              </span>
+            </label>
+            <label class="admin-checkbox-label" style="align-items:flex-start;">
+              <input type="checkbox" name="litres_enabled" value="1" ${litresEnabled ? 'checked' : ''}>
+              <span>
+                <strong>${escapeHtml(t('admin.content.litresToggle'))}</strong>
+                <span class="admin-field-hint" style="display:block;">${escapeHtml(t('admin.content.litresToggleHint'))}</span>
+              </span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      ${filters}
+    </form>
+  `;
+
+  const content = `
+    ${flash ? renderAlert('success', flash) : ''}
+    <p class="admin-page-intro">${escapeHtml(t('admin.content.intro'))} <a href="/admin/conversion">${escapeHtml(t('admin.content.conversionLink'))}</a></p>
+    ${renderAdminTabs('content', [
+    { id: 'catalog', label: t('admin.content.tabCatalog') },
+    { id: 'collections', label: t('admin.content.tabCollections') }
+  ])}
+    ${renderAdminTabPanel('content', 'catalog', catalogTabHtml)}
+    ${renderAdminTabPanel('content', 'collections', collectionsCardHtml)}
+    ${controls}`;
 
   return pageShell({
     title: t('admin.content.pageTitle'),
