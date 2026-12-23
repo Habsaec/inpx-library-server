@@ -18,8 +18,8 @@ const LOCALE_CONFIG = [
     locale: 'en',
     outDir: path.join(SITE_DIR, 'src', 'content', 'docs', 'admin-guide'),
     shotImport: '../../../components/AdminGuideShot.astro',
-    overviewTitle: 'INPX Library Server wiki',
-    overviewSidebarLabel: 'Wiki index',
+    overviewTitle: 'INPX Library Server FAQ',
+    overviewSidebarLabel: 'FAQ index',
     overviewDescription: 'Installation, catalog management, reading, backups and troubleshooting.',
     start: [
       '[Install the server](../install/) on your computer, NAS or in Docker.',
@@ -33,8 +33,8 @@ const LOCALE_CONFIG = [
     locale: 'ru',
     outDir: path.join(SITE_DIR, 'src', 'content', 'docs', 'ru', 'admin-guide'),
     shotImport: '../../../../components/AdminGuideShot.astro',
-    overviewTitle: 'Вики INPX Library Server',
-    overviewSidebarLabel: 'Оглавление вики',
+    overviewTitle: 'FAQ INPX Library Server',
+    overviewSidebarLabel: 'Оглавление FAQ',
     overviewDescription: 'Установка, управление каталогом, чтение, резервные копии и диагностика.',
     start: [
       '[Установите сервер](../install/) на компьютер, NAS или в Docker.',
@@ -130,7 +130,7 @@ function renderSectionMdx(section, index, model, cfg, sectionsById) {
     lines.push(`import { ${starlightImports.join(', ')} } from '@astrojs/starlight/components';`);
   }
   if (isOverview) {
-    lines.push(`import WikiIndex from ${JSON.stringify(cfg.shotImport.replace('AdminGuideShot', 'WikiIndex'))};`);
+    lines.push(`import FaqIndex from ${JSON.stringify(cfg.shotImport.replace('AdminGuideShot', 'FaqIndex'))};`);
   }
   if (usesShot) {
     lines.push(`import AdminGuideShot from ${JSON.stringify(cfg.shotImport)};`);
@@ -163,7 +163,7 @@ function renderSectionMdx(section, index, model, cfg, sectionsById) {
       continue;
     }
     if (isOverview && sub.id === 'common-tasks') {
-      lines.push('<WikiIndex />', '');
+      lines.push('<FaqIndex />', '');
       if (section.illustration) lines.push(renderShot(section.illustration, locale), '');
       continue;
     }

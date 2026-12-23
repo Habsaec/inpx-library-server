@@ -13,11 +13,11 @@ const pages = (await getCollection('docs')).filter(page =>
 if (paths.size !== links.length || pages.length !== paths.size ||
     pages.some(page => !paths.has(base + '/' + page.id + '/')) ||
     links.some(link => !/[\p{L}\p{N}]/u.test(link.label))) {
-  throw new Error('Wiki pages and sidebar entries differ for ' + (locale || 'en') + ': ' + JSON.stringify({ pages: pages.map(p=>p.id), paths: [...paths] }));
+  throw new Error('FAQ pages and sidebar entries differ for ' + (locale || 'en') + ': ' + JSON.stringify({ pages: pages.map(p=>p.id), paths: [...paths] }));
 }
 ---
 
-<nav class="wiki-index" translate="no" aria-label={locale === 'ru' ? 'Разделы вики' : 'Wiki sections'}>
+<nav class="faq-index" translate="no" aria-label={locale === 'ru' ? 'Разделы FAQ' : 'FAQ sections'}>
   {sidebar.map(entry => entry.type === 'group' ? (
     <section>
       <h3>{entry.label}</h3>
@@ -29,17 +29,17 @@ if (paths.size !== links.length || pages.length !== paths.size ||
 </nav>
 
 <style>
-  .wiki-index {
+  .faq-index {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
     gap: 1.5rem;
   }
-  .wiki-index section {
+  .faq-index section {
     border-top: 1px solid var(--sl-color-gray-5);
     margin: 0;
     padding-top: 0.8rem;
   }
-  .wiki-index h3 { font-size: 1.1rem; margin: 0; }
-  .wiki-index ul { list-style: none; padding: 0; margin-top: 0.5rem; }
-  .wiki-index a { display: inline-block; padding-block: 0.15rem; }
+  .faq-index h3 { font-size: 1.1rem; margin: 0; }
+  .faq-index ul { list-style: none; padding: 0; margin-top: 0.5rem; }
+  .faq-index a { display: inline-block; padding-block: 0.15rem; }
 </style>

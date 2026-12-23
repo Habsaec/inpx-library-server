@@ -3,7 +3,7 @@ title: Environment & tuning
 description: Environment variables, large libraries and low-end hardware.
 ---
 
-For settings in the admin panel, choose a topic in the [wiki index](../admin-guide/). Environment variables set the defaults; the full list with comments is in [`.env.example`](https://github.com/Habsaec/inpx-library-server/blob/master/.env.example) (copy it to `.env`).
+For settings in the admin panel, choose a topic in the [FAQ index](../admin-guide/). Environment variables set the defaults; the full list with comments is in [`.env.example`](https://github.com/Habsaec/inpx-library-server/blob/master/.env.example) (copy it to `.env`).
 
 ## Main environment variables
 
