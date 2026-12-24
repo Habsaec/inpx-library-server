@@ -391,8 +391,9 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   const pageUi = getUiCustomization();
   const topbarLogo = renderBrandLogoImg('topbar-brand-logo');
   const adminHelpSection = isAdmin ? resolveHelpSectionForPath(currentPath) : null;
+  const adminHelpTitle = adminHelpSection ? escapeHtml(t('admin.nav.helpButtonTitle') + ' ' + t('common.newTab')) : '';
   const adminHelpButton = adminHelpSection
-    ? `<a class="topbar-help-btn" href="/admin/help?section=${encodeURIComponent(adminHelpSection)}" title="${escapeHtml(t('admin.nav.helpButtonTitle'))}" aria-label="${escapeHtml(t('admin.nav.helpButtonTitle'))}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.5a2.7 2.7 0 0 1 5.2 1c0 1.8-2.6 2.2-2.6 3.7"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg></a>`
+    ? `<a class="topbar-help-btn" href="/admin/help?section=${encodeURIComponent(adminHelpSection)}" target="_blank" rel="noopener noreferrer" title="${adminHelpTitle}" aria-label="${adminHelpTitle}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.5a2.7 2.7 0 0 1 5.2 1c0 1.8-2.6 2.2-2.6 3.7"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg></a>`
     : '';
   return `<!doctype html>
 <html lang="${htmlLang}"${uiHtmlRootAttrs()}>

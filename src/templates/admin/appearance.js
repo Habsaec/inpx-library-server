@@ -7,7 +7,7 @@ import {
 } from '../shared.js';
 import { buildGlassPanelBackground, adjustLightTextForGlassOpacity, GLASS_WARNING_OPACITY, DEFAULT_GLASS_LIGHT, DEFAULT_GLASS_DARK, MIN_FONT_SIZE_PX, MAX_FONT_SIZE_PX, MIN_HEADING_SCALE, MAX_HEADING_SCALE, MIN_RADIUS_SCALE, MAX_RADIUS_SCALE, THEME_PRESETS } from '../../services/theme-engine.js';
 import { COVER_TITLE_FONTS, MIN_COVER_TITLE_SIZE, MAX_COVER_TITLE_SIZE, MIN_COVER_TITLE_OFFSET, MAX_COVER_TITLE_OFFSET, MIN_COVER_TITLE_SHADOW, MAX_COVER_TITLE_SHADOW, DEFAULT_COVER_TITLE_SHADOW, MIN_HEADER_HEIGHT, MAX_HEADER_HEIGHT, MIN_MANUSCRIPT_INK, MAX_MANUSCRIPT_INK, DEFAULT_MANUSCRIPT_INK, MIN_MANUSCRIPT_SIZE, MAX_MANUSCRIPT_SIZE, DEFAULT_MANUSCRIPT_SIZE, MAX_MANUSCRIPT_TEXT, DEFAULT_MANUSCRIPT_FONT } from '../../services/ui-customization.js';
-import { renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
+import { renderAdminHelpLink, renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
 
 /** Style vars for a theme card preview: its own colours, background and header. */
 function themeCardStyle({ dark, light, accentDark, accentLight, backgroundUrl = '', headerUrl = '' }) {
@@ -86,7 +86,7 @@ function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCo
   return `
       <form class="admin-card admin-card--form ui-site-settings-form" method="post" action="/admin/settings/site">
         ${csrfHiddenField(csrfToken)}
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.siteDetailsTitle'))} <span class="ui-scope-badge">${escapeHtml(t('admin.ui.siteDetailsBadge'))}</span></div>
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.siteDetailsTitle'))} <span class="ui-scope-badge">${escapeHtml(t('admin.ui.siteDetailsBadge'))}</span>${renderAdminHelpLink('site')}</div>
         <p class="admin-card-subtitle">${escapeHtml(t('admin.ui.siteDetailsHint'))}</p>
         <div class="admin-field-group">
           <label for="admin-site-name">${escapeHtml(t('admin.siteName'))}</label>
@@ -217,7 +217,7 @@ function renderThemeCardsSection({ sets = [], schedule = {}, active = null, main
   return `
       <div class="admin-card" id="themes">
         <div class="ui-theme-cards-head">
-          <div class="admin-card-title">${escapeHtml(tp('admin.ui.sets.listTitle', { n: sets.length + 1 }))}</div>
+          <div class="admin-card-title">${escapeHtml(tp('admin.ui.sets.listTitle', { n: sets.length + 1 }))}${renderAdminHelpLink('theme-sets')}</div>
           <form method="post" action="/admin/settings/ui/sets/create" title="${escapeHtml(t('admin.ui.sets.createHint'))}">
             ${csrfHiddenField(csrfToken)}
             <button type="submit" class="button button-primary">${escapeHtml(t('admin.ui.sets.create'))}</button>
@@ -297,6 +297,7 @@ function renderScheduleSection({ schedule = {}, upcoming = [] } = {}, csrfToken 
         </form>`;
   return renderCollapsibleAdminCard({
     id: 'appearance-schedule',
+    helpId: 'theme-schedule',
     title: t('admin.ui.sets.scheduleTitle'),
     subtitle: scheduleLabel,
     body,
@@ -442,7 +443,7 @@ export function renderAdminAppearanceTheme({
   const assetBlock = (asset, title, hint, previewHtml, hasCustom, extraControls = '', accept = 'image/png,image/jpeg,image/webp,image/gif') => `
     <div class="ui-asset-block">
       <div class="ui-asset-block-meta">
-        <strong>${escapeHtml(title)}</strong>
+        <strong>${escapeHtml(title)}${asset === 'background' ? renderAdminHelpLink('te-site-background') : ''}</strong>
         <span class="muted">${escapeHtml(hint)}</span>
       </div>
       <div class="ui-asset-block-row">
@@ -534,7 +535,7 @@ export function renderAdminAppearanceTheme({
       ${renderAdminTabPanel('appearance', 'theme', `
       <!-- Цвета, панели, форма и шрифт набора -->
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionColors'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionColors'))}${renderAdminHelpLink('te-color-palettes')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.glassSectionHint'))}</div>
         <div class="admin-section-label">${escapeHtml(t('admin.ui.presetsTitle'))}</div>
         ${presetButtons}
@@ -559,7 +560,7 @@ export function renderAdminAppearanceTheme({
       </div>
 
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionPanels'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionPanels'))}${renderAdminHelpLink('te-glass-panels')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionPanelsHint'))}</div>
 
         <div class="admin-form-grid admin-form-grid--gap-12">
@@ -578,7 +579,7 @@ export function renderAdminAppearanceTheme({
 
       <!-- Форма и тени -->
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionShape'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionShape'))}${renderAdminHelpLink('te-shape-shadows')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionShapeHint'))}</div>
         <div class="admin-form-grid admin-form-grid--gap-12">
           <div class="admin-field-group">
@@ -617,7 +618,7 @@ export function renderAdminAppearanceTheme({
 
       <!-- Типографика и плотность -->
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionTypography'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionTypography'))}${renderAdminHelpLink('te-typography-density')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionTypographyHint'))}</div>
         <div class="admin-typography-fields">
           <div class="admin-form-grid admin-form-grid--gap-12 admin-form-grid--align-start">
@@ -736,7 +737,7 @@ export function renderAdminAppearanceTheme({
       </div>
 
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionCover'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionCover'))}${renderAdminHelpLink('te-fallback-cover')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionCoverHint'))}</div>
         <div class="cover-fallback-layout">
           <div class="card cover-fallback-sample" aria-hidden="true">
@@ -795,7 +796,7 @@ export function renderAdminAppearanceTheme({
       ${renderAdminTabPanel('appearance', 'brand', `
       <!-- Логотип и шапка набора -->
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionAssets'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionAssets'))}${renderAdminHelpLink('te-logo-favicon')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionAssetsHint'))}</div>
         ${assetBlock('logo', t('admin.ui.logoTitle'), t('admin.ui.logoHint'), logoPreview, ui.hasLogo, `
           <label class="admin-checkbox-label ui-asset-checkbox">
@@ -811,7 +812,7 @@ export function renderAdminAppearanceTheme({
       </div>
 
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.headerTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.headerTitle'))}${renderAdminHelpLink('te-header-banner')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.headerHint'))}</div>
         <label class="admin-checkbox-label">
           <input type="checkbox" form="ui-main-form" name="showHeader" value="1" ${ui.showHeader !== false ? 'checked' : ''}>
@@ -854,7 +855,7 @@ export function renderAdminAppearanceTheme({
       ${renderAdminTabPanel('appearance', 'effects', `
       <!-- Эффекты и рукопись набора -->
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionEffects'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.ui.sectionEffects'))}${renderAdminHelpLink('theme-editor-effects')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.ui.sectionEffectsHint'))}</div>
         <div class="admin-field-group admin-field-group--compact">
           <label class="admin-checkbox-label ui-asset-checkbox">

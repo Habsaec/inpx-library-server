@@ -63,7 +63,7 @@ function renderOptionItem(option, levelsMap) {
     : '';
 
   return `
-    <div class="admin-help-item" data-help-option="${escapeHtml(option?.id || '')}" data-help-level="${levelId}" data-help-search-text="${escapeHtml(searchBlob)}">
+    <div class="admin-help-item" id="help-opt-${escapeHtml(option.id)}" tabindex="-1" data-help-option="${escapeHtml(option.id)}" data-help-level="${levelId}" data-help-search-text="${escapeHtml(searchBlob)}">
       <div class="admin-help-item-head">
         <strong class="admin-help-item-name">${escapeHtml(option?.name || '')}</strong>
         ${badgeHtml}
@@ -115,7 +115,7 @@ function renderSubsection(sub, levelsMap, zoomLabel, assetVersion) {
     : '';
 
   return `
-    <section class="admin-help-subsection" id="help-sub-${escapeHtml(sub?.id || '')}" data-help-subsection="${escapeHtml(sub?.id || '')}" data-help-search-text="${escapeHtml(subSearchBlob)}">
+    <section class="admin-help-subsection" id="help-sub-${escapeHtml(sub?.id || '')}" tabindex="-1" data-help-subsection="${escapeHtml(sub?.id || '')}" data-help-search-text="${escapeHtml(subSearchBlob)}">
       <div class="admin-help-sub-head">
         <div class="admin-help-sub-title-wrap">
           <h3 class="admin-help-sub-title">${escapeHtml(sub?.title || '')}</h3>

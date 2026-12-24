@@ -7,7 +7,7 @@ import {
 } from '../shared.js';
 import { config } from '../../config.js';
 import { cspNonceAttr } from '../../middleware/security-headers.js';
-import { renderAdminTabs, renderAdminTabPanel } from './helpers.js';
+import { renderAdminHelpLink, renderAdminTabs, renderAdminTabPanel } from './helpers.js';
 
 /* ── Форма расписания сканирования (Off / Каждые N часов / Ежедневно / По дням недели) ── */
 export function renderScanScheduleForm({ setup = false, csrfToken, scanSchedule, scanScheduleNextRunAt, scanScheduleLog = [], scanIntervalHours = 0 }) {
@@ -51,7 +51,7 @@ export function renderScanScheduleForm({ setup = false, csrfToken, scanSchedule,
 
   return `
     <div class="admin-card">
-      <div class="admin-card-title">${escapeHtml(t('admin.schedule.title'))}</div>
+      <div class="admin-card-title">${escapeHtml(t('admin.schedule.title'))}${renderAdminHelpLink('scan-schedule')}</div>
       <div class="admin-card-subtitle">${escapeHtml(t('admin.schedule.hint'))}</div>
       <form action="/admin/settings/scan-schedule" method="post" data-track-dirty data-scan-schedule-form>
         ${csrfHiddenField(csrfToken)}
@@ -148,7 +148,7 @@ function renderFolderWatchForm({ csrfToken, folderWatch }) {
   const { enabled, quietSec } = folderWatch.config;
   return `
     <div class="admin-card">
-      <div class="admin-card-title">${escapeHtml(t('admin.sources.watch.title'))}</div>
+      <div class="admin-card-title">${escapeHtml(t('admin.sources.watch.title'))}${renderAdminHelpLink('folder-watch')}</div>
       <div class="admin-card-subtitle">${escapeHtml(t('admin.sources.watch.hint'))}</div>
       <form action="/admin/settings/folder-watch" method="post" data-track-dirty data-folder-watch-form>
         ${csrfHiddenField(csrfToken)}
@@ -190,7 +190,7 @@ function renderCoverToolsSection({ csrfToken, coverToolsStatus }) {
 
   return `
     <div class="admin-card admin-card--form" data-cover-tools-section>
-      <div class="admin-card-title">${escapeHtml(t('admin.sources.coverTools.title'))}</div>
+      <div class="admin-card-title">${escapeHtml(t('admin.sources.coverTools.title'))}${renderAdminHelpLink('tools')}</div>
       <div class="admin-card-subtitle">${escapeHtml(t('admin.sources.coverTools.hint'))}</div>
       <div class="admin-toolbar-group">
         <span>${escapeHtml(t('admin.sources.coverTools.pdfLabel'))}: ${renderBadge(pdf, 'pdf')}</span>
@@ -315,7 +315,7 @@ const calibreTagOptions = (s) => ['genres', 'keywords', 'ignore'].map((mode) => 
 export function renderAddSourceForm(picker = '') {
   return `
     <div class="admin-card">
-      <div class="admin-card-title">${escapeHtml(t('admin.sources.addTitle'))}</div>
+      <div class="admin-card-title">${escapeHtml(t('admin.sources.addTitle'))}${renderAdminHelpLink('sources')}</div>
       ${picker}
       <form id="add-source-form">
         <div class="admin-form-grid admin-form-grid--3 admin-form-grid--align-start">
@@ -513,7 +513,7 @@ export function renderAdminSources({ user, stats, indexStatus, sources = [], fla
 
   const sourcesTabHtml = `
     <div class="admin-card" data-sources-card>
-      <div class="admin-card-title">${escapeHtml(t('admin.sources.cardTitle'))}</div>
+      <div class="admin-card-title">${escapeHtml(t('admin.sources.cardTitle'))}${renderAdminHelpLink('source-inline-edit')}</div>
       <div class="admin-card-subtitle">${escapeHtml(t('admin.sources.cardSubtitle'))}</div>
       ${sources.length ? `
         <div class="admin-table-scroll">

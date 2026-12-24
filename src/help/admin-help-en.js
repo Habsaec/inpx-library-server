@@ -3,6 +3,10 @@
  * Intentionally NOT exported through src/locale-bundles.js so /i18n/:locale.js stays lean.
  */
 
+import { collectionGuide } from './collection-guide.js';
+
+const guide = collectionGuide.en;
+
 export const ADMIN_HELP_CONTENT_EN = {
   groups: {
     start: 'Getting Started',
@@ -706,8 +710,25 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'collections-import',
               name: 'Import a custom collection from JSON',
               level: 'optional',
-              description: 'Upload a JSON file or paste a book list straight into the text box — the server matches each title and author against your catalog automatically.',
+              description: guide.prepare,
+              advice: JSON.stringify(guide.example),
               keywords: 'collections import json custom list file'
+            },
+            {
+              id: 'collections-fields',
+              name: 'How to fill in the book list',
+              level: 'optional',
+              description: guide.identity + ' ' + guide.books,
+              advice: guide.optional,
+              keywords: 'slug title author items description display_order year note'
+            },
+            {
+              id: 'collections-check',
+              name: 'How to check an uploaded collection',
+              level: 'optional',
+              description: guide.check,
+              advice: guide.missing,
+              keywords: 'collection missing author match'
             }
           ],
           callouts: []

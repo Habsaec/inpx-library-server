@@ -9563,6 +9563,7 @@ function attachAdminUserFormAutofillGuard() {
   const suppWrap = container.querySelector('#supp-wrap');
   const filterWrap = container.querySelector('#dup-filter-wrap');
   if (!resultsWrap || !suppWrap || !filterWrap) return;
+  const help = id => container.querySelector(`template[data-dup-help="${id}"]`)?.innerHTML || '';
 
   let currentPage = Math.max(1, parseInt(container.getAttribute('data-page'), 10) || 1);
   let currentFilter = '';
@@ -9755,7 +9756,7 @@ function attachAdminUserFormAutofillGuard() {
       })
       : uiT('admin.duplicates.scanNever');
     return '<div class="admin-card" data-dup-scan-card>'
-      + '<div class="admin-card-title">' + escapeHtml(uiT('admin.duplicates.scanTitle')) + '</div>'
+      + '<div class="admin-card-title">' + escapeHtml(uiT('admin.duplicates.scanTitle')) + help('dup-scan') + '</div>'
       + '<p class="muted" style="margin:0 0 6px">' + escapeHtml(info) + '</p>'
       + (scan ? '<p class="muted" style="font-size:.85em;margin:0 0 12px">' + escapeHtml(uiT('admin.duplicates.scanStale')) + '</p>' : '')
       + '<div class="admin-actions-row"><button type="button" class="button button-primary" data-dup-scan>'
@@ -9779,7 +9780,7 @@ function attachAdminUserFormAutofillGuard() {
     slot.innerHTML = '<span class="muted" style="font-size:.8rem" title="' + escapeHtml(uiT('admin.duplicates.scanStale')) + '">' + escapeHtml(info) + '</span>'
       + '<button type="button" class="button button-primary" data-dup-scan>'
       + escapeHtml(uiT('admin.duplicates.scanBtnAgain'))
-      + '</button>';
+      + '</button>' + help('dup-scan');
   }
 
   function wireScanButton() {
@@ -9795,7 +9796,7 @@ function attachAdminUserFormAutofillGuard() {
   function renderAutoCleanPanel(preview) {
     if (!preview || preview.willDelete <= 0) return '';
     return '<div class="admin-card admin-dup-auto-clean" style="box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--accent-color, var(--accent)) 35%, transparent)">'
-      + '<div class="admin-card-title">' + escapeHtml(uiT('admin.duplicates.autoCleanTitle')) + '</div>'
+      + '<div class="admin-card-title">' + escapeHtml(uiT('admin.duplicates.autoCleanTitle')) + help('dup-auto-clean') + '</div>'
       + '<p style="margin:8px 0">' + escapeHtml(uiTp('admin.duplicates.autoCleanDesc', { groups: preview.totalGroups, total: preview.totalBooks, delete: preview.willDelete })) + '</p>'
       + '<p class="muted" style="font-size:.85em;margin:4px 0">' + escapeHtml(uiT('admin.duplicates.autoCleanStrategy')) + '</p>'
       + '<div class="admin-actions-row">'
@@ -9896,7 +9897,7 @@ function attachAdminUserFormAutofillGuard() {
   function renderSuppressedSection(sdata) {
     const totalBooks = Number(sdata && sdata.totalBooks) || 0;
     if (!totalBooks) {
-      return '<div class="admin-card"><div class="admin-card-title">' + escapeHtml(uiT('admin.duplicates.suppressedTitle')) + '</div><p class="muted">' + escapeHtml(uiT('admin.duplicates.suppressedEmpty')) + '</p></div>';
+      return '<div class="admin-card"><div class="admin-card-title">' + escapeHtml(uiT('admin.duplicates.suppressedTitle')) + help('suppressed') + '</div><p class="muted">' + escapeHtml(uiT('admin.duplicates.suppressedEmpty')) + '</p></div>';
     }
     const thTitle = escapeHtml(uiT('admin.duplicates.thTitle'));
     const groups = [];
@@ -9924,7 +9925,7 @@ function attachAdminUserFormAutofillGuard() {
       ? '<div class="admin-actions-row"><button type="button" class="button button-danger" data-dup-unsuppress-all data-n="' + totalBooks + '">' + escapeHtml(uiT('admin.duplicates.unsuppressAll')) + '</button></div>'
       : '';
     return '<div class="admin-card">'
-      + '<div class="admin-card-title">' + escapeHtml(uiT('admin.duplicates.suppressedTitle')) + '</div>'
+      + '<div class="admin-card-title">' + escapeHtml(uiT('admin.duplicates.suppressedTitle')) + help('suppressed') + '</div>'
       + '<div class="admin-card-subtitle">' + escapeHtml(uiT('admin.duplicates.suppressedHint')) + '</div>'
       + '<div class="list-context-hint" style="margin:12px 0">' + escapeHtml(uiTp('admin.duplicates.suppressedCount', { n: totalBooks })) + '</div>'
       + groupsHtml
@@ -10100,7 +10101,7 @@ function attachAdminUserFormAutofillGuard() {
         renderScanSlot(data.scan);
         resultsWrap.innerHTML = renderAutoCleanPanel(data.preview)
           + '<div class="admin-card">'
-          + '<div class="admin-card-title">' + escapeHtml(uiT('admin.duplicates.cardTitle')) + '</div>'
+          + '<div class="admin-card-title">' + escapeHtml(uiT('admin.duplicates.cardTitle')) + help('dup-manual-suppress') + '</div>'
           + '<div class="admin-card-subtitle">' + escapeHtml(uiT('admin.duplicates.cardSubtitle')) + '</div>'
           + '<div class="list-context-hint" style="margin:12px 0">' + escapeHtml(uiTp('admin.duplicates.totalGroups', { n: data.total })) + '</div>'
           + renderGroups(data.groups)
@@ -10677,7 +10678,7 @@ function initAdminHelp() {
 
   applyView({ updateHistory: false });
 
-  if (window.location.hash && window.location.hash.startsWith('#help-sub-')) {
+  if (/^#help-(sub|opt)-/.test(window.location.hash)) {
     const target = document.getElementById(window.location.hash.slice(1));
     if (target) {
       const parentChapter = target.closest('[data-help-section]');
@@ -10685,7 +10686,8 @@ function initAdminHelp() {
         activeSection = parentChapter.dataset.helpSection;
         applyView({ updateHistory: false });
       }
-      scrollToTarget(target);
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
   }
 }

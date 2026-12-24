@@ -1573,9 +1573,12 @@ html[data-eink="1"] .cover-image.is-loaded {
   opacity: 1 !important;
 }
 
-html[data-eink="1"] .cover-rating-wrapper,
-html[data-eink="1"] .read-badge {
+html[data-eink="1"] .cover-rating-wrapper {
   filter: none;
+}
+
+html[data-eink="1"] .read-badge {
+  filter: brightness(1.65);
 }
 
 html[data-eink="1"] .read-series-badge {
@@ -5707,7 +5710,28 @@ button.admin-help-lightbox-close:focus-visible {
   gap: 14px;
   padding-top: 24px;
   border-top: 1px solid var(--border);
-  scroll-margin-top: 20px;
+}
+
+.admin-help-subsection, .admin-help-item {
+  scroll-margin-top: calc(var(--topbar-h, 64px) + 24px);
+}
+
+.admin-help-item:target > .admin-help-item-head,
+.admin-help-subsection:target > .admin-help-sub-head {
+  animation: admin-help-highlight 2.4s ease-out;
+}
+
+@keyframes admin-help-highlight {
+  0%, 55% { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
+  100% { background-color: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-help-item:target > .admin-help-item-head,
+  .admin-help-subsection:target > .admin-help-sub-head {
+    animation: none;
+    color: var(--accent);
+  }
 }
 
 .admin-help-subsection:first-child {

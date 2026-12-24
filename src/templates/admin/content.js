@@ -7,7 +7,8 @@ import {
 } from '../shared.js';
 import { cspNonceAttr } from '../../middleware/security-headers.js';
 import { getGenreGroups, localizeGenreGroupLabel } from '../../genre-map.js';
-import { renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
+import { collectionGuide } from '../../help/collection-guide.js';
+import { renderAdminHelpLink, renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
 
 export function renderAdminContent({
   user,
@@ -183,6 +184,7 @@ export function renderAdminContent({
   const filters = `
       ${renderCollapsibleAdminCard({
         id: 'content-languages',
+        helpId: 'excluded-languages',
         title: langTitle,
         subtitle: t('admin.content.langHint'),
         body: langBody
@@ -190,6 +192,7 @@ export function renderAdminContent({
 
       ${renderCollapsibleAdminCard({
         id: 'content-genres',
+        helpId: 'excluded-genres',
         title: genreTitle,
         subtitle: t('admin.content.genreHint'),
         body: genreBody
@@ -274,7 +277,7 @@ export function renderAdminContent({
 
   const catalogTabHtml = `
     <div class="admin-card admin-card--form">
-      <div class="admin-card-title">${escapeHtml(t('admin.defaultLocale'))}</div>
+      <div class="admin-card-title">${escapeHtml(t('admin.defaultLocale'))}${renderAdminHelpLink('default-ui-lang')}</div>
       <div class="admin-card-subtitle">${escapeHtml(t('admin.defaultLocaleHint'))}</div>
       <form action="/admin/settings/site-name" method="post" data-track-dirty>
         ${csrfHiddenField(csrfToken)}
@@ -296,11 +299,11 @@ export function renderAdminContent({
     <form method="POST" action="/admin/content" class="admin-form-stack">
       ${csrfHiddenField(csrfToken)}
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.content.visibilityTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.content.visibilityTitle'))}${renderAdminHelpLink('catalog')}</div>
         <div class="admin-card-subtitle">${escapeHtml(tp('admin.content.statsDesc', { langTotal: languages.length, langExcluded: langExcludedCount, genreTotal: genres.length, genreExcluded: genreExcludedCount }))}</div>
         <div class="admin-form-grid admin-form-grid--align-start">
           <div class="admin-field-group">
-            <div class="admin-subsection-title">${escapeHtml(t('admin.content.deletedSection'))}</div>
+            <div class="admin-subsection-title">${escapeHtml(t('admin.content.deletedSection'))}${renderAdminHelpLink('show-deleted-books')}</div>
             <span class="admin-field-hint">${escapeHtml(t('admin.content.deletedHint'))}</span>
             <label class="admin-checkbox-label" style="align-items:flex-start;">
               <input type="checkbox" name="show_deleted_books" value="1" ${showDeletedBooks ? 'checked' : ''}>
@@ -311,7 +314,7 @@ export function renderAdminContent({
             </label>
           </div>
           <div class="admin-field-group">
-            <div class="admin-subsection-title">${escapeHtml(t('admin.content.fantlabSection'))}</div>
+            <div class="admin-subsection-title">${escapeHtml(t('admin.content.fantlabSection'))}${renderAdminHelpLink('external-services')}</div>
             <span class="admin-field-hint">${escapeHtml(t('admin.content.fantlabHint'))}</span>
             <label class="admin-checkbox-label" style="align-items:flex-start;">
               <input type="checkbox" name="fantlab_enabled" value="1" ${fantlabEnabled ? 'checked' : ''}>
@@ -367,6 +370,8 @@ export function renderAdminDuplicates({ user, stats, indexStatus, flash = '', cs
     ${flash ? renderAlert('success', flash) : ''}
     <p class="admin-page-intro">${escapeHtml(t('admin.duplicates.intro'))}</p>
     <div data-duplicates-page data-page="1">
+      ${['dup-scan', 'dup-auto-clean', 'dup-manual-suppress', 'suppressed'].map(id =>
+        `<template data-dup-help="${id}">${renderAdminHelpLink(id)}</template>`).join('')}
       ${renderAdminTabs('duplicates', [
         { id: 'duplicates', label: t('admin.duplicates.tabDuplicates') },
         { id: 'suppressed', label: t('admin.duplicates.tabSuppressed') }
@@ -380,6 +385,7 @@ export function renderAdminDuplicates({ user, stats, indexStatus, flash = '', cs
 
 /** Admin → Content: on/off, delete uploaded ones, re-match, upload JSON. Rendered outside the content form. */
 export function renderAdminCollectionsCard({ collections = [], matching = false, csrfToken = '', error = '' }) {
+  const guide = collectionGuide[getLocale()] || collectionGuide.ru;
   const rows = collections.map((c) => `
     <tr class="${c.enabled ? '' : 'lang-row-disabled'}">
       <td data-label="${escapeHtml(t('admin.collections.thTitle'))}">
@@ -409,7 +415,7 @@ export function renderAdminCollectionsCard({ collections = [], matching = false,
       <div class="admin-card">
         <div class="admin-card-head">
           <div>
-            <div class="admin-card-title">${escapeHtml(tp('admin.collections.listTitle', { total: collections.length }))}</div>
+            <div class="admin-card-title">${escapeHtml(tp('admin.collections.listTitle', { total: collections.length }))}${renderAdminHelpLink('collections')}</div>
             <div class="admin-card-subtitle">${escapeHtml(t('admin.collections.hint'))}</div>
           </div>
           <span class="admin-chip admin-compact-btn">${escapeHtml(statusBadge)}</span>
@@ -432,8 +438,23 @@ export function renderAdminCollectionsCard({ collections = [], matching = false,
       </div>
 
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.collections.importLabel'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.collections.importLabel'))}${renderAdminHelpLink('collections-import')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.collections.importHint'))}</div>
+        <details class="admin-field-group">
+          <summary style="cursor:pointer;color:var(--accent)">${escapeHtml(guide.heading)}</summary>
+          <p>${escapeHtml(guide.prepare)}</p>
+          <div class="admin-field-group">
+            <label for="collection-example">${escapeHtml(guide.exampleLabel)}</label>
+            <textarea id="collection-example" readonly rows="16" spellcheck="false">${escapeHtml(JSON.stringify(guide.example, null, 2))}</textarea>
+          </div>
+          <ol>
+            <li>${escapeHtml(guide.identity)}</li>
+            <li>${escapeHtml(guide.books)}</li>
+            <li>${escapeHtml(guide.optional)}</li>
+            <li>${escapeHtml(guide.check)}</li>
+          </ol>
+          <p>${escapeHtml(guide.missing)}</p>
+        </details>
         <form method="post" action="/admin/collections/import">
           ${csrfHiddenField(csrfToken)}
           <div class="admin-field-group">

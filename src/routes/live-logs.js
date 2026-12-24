@@ -1,5 +1,6 @@
 import { t, getLocale } from '../i18n.js';
 import { cspNonceAttr } from '../middleware/security-headers.js';
+import { renderAdminHelpLink } from '../templates/admin/helpers.js';
 
 export function registerLiveLogsRoutes(app, { requireAdminWeb }) {
   app.get('/admin/live-logs', requireAdminWeb, (req, res) => {
@@ -34,6 +35,9 @@ export function registerLiveLogsRoutes(app, { requireAdminWeb }) {
     .ll-title { margin:0 8px 0 0; font:600 14px/1.2 inherit; color:var(--fg); }
     .bar a,.bar button { color:var(--fg); background:#1d2733; border:1px solid var(--border); border-radius:6px; padding:6px 10px; text-decoration:none; cursor:pointer; font:inherit; }
     .bar button:hover,.bar a:hover { background:#233142; }
+    .bar .admin-context-help { display:grid; place-items:center; width:30px; height:30px; padding:0; color:var(--muted); border-radius:50%; }
+    .bar .admin-context-help:is(:hover,:focus-visible) { color:var(--accent); }
+    @media (pointer:coarse) { .bar .admin-context-help { width:44px; height:44px; } }
     .bar label { color:var(--muted); font-size:12px; display:flex; align-items:center; gap:4px; }
     .bar select,.bar input[type="search"] { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:5px 8px; min-width:8rem; font:inherit; }
     .bar input[type="search"] { min-width:10rem; }
@@ -60,6 +64,7 @@ export function registerLiveLogsRoutes(app, { requireAdminWeb }) {
 <body>
   <div class="bar">
     <h1 class="ll-title">${title}</h1>
+    ${renderAdminHelpLink('live-logs-controls')}
     <a href="/admin">${t('admin.liveLogs.back')}</a>
     <a href="/api/admin/runtime-logs/download" target="_blank" rel="noopener noreferrer" title="${t('admin.liveLogs.download') + ' ' + t('common.newTab')}" aria-label="${t('admin.liveLogs.download') + ' ' + t('common.newTab')}">${t('admin.liveLogs.download')}</a>
     <label>${t('admin.liveLogs.level')} <select id="levelF" aria-label="${t('admin.liveLogs.levelFilterAria')}"><option value="">${t('admin.liveLogs.levelAll')}</option><option value="error">error</option><option value="warn">warn</option><option value="info">info</option><option value="debug">debug</option></select></label>

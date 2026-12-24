@@ -5,7 +5,7 @@ import {
   escapeHtml, csrfHiddenField, pageShell, renderEmptyState,
   renderAlert, t, tp, getLocale, countLabel, formatLocaleDateShort
 } from '../shared.js';
-import { renderCollapsibleAdminCard, renderAdminTabs, renderAdminTabPanel } from './helpers.js';
+import { renderAdminHelpLink, renderCollapsibleAdminCard, renderAdminTabs, renderAdminTabPanel } from './helpers.js';
 
 export function renderOperations({ user, stats = {}, indexStatus = {}, operations = {}, defaultLocale = 'auto', flash = '', dbMemory = null, csrfToken = '' }) {
   /* Сплошной цвет по тому же градиенту (для одиночных элементов — donut, иконки и т.п.).
@@ -223,7 +223,7 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
       <div class="admin-card">
         <div class="admin-card-head">
           <div>
-            <div class="admin-card-title">${escapeHtml(t('admin.monitor.title'))}</div>
+            <div class="admin-card-title">${escapeHtml(t('admin.monitor.title'))}${renderAdminHelpLink('system-monitor')}</div>
             <div class="admin-card-subtitle">${escapeHtml(t('admin.monitor.hint'))}</div>
           </div>
           <div class="admin-toolbar-group">
@@ -295,7 +295,7 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
       <div class="admin-layout-2col">
         ${renderDbMemoryForm({ dbMemory, csrfToken })}
         <div class="admin-card${dbMemory ? '' : ' admin-span-full'}">
-          <div class="admin-card-title">${escapeHtml(t('admin.maintenance.title'))}</div>
+          <div class="admin-card-title">${escapeHtml(t('admin.maintenance.title'))}${renderAdminHelpLink('maintenance')}</div>
           <div class="admin-action-item">
             <div class="admin-action-item-info">
               <strong>${escapeHtml(t('admin.ftsRebuild'))}</strong>
@@ -356,7 +356,7 @@ function renderDbMemoryForm({ dbMemory, csrfToken }) {
                 </tr>`;
   return `
         <div class="admin-card">
-          <div class="admin-card-title">${escapeHtml(t('admin.dbMemory.title'))}</div>
+          <div class="admin-card-title">${escapeHtml(t('admin.dbMemory.title'))}${renderAdminHelpLink('db-memory')}</div>
           <div class="admin-card-subtitle">${escapeHtml(t('admin.dbMemory.hint'))} · ${escapeHtml(tp('admin.dbMemory.context', { ram: mb(totalMemMb), db: mb(dbSizeMb) }))}</div>
           <form action="/admin/settings/db-memory" method="post" data-track-dirty>
             ${csrfHiddenField(csrfToken)}
@@ -420,7 +420,7 @@ export function renderBackupPanel(portable, csrfToken, setup = '') {
     <div class="admin-layout-2col">
       ${setup === 'restore' ? '' : `
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.portable.title'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.portable.title'))}${renderAdminHelpLink('portable-backup')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.subtitle'))}</div>
         <div class="admin-field-group" data-portable-password>
           <label for="portable-pw">${escapeHtml(t('admin.portable.pwPlaceholder'))}</label>
@@ -439,7 +439,7 @@ export function renderBackupPanel(portable, csrfToken, setup = '') {
 
       `}
       ${setup === 'backup' ? '' : `<div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.portable.restoreTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.portable.restoreTitle'))}${renderAdminHelpLink('portable-restore')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.restoreHint'))}</div>
         <form data-portable-restore>
           ${csrfHiddenField(csrfToken)}
@@ -478,7 +478,7 @@ export function renderBackupPanel(portable, csrfToken, setup = '') {
 
       `}
       ${setup === 'restore' ? '' : `<div class="admin-card admin-span-full" data-portable-store>
-        <div class="admin-card-title">${escapeHtml(t('admin.portable.storedTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.portable.storedTitle'))}${renderAdminHelpLink('stored-backups')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.portable.storedHint'))}</div>
         <div class="admin-toolbar">
           <div class="admin-toolbar-group">
@@ -503,6 +503,7 @@ export function renderBackupPanel(portable, csrfToken, setup = '') {
       ${setup ? '' : `<div class="admin-span-full">
         ${renderCollapsibleAdminCard({
           id: 'legacy-backup',
+          helpId: 'legacy-json',
           title: t('admin.update.legacyTitle'),
           subtitle: t('admin.update.legacyHint'),
           body: legacyBody
@@ -518,7 +519,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
     <div class="admin-layout-2col">
       ${inDocker ? `<div class="admin-card admin-span-full" data-docker-update-notice>${renderAlert('info', t('admin.update.dockerNotice'))}</div>` : ''}
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.update.checkTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.update.checkTitle'))}${renderAdminHelpLink('updates')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.update.checkSubtitle'))}</div>
         <div class="admin-actions-row">
           <button type="button" id="update-check-btn" class="button button-primary">${escapeHtml(t('admin.update.checkBtn'))}</button>
@@ -528,7 +529,7 @@ export function renderAdminUpdate({ user, stats = {}, indexStatus = {}, operatio
         <div id="update-check-status" class="muted" style="margin-top:10px;"></div>
       </div>
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.update.uploadTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.update.uploadTitle'))}${renderAdminHelpLink('manual-zip')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.update.uploadSubtitle'))}</div>
         <div class="admin-actions-row">
           <label for="update-zip-input" class="button" style="cursor:pointer;">${escapeHtml(t('admin.update.pickZip'))}</label>

@@ -726,6 +726,47 @@ html[data-theme="light"] .topbar-admin {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
 }
 
+.admin-context-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  vertical-align: middle;
+  width: 28px;
+  height: 28px;
+  margin-block: -4px;
+  color: var(--muted);
+  text-decoration: none;
+  border-radius: 50%;
+}
+
+.admin-context-help span {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: 600 12px/1 system-ui, sans-serif;
+}
+
+.admin-context-help:is(:hover, :focus-visible) {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.admin-context-help:focus-visible {
+  outline: 2px solid currentColor;
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .admin-context-help {
+    width: 44px;
+    height: 44px;
+    margin-block: -10px;
+  }
+}
+
 .admin-card-title {
   font-size: 0.875rem;
   font-weight: 600;
@@ -5091,11 +5132,11 @@ html[data-theme="light"] .card-series {
   position: absolute;
   top: 0;
   right: 3%;
-  width: clamp(12px, 10%, 22px);
+  width: clamp(15px, 12%, 24px);
   aspect-ratio: 96 / 238;
   z-index: 5;
   background: url("/read-ribbon.webp") center / contain no-repeat;
-  filter: drop-shadow(1px 2px 2px rgba(0, 0, 0, 0.55));
+  filter: brightness(1.65) saturate(1.65) drop-shadow(0 0 1px #ffe5a0) drop-shadow(0 2px 2px #000b);
   pointer-events: none;
 }
 
@@ -13709,9 +13750,12 @@ html[data-eink="1"] .cover-image.is-loaded {
   opacity: 1 !important;
 }
 
-html[data-eink="1"] .cover-rating-wrapper,
-html[data-eink="1"] .read-badge {
+html[data-eink="1"] .cover-rating-wrapper {
   filter: none;
+}
+
+html[data-eink="1"] .read-badge {
+  filter: brightness(1.65);
 }
 
 html[data-eink="1"] .read-series-badge {
@@ -17843,7 +17887,28 @@ button.admin-help-lightbox-close:focus-visible {
   gap: 14px;
   padding-top: 24px;
   border-top: 1px solid var(--border);
-  scroll-margin-top: 20px;
+}
+
+.admin-help-subsection, .admin-help-item {
+  scroll-margin-top: calc(var(--topbar-h, 64px) + 24px);
+}
+
+.admin-help-item:target > .admin-help-item-head,
+.admin-help-subsection:target > .admin-help-sub-head {
+  animation: admin-help-highlight 2.4s ease-out;
+}
+
+@keyframes admin-help-highlight {
+  0%, 55% { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
+  100% { background-color: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-help-item:target > .admin-help-item-head,
+  .admin-help-subsection:target > .admin-help-sub-head {
+    animation: none;
+    color: var(--accent);
+  }
 }
 
 .admin-help-subsection:first-child {

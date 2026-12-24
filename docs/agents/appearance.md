@@ -79,4 +79,4 @@ Web and Lite book cover alt text uses the first formatted author and title separ
 
 ## Read status on book covers
 
-Web and Android use the same local /read-ribbon.webp at the top right, opposite the rating. Keep the artwork clear in all themes, including E-Ink. The web read library still omits this redundant marker. Series use a separate inline check.
+Web and Android use the same local /read-ribbon.webp at the top right, opposite the rating. Both brighten the ribbon only (12% of the cover width, 15–24 px) and omit its shadows on E-Ink. The web read library still omits this redundant marker. Series use a separate inline check.

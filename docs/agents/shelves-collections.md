@@ -1,5 +1,7 @@
 # Shelves, smart shelves, collections and home layout
 
+The web admin import form in `src/templates/admin/content.js` and both admin guides share instructions and sample JSON from `src/help/collection-guide.js`. Keep the examples compatible with `parseCollection`.
+
 Part of the INPX Library Server agent spec. The rules every task must obey are in
 [`AGENTS.md`](../../AGENTS.md); this file is the detailed reference of one subsystem.
 Read it before changing that area and update it in the same commit as the code.

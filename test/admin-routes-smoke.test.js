@@ -17,6 +17,9 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { initDb, db, createUser, getSetting, setSetting, setMeta, getMeta, claimFtsRebuild } from '../src/db.js';
 import { registerAdminRoutes } from '../src/routes/admin.js';
+import { resolveHelpSectionForPath } from '../src/help/admin-help-schema.js';
+import { registerLiveLogsRoutes } from '../src/routes/live-logs.js';
+import { requireAdminWeb } from '../src/middleware/auth.js';
 import { registerBrowseApiRoutes } from '../src/routes/browse-api.js';
 import { registerHealthRoutes } from '../src/routes/health.js';
 import { PORTABLE_BACKUP_FORMAT } from '../src/services/portable-backup.js';
@@ -63,6 +66,7 @@ test('admin pages render on a minimal install', async (t) => {
   /* `attachSessionUser` installs req.user in server.js; here a fixed admin plays that part. */
   app.use((req, res, next) => { req.user = { username: 'smokeadmin', role: 'admin' }; next(); });
   registerHealthRoutes(app, {});
+  registerLiveLogsRoutes(app, { requireAdminWeb });
   registerBrowseApiRoutes(app);
   registerAdminRoutes(app, {
     operationsState: operationsState(),
@@ -200,9 +204,16 @@ test('admin pages render on a minimal install', async (t) => {
   assert.equal(getMeta('fts_rebuild_owner'), null);
   assert.equal(getMeta('books_fts_dirty'), '0');
 
+  const inspectorTargets = new Map([
+    ['/admin/users', 'help-sub-users'],
+    ['/admin/users?section=activity', 'help-sub-users-activity'],
+    ['/admin/users?section=books', 'help-opt-user-books-reading'],
+    ['/admin/users?section=books&bookTab=read', 'help-opt-user-books-read'],
+    ['/admin/users?section=books&bookTab=downloaded', 'help-opt-user-books-downloaded']
+  ]);
   const pages = [
     '/admin',
-    '/admin/users',
+    ...inspectorTargets.keys(),
     '/admin/sources',
     '/admin/content',
     '/admin/duplicates',
@@ -212,8 +223,11 @@ test('admin pages render on a minimal install', async (t) => {
     '/admin/smtp',
     '/admin/telegram',
     '/admin/events',
+    '/admin/live-logs',
+    '/admin/update',
     '/admin/help'
   ];
+  const contextLinks = new Map();
   for (const path of pages) {
     const res = await fetch(base + path, { redirect: 'manual' });
     const body = await res.text();
@@ -222,6 +236,25 @@ test('admin pages render on a minimal install', async (t) => {
     }
     assert.ok(body.length > 200, `${path}: page looks empty (${body.length} bytes)`);
     assert.ok(!body.includes('Cannot read propert'), `${path}: leaked internals`);
+    if (path !== '/admin/help') {
+      const expectedSection = resolveHelpSectionForPath(path);
+      if (path !== '/admin/live-logs') {
+        assert.ok(body.includes(`class="topbar-help-btn" href="/admin/help?section=${expectedSection}"`), path);
+      }
+      if (inspectorTargets.has(path)) {
+        const header = body.split('class="admin-inspector-header"')[1]?.split('<nav')[0];
+        assert.ok(header?.includes(`href="/admin/help?section=users#${inspectorTargets.get(path)}"`), path);
+      }
+      for (const [link] of body.matchAll(/<a class="(?:admin-context-help|topbar-help-btn)"[^>]*>/g)) {
+        assert.match(link, /target="_blank" rel="noopener noreferrer"/, path);
+      }
+      const links = [...body.matchAll(/class="admin-context-help" href="\/admin\/help\?section=([\w-]+)#(help-(?:opt|sub)-[\w-]+)"/g)];
+      assert.ok(links.length, `${path}: no contextual help`);
+      for (const [, section, target] of links) {
+        assert.equal(section, expectedSection, `${path}: unexpected chapter for ${target}`);
+        contextLinks.set(target, section);
+      }
+    }
   }
 
   const diagnostics = await fetch(`${base}/admin/diagnostics/download`);
@@ -269,6 +302,16 @@ test('admin pages render on a minimal install', async (t) => {
   assert.match(conversionPage, /class="topbar-help-btn"[^>]*href="\/admin\/help\?section=conversion"/, 'admin pages render contextual help link');
 
   const helpPage = await (await fetch(`${base}/admin/help`)).text();
+  assert.equal(contextLinks.get('help-opt-anonymous-access'), 'users');
+  assert.equal(contextLinks.get('help-opt-collections-import'), 'content');
+  assert.equal(contextLinks.get('help-sub-smtp-server'), 'smtp');
+  assert.equal(contextLinks.get('help-sub-templates'), 'telegram');
+  assert.equal(contextLinks.get('help-opt-dup-scan'), 'duplicates');
+  for (const [target, section] of contextLinks) {
+    const chapter = helpPage.split(`id="help-sec-${section}"`)[1]?.split('</article>')[0];
+    assert.ok(chapter?.includes(`id="${target}"`), `Missing ${target} in ${section}`);
+    assert.equal(helpPage.split(`id="${target}"`).length, 2, `Ambiguous help target: ${target}`);
+  }
   assert.match(helpPage, /data-admin-help-root/, 'help page renders interactive workspace root');
   assert.match(helpPage, /id="admin-help-search"/, 'help page renders search input');
   assert.match(helpPage, /id="admin-help-mobile-jump"/, 'help page renders mobile jump selector');

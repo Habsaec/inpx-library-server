@@ -8,12 +8,21 @@ import {
   listCollections, getCollection, setCollectionEnabled, deleteCollection, syncBundledCollections, setCollectionOnHome
 } from '../src/collections.js';
 import { registerCollectionRoutes } from '../src/routes/collections.js';
+import { collectionGuide } from '../src/help/collection-guide.js';
 import { getPinnedHomeShelves, getPinnedHomeCollections } from '../src/routes/library.js';
 import { normalizeHomeLayout, setUserHomeLayout } from '../src/home-layout.js';
 import { renderCollection, renderCollections, renderHome } from '../src/templates/library.js';
 
 const SOURCE_ID = 9411;
 const USER = 'collections_user';
+
+test('both collection guide examples pass the import parser', () => {
+  for (const { example } of Object.values(collectionGuide)) {
+    const parsed = parseCollection(example);
+    assert.equal(parsed.slug, example.slug);
+    assert.deepEqual(parsed.items.map(({ author, title }) => ({ author, title })), example.items);
+  }
+});
 const PASSWORD = 'Collections1!';
 
 let server;

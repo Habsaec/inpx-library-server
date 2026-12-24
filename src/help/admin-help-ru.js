@@ -3,6 +3,10 @@
  * Intentionally NOT exported through src/locale-bundles.js so /i18n/:locale.js stays lean.
  */
 
+import { collectionGuide } from './collection-guide.js';
+
+const guide = collectionGuide.ru;
+
 export const ADMIN_HELP_CONTENT_RU = {
   groups: {
     start: 'Начало работы',
@@ -706,8 +710,25 @@ export const ADMIN_HELP_CONTENT_RU = {
               id: 'collections-import',
               name: 'Импорт своей подборки из JSON',
               level: 'optional',
-              description: 'Загрузите файл JSON или вставьте список прямо в текстовое поле — сервер сам сопоставит названия и авторов с книгами в вашей библиотеке.',
+              description: guide.prepare,
+              advice: JSON.stringify(guide.example),
               keywords: 'подборки импорт json список книги файл'
+            },
+            {
+              id: 'collections-fields',
+              name: 'Как заполнить список книг',
+              level: 'optional',
+              description: guide.identity + ' ' + guide.books,
+              advice: guide.optional,
+              keywords: 'slug title author items description display_order year note'
+            },
+            {
+              id: 'collections-check',
+              name: 'Как проверить подборку после загрузки',
+              level: 'optional',
+              description: guide.check,
+              advice: guide.missing,
+              keywords: 'подборка не найдено автор сопоставить'
             }
           ],
           callouts: []

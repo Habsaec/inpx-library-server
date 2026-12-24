@@ -81,6 +81,47 @@ html[data-theme="light"] .topbar-admin {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
 }
 
+.admin-context-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  vertical-align: middle;
+  width: 28px;
+  height: 28px;
+  margin-block: -4px;
+  color: var(--muted);
+  text-decoration: none;
+  border-radius: 50%;
+}
+
+.admin-context-help span {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font: 600 12px/1 system-ui, sans-serif;
+}
+
+.admin-context-help:is(:hover, :focus-visible) {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.admin-context-help:focus-visible {
+  outline: 2px solid currentColor;
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .admin-context-help {
+    width: 44px;
+    height: 44px;
+    margin-block: -10px;
+  }
+}
+
 .admin-card-title {
   font-size: 0.875rem;
   font-weight: 600;

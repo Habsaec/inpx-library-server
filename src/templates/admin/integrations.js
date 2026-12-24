@@ -21,13 +21,13 @@ import {
   TELEGRAM_DEFAULT_WELCOME_BUTTONS,
   TELEGRAM_DEFAULT_ANNOUNCE_BUTTONS,
 } from '../../telegram-bot-defaults.js';
-import { renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
+import { renderAdminHelpLink, renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
 
 export function renderSmtpForm(smtp, csrfToken) {
   const hasSavedPassword = Boolean(smtp.hasPassword || smtp.pass);
   return `
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.smtp.cardTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.smtp.cardTitle'))}${renderAdminHelpLink('smtp-server')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.smtp.cardSubtitle'))}</div>
         <form method="POST" action="/admin/smtp" data-track-dirty>
           ${csrfHiddenField(csrfToken)}
@@ -84,7 +84,7 @@ export function renderTelegramConnection(tg, botRunning) {
   return `
     <div class="admin-layout-2col">
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.telegram.connectionTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.telegram.connectionTitle'))}${renderAdminHelpLink('tg-token-enable')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.telegram.cardSubtitle'))}</div>
         <div class="admin-tg-status">
           <span class="admin-tg-status-dot${botRunning ? ' is-running' : ''}" aria-hidden="true"></span>
@@ -111,7 +111,7 @@ export function renderTelegramConnection(tg, botRunning) {
         <p class="admin-field-hint">${escapeHtml(t('admin.telegram.botAvatarHint'))}</p>
       </div>
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.telegram.accessTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.telegram.accessTitle'))}${renderAdminHelpLink('tg-access-mode')}</div>
         <div class="admin-field-group">
           <label for="admin-allowedUsers">${escapeHtml(t('admin.telegram.allowedUsers'))}</label>
           <input id="admin-allowedUsers" type="text" name="allowedUsers" value="${escapeHtml(tg.allowedUsers || '')}" placeholder="123456789, 987654321">
@@ -138,7 +138,7 @@ export function renderAdminSmtp({ user, stats, indexStatus, smtp = {}, passwordR
       ${renderSmtpForm(smtp, csrfToken)}
 
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.smtp.passwordResetTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.smtp.passwordResetTitle'))}${renderAdminHelpLink('password-reset')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.smtp.passwordResetHint'))}</div>
         <form method="POST" action="/admin/settings/password-reset" data-track-dirty>
           ${csrfHiddenField(csrfToken)}
@@ -176,7 +176,7 @@ export function renderAdminTelegram({ user, stats, indexStatus, tg = {}, botRunn
   const templatesPanel = `
     <div class="admin-layout-2col">
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.telegram.textsTitle'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.telegram.textsTitle'))}${renderAdminHelpLink('templates')}</div>
         <div class="admin-field-group">
           <label for="admin-profileDescription">${escapeHtml(t('admin.telegram.profileDescription'))}</label>
           <textarea id="admin-profileDescription" name="profileDescription" rows="5">${escapeHtml(profileDescription)}</textarea>
@@ -199,7 +199,7 @@ export function renderAdminTelegram({ user, stats, indexStatus, tg = {}, botRunn
         </div>
       </div>
       <div class="admin-card">
-        <div class="admin-card-title">${escapeHtml(t('admin.telegram.newBooksAnnounce'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.telegram.newBooksAnnounce'))}${renderAdminHelpLink('tg-announcements')}</div>
         <div class="admin-card-subtitle">${escapeHtml(tp('admin.telegram.newBooksAnnounceHint', { count: announceChatCount }))}</div>
         <div class="admin-field-group">
           <div class="admin-checkbox-row">
@@ -354,7 +354,7 @@ export function renderAdminConversionCard({ values = {}, templateDefaults = {}, 
     <div class="admin-card admin-utility-strip" id="fbc">
       <div>
         <div class="admin-toolbar-group">
-          <strong>${escapeHtml(t('admin.conv.fbc.title'))}</strong>
+          <strong>${escapeHtml(t('admin.conv.fbc.title'))}${renderAdminHelpLink('fbc-binary')}</strong>
           <span>
             ${escapeHtml(fbc.version ? tp('admin.conv.fbc.installed', { version: fbc.version }) : t('admin.conv.fbc.unknown'))}
             <span class="muted"> · ${escapeHtml(t(sourceLabel))}</span>
@@ -383,6 +383,7 @@ export function renderAdminConversionCard({ values = {}, templateDefaults = {}, 
         : '';
     return renderCollapsibleAdminCard({
       id: `conv-group-${g}`,
+      helpId: `fbc-${g}`,
       title: t(`admin.conv.group.${g}`),
       subtitle,
       body: renderGroupBody(g),
@@ -398,7 +399,7 @@ export function renderAdminConversionCard({ values = {}, templateDefaults = {}, 
         <form method="post" action="/admin/conversion" data-track-dirty>
           ${csrfHiddenField(csrfToken)}
           <div class="admin-card">
-            <div class="admin-card-title">${escapeHtml(t('admin.conv.settingsTitle'))}</div>
+            <div class="admin-card-title">${escapeHtml(t('admin.conv.settingsTitle'))}${renderAdminHelpLink('converter')}</div>
             <div class="admin-card-subtitle">${escapeHtml(t('admin.conv.hint'))}</div>
             ${customBase ? `<p class="admin-field-hint">${escapeHtml(t('admin.conv.customBase'))}</p>` : ''}
           </div>
@@ -461,7 +462,7 @@ export function renderAdminConversionCard({ values = {}, templateDefaults = {}, 
         </script>
       </div>
       <div class="admin-card admin-split-preview-pane" id="conv-preview">
-        <div class="admin-card-title">${escapeHtml(t('admin.conv.pv.title'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.conv.pv.title'))}${renderAdminHelpLink('fbc-live-preview')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.conv.pv.hint'))}</div>
         <div class="admin-field-group">
           <input type="text" id="conv-pv-book" placeholder="${escapeHtml(t('admin.conv.pv.bookPlaceholder'))}" aria-label="${escapeHtml(t('admin.conv.pv.bookPlaceholder'))}" autocomplete="off">
@@ -576,7 +577,7 @@ export function renderAdminDeliveryCard({ disabledDownloadFormatSet = new Set(),
       ${csrfHiddenField(csrfToken)}
       <div class="admin-layout-2col" id="delivery">
         <div class="admin-card">
-          <div class="admin-card-title">${escapeHtml(t('admin.conv.deliveryTitle'))}</div>
+          <div class="admin-card-title">${escapeHtml(t('admin.conv.deliveryTitle'))}${renderAdminHelpLink('delivery')}</div>
           <div class="admin-card-subtitle">${escapeHtml(t('admin.conv.deliveryHint'))}</div>
           <div class="admin-subsection">
             <div class="admin-card-toolbar">
@@ -591,7 +592,7 @@ export function renderAdminDeliveryCard({ disabledDownloadFormatSet = new Set(),
             <div class="admin-chip-group">${downloadFormatChips}</div>
           </div>
           <div class="admin-subsection">
-            <div class="admin-subsection-title">${escapeHtml(t('admin.content.filenameSection'))}</div>
+            <div class="admin-subsection-title">${escapeHtml(t('admin.content.filenameSection'))}${renderAdminHelpLink('filename-template')}</div>
             <p class="admin-field-hint">${escapeHtml(t('admin.content.filenameHint'))}</p>
             <div class="admin-field-group">
               <label for="download-filename-style">${escapeHtml(t('admin.content.filenameLabel'))}</label>
@@ -610,7 +611,7 @@ export function renderAdminDeliveryCard({ disabledDownloadFormatSet = new Set(),
           </div>
         </div>
         <div class="admin-card">
-          <div class="admin-card-title">${escapeHtml(t('admin.content.webpSection'))}</div>
+          <div class="admin-card-title">${escapeHtml(t('admin.content.webpSection'))}${renderAdminHelpLink('fb2-webp-images')}</div>
           <div class="admin-card-subtitle">${escapeHtml(t('admin.content.webpHint'))}</div>
           <div class="admin-field-group">
             <label for="fb2-webp-images">${escapeHtml(t('admin.content.webpLabel'))}</label>
@@ -621,7 +622,7 @@ export function renderAdminDeliveryCard({ disabledDownloadFormatSet = new Set(),
             </select>
           </div>
           <div class="admin-subsection">
-            <div class="admin-subsection-title">${escapeHtml(t('admin.content.fb2InfoSection'))}</div>
+            <div class="admin-subsection-title">${escapeHtml(t('admin.content.fb2InfoSection'))}${renderAdminHelpLink('overwrite-fb2-info')}</div>
             <p class="admin-field-hint">${escapeHtml(t('admin.content.fb2InfoHint'))}</p>
             <div class="admin-field-group">
               <div class="admin-checkbox-row">

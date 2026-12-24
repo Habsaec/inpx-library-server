@@ -8,7 +8,7 @@ import {
   formatAuthorLabel, bookPagePath
 } from '../shared.js';
 import { sqliteUtcDate } from '../../utils/sqlite-date.js';
-import { renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
+import { renderAdminHelpLink, renderAdminTabs, renderAdminTabPanel, renderCollapsibleAdminCard } from './helpers.js';
 
 function renderAdminLocalTime(value, mode = 'datetime') {
   const date = sqliteUtcDate(value);
@@ -315,7 +315,7 @@ export function renderAdminUsers({
       </div>
 
       <div class="admin-subsection">
-        <div class="admin-subsection-title">${escapeHtml(t('admin.users.groupPermissions'))}</div>
+        <div class="admin-subsection-title">${escapeHtml(t('admin.users.groupPermissions'))}${renderAdminHelpLink('user-account-perms')}</div>
         <div class="admin-checkbox-row">
           <label class="admin-checkbox-label">
             <input type="checkbox" name="telegramBotAllowed" value="1" ${accountFlagOn(account.telegramBotAllowed) ? 'checked' : ''} autocomplete="off">
@@ -334,7 +334,7 @@ export function renderAdminUsers({
     </form>
     ${!isSelf(account) ? `
       <div class="admin-danger-zone">
-        <div class="admin-subsection-title">${escapeHtml(t('admin.users.dangerZone'))}</div>
+        <div class="admin-subsection-title">${escapeHtml(t('admin.users.dangerZone'))}${renderAdminHelpLink('user-danger-zone')}</div>
         <div class="admin-inline-row">
           <form action="/admin/users/block" method="post" class="admin-inline-form">
             ${csrfHiddenField(csrfToken)}
@@ -386,9 +386,9 @@ export function renderAdminUsers({
       + activityCount(detail?.stats?.downloadedCount ?? selectedAccount.downloadedCount);
     const logTotal = activityCount(log?.total);
     const subtabs = [
-      { id: 'account', label: t('admin.users.sectionAccount') },
-      { id: 'activity', label: `${t('admin.users.sectionActivity')}${log ? ` (${formatLocaleInt(logTotal)})` : ''}` },
-      { id: 'books', label: `${t('admin.users.sectionBooks')} (${formatLocaleInt(bookTotal)})` }
+      { id: 'account', helpId: 'users', label: t('admin.users.sectionAccount') },
+      { id: 'activity', helpId: 'users-activity', label: `${t('admin.users.sectionActivity')}${log ? ` (${formatLocaleInt(logTotal)})` : ''}` },
+      { id: 'books', helpId: `user-books-${activeBookTab}`, label: `${t('admin.users.sectionBooks')} (${formatLocaleInt(bookTotal)})` }
     ];
     let sectionBody = '';
     if (activeSection === 'activity') {
@@ -416,6 +416,7 @@ export function renderAdminUsers({
           <div class="admin-inspector-header">
             <div class="admin-user-list-top">
               <strong>${escapeHtml(selectedAccount.username)}</strong>
+              ${renderAdminHelpLink(subtabs.find(tab => tab.id === activeSection).helpId)}
               <span class="role-badge role-badge-${selectedAccount.role === 'admin' ? 'admin' : 'user'}">${escapeHtml(selectedAccount.role)}</span>
               ${isSelf(selectedAccount) ? `<span class="badge-self">${escapeHtml(t('admin.users.self'))}</span>` : ''}
               ${selectedAccount.blocked ? `<span class="badge-blocked">${escapeHtml(t('admin.users.blocked'))}</span>` : ''}
@@ -471,7 +472,7 @@ export function renderAdminUsers({
 
         <details class="admin-card admin-card-collapsible" id="admin-new-user-card"${isCreateError ? ' open' : ''}>
           <summary>
-            <div class="admin-card-title">${escapeHtml(t('admin.users.addUserBtn'))}</div>
+            <div class="admin-card-title">${escapeHtml(t('admin.users.addUserBtn'))}${renderAdminHelpLink('users-search-add')}</div>
           </summary>
           <div class="admin-card-collapsible-body">
             ${renderCreateUserForm(csrfToken, invalidAttr, fieldErrorFor)}
@@ -492,7 +493,7 @@ export function renderAdminUsers({
     ${renderAdminTabPanel('users', 'access', `
       <div class="admin-card--form">
         <div class="admin-card">
-          <div class="admin-card-title">${escapeHtml(t('admin.users.anonymous'))}</div>
+          <div class="admin-card-title">${escapeHtml(t('admin.users.anonymous'))}${renderAdminHelpLink('anonymous-access')}</div>
           <div class="admin-card-subtitle">${escapeHtml(t('admin.users.anonymousHint'))}</div>
           <form method="post" action="/admin/settings/anonymous-access" data-track-dirty>
             ${csrfHiddenField(csrfToken)}
@@ -527,7 +528,7 @@ export function renderAdminUsers({
         <div class="admin-card">
           <div class="admin-action-item">
             <div class="admin-action-item-info">
-              <strong>${escapeHtml(t('admin.users.registration'))}</strong>
+              <strong>${escapeHtml(t('admin.users.registration'))}${renderAdminHelpLink('self-register-invites')}</strong>
               <span class="muted">${escapeHtml(t('admin.users.registrationHint'))}</span>
             </div>
             <div class="admin-actions-row">
@@ -563,6 +564,7 @@ export function renderAdminUsers({
 
         ${renderCollapsibleAdminCard({
           id: 'admin-recaptcha',
+          helpId: 'recaptcha',
           title: `${t('admin.users.recaptcha')} · ${t('admin.users.keys')}`,
           body: `
             <p class="admin-field-hint">${escapeHtml(t('admin.users.recaptchaHint'))} <a href="https://www.google.com/recaptcha/admin" target="_blank" rel="noopener noreferrer">google.com/recaptcha/admin</a></p>
@@ -588,13 +590,13 @@ export function renderAdminUsers({
 
     ${renderAdminTabPanel('users', 'sso', `
       <div class="admin-card admin-card--form">
-        <div class="admin-card-title">${escapeHtml(t('admin.oidc.title'))}</div>
+        <div class="admin-card-title">${escapeHtml(t('admin.oidc.title'))}${renderAdminHelpLink('users-sso')}</div>
         <div class="admin-card-subtitle">${escapeHtml(t('admin.oidc.subtitle'))}</div>
         <form method="POST" action="/admin/settings/oidc" data-track-dirty>
           ${csrfHiddenField(csrfToken)}
 
           <div class="admin-subsection">
-            <div class="admin-subsection-title">${escapeHtml(t('admin.users.oidcGroupProvider'))}</div>
+            <div class="admin-subsection-title">${escapeHtml(t('admin.users.oidcGroupProvider'))}${renderAdminHelpLink('oidc-provider')}</div>
             <div class="admin-checkbox-row">
               <label class="admin-checkbox-label">
                 <input type="hidden" name="enabled" value="0">
@@ -626,7 +628,7 @@ export function renderAdminUsers({
           </div>
 
           <div class="admin-subsection">
-            <div class="admin-subsection-title">${escapeHtml(t('admin.users.oidcGroupMapping'))}</div>
+            <div class="admin-subsection-title">${escapeHtml(t('admin.users.oidcGroupMapping'))}${renderAdminHelpLink('oidc-mapping')}</div>
             <div class="admin-form-grid">
               <div class="admin-field-group">
                 <label for="admin-scopes">${escapeHtml(t('admin.oidc.scopes'))}</label>
@@ -650,7 +652,7 @@ export function renderAdminUsers({
           </div>
 
           <div class="admin-subsection">
-            <div class="admin-subsection-title">${escapeHtml(t('admin.users.oidcGroupPolicy'))}</div>
+            <div class="admin-subsection-title">${escapeHtml(t('admin.users.oidcGroupPolicy'))}${renderAdminHelpLink('oidc-policy')}</div>
             <div class="admin-checkbox-row">
               <label class="admin-checkbox-label">
                 <input type="hidden" name="blockLocalRegister" value="0">
@@ -706,6 +708,7 @@ export function renderAdminEvents({ user, stats, indexStatus, events = [], total
     <p class="admin-page-intro">${escapeHtml(t('admin.events.intro'))}</p>
 
     <div class="admin-card admin-utility-strip" data-admin-diagnostics-card>
+      ${renderAdminHelpLink('diagnostics')}
       <form action="/admin/diagnostics/debug-logging" method="post" class="admin-inline-form">
         ${csrfHiddenField(csrfToken)}
         <input type="hidden" name="debug_logging" value="0">
@@ -723,6 +726,7 @@ export function renderAdminEvents({ user, stats, indexStatus, events = [], total
 
     <div class="admin-card" data-admin-events-page>
       <div class="admin-toolbar admin-events-bar">
+        ${renderAdminHelpLink('events-filters')}
         <div class="admin-toolbar-group">
           <div class="admin-events-presets">
             <a class="button ${!currentPreset && !currentLevel && !currentCategory ? 'is-active' : ''}" href="/admin/events">${escapeHtml(t('admin.events.all'))}</a>
