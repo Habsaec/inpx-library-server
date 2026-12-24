@@ -973,6 +973,7 @@ export function getUiCustomization() {
     showLogo,
     showHeader,
     showAppDownload,
+    showProjectLogo: getSetting('ui_show_project_logo') === '1',
     manuscriptWash,
     book3d,
     pageTransitions,

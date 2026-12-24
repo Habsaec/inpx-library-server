@@ -1,5 +1,7 @@
 # Catalog, search and facets
 
+Series pages support shared administrator descriptions (see personal-lists.md).
+
 In web, Lite and Android pagination, the page count opens a compact jump form. OK or Enter submits the page number while preserving filters and sorting. Keep the current page highlighted separately. Narrow layouts reduce the number of shortcuts to fit.
 
 Part of the INPX Library Server agent spec. The rules every task must obey are in

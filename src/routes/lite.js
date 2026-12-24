@@ -39,7 +39,7 @@ import {
   listGenresGrouped,
   listSeries,
   resolveAuthorName,
-  resolveSeriesCatalogName,
+  resolveSeriesCatalogName, getSeriesDescription,
   searchCatalog,
   getReadingHistory,
   getFavoriteAuthors,
@@ -349,6 +349,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
         paginationBase: `${facetPath}?sort=${encodeURIComponent(sort)}${authorFilter ? `&author=${encodeURIComponent(authorFilter)}` : ''}`,
         readBookIds,
         csrfToken: csrf(req),
+        hint: facet === 'series' ? getSeriesDescription(value) : '',
         scopeDownload: facet === 'series' ? { facet: 'series', value } : null
       }));
     } catch (error) {

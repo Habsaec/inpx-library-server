@@ -255,6 +255,10 @@ Search, the catalog, recent arrivals, author and series pages group editions by 
 
 To save a search, search for books or apply catalog filters. Open **Filters → Save as smart shelf** and enter a name. On narrow screens the funnel icon opens filters.
 
+To add a shared series description, sign in as an administrator, open the series and select **Edit series description**. Readers will see the saved text on the web, in Lite and on Android. Clear the field and save to restore the automatic description.
+
+In **Appearance → Site & home**, enable the project logo to link to the project website from the sidebar. This option is independent of the app QR code.
+
 | | |
 |---|---|
 | **Catalog and search** | Full-text search with suggestions and typo correction · authors, series, genres, languages · filters (genre AND / OR, language, format, year, rating) · new arrivals, recommendations, similar books · curated lists (classics, school curriculum, science fiction and your own lists) |

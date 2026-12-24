@@ -2838,7 +2838,7 @@ export const {
   getSeriesReadingProgress,
   toggleSeriesWantToRead,
   markSeriesReadUpTo,
-  getSeriesInfo,
+  getSeriesInfo, getSeriesDescription, saveSeriesDescription,
   getSeriesReadCounts,
   removeReadBooksForSeries,
   toggleBookmark,

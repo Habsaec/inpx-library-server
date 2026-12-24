@@ -394,6 +394,8 @@ a.table-row-link:active {
 }
 
 .sidebar-footer {
+  gap: 16px;
+  align-items: flex-end;
   flex-shrink: 0;
   margin-top: auto;
   padding: 10px 12px 14px;

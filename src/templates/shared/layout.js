@@ -250,11 +250,13 @@ function renderUserSidebar({
   csrfToken = ''
 }) {
   const ui = getUiCustomization();
-  /* The QR widget and its footer live only here: hiding the widget removes both, so an off
-     setting leaves an empty footer behind. */
-  const appDownloadFooter = ui.showAppDownload === false
-    ? ''
-    : `<div class="sidebar-footer">${renderAppDownloadWidget()}</div>`;
+  const qr = ui.showAppDownload === false ? '' : renderAppDownloadWidget();
+  const project = ui.showProjectLogo ? `
+    <a class="sidebar-app-download-btn" href="https://habsaec.github.io/inpx-library-server/${getLocale() === 'ru' ? 'ru/' : ''}" target="_blank" rel="noopener noreferrer" title="INPX Library Server · ${escapeHtml(t('common.newTab'))}">
+      <img src="/project-logo.webp" width="57" height="70" alt="INPX Library Server">
+      <span class="sidebar-app-download-label">${escapeHtml(t('nav.projectSite'))}</span>
+    </a>` : '';
+  const sidebarFooter = qr || project ? `<div class="sidebar-footer">${qr}${project}</div>` : '';
   return `
     <aside class="sidebar sidebar-user" aria-label="${escapeHtml(t('aria.sidebar'))}">
       <div class="sidebar-user-scroll">
@@ -274,7 +276,7 @@ function renderUserSidebar({
     className: 'sidebar-tools'
   })}
       </div>
-      ${appDownloadFooter}
+      ${sidebarFooter}
     </aside>
     <div class="sidebar-overlay" data-sidebar-overlay></div>`;
 }

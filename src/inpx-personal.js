@@ -1,4 +1,4 @@
-import { db, deleteReadingHistoryEntry, touchUserReaderRevision, invalidateReadCache, getReadBooksCount, recordUserActivity } from './db.js';
+import { db, setSetting, deleteReadingHistoryEntry, touchUserReaderRevision, invalidateReadCache, getReadBooksCount, recordUserActivity } from './db.js';
 import { getKosyncPercentMap } from './kosync.js';
 import { languageFilterClause } from './user-content-langs.js';
 import { authorSortKey, authorDisplayName, authorSearchName, seriesCatalogKey, seriesDisplayName, seriesSearchName, seriesSortName, withAuthorDisplayNames } from './catalog-normalize.js';
@@ -554,6 +554,19 @@ export function createInpxPersonalStore({
    * Profile languages narrow everything like the progress block.
    */
   const seriesInfoCache = new Map();
+  // Read separately from the language-specific facts. No negative entries in the
+  // global settings cache and no stale description in another worker.
+  let descriptionStmt;
+  function getSeriesDescription(canonical) {
+    descriptionStmt ??= db.prepare('SELECT value FROM settings WHERE key = ?');
+    return descriptionStmt.get('series_description:' + canonical)?.value || '';
+  }
+
+  function saveSeriesDescription(canonical, text) {
+    if (!db.prepare('SELECT 1 FROM series_catalog WHERE name = ?').get(canonical)) return false;
+    setSetting('series_description:' + canonical, text);
+    return true;
+  }
   const SERIES_INFO_AUTHORS_MAX = 24;
   const SERIES_INFO_GENRES_MAX = 12;
   /**
@@ -602,8 +615,9 @@ export function createInpxPersonalStore({
     if (!canonical) return null;
     const langKey = Array.isArray(langs) ? langs.join(',') : '';
     const cacheKey = `${getRuntimeQueryCacheGeneration()}|${canonical}|${langKey}`;
+    const description = getSeriesDescription(canonical);
     const hit = readTimedCache(seriesInfoCache, cacheKey);
-    if (hit) return hit;
+    if (hit) return description ? { ...hit, description } : hit;
 
     const langClause = languageFilterClause('b.lang', '', langs);
     const langWhere = langClause ? ` AND ${langClause.where}` : '';
@@ -669,7 +683,7 @@ export function createInpxPersonalStore({
       firstBookId: seriesFounderFirstBookId(rows, authors, genres, getSeriesCatalogDisplayName(canonical) || canonical)
     };
     writeTimedCache(seriesInfoCache, cacheKey, info, FACET_SUMMARY_CACHE_TTL_MS, 300);
-    return info;
+    return description ? { ...info, description } : info;
   }
 
   /** Volumes of a series for one user: editions with the same number + title count once; unnumbered last. */
@@ -1056,7 +1070,7 @@ export function createInpxPersonalStore({
     getSeriesReadingProgress,
     toggleSeriesWantToRead,
     markSeriesReadUpTo,
-    getSeriesInfo,
+    getSeriesInfo, getSeriesDescription, saveSeriesDescription,
     getSeriesReadCounts,
     removeReadBooksForSeries,
     toggleBookmark,

@@ -52,7 +52,7 @@ import {
   markFollowingSeen,
   getFollowingNewCount,
   getFollowingNewBooks,
-  getSeriesReadingProgress, getSeriesInfo, getSeriesCatalogDisplayName, getInProgressBookMap, getBookInProgressPercent,
+  getSeriesReadingProgress, getSeriesInfo, saveSeriesDescription, getSeriesCatalogDisplayName, getInProgressBookMap, getBookInProgressPercent,
   getSeriesReadCounts,
   isSeriesFullyRead,
   isFavoriteAuthor,
@@ -756,6 +756,16 @@ export function registerLibraryRoutes(app, deps) {
     }
   });
 
+  app.post('/facet/series/:value/description', requireAdminWeb, (req, res) => {
+    const name = resolveSeriesCatalogName(req.params.value);
+    const text = req.body?.description;
+    if (typeof text !== 'string' || text.length > 10000 || text.includes('\0')) return res.sendStatus(400);
+    if (!saveSeriesDescription(name, text.trim())) return res.sendStatus(404);
+    logSystemEvent('info', 'operations', 'series description updated', { actor: req.user.username, name });
+    const query = new URLSearchParams(req.query).toString();
+    res.redirect(303, '/facet/series/' + encodeURIComponent(name) + (query ? '?' + query : ''));
+  });
+
   app.get('/facet/:facet/:value', requireBrowseAuth, async (req, res, next) => {
     try {
       const facetType = String(req.params.facet || '');
@@ -941,12 +951,15 @@ export function registerLibraryRoutes(app, deps) {
         }
       }
       let seriesAnnotation = null;
-      if (seriesInfo?.firstBookId) {
+      if (seriesInfo?.description) {
+        seriesAnnotation = { annotation: seriesInfo.description };
+      } else if (seriesInfo?.firstBookId) {
         try {
           const firstBook = getBookById(seriesInfo.firstBookId);
           if (firstBook) seriesAnnotation = await getDetails(firstBook);
         } catch { /* the hero works without it */ }
       }
+      // Reading progress is personal, descriptions are shared.
       const seriesRead = facet === 'series' && username ? isSeriesFullyRead(username, value, langState.list) : false;
       let seriesProgress = null;
       // Whole series even under ?author= (the usual link from author / book pages).

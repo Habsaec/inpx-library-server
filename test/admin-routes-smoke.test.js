@@ -401,13 +401,15 @@ test('admin pages render on a minimal install', async (t) => {
   /* Site-wide content saves on its own form. */
   const siteRes = await fetch(`${base}/admin/settings/site`, {
     method: 'POST',
-    body: new URLSearchParams({ siteName: 'Smoke Library', homeSubtitle: 'Smoke subtitle', homeNewestCount: '7' }),
+    body: new URLSearchParams({ siteName: 'Smoke Library', homeSubtitle: 'Smoke subtitle', homeNewestCount: '7', showProjectLogo: '1' }),
     redirect: 'manual',
   });
   assert.equal(siteRes.status, 302);
   assert.equal(getSetting('site_name'), 'Smoke Library');
   assert.equal(getSetting('home_subtitle'), 'Smoke subtitle');
   assert.equal(getSetting('home_newest_count'), '7');
+  assert.equal(getSetting('ui_show_project_logo'), '1');
+  assert.match(await pageHtml('/admin/appearance'), /name="showProjectLogo" value="1" checked/);
 
   /* Resetting a set copies the main look back into it, keeping its name. */
   assert.equal((await postSet(`${season.id}/reset-base`)).status, 302);

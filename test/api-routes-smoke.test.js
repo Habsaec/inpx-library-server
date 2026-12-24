@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
-import { searchCatalog } from '../src/inpx.js';
+import { searchCatalog, saveSeriesDescription } from '../src/inpx.js';
 import { initDb, db } from '../src/db.js';
 import { registerBrowseApiRoutes } from '../src/routes/browse-api.js';
 import { registerUserApiRoutes } from '../src/routes/user-api.js';
@@ -181,6 +181,11 @@ test('read-only API endpoints answer on a minimal catalog', async (t) => {
 
   const info = await (await fetch(`${base}/api/series-info?name=${series}`, { headers: auth })).json();
   assert.equal(info.name, SERIES_NAME, 'series info resolves the series');
+  const reload = async () => (await fetch(base + '/api/series-info?name=' + series, { headers: auth })).json();
+  assert.equal(saveSeriesDescription(SERIES_NAME, 'Updated description'), true);
+  assert.equal((await reload()).description, 'Updated description');
+  saveSeriesDescription(SERIES_NAME, '');
+  assert.equal((await reload()).description, undefined);
 
   // Regression: a missing series name answered 400 with the useless "Unknown error" text.
   for (const path of ['/api/series-progress', `/api/series-progress?series=${series}`, '/api/series-info']) {

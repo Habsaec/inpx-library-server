@@ -96,6 +96,9 @@ test('lite e-ink routes render pages and handle login/profile forms', async (t) 
   t.after(() => { server.close(); stopQueryWorker(); });
   const base = `http://127.0.0.1:${server.address().port}`;
 
+  setSetting('series_description:' + SERIES_NAME, 'A <custom> series');
+  const seriesPage = await fetch(base + '/lite/facet/series/' + encodeURIComponent(SERIES_NAME));
+  assert.match(await seriesPage.text(), /A &lt;custom&gt; series/);
   const pages = [
     '/lite',
     '/lite/',

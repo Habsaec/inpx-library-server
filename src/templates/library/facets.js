@@ -2,7 +2,7 @@
  * Browse, facet books, and author facet templates.
  */
 import {
-  escapeHtml, sanitizeHtml, pageShell,
+  escapeHtml, sanitizeHtml, pageShell, csrfHiddenField,
   renderBookGrid, renderEntityGrid,
   renderPagination, renderSortControl, renderLangFilterControl, renderEmptyState,
   renderBatchDownloadToolbar, renderScopeDownloadMenu,
@@ -304,6 +304,16 @@ export function renderFacetBooks({ title, items, total, page, pageSize, user, st
                 ? `<p class="book-detail-annotation">${escapeHtml(seriesAnnotation.annotation)}</p>`
                 : ''
           }
+          ${user?.role === 'admin' ? `
+            <details class="series-description-edit">
+              <summary>${escapeHtml(t('facet.editDescription'))}</summary>
+              <form class="vertical-form" method="post" action="${escapeHtml(facetPath + '/description?' + paginationBaseParams.toString())}">
+                ${csrfHiddenField(csrfToken)}
+                <label for="series-description">${escapeHtml(t('facet.descriptionHint'))}</label>
+                <textarea id="series-description" name="description" rows="6" maxlength="10000">${escapeHtml(seriesInfo?.description || '')}</textarea>
+                <div><button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button></div>
+              </form>
+            </details>` : ''}
           ${renderSeriesInfo(seriesInfo)}
           ${user ? renderSeriesProgress(seriesProgress) : ''}
         </div>

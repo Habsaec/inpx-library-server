@@ -106,6 +106,8 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
 
 Anonymous access on /admin/users#access separates catalog, browser reading, downloads and OPDS. Only enable Catalog for a public preview. Reading requires Catalog and delivers the book to the browser. See auth.md for upgrade defaults.
 
+The Site & home panel in Appearance has independent toggles for the project website logo and the Android app QR widget. Neither belongs to a theme set.
+
 ## Visual check
 
 Two ways, depending on the session:

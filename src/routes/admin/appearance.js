@@ -175,6 +175,7 @@ export function registerAdminAppearanceRoutes(app, {
       homeSubtitle: getSetting('home_subtitle') || '',
       homeNewestCount: getSetting('home_newest_count') || '',
       homeNewestCountDefault: config.homeNewestCount,
+      showProjectLogo: getSetting('ui_show_project_logo') === '1',
       showAppDownload: getSetting('ui_show_app_download') !== '0',
       mainLook: {
         backgroundUrl: main.backgroundUrl,
@@ -231,6 +232,8 @@ export function registerAdminAppearanceRoutes(app, {
         const homeNewestCount = Math.max(1, Math.min(200, Math.floor(Number(rawHomeNewestCount) || config.homeNewestCount)));
         setSetting('home_newest_count', String(homeNewestCount));
       }
+      const showProjectLogo = isFormFlagEnabled(req.body.showProjectLogo);
+      setSetting('ui_show_project_logo', showProjectLogo ? '1' : '0');
       const showAppDownload = isFormFlagEnabled(req.body.showAppDownload);
       setSetting('ui_show_app_download', showAppDownload ? '1' : '0');
       afterAppearanceChange();
@@ -238,7 +241,7 @@ export function registerAdminAppearanceRoutes(app, {
         actor: req.user.username,
         siteName: name || '(default)',
         homeSubtitle: subtitle || '(default)',
-        showAppDownload,
+        showAppDownload, showProjectLogo,
       });
       res.redirect(listPath(t('admin.ui.flashSaved'), '#site'));
     } catch (error) {

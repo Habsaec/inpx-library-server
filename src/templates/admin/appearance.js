@@ -82,7 +82,7 @@ function renderAppearanceEditorHead(editedTheme = null, themeSets = {}, csrfToke
 }
 
 /** The site-wide content card: its own form, never part of a theme. */
-function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCount = '', homeNewestCountDefault = 12, showAppDownload = true, csrfToken = '' }) {
+function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCount = '', homeNewestCountDefault = 12, showAppDownload = true, showProjectLogo = false, csrfToken = '' }) {
   return `
       <form class="admin-card admin-card--form ui-site-settings-form" method="post" action="/admin/settings/site">
         ${csrfHiddenField(csrfToken)}
@@ -108,6 +108,10 @@ function renderSiteSettingsCard({ siteName = '', homeSubtitle = '', homeNewestCo
             <label class="admin-checkbox-label" for="admin-show-app-download">
               <input id="admin-show-app-download" type="checkbox" name="showAppDownload" value="1" ${showAppDownload !== false ? 'checked' : ''}>
               <span>${escapeHtml(t('admin.ui.showAppDownload'))}</span>
+            </label>
+            <label class="admin-checkbox-label" for="admin-show-project-logo">
+              <input id="admin-show-project-logo" type="checkbox" name="showProjectLogo" value="1" ${showProjectLogo ? 'checked' : ''}>
+              <span>${escapeHtml(t('admin.ui.showProjectLogo'))}</span>
             </label>
           </div>
         </div>
@@ -302,14 +306,14 @@ function renderScheduleSection({ schedule = {}, upcoming = [] } = {}, csrfToken 
 /** Page 1 of Admin → Appearance: what the site shows, site-wide content, every theme and the schedule. */
 export function renderAdminAppearance({
   user, stats, indexStatus, siteName = '', homeSubtitle = '', homeNewestCount = '',
-  homeNewestCountDefault = 12, showAppDownload = true, mainLook = {}, flash = '', csrfToken = '',
+  homeNewestCountDefault = 12, showAppDownload = true, showProjectLogo = false, mainLook = {}, flash = '', csrfToken = '',
   themeSets = { sets: [], schedule: { mode: 'off' }, active: null, upcoming: [] },
 }) {
   const flashType = flash === t('admin.ui.sets.errorNotFound') ? 'error' : 'success';
   const themesPanel = `
       ${renderThemeCardsSection({ sets: themeSets.sets || [], schedule: themeSets.schedule || {}, active: themeSets.active || null, mainLook, csrfToken })}
       ${renderScheduleSection({ schedule: themeSets.schedule || {}, upcoming: themeSets.upcoming || [] }, csrfToken)}`;
-  const sitePanel = renderSiteSettingsCard({ siteName, homeSubtitle, homeNewestCount, homeNewestCountDefault, showAppDownload, csrfToken });
+  const sitePanel = renderSiteSettingsCard({ siteName, homeSubtitle, homeNewestCount, homeNewestCountDefault, showAppDownload, showProjectLogo, csrfToken });
   const content = `
     ${flash ? renderAlert(flashType, flash) : ''}
     <div class="admin-appearance-layout">

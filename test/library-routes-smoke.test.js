@@ -56,7 +56,9 @@ test('browser pages render on a minimal catalog', async (t) => {
   app.use((_req, _res, next) => runWithLocaleLang('ru', next));
   /* The route modules expect req.user from `attachSessionUser`, which server.js installs before
      them; here a fixed admin plays that part. */
-  app.use((req, res, next) => { req.user = { username: 'admin', role: 'admin' }; next(); });
+  app.use(express.urlencoded({ extended: false }));
+  let role = 'admin';
+  app.use((req, res, next) => { req.user = { username: 'admin', role }; next(); });
   registerLibraryRoutes(app, {
     getCachedStats: () => ({ totalBooks: 2, totalAuthors: 1, totalSeries: 1, totalGenres: 0, totalLanguages: 1 }),
     templates: Object.fromEntries([
@@ -117,6 +119,24 @@ test('browser pages render on a minimal catalog', async (t) => {
 
   const search = await (await fetch(`${base}/catalog?q=${encodeURIComponent('вне серий')}`)).text();
   assert.ok(search.includes('Книга вне серий'), 'free-text search finds the title');
+
+  const seriesUrl = base + '/facet/series/' + encodeURIComponent(SERIES_NAME);
+  const edit = (description) => fetch(seriesUrl + '/description', {
+    method: 'POST', body: new URLSearchParams({ description }), redirect: 'manual'
+  });
+  assert.equal((await edit('x'.repeat(10001))).status, 400);
+  const saved = await edit('Серия <b>тест</b>');
+  assert.equal(saved.status, 303);
+  const seriesPage = () => fetch(seriesUrl).then(r => r.text());
+  assert.match(await seriesPage(), /name="description" rows="6" maxlength="10000">Серия &lt;b&gt;тест/);
+  role = 'user';
+  assert.equal((await edit('forbidden')).status, 302);
+  const readerPage = await seriesPage();
+  assert.ok(readerPage.includes('Серия &lt;b&gt;тест&lt;/b&gt;'));
+  assert.ok(!readerPage.includes('name="description" rows='));
+  role = 'admin';
+  assert.equal((await edit('')).status, 303);
+  assert.ok(!(await seriesPage()).includes('Серия &lt;b&gt;тест'));
 
   const mark = db.prepare("INSERT INTO read_books(username, book_id, created_at) VALUES ('admin', ?, ?)");
   mark.run('s1:2', '2025-02-01 10:00:00');

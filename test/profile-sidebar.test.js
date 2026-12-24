@@ -132,6 +132,20 @@ test('the app-download QR widget follows the toggle', () => {
   sidebar('1');
 });
 
+test('project link is opt-in and independent of the QR widget for guests', () => {
+  for (const [logo, qr] of [['1', '0'], ['1', '1'], ['0', '1'], ['0', '0']]) {
+    setSetting('ui_show_project_logo', logo);
+    setSetting('ui_show_app_download', qr);
+    invalidateUiCustomizationCache();
+    const html = pageShell({ title: 'T', content: '', user: null, stats, currentPath: '/' });
+    assert.equal(html.includes('src="/project-logo.webp"'), logo === '1');
+    assert.equal(html.includes('href="https://habsaec.github.io/inpx-library-server/'), logo === '1');
+    assert.equal(html.includes('data-app-download-qr'), qr === '1');
+  }
+  setSetting('ui_show_app_download', '1');
+  invalidateUiCustomizationCache();
+});
+
 test('sidebar hides personal sections for anonymous visitors', () => {
   const html = pageShell({ title: 'T', content: '', user: null, stats, currentPath: '/' });
   assert.ok(!html.includes('href="/library/bookmarks"'));

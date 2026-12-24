@@ -1259,8 +1259,8 @@ export const ADMIN_HELP_CONTENT_EN = {
           title: 'Library name and home page',
           intro: 'Shared across all themes so switching themes never resets your site title.',
           screenshotId: 'appearance-site',
-          illustrationCaption: 'The Site & home tab: library name, home page subtitle, newest books count, and Android app QR block toggle.',
-          illustrationAlt: 'Screenshot of the Site & home tab showing site title, home subtitle, newest books count, and Android QR toggle.',
+          illustrationCaption: 'The Site & home tab: library name, home page subtitle, newest books count, project logo and Android app QR code.',
+          illustrationAlt: 'Screenshot of the Site & home tab showing site title, home subtitle, newest books count, project logo and Android QR code.',
           options: [
             {
               id: 'site-identity',
@@ -1275,6 +1275,14 @@ export const ADMIN_HELP_CONTENT_EN = {
               level: 'optional',
               description: 'Controls how many recent additions appear in the home page newest shelf (from 1 to 200).',
               keywords: 'newest count home page homeNewestCount'
+            },
+            {
+              id: 'show-project-logo',
+              name: 'Project logo',
+              level: 'optional',
+              description: 'Adds a logo at the bottom of the sidebar linking to the INPX Library Server site with documentation and source code.',
+              advice: 'Off by default. You can show the project logo and app QR code independently.',
+              keywords: 'INPX Library Server GitHub'
             },
             {
               id: 'show-app-download',

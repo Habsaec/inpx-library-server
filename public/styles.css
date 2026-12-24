@@ -394,6 +394,8 @@ a.table-row-link:active {
 }
 
 .sidebar-footer {
+  gap: 16px;
+  align-items: flex-end;
   flex-shrink: 0;
   margin-top: auto;
   padding: 10px 12px 14px;
@@ -8850,6 +8852,37 @@ html[data-theme="light"] .page-link-active {
 
 .series-facet-hero .card-detail-panel {
   grid-template-columns: 160px minmax(0, 1fr);
+}
+
+.series-facet-hero p.book-detail-annotation {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.series-description-edit {
+  margin-top: 12px;
+  max-width: 72ch;
+  order: 8;
+}
+
+.series-description-edit summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.875rem;
+}
+
+.series-description-edit form {
+  margin: 10px 0 16px;
+}
+
+.series-description-edit label {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.series-description-edit textarea {
+  width: 100%;
+  resize: vertical;
 }
 
 .series-facet-hero .series-progress {
