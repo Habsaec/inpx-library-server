@@ -384,7 +384,7 @@ function renderHeroSlideInnerHtml(book, { eager = false, heading = 'h1', showKic
         <span class="hero-card-progress-label">${escapeHtml(uiTp('home.heroProgress', { pct: progress }))}</span>
       </div>
       <div class="hero-card-actions">
-        <a class="button button-primary hero-read-btn" href="${readPagePath(book.id)}">${READ_BOOK_ICON_SVG}${escapeHtml(uiT('home.heroReadBook'))}</a>
+        ${isPageReadAllowed() ? `<a class="button button-primary hero-read-btn" href="${readPagePath(book.id)}">${READ_BOOK_ICON_SVG}${escapeHtml(uiT('home.heroReadBook'))}</a>` : ''}
         <a class="button button-secondary hero-about-btn" href="${bookPagePath(book.id)}">${escapeHtml(uiT('home.heroAboutBook'))}</a>
       </div>
     </div>`;

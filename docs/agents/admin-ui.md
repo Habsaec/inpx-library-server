@@ -104,6 +104,8 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   - `renderAdminSidebar` links `/admin/help` under `admin.nav.groupSystem`, and `pageShell` (`mode === 'admin'`) shows a contextual `?` help button (`.topbar-help-btn`) in `.topbar-right` linking to `/admin/help?section=<id>` whenever `resolveHelpSectionForPath(currentPath)` matches an admin route (including `/admin/appearance/theme` → `theme-editor` and `/admin/live-logs` → `live-logs`).
   - Uses `.admin-split-workspace` with sticky search, quiet level filter pills (`core` / `optional` / `advanced`, badges rendered only on `core` and `advanced` items), and grouped TOC on desktop, collapsing into a compact `<select>` section jump (`#admin-help-mobile-jump`) at `≤1024px`. Subsections render as flat open `<section class="admin-help-subsection">` blocks capped at `68ch` measure; `.admin-help-results-bar` stays hidden during normal single-chapter reading and appears only during search, level filtering, or "View all" mode. All chapters render in HTML for progressive enhancement and are filtered/switched client-side by `initAdminHelp()` in `src/client/07-admin-sources-and-boot.js` (strict CSP, zero inline handlers).
 
+Anonymous access on /admin/users#access separates catalog, browser reading, downloads and OPDS. Only enable Catalog for a public preview. Reading requires Catalog and delivers the book to the browser. See auth.md for upgrade defaults.
+
 ## Visual check
 
 Two ways, depending on the session:

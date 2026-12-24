@@ -210,7 +210,7 @@ For a fresh interactive installation, choose a free port (default 3000), data fo
 
 2. **Admin → Book sources → Add source**: the path to a `.inpx` file, to a Calibre library or to a folder with books (in Docker, the path inside the container, e.g. `/library`).
 3. Wait for indexing. Progress is shown in the admin panel; a collection of hundreds of thousands of books takes about 45 minutes.
-4. Create users in **Admin → Users**, or turn on anonymous access there.
+4. Create users in **Admin → Users**. For a public catalog, enable only **Catalog** under **Anonymous access** on the **Access & sign-up** tab. Also enable **Read books** to allow reading in the browser. Downloads and OPDS are separate permissions.
 5. To send books to e-readers, fill in **Admin → Mail**; for Telegram, **Admin → Telegram bot**.
 
 On Android, open a book or its actions menu and choose **Send to e-reader**. Save the e-reader email address if prompted, choose a format and confirm. **Profile → Statistics → Sent to e-reader** shows the last successful send per book across all years, including web batch sends. History starts with the server update. Mail server acceptance does not confirm delivery to the device.

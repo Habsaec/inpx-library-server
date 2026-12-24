@@ -152,6 +152,7 @@ test('admin pages render on a minimal install', async (t) => {
   await advance('access', {access:'family'});
   assert.equal(getSetting('allow_registration'), '1');
   assert.ok(getSetting('registration_invite_token'));
+  assert.equal(getSetting('allow_anonymous_read'), '0');
   assert.equal(getSetting('allow_anonymous_download'), '0');
   const extras = await setupPage('extras');
   assert.match(extras, /data-app-pair-autoload="0"/);
@@ -468,6 +469,18 @@ test('admin pages render on a minimal install', async (t) => {
     body: new URLSearchParams(fields),
     redirect: 'manual',
   });
+  const guestAccess = '/admin/settings/anonymous-access';
+  for (const enabled of [true, false]) {
+    const fields = [['allow_anonymous_browse', '1'], ['allow_anonymous_read', '0']];
+    if (enabled) fields.push(['allow_anonymous_read', '1']);
+    assert.equal((await postAdmin(guestAccess, fields)).status, 302);
+    assert.equal(getSetting('allow_anonymous_read'), enabled ? '1' : '0');
+    assert.equal(getSetting('allow_anonymous_download'), '0');
+    const page = await (await fetch(base + '/admin/users')).text();
+    const checkbox = page.match(/<input type="checkbox" name="allow_anonymous_read"[^>]*>/);
+    assert.ok(checkbox);
+    assert.equal(checkbox[0].includes('checked'), enabled);
+  }
   const settingsPosts = [
     ['/admin/settings/registration', { allowRegistration: '0' }],
     ['/admin/settings/registration-invite', { action: 'generate' }],

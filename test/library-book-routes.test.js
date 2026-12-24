@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
-import { initDb, db } from '../src/db.js';
+import { initDb, db, setSetting } from '../src/db.js';
 import { registerLibraryRoutes } from '../src/routes/library.js';
 import * as templates from '../src/templates.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
@@ -71,7 +71,8 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   const app = express();
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
-  app.use((req, _res, next) => { req.user = { username: 'admin', role: 'admin' }; req.csrfToken = 'csrf'; next(); });
+  let guest = true;
+  app.use((req, _res, next) => { req.user = guest ? null : { username: 'admin', role: 'admin' }; req.csrfToken = 'csrf'; next(); });
   registerLibraryRoutes(app, {
     getCachedStats: () => ({ totalBooks: 1, totalAuthors: 1, totalSeries: 0, totalGenres: 1, totalLanguages: 1 }),
     templates: Object.fromEntries([
@@ -96,6 +97,32 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   });
   const base = `http://127.0.0.1:${server.address().port}`;
   const id = encodeURIComponent(BOOK_ID);
+
+  const guestPage = () => fetch(base + '/book/' + id).then(r => r.text());
+  const openReader = () => fetch(base + '/read/' + id, { redirect: 'manual' });
+  setSetting('allow_anonymous_browse', '1');
+  assert.ok((await guestPage()).includes('href="/read/' + id + '"'), 'legacy guest reading');
+  assert.equal((await openReader()).status, 200);
+  setSetting('allow_anonymous_read', '0');
+  const preview = await guestPage();
+  assert.match(preview, /An annotation for the route test/);
+  assert.match(preview, /data-read-allowed="0"/);
+  assert.doesNotMatch(preview, /href="\/read\//);
+  const denied = await openReader();
+  assert.equal(denied.status, 302);
+  assert.equal(denied.headers.get('location'), '/login');
+  for (const suffix of ['', '/book.fb2']) {
+    const response = await fetch(base + '/api/books/' + id + '/content' + suffix);
+    assert.equal(response.status, 401);
+    assert.equal((await response.json()).code, 'UNAUTHORIZED');
+  }
+  setSetting('allow_anonymous_read', '1');
+  assert.match(await guestPage(), /data-read-allowed="1"/);
+  assert.equal((await fetch(base + '/api/books/' + id + '/content')).status, 200);
+  setSetting('allow_anonymous_browse', '0');
+  assert.equal((await openReader()).status, 302);
+  setSetting('allow_anonymous_read', '0');
+  guest = false;
 
   // Book page and reader page render with the real templates
   for (const page of [`/book/${id}`, `/read/${id}`]) {

@@ -2,7 +2,7 @@
  * Lightweight e-ink UI at /lite/* — separate URL space with its own login.
  */
 import { t, tp, getLocale, translateKnownErrorMessage } from '../i18n.js';
-import { requireLiteBrowseAuth } from '../middleware/auth.js';
+import { requireLiteBrowseAuth, requireReaderAccess } from '../middleware/auth.js';
 import { renderWithCspNoncePlaceholder, injectCspNonce } from '../middleware/security-headers.js';
 import { getCachedPageData, getStaleOrSchedule, invalidateUserPageCaches } from '../services/cache.js';
 import { sessionCookieOptions } from '../services/session-cookie.js';
@@ -527,7 +527,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     }
   });
 
-  app.get('/lite/read/:id', requireLiteBrowseAuth, async (req, res, next) => {
+  app.get('/lite/read/:id', requireLiteBrowseAuth, requireReaderAccess, async (req, res, next) => {
     try {
       const book = getBookById(req.params.id);
       if (!book) return res.status(404).send(t('book.notFound'));

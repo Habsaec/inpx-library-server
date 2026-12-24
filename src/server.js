@@ -96,7 +96,7 @@ import {
   STATS_CACHE_TTL_MS, HOME_SECTIONS_CACHE_TTL_MS
 } from './constants.js';
 import { clearArchiveReadCaches } from './archives.js';
-import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, setSetting, invalidateSettingsCache, invalidateReadCache, setSettingsChangedNotifier, getSources, decryptValue, getMeta, setMeta, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
+import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, isGuestReadingEnabled, setSetting, invalidateSettingsCache, invalidateReadCache, setSettingsChangedNotifier, getSources, decryptValue, getMeta, setMeta, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
 import { runDbMaintenance, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess, shouldRefreshDbBreakdown } from './services/db-maintenance.js';
 import {
   backfillCatalogSearchFields,
@@ -352,6 +352,7 @@ function buildPublicSettingsExport() {
       siteName: getSetting('site_name') || '',
       allowRegistration: getSetting('allow_registration') === '1',
       allowAnonymousBrowse: getSetting('allow_anonymous_browse') === '1',
+      allowAnonymousRead: isGuestReadingEnabled(),
       allowAnonymousDownload: getSetting('allow_anonymous_download') === '1',
       allowAnonymousOpds: getSetting('allow_anonymous_opds') === '1',
       disabledDownloadFormats: getSetting('disabled_download_formats') || '',

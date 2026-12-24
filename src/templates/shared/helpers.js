@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { formatAuthorLabel, authorInitials, localizeGenreLabel, formatLanguageLabel, parseGenreCodes } from '../../genre-map.js';
 import { getAvailableDownloadFormats, FORMAT_LABELS } from '../../conversion.js';
-import { resolveTelegramRuntimeConfig } from '../../db.js';
+import { resolveTelegramRuntimeConfig, isGuestReadingEnabled } from '../../db.js';
 import { config } from '../../config.js';
 import { bookPagePath, readPagePath, apiBookPath, downloadBookPath, liteBookPagePath, liteReadPagePath, encodeBookRef, bookIdNeedsSafeUrl } from '../../utils/book-ref.js';
 import { formatSingleAuthorName, splitAuthorValues } from '../../inpx.js';
@@ -247,6 +247,10 @@ export function siteTitleForDisplay() {
 let _allowAnonymousDownload = false;
 export function setAllowAnonymousDownload(enabled) {
   _allowAnonymousDownload = Boolean(enabled);
+}
+
+export function canReadInUi(user) {
+  return Boolean(user?.username) || isGuestReadingEnabled();
 }
 
 export function canDownloadInUi(user) {

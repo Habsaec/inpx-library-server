@@ -56,7 +56,7 @@ export function renderAdminUsers({
   flash = '', fieldError = '', errorField = '', adminCount = 0,
   registrationEnabled = false, registrationInviteToken = '', registrationInviteUrl = '',
   recaptchaSiteKey = '', recaptchaSecretKey = '',
-  allowAnonymousBrowse = false, allowAnonymousDownload = false, allowAnonymousOpds = false,
+  allowAnonymousBrowse = false, allowAnonymousRead = false, allowAnonymousDownload = false, allowAnonymousOpds = false,
   publicBaseUrl = '', oidc = null, csrfToken = ''
 }) {
   const filterQ = String(filters?.q || '').trim();
@@ -501,6 +501,11 @@ export function renderAdminUsers({
                 <input type="hidden" name="allow_anonymous_browse" value="0">
                 <input type="checkbox" name="allow_anonymous_browse" value="1" ${allowAnonymousBrowse ? 'checked' : ''}>
                 <span>${escapeHtml(t('admin.users.catalog'))}</span>
+              </label>
+              <label class="admin-checkbox-label">
+                <input type="hidden" name="allow_anonymous_read" value="0">
+                <input type="checkbox" name="allow_anonymous_read" value="1" ${allowAnonymousRead ? 'checked' : ''}>
+                <span>${escapeHtml(t('admin.users.read'))}</span>
               </label>
               <label class="admin-checkbox-label">
                 <input type="hidden" name="allow_anonymous_download" value="0">

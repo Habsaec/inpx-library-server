@@ -8,6 +8,10 @@ Scope: sign-in paths that are not a plain web login
 
 ---
 
+## Anonymous reading
+
+Web and Lite require catalog access first, then requireReaderAccess on /read/:id, /lite/read/:id and both /api/books/:id/content forms. A denied guest goes to the matching login page or receives JSON 401. Signed-in sessions and authenticated app requests retain access. The cached setting allow_anonymous_read falls back to allow_anonymous_browse only when unset, preserving existing libraries. The setup wizard explicitly disables guest reading when applying an access preset. Downloads and OPDS still have their own permissions.
+
 ## OIDC / SSO (web login)
 
 Optional OpenID Connect login (Authentik-compatible): Authorization Code + PKCE, JIT user provisioning, optional admin claim. Configure in **Admin → Users → OIDC / SSO** (`oidc_enabled` off by default). Routes: `GET /auth/oidc/start`, `GET /auth/oidc/callback`. Session cookie contract unchanged. OIDC users get `has_local_password=0` until they set a password in profile (needed for OPDS/Basic). Existing local accounts with the same email are **not** auto-linked.

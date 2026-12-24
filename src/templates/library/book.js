@@ -8,7 +8,7 @@ import {
   renderDownloadMenu, renderBatchDownloadToolbar,
   renderAlert, renderFavoritesNav, renderListRemoveBtn,
   bookIdDataAttr, firstAuthorValue, canSendToEmailInUi, renderAuthorLinks,
-  READ_CHECK_SVG, canOpenInWebReader,
+  READ_CHECK_SVG, canReadInUi, canOpenInWebReader,
   bookPagePath, readPagePath, apiBookPath, renderCoverFallbackImage, renderCoverRatingBadge,
   t, tp, plural, countLabel, formatLocaleInt,
   formatAuthorLabel, authorInitials, formatLanguageLabel, formatGenreLabel, parseGenreCodes
@@ -137,7 +137,7 @@ export function renderBook({
                 : ''
           }
           <div class="actions actions-primary">
-            ${canOpenInWebReader(book.ext) ? `<a href="${readPagePath(book.id)}" class="button button-primary" target="_blank" rel="noopener noreferrer" title="${escapeHtml(readBookLabel)}" aria-label="${escapeHtml(readBookLabel)}"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>${escapeHtml(readProgress > 0 && !isRead ? t('home.shelfContinue') : t('home.heroReadBook'))}</a>` : ''}
+            ${canReadInUi(user) && canOpenInWebReader(book.ext) ? `<a href="${readPagePath(book.id)}" class="button button-primary" target="_blank" rel="noopener noreferrer" title="${escapeHtml(readBookLabel)}" aria-label="${escapeHtml(readBookLabel)}"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>${escapeHtml(readProgress > 0 && !isRead ? t('home.shelfContinue') : t('home.heroReadBook'))}</a>` : ''}
             ${renderDownloadMenu(book, { accent: true, user })}
             ${(() => {
               const sendItems = [

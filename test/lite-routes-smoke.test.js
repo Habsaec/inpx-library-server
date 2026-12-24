@@ -9,7 +9,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { initDb, db, createUser, createShelf, addBookToShelf } from '../src/db.js';
+import { initDb, db, setSetting, createUser, createShelf, addBookToShelf } from '../src/db.js';
 import { registerLiteRoutes } from '../src/routes/lite.js';
 import { renderLiteBrowsePage, renderLiteCatalog } from '../src/templates/lite.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
@@ -168,6 +168,17 @@ test('lite e-ink routes render pages and handle login/profile forms', async (t) 
 
   // Unauthenticated flows: /lite/login, /lite/profile redirect, login POST, logout POST
   currentUser = null;
+  setSetting('allow_anonymous_browse', '1');
+  setSetting('allow_anonymous_read', '0');
+  const guestBook = () => fetch(base + '/lite/book/s1:1').then(r => r.text());
+  assert.doesNotMatch(await guestBook(), /lite-read-btn/);
+  const denied = await fetch(base + '/lite/read/s1:1', { redirect: 'manual' });
+  assert.equal(denied.status, 302);
+  assert.equal(denied.headers.get('location'), '/lite/login');
+  setSetting('allow_anonymous_read', '1');
+  assert.match(await guestBook(), /lite-read-btn/);
+  assert.equal((await fetch(base + '/lite/read/s1:1')).status, 200);
+  setSetting('allow_anonymous_browse', '0');
   const anonLoginPage = await fetch(`${base}/lite/login`);
   assert.equal(anonLoginPage.status, 200);
   const anonProfile = await fetch(`${base}/lite/profile`, { redirect: 'manual' });

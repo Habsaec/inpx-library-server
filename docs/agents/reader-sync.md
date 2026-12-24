@@ -8,6 +8,8 @@ Scope: what the web reader and the Android reader share with the server
 
 ---
 
+Web and Lite guest reading requires both catalog and reading access (see auth.md). Keep server-rendered links and dynamic cards in sync via data-read-allowed. Book descriptions and covers remain browseable with catalog access alone.
+
 ## Key endpoints for reader
 
 - `GET /api/books/:id/meta` (`seriesList` from index)

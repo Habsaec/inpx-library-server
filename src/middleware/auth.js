@@ -3,7 +3,7 @@
  */
 import crypto from 'crypto';
 import basicAuth from 'basic-auth';
-import { getUserByUsername, getSetting, getMeta, recordUserLogin } from '../db.js';
+import { getUserByUsername, getSetting, isGuestReadingEnabled, getMeta, recordUserLogin } from '../db.js';
 import { verifyPassword } from '../auth.js';
 import { parseSession, csrfTokenForSession, verifyCsrfToken } from '../services/session.js';
 import { trackUser } from '../services/online-tracker.js';
@@ -394,6 +394,15 @@ export function requireLiteBrowseAuth(req, res, next) {
   }
   if (isAnonymousAllowed('allow_anonymous_browse')) return next();
   return res.redirect('/lite/login');
+}
+
+// Run after the Web/Lite browse check, which also handles authentication.
+export function requireReaderAccess(req, res, next) {
+  if (req.user?.username || isGuestReadingEnabled()) return next();
+  if (req.path.startsWith('/api/')) {
+    return res.status(401).json({ ok: false, code: ApiErrorCode.UNAUTHORIZED, error: t('api.auth.unauthorized') });
+  }
+  return res.redirect(req.path.startsWith('/lite/') ? '/lite/login' : '/login');
 }
 
 export function requireBrowseOrOpds(req, res, next) {

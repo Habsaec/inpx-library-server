@@ -7,7 +7,7 @@ import { getUiCustomization, getThemeCssVars, coverFallbackToCssVars, manuscript
 import { APP_DOWNLOAD_URL, appDownloadQrSvg } from '../../app-download-qr.js';
 import { currentThemeSetPreview } from '../../services/theme-sets.js';
 import { csrfTokenForSession } from '../../services/session.js';
-import { escapeHtml, csrfHiddenField, renderAlert, renderIndexStatus, renderAdminIndexControls, siteTitleForDisplay, canDownloadInUi, coverFallbackPair, getPackageVersion, STATIC_ASSET_VERSION, APP_ASSET_FILE, CSS_ASSET_FILE } from './helpers.js';
+import { escapeHtml, csrfHiddenField, renderAlert, renderIndexStatus, renderAdminIndexControls, siteTitleForDisplay, canDownloadInUi, canReadInUi, coverFallbackPair, getPackageVersion, STATIC_ASSET_VERSION, APP_ASSET_FILE, CSS_ASSET_FILE } from './helpers.js';
 import { renderBreadcrumbs, renderSidebarNavigation, renderTopbarSearch, renderChromeAccountTools, renderLangToggle } from './controls.js';
 import { resolveHelpSectionForPath } from '../../help/admin-help-schema.js';
 
@@ -417,7 +417,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
     @keyframes nav-grow{0%{width:0}15%{width:35%}40%{width:65%}65%{width:82%}100%{width:97%}}
   </style>
 </head>
-<body data-download-allowed="${canDownloadInUi(user) ? '1' : '0'}" data-batch-zip-max="${BATCH_ZIP_MAX}">
+<body data-download-allowed="${canDownloadInUi(user) ? '1' : '0'}" data-read-allowed="${canReadInUi(user) ? '1' : '0'}" data-batch-zip-max="${BATCH_ZIP_MAX}">
 <div class="ui-decor" aria-hidden="true"></div>
   <div class="nav-progress" id="nav-progress"></div>
   <script${cspNonceAttr()}>!function(){var b=document.getElementById('nav-progress');if(!b)return;function done(){b.classList.remove('active')}done();window.addEventListener('pageshow',done);window.addEventListener('popstate',done);document.addEventListener('click',function(e){var a=e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href');if(!h||h.charAt(0)==='#'||a.target==='_blank'||e.ctrlKey||e.metaKey||e.shiftKey)return;b.classList.add('active')});document.addEventListener('submit',function(){b.classList.add('active')})}()</script>

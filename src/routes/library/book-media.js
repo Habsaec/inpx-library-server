@@ -23,7 +23,7 @@ import { config } from '../../config.js';
 import { getSetting, isBookInActiveView } from '../../db.js';
 import { t } from '../../i18n.js';
 import { ApiErrorCode, apiFail } from '../../api-errors.js';
-import { requireBrowseAuth, requireBrowseOrOpds } from '../../middleware/auth.js';
+import { requireReaderAccess, requireBrowseAuth, requireBrowseOrOpds } from '../../middleware/auth.js';
 import { invalidateUserPageCaches } from '../../services/cache.js';
 import { apiBookPath } from '../../utils/book-ref.js';
 import { DETAILS_CACHE_MAX } from '../../constants.js';
@@ -548,7 +548,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
   });
 
   // --- Reader ---
-  app.get('/read/:id', requireBrowseAuth, async (req, res, next) => {
+  app.get('/read/:id', requireBrowseAuth, requireReaderAccess, async (req, res, next) => {
     try {
       const book = getBookById(req.params.id);
       if (!book) return res.status(404).send(t('book.notFound'));
@@ -565,7 +565,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
   });
 
   // --- Book content ---
-  app.get(['/api/books/:id/content', '/api/books/:id/content/:filename'], requireBrowseAuth, async (req, res, next) => {
+  app.get(['/api/books/:id/content', '/api/books/:id/content/:filename'], requireBrowseAuth, requireReaderAccess, async (req, res, next) => {
     try {
       const book = getBookById(req.params.id);
       if (!book) return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));

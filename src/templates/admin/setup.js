@@ -97,7 +97,7 @@ export function renderSetup(model) {
         ${choice('access','keep',tr('Оставить как есть','Keep current rules'), tr('Сохранить действующие разрешения.', 'Preserve all permissions.'),true)}
         ${choice('access','private',tr('Для себя','Private'),tr('Только существующие аккаунты. Регистрация закрыта.', 'Existing accounts only. Registration closed.'))}
         ${choice('access','family',tr('Семья и друзья','Family and friends'),tr('Вход по паролю, регистрация по приглашению. Ссылка для приглашения появится в итогах настройки.','Sign-in required. Copy the invitation link from the setup summary.'))}
-        ${choice('access','public',tr('Открытая библиотека','Public catalog'),tr('Просмотр без входа. Регистрация закрыта.', 'Browse without signing in. Registration closed.'))}
+        ${choice('access','public',tr('Открытая библиотека','Public catalog'),tr('Без входа доступен только каталог. Регистрация закрыта.', 'Guests can browse the catalog only. Registration is closed.'))}
         </fieldset><p>${tr('В трёх новых режимах скачивание и OPDS требуют входа. Существующие аккаунты сохраняются.', 'All three presets require sign-in for downloads and OPDS. Existing accounts are kept.')}</p>${invite}
         ${pane('user', tr('Создать пользователя','Create a user'), renderCreateUserForm(csrfToken))}`;
       break;

@@ -808,6 +808,12 @@ export const {
   getDistinctGenres
 } = _settingsMetaStore;
 
+// Older installations granted reading together with anonymous browsing.
+export function isGuestReadingEnabled() {
+  const value = getSetting('allow_anonymous_read');
+  return value === '' ? getSetting('allow_anonymous_browse') === '1' : value === '1';
+}
+
 import { createUserActivityStore, USER_ACTIVITY_PAGE_SIZE } from './db/user-activity-log.js';
 export { USER_ACTIVITY_PAGE_SIZE };
 

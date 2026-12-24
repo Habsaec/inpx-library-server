@@ -9,6 +9,7 @@ import {
   apiBookPath,
   batchScopeDownloadPath,
   canDownloadInUi,
+  canReadInUi,
   formatAuthorLabel,
   formatGenreLabel,
   localizeGenreLabel,
@@ -582,7 +583,7 @@ export function renderLiteBook({ book, details, user, isRead = false, csrfToken 
     ? String(details.annotation || '').replace(/<[^>]+>/g, ' ').slice(0, 1200)
     : String(details?.annotation || t('book.noAnnotation')).slice(0, 1200);
   const downloads = renderLiteDownloadCell(book, user);
-  const readBtn = canOpenInReader(book.ext)
+  const readBtn = canReadInUi(user) && canOpenInReader(book.ext)
     ? `<a class="lite-read-btn lite-btn lite-btn-primary" href="${liteReadPagePath(book.id)}">${escapeHtml(t('book.read'))}</a>`
     : '';
   const content = `

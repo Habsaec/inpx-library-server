@@ -987,9 +987,9 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'anonymous-access',
               name: 'Anonymous access',
               level: 'optional',
-              description: 'Three separate switches letting guests browse the catalog, download books, or connect via OPDS without signing in.',
-              advice: 'Convenient on a trusted home network; keep turned off if your library is reachable from the internet.',
-              keywords: 'anonymous guest catalog download opds lan public'
+              description: 'Choose whether guests can browse the catalog, read in the browser, download books or use OPDS. Reading also requires catalog access.',
+              advice: 'For a catalog-only library, turn off reading, downloads and OPDS. The browser receives the book when reading even if the download button is hidden.',
+              keywords: 'anonymous guest catalog reading download opds lan public'
             },
             {
               id: 'self-register-invites',
