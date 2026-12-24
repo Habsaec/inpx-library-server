@@ -1966,7 +1966,8 @@ function setCoverReadBadge(cover, isRead) {
   if (isRead && !existing) {
     const span = document.createElement('span');
     span.className = 'read-badge';
-    span.innerHTML = READ_BADGE_SVG;
+    span.setAttribute('role', 'img');
+    span.setAttribute('aria-label', uiT('book.markedRead'));
     cover.appendChild(span);
   } else if (!isRead && existing) {
     existing.remove();
@@ -4659,7 +4660,7 @@ function renderCardHtml(book, { batchSelect = false, seriesContext = null, readA
         <span class="cover-fallback-overlay"></span>
         <span class="cover-fallback-copy"><span class="cover-fallback-title">${title}</span><span class="cover-fallback-author">${escapeHtml(uiFormatAuthorsLabel(book.authorsList, book.authors) || uiT('book.authorUnknown'))}</span></span>
       </span>
-      ${getReadBookIdSet().has(book.id) ? `<span class="read-badge">${READ_BADGE_SVG}</span>` : ''}
+      ${getReadBookIdSet().has(book.id) ? `<span class="read-badge" role="img" aria-label="${escapeHtml(uiT('book.markedRead'))}"></span>` : ''}
       ${coverRating}
     </a>
     </div>

@@ -112,7 +112,7 @@ export function renderBook({
               </span>
             </span>
             ${renderCoverRatingBadge(book.libRate)}
-            ${isRead ? `<span class="read-badge">${READ_CHECK_SVG}</span>` : ''}
+            ${isRead ? `<span class="read-badge" role="img" aria-label="${escapeHtml(t('book.markedRead'))}"></span>` : ''}
           </div>
         </div></div>
         <div class="book-detail-content">

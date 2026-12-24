@@ -182,7 +182,7 @@ export function renderCoverRatingBadge(libRate) {
 export function renderCover(book, { readBookIds = null } = {}) {
   /* Lists come from caches built before a tone existed: look it up at render time (grids batch it). */
   if (book && book.coverColor === undefined) attachCoverTones([book]);
-  const readBadge = readBookIds && readBookIds.has(book.id) ? `<span class="read-badge">${READ_CHECK_SVG}</span>` : '';
+  const readBadge = readBookIds && readBookIds.has(book.id) ? `<span class="read-badge" role="img" aria-label="${escapeHtml(t('book.markedRead'))}"></span>` : '';
   const deletedBadge = Number(book.deleted)
     ? `<span class="deleted-badge" title="${escapeHtml(t('book.deletedHint'))}">${escapeHtml(t('book.deletedBadge'))}</span>`
     : '';

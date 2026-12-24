@@ -5084,32 +5084,17 @@ html[data-theme="light"] .card-series {
   font-size: 0.8125rem;
 }
 
-/* ?? Read badge (large checkmark stamp on covers) ?? */
+/* Read ribbon opposite the rating. */
 .read-badge {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 3%;
+  width: clamp(12px, 10%, 22px);
+  aspect-ratio: 96 / 238;
   z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(1.5px);
-  -webkit-backdrop-filter: blur(1.5px);
+  background: url("/read-ribbon.webp") center / contain no-repeat;
+  filter: drop-shadow(1px 2px 2px rgba(0, 0, 0, 0.55));
   pointer-events: none;
-}
-
-.read-badge svg {
-  width: 42%;
-  aspect-ratio: 1;
-  padding: 10%;
-  border-radius: 50%;
-  background: rgba(16, 185, 129, 0.95);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  fill: none;
-  stroke: #fff;
-  stroke-width: 3;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* Read indicator in entity lists (series, etc.) */
@@ -13691,36 +13676,9 @@ html[data-eink="1"] .cover-image.is-loaded {
   opacity: 1 !important;
 }
 
-html[data-eink="1"] .cover-rating-wrapper {
-  filter: none;
-}
-
+html[data-eink="1"] .cover-rating-wrapper,
 html[data-eink="1"] .read-badge {
-  inset: 0;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  width: auto;
-  height: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(255, 255, 255, 0.45) !important;
-  border: none !important;
-  box-shadow: none !important;
-}
-
-html[data-eink="1"] .read-badge svg {
-  width: 42%;
-  aspect-ratio: 1;
-  height: auto;
-  padding: 10%;
-  border-radius: 50%;
-  background: #ffffff !important;
-  border: 2px solid #000000;
-  box-shadow: none !important;
-  stroke: #000000 !important;
+  filter: none;
 }
 
 html[data-eink="1"] .read-series-badge {

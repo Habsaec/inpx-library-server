@@ -1573,36 +1573,9 @@ html[data-eink="1"] .cover-image.is-loaded {
   opacity: 1 !important;
 }
 
-html[data-eink="1"] .cover-rating-wrapper {
-  filter: none;
-}
-
+html[data-eink="1"] .cover-rating-wrapper,
 html[data-eink="1"] .read-badge {
-  inset: 0;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  width: auto;
-  height: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(255, 255, 255, 0.45) !important;
-  border: none !important;
-  box-shadow: none !important;
-}
-
-html[data-eink="1"] .read-badge svg {
-  width: 42%;
-  aspect-ratio: 1;
-  height: auto;
-  padding: 10%;
-  border-radius: 50%;
-  background: #ffffff !important;
-  border: 2px solid #000000;
-  box-shadow: none !important;
-  stroke: #000000 !important;
+  filter: none;
 }
 
 html[data-eink="1"] .read-series-badge {

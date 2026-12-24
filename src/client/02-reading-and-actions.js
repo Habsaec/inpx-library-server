@@ -222,7 +222,8 @@ function setCoverReadBadge(cover, isRead) {
   if (isRead && !existing) {
     const span = document.createElement('span');
     span.className = 'read-badge';
-    span.innerHTML = READ_BADGE_SVG;
+    span.setAttribute('role', 'img');
+    span.setAttribute('aria-label', uiT('book.markedRead'));
     cover.appendChild(span);
   } else if (!isRead && existing) {
     existing.remove();

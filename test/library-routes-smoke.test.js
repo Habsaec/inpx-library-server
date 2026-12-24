@@ -11,7 +11,7 @@ import { runWithLocaleLang } from '../src/i18n.js';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
-import { initDb, db, createShelf, addBookToShelf, createUser, setShelfShared } from '../src/db.js';
+import { initDb, db, invalidateReadCache, createShelf, addBookToShelf, createUser, setShelfShared } from '../src/db.js';
 import { registerLibraryRoutes } from '../src/routes/library.js';
 import * as templates from '../src/templates.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
@@ -120,10 +120,14 @@ test('browser pages render on a minimal catalog', async (t) => {
 
   const mark = db.prepare("INSERT INTO read_books(username, book_id, created_at) VALUES ('admin', ?, ?)");
   mark.run('s1:2', '2025-02-01 10:00:00');
+  invalidateReadCache('admin');
+  const catalog = await (await fetch(base + '/catalog')).text();
+  assert.equal((catalog.match(/class="read-badge" role="img" aria-label="Прочитано ✓"><\/span>/g) || []).length, 1);
   for (let i = 1; i <= 26; i++) {
     insertBook('vol' + i, 'Том ' + i, 'Фабер Ник', 'Адвокат империи', String(i));
     mark.run('vol' + i, '2026-03-01 10:00:00');
   }
+  invalidateReadCache('admin');
   const read = async (group = '') => {
     const response = await fetch(base + '/library/read' + (group ? '?group=' + group : ''));
     assert.equal(response.status, 200);

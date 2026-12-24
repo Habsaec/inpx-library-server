@@ -70,3 +70,7 @@ Catalog edition counts and the sent flag are part of the HTML card cache key. Fu
 - Telegram `loadBookPresentation` keeps full-size normalized covers under its own `coverTelegramCacheKey` (`id#tg`): it must not share the settings-versioned web thumbnail key (which holds 220×320 resized thumbs). `invalidateCoverThumbCaches` clears raw, versioned and Telegram keys.
 
 Read grouping links use the shared .button and .button.is-active styles, including --radius-button. Keep .read-modes limited to layout.
+
+## Read status on book covers
+
+Web and Android use the same local /read-ribbon.webp at the top right, opposite the rating. Keep the artwork clear in all themes, including E-Ink. The web read library still omits this redundant marker. Series use a separate inline check.
