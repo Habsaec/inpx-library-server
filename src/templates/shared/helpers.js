@@ -179,6 +179,11 @@ export function renderCoverRatingBadge(libRate) {
     : '';
 }
 
+export function coverAlt(book) {
+  const author = book.authorsList?.[0] || splitAuthorValues(book.authors)[0];
+  return [author && formatSingleAuthorName(author), book.title].filter(Boolean).join(' - ');
+}
+
 export function renderCover(book, { readBookIds = null } = {}) {
   /* Lists come from caches built before a tone existed: look it up at render time (grids batch it). */
   if (book && book.coverColor === undefined) attachCoverTones([book]);
@@ -197,7 +202,7 @@ export function renderCover(book, { readBookIds = null } = {}) {
           <span class="cover-fallback-author">${escapeHtml(formatAuthorLabel(book.authors) || t('book.authorUnknown'))}</span>
         </span>
       </span>
-      <img class="cover-image" loading="lazy" decoding="async" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(book.title)}">
+      <img class="cover-image" loading="lazy" decoding="async" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(coverAlt(book))}">
       ${readBadge}
       ${deletedBadge}
       ${coverRating}

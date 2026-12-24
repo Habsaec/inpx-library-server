@@ -365,7 +365,7 @@ function renderHeroSlideInnerHtml(book, { eager = false, heading = 'h1', showKic
   return `
     <div class="hero-card-cover-side book-3d"><div class="book-3d-body">
       <a class="hero-cover-link cover" href="${bookPagePath(book.id)}">
-        <img class="cover-image hero-cover-image" loading="${eager ? 'eager' : 'lazy'}" decoding="async" draggable="false" src="${coverSrc}" data-cover-src="${coverSrc}" alt="${title}">
+        <img class="cover-image hero-cover-image" loading="${eager ? 'eager' : 'lazy'}" decoding="async" draggable="false" src="${coverSrc}" data-cover-src="${coverSrc}" alt="${escapeHtml(uiCoverAlt(book))}">
         <span class="cover-fallback hero-cover-fallback" hidden>
           ${coverFallbackImageHtml()}
           <span class="cover-fallback-overlay"></span>
@@ -3974,7 +3974,7 @@ function attachSearchHistory() {
         const itemId = `search-suggest-book-${seq++}`;
         const href = bookPagePath(book.id);
         return `<button type="button" class="suggest-item" id="${itemId}" data-suggest-item data-suggest-href="${escapeHtml(href)}" data-suggest-query="${escapeHtml(book.title || q)}" role="option">
-          <img class="suggest-cover" data-img-error="fallback" data-fallback-src="${escapeHtml(coverFallbackPair()[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'])}" src="${apiBookPath(book.id, 'cover-thumb')}" width="32" height="46" alt="" decoding="async">
+          <img class="suggest-cover" data-img-error="fallback" data-fallback-src="${escapeHtml(coverFallbackPair()[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'])}" src="${apiBookPath(book.id, 'cover-thumb')}" width="32" height="46" alt="${escapeHtml(uiCoverAlt(book))}" decoding="async">
           <span class="suggest-copy">
             <span class="suggest-item-title">${escapeHtml(book.title || '')}</span>
             <span class="suggest-item-sub">${escapeHtml(uiFormatAuthorsLabel(book.authorsList, book.authors))}</span>
@@ -4518,6 +4518,11 @@ function uiSplitAuthorValues(value) {
     .filter(Boolean);
 }
 
+function uiCoverAlt(book) {
+  const author = book.authorsList?.[0] || uiSplitAuthorValues(book.authors)[0];
+  return [author && uiFormatSingleAuthorName(author), book.title].filter(Boolean).join(' - ');
+}
+
 function uiFormatSingleAuthorName(value = '') {
   const raw = uiNormalizeAuthorToken(value);
   if (!raw) return '';
@@ -4658,7 +4663,7 @@ function renderCardHtml(book, { batchSelect = false, seriesContext = null, readA
     ${batchCb}
     <div class="card-cover-hit"><div class="card-cover">
     <a class="cover" href="${bookPagePath(book.id)}" data-role="cover">
-      <img class="cover-image" loading="lazy" decoding="async" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${title}">
+      <img class="cover-image" loading="lazy" decoding="async" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(uiCoverAlt(book))}">
       <span class="cover-fallback" hidden>
         ${coverFallbackImageHtml()}
         <span class="cover-fallback-overlay"></span>

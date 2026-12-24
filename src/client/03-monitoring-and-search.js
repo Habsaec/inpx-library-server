@@ -798,7 +798,7 @@ function attachSearchHistory() {
         const itemId = `search-suggest-book-${seq++}`;
         const href = bookPagePath(book.id);
         return `<button type="button" class="suggest-item" id="${itemId}" data-suggest-item data-suggest-href="${escapeHtml(href)}" data-suggest-query="${escapeHtml(book.title || q)}" role="option">
-          <img class="suggest-cover" data-img-error="fallback" data-fallback-src="${escapeHtml(coverFallbackPair()[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'])}" src="${apiBookPath(book.id, 'cover-thumb')}" width="32" height="46" alt="" decoding="async">
+          <img class="suggest-cover" data-img-error="fallback" data-fallback-src="${escapeHtml(coverFallbackPair()[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'])}" src="${apiBookPath(book.id, 'cover-thumb')}" width="32" height="46" alt="${escapeHtml(uiCoverAlt(book))}" decoding="async">
           <span class="suggest-copy">
             <span class="suggest-item-title">${escapeHtml(book.title || '')}</span>
             <span class="suggest-item-sub">${escapeHtml(uiFormatAuthorsLabel(book.authorsList, book.authors))}</span>

@@ -365,7 +365,7 @@ function renderHeroSlideInnerHtml(book, { eager = false, heading = 'h1', showKic
   return `
     <div class="hero-card-cover-side book-3d"><div class="book-3d-body">
       <a class="hero-cover-link cover" href="${bookPagePath(book.id)}">
-        <img class="cover-image hero-cover-image" loading="${eager ? 'eager' : 'lazy'}" decoding="async" draggable="false" src="${coverSrc}" data-cover-src="${coverSrc}" alt="${title}">
+        <img class="cover-image hero-cover-image" loading="${eager ? 'eager' : 'lazy'}" decoding="async" draggable="false" src="${coverSrc}" data-cover-src="${coverSrc}" alt="${escapeHtml(uiCoverAlt(book))}">
         <span class="cover-fallback hero-cover-fallback" hidden>
           ${coverFallbackImageHtml()}
           <span class="cover-fallback-overlay"></span>

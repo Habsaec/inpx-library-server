@@ -2,7 +2,7 @@
  * Profile, reading lists, bookmarks, notes, year review, and profile settings templates.
  */
 import {
-  escapeHtml, csrfHiddenField, pageShell,
+  escapeHtml, coverAlt, csrfHiddenField, pageShell,
   renderPagination, renderEmptyState, renderAlert,
   renderProfileNav, renderAppPairWidget, renderListRemoveBtn,
   canSendToEmailInUi, bookPagePath, readPagePath, apiBookPath,
@@ -18,9 +18,9 @@ import { normalizeHomeLayout, isHomeSectionVisible, WEB_HOME_SECTION_IDS } from 
 const LOCAL_READER_BOOK_ID_RE = /^local:[a-f0-9]{64}$/;
 const isLocalReaderBook = (bookId) => LOCAL_READER_BOOK_ID_RE.test(String(bookId || ''));
 
-function profileCoverThumb(bookId) {
+function profileCoverThumb({ bookId, bookTitle, authors }) {
   if (isLocalReaderBook(bookId)) return '<span class="profile-cover profile-cover-local" aria-hidden="true"></span>';
-  return `<span class="profile-cover"><img class="profile-cover-img" src="${apiBookPath(bookId, 'cover-thumb')}" alt="" loading="lazy" data-img-error="remove"></span>`;
+  return `<span class="profile-cover"><img class="profile-cover-img" src="${apiBookPath(bookId, 'cover-thumb')}" alt="${escapeHtml(coverAlt({ title: bookTitle, authors }))}" loading="lazy" data-img-error="remove"></span>`;
 }
 
 function renderReaderBookmarkRows(readerBookmarks = []) {
@@ -34,7 +34,7 @@ function renderReaderBookmarkRows(readerBookmarks = []) {
         return `
         <div class="profile-list-item profile-litem" data-profile-bookmark="${escapeHtml(String(bm.id))}" data-reader-bm-book-id="${escapeHtml(String(bm.bookId))}" data-reader-bm-position="${escapeHtml(String(bm.position ?? ''))}" data-reader-bm-title="${escapeHtml(String(bm.label || ''))}">
           ${open}
-            ${profileCoverThumb(bm.bookId)}
+            ${profileCoverThumb(bm)}
             <span class="profile-litem-text">
               <span class="profile-litem-title">${escapeHtml(bm.label || bm.bookTitle)}</span>
               <span class="profile-litem-sub">${escapeHtml(bm.bookTitle !== bm.label && bm.label ? bm.bookTitle : '')}</span>
@@ -127,12 +127,12 @@ function renderNoteGroups(items, group) {
         head = `<div class="notes-group-head">${noteSwatch(an.color)}<strong>${escapeHtml(noteColorLabel(an.color))}</strong></div>`;
       } else if (isLocalReaderBook(an.bookId)) {
         head = `<div class="notes-group-head notes-group-book">
-            ${profileCoverThumb(an.bookId)}
+            ${profileCoverThumb(an)}
             <span class="notes-group-text"><strong>${escapeHtml(an.bookTitle || '')}</strong><span class="muted">${escapeHtml(formatAuthorLabel(an.authors))}</span></span>
           </div>`;
       } else {
         head = `<a class="notes-group-head notes-group-book" href="${bookPagePath(an.bookId)}">
-            ${profileCoverThumb(an.bookId)}
+            ${profileCoverThumb(an)}
             <span class="notes-group-text"><strong>${escapeHtml(an.bookTitle || '')}</strong><span class="muted">${escapeHtml(formatAuthorLabel(an.authors))}</span></span>
           </a>`;
       }
@@ -183,7 +183,7 @@ function formatSqliteUtcDate(value) {
 /** One cover of the year mosaic: thumb over its tone, a link to the book. */
 function yearCoverTile(book, extraClass = '') {
   const tone = YEAR_TONE_RE.test(String(book.coverColor || '')) ? `background-color:${book.coverColor};` : '';
-  return `<a class="year-cover${extraClass}" href="${bookPagePath(book.id)}" title="${escapeHtml(book.title)}"${tone ? ` style="${tone}"` : ''}><img src="${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}" alt="${escapeHtml(book.title)}" loading="lazy" draggable="false" data-img-error="remove"></a>`;
+  return `<a class="year-cover${extraClass}" href="${bookPagePath(book.id)}" title="${escapeHtml(book.title)}"${tone ? ` style="${tone}"` : ''}><img src="${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}" alt="${escapeHtml(coverAlt(book))}" loading="lazy" draggable="false" data-img-error="remove"></a>`;
 }
 
 export function renderReaderNotesPage({
@@ -419,7 +419,7 @@ export function renderYearReviewBody(review, { yearHref = (y) => `/profile?year=
 
   const covers = renderReadGroups(groupReadBooks(review.covers || []), 'series', books =>
     books.map(b => `<a class="read-year-book" href="${bookPagePath(b.id)}">
-      <img alt="" loading="lazy" src="${escapeHtml(apiBookPath(b.id, 'cover-thumb'))}">
+      <img alt="${escapeHtml(coverAlt(b))}" loading="lazy" src="${escapeHtml(apiBookPath(b.id, 'cover-thumb'))}">
       <span>${escapeHtml(b.title)}${!b.series ? `<small class="muted">${escapeHtml(formatAuthorLabel(b.authors))}</small>` : ''}</span>
       ${b.series && b.seriesNo ? `<small class="muted">#${escapeHtml(String(b.seriesNo))}</small>` : ''}
     </a>`).join(''));

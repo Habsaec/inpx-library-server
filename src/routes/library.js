@@ -970,9 +970,11 @@ export function registerLibraryRoutes(app, deps) {
           console.warn('[series] progress failed:', err.message);
         }
       }
+      const heroId = seriesProgress?.current?.id || seriesProgress?.next?.id;
+      const seriesCoverBook = heroId && (result.items.find(book => book.id === heroId) || getBookById(heroId));
       res.send(renderFacetBooks({
         title: tp('facet.titleWithValue', { label: facetLabels[facet] || t('facet.sectionFallback'), value: displayValue }),
-        ...result, summary, page, pageSize,
+        ...result, summary, seriesCoverBook, page, pageSize,
         user: req.user || null, stats, facetPath,
         indexStatus: getIndexStatus(), sort, order, facet, facetValue: value,
         favorite, seriesRead, seriesProgress, seriesInfo, seriesAnnotation, breadcrumbs, csrfToken: req.csrfToken || '',

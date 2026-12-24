@@ -75,6 +75,8 @@ Read grouping links use the shared .button and .button.is-active styles, includi
 
 The optional project link (ui_show_project_logo, off by default) uses public/project-logo.webp from site/src/assets/logo.webp. Link directly to the localized project site. Omit the user sidebar footer when both the project link and the QR widget are off.
 
+Web and Lite book cover alt text uses the first formatted author and title separated by " - ". Use just the title when the author is missing. Keep decorative placeholders and shelf collages empty. Server templates and dynamically loaded cards use coverAlt and uiCoverAlt respectively.
+
 ## Read status on book covers
 
 Web and Android use the same local /read-ribbon.webp at the top right, opposite the rating. Keep the artwork clear in all themes, including E-Ink. The web read library still omits this redundant marker. Series use a separate inline check.

@@ -2,7 +2,7 @@
  * Browse, facet books, and author facet templates.
  */
 import {
-  escapeHtml, sanitizeHtml, pageShell, csrfHiddenField,
+  escapeHtml, coverAlt, sanitizeHtml, pageShell, csrfHiddenField,
   renderBookGrid, renderEntityGrid,
   renderPagination, renderSortControl, renderLangFilterControl, renderEmptyState,
   renderBatchDownloadToolbar, renderScopeDownloadMenu,
@@ -180,7 +180,7 @@ function renderSeriesInfo(info) {
   return rows.length ? `<div class="series-facet-info">${rows.join('')}</div>` : '';
 }
 
-export function renderFacetBooks({ title, items, total, page, pageSize, user, stats, facetPath, indexStatus, sort, order = '', breadcrumbs, summary = {}, facet = '', facetValue = '', favorite = false, seriesRead = false, seriesProgress = null, seriesInfo = null, seriesAnnotation = null, csrfToken = '', readBookIds = null, view = 'books', entityItems = null, authorFilter = '', listView = false, layout = '', lang = '', langs = [] }) {
+export function renderFacetBooks({ title, items, total, page, pageSize, user, stats, facetPath, indexStatus, sort, order = '', breadcrumbs, summary = {}, facet = '', facetValue = '', favorite = false, seriesRead = false, seriesProgress = null, seriesInfo = null, seriesAnnotation = null, seriesCoverBook = null, csrfToken = '', readBookIds = null, view = 'books', entityItems = null, authorFilter = '', listView = false, layout = '', lang = '', langs = [] }) {
   const isGenre = facet === 'genres';
   const isLang = facet === 'languages';
   const isEntityView = (isGenre || isLang) && (view === 'authors' || view === 'series');
@@ -280,13 +280,13 @@ export function renderFacetBooks({ title, items, total, page, pageSize, user, st
     });
 
   // Series: a hero like the book page (first volume cover, corner icons, progress); controls go in a row below.
-  const seriesHeroBookId = facet === 'series' && !isEntityView ? (seriesProgress?.current?.id || seriesProgress?.next?.id || items[0]?.id || '') : '';
+  const seriesHeroBookId = facet === 'series' && !isEntityView ? (seriesCoverBook?.id || items[0]?.id || '') : '';
   const seriesHero = seriesHeroBookId ? `
     <section class="book-detail-shell series-facet-hero" style="--detail-cover:url('${escapeHtml(apiBookPath(seriesHeroBookId, 'cover-thumb'))}')">
       <div class="book-detail-main card-detail-panel">
         <div class="book-detail-cover">
           <div class="cover">
-            <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" src="${apiBookPath(seriesHeroBookId, 'cover-thumb')}" data-cover-src="${apiBookPath(seriesHeroBookId, 'cover-thumb')}" data-full-cover-src="${apiBookPath(seriesHeroBookId, 'cover')}" alt="${escapeHtml(title)}">
+            <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" src="${apiBookPath(seriesHeroBookId, 'cover-thumb')}" data-cover-src="${apiBookPath(seriesHeroBookId, 'cover-thumb')}" data-full-cover-src="${apiBookPath(seriesHeroBookId, 'cover')}" alt="${escapeHtml(coverAlt(seriesCoverBook || items[0]))}">
           </div>
         </div>
         <div class="book-detail-content">

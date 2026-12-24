@@ -2,7 +2,7 @@
  * Book detail and favorites templates.
  */
 import {
-  escapeHtml, sanitizeHtml, csrfHiddenField, pageShell,
+  escapeHtml, coverAlt, sanitizeHtml, csrfHiddenField, pageShell,
   renderBookGrid, renderFavoriteBookGrid,
   renderPagination, renderSortControl, renderEmptyState,
   renderDownloadMenu, renderBatchDownloadToolbar,
@@ -102,7 +102,7 @@ export function renderBook({
       <div class="book-detail-main card-detail-panel">
         <div class="book-detail-cover book-3d" ${bookIdDataAttr(book.id)}><div class="book-3d-body">
           <div class="cover ${hasRealCover ? '' : 'cover-fallback-active'}">
-            <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" data-full-cover-src="${apiBookPath(book.id, 'cover')}" alt="${escapeHtml(book.title)}">
+            <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" data-full-cover-src="${apiBookPath(book.id, 'cover')}" alt="${escapeHtml(coverAlt(book))}">
             <span class="cover-fallback" aria-hidden="${hasRealCover ? 'true' : 'false'}">
               ${renderCoverFallbackImage()}
               <span class="cover-fallback-overlay"></span>

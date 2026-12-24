@@ -79,6 +79,11 @@ function uiSplitAuthorValues(value) {
     .filter(Boolean);
 }
 
+function uiCoverAlt(book) {
+  const author = book.authorsList?.[0] || uiSplitAuthorValues(book.authors)[0];
+  return [author && uiFormatSingleAuthorName(author), book.title].filter(Boolean).join(' - ');
+}
+
 function uiFormatSingleAuthorName(value = '') {
   const raw = uiNormalizeAuthorToken(value);
   if (!raw) return '';
@@ -219,7 +224,7 @@ function renderCardHtml(book, { batchSelect = false, seriesContext = null, readA
     ${batchCb}
     <div class="card-cover-hit"><div class="card-cover">
     <a class="cover" href="${bookPagePath(book.id)}" data-role="cover">
-      <img class="cover-image" loading="lazy" decoding="async" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${title}">
+      <img class="cover-image" loading="lazy" decoding="async" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(uiCoverAlt(book))}">
       <span class="cover-fallback" hidden>
         ${coverFallbackImageHtml()}
         <span class="cover-fallback-overlay"></span>

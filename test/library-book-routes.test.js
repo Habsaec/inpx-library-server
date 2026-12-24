@@ -12,6 +12,7 @@ import http from 'node:http';
 import express from 'express';
 import { initDb, db, setSetting } from '../src/db.js';
 import { registerLibraryRoutes } from '../src/routes/library.js';
+import { coverAlt, renderCover } from '../src/templates/shared/helpers.js';
 import * as templates from '../src/templates.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 
@@ -43,6 +44,10 @@ const BOOK_ID = 'route-book-1';
 
 test('book-level library routes work against a real FB2 in a folder source', async (t) => {
   initDb();
+  const anthology = { id: BOOK_ID, title: 'A & B', authors: 'Tester,Route,:Other,Writer,:' };
+  assert.equal(coverAlt(anthology), 'Tester Route - A & B');
+  assert.equal(coverAlt({ title: 'Title' }), 'Title');
+  assert.match(renderCover(anthology), /alt="Tester Route - A &amp; B"/);
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'library-book-routes-'));
   fs.writeFileSync(path.join(folder, 'route-book.fb2'), FB2, 'utf8');
   db.prepare('DELETE FROM books WHERE id = ?').run(BOOK_ID);
@@ -105,6 +110,7 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   assert.equal((await openReader()).status, 200);
   setSetting('allow_anonymous_read', '0');
   const preview = await guestPage();
+  assert.match(preview, /alt="Tester Route - Route Book"/);
   assert.match(preview, /An annotation for the route test/);
   assert.match(preview, /data-read-allowed="0"/);
   assert.doesNotMatch(preview, /href="\/read\//);

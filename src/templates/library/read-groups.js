@@ -1,9 +1,9 @@
-import { apiBookPath, countLabel, escapeHtml, t } from '../shared.js';
+import { apiBookPath, countLabel, escapeHtml, coverAlt, t } from '../shared.js';
 
 export function renderReadGroups(groups, mode, renderBooks) {
   return groups.map(({ title, author, books }) => {
     const preview = books.slice(0, 3).map(book =>
-      `<img loading="lazy" alt="" src="${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}">`).join('');
+      `<img loading="lazy" alt="${escapeHtml(coverAlt(book))}" src="${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}">`).join('');
     let body;
     if (mode === 'author') {
       const series = new Map();

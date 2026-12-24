@@ -2,7 +2,7 @@
  * Lightweight COPS-style UI at /lite/* for e-ink readers.
  */
 import {
-  escapeHtml,
+  escapeHtml, coverAlt,
   formatLocaleInt,
   formatLocaleDateLong,
   downloadBookPath,
@@ -236,7 +236,7 @@ export function renderLiteBookRow(book, user, { readMark = false } = {}) {
   const bookHref = liteBookPagePath(book.id);
   return `<a class="lite-book-row" href="${bookHref}">
     <span class="lite-book-cover">
-      <img src="${apiBookPath(book.id, 'cover-thumb')}" alt="" loading="lazy" width="72" height="108">
+      <img src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(coverAlt(book))}" loading="lazy" width="72" height="108">
     </span>
     <span class="lite-book-body">
       <span class="lite-book-title"><strong>${escapeHtml(title)}</strong>${Number(book.deleted) ? ` <span class="deleted-badge deleted-badge--inline">${escapeHtml(t('book.deletedBadge'))}</span>` : ''}${dateSuffix}</span>
@@ -589,7 +589,7 @@ export function renderLiteBook({ book, details, user, isRead = false, csrfToken 
   const content = `
     <article class="lite-book-detail">
       <div class="lite-book-detail-head">
-        <img class="lite-book-detail-cover" src="${apiBookPath(book.id, 'cover-thumb')}" alt="" loading="eager" width="180" height="270">
+        <img class="lite-book-detail-cover" src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(coverAlt(book))}" loading="eager" width="180" height="270">
         <div>
           <div class="lite-book-detail-title">${escapeHtml(title)}</div>
           <div class="lite-book-meta"><span class="lite-meta-k">${escapeHtml(t('lite.metaAuthors'))}</span> ${escapeHtml(authors)}</div>
