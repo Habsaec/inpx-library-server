@@ -1543,16 +1543,6 @@ function attachThemeToggle() {
   const setupTheme = document.getElementById('setup-theme');
   if (!buttons.length && !setupTheme) return;
 
-  const readPreference = () => {
-    try {
-      const saved = localStorage.getItem('theme-preference');
-      return saved === 'light' || saved === 'dark' ? saved : 'system';
-    } catch {
-      return 'system';
-    }
-  };
-  const systemTheme = () => (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-  const resolve = (pref) => (pref === 'system' ? systemTheme() : pref);
   const NEXT = { light: 'dark', dark: 'system', system: 'light' };
   const LABEL = { light: 'app.themeLight', dark: 'app.themeDark', system: 'app.themeSystem' };
 
@@ -1562,9 +1552,10 @@ function attachThemeToggle() {
   const ICON = { light: THEME_SUN_SVG, dark: THEME_MOON_SVG, system: THEME_AUTO_SVG };
 
   const render = () => {
-    const pref = readPreference();
+    const { themePreference: pref, theme } = root.dataset;
     if (setupTheme) setupTheme.value = pref;
-    const label = `${uiT(LABEL[pref])}. ${uiT('app.themeToggleHint')}`;
+    const current = pref === 'system' ? uiTp(LABEL.system, { theme: uiT(LABEL[theme]) }) : uiT(LABEL[pref]);
+    const label = `${current}. ${uiT('app.themeToggleHint')}`;
     for (const button of document.querySelectorAll('[data-theme-toggle]')) {
       const labelNode = button.querySelector('[data-theme-toggle-label]');
       if (labelNode) {
@@ -1576,43 +1567,14 @@ function attachThemeToggle() {
     }
   };
 
-  root.dataset.theme = resolve(readPreference());
   render();
-
-  /* Следим за системной темой, пока выбран режим «как в системе».
-     Удаляем старый listener перед добавлением нового — при MPA matchMedia
-     глобальна, а listeners накапливаются при переходе между страницами. */
-  if (window.matchMedia) {
-    const mq = window.matchMedia('(prefers-color-scheme: light)');
-    const onChange = (e) => {
-      if (readPreference() !== 'system') return;
-      document.documentElement.dataset.theme = e.matches ? 'light' : 'dark';
-      render();
-    };
-    if (attachThemeToggle._mqHandler) {
-      if (mq.removeEventListener) mq.removeEventListener('change', attachThemeToggle._mqHandler);
-      else if (mq.removeListener) mq.removeListener(attachThemeToggle._mqHandler);
-    }
-    attachThemeToggle._mqHandler = onChange;
-    if (mq.addEventListener) {
-      mq.addEventListener('change', onChange);
-    } else if (mq.addListener) {
-      mq.addListener(onChange);
-    }
+  new MutationObserver(render).observe(root, {
+    attributes: true, attributeFilter: ['data-theme', 'data-theme-preference']
+  });
+  setupTheme?.addEventListener('change', () => window.inpxSetTheme(setupTheme.value));
+  for (const button of buttons) {
+    button.addEventListener('click', () => window.inpxSetTheme(NEXT[root.dataset.themePreference]));
   }
-
-  const chooseTheme = (next) => {
-    try {
-      if (next === 'system') localStorage.removeItem('theme-preference');
-      else localStorage.setItem('theme-preference', next);
-    } catch {
-      console.error('Could not persist theme preference');
-    }
-    root.dataset.theme = resolve(next);
-    render();
-  };
-  setupTheme?.addEventListener('change', () => chooseTheme(setupTheme.value));
-  for (const button of buttons) button.addEventListener('click', () => chooseTheme(NEXT[readPreference()]));
 }
 
 const _downloadMenuCloseTimers = new WeakMap();

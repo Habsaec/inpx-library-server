@@ -2358,7 +2358,7 @@ export const en = {
   'readerJs.close': 'Close',
   'app.themeDark': 'Dark theme',
   'app.themeLight': 'Light theme',
-  'app.themeSystem': 'Theme: auto',
+  'app.themeSystem': 'Auto. {{theme}} (browser preference)',
   'browse.hideRead': 'Hide read books',
   'import.reading.title': 'Import from Goodreads / LiveLib',
   'import.reading.hint': 'Upload a CSV export: read books go to «Read», saved ones to «Want to read», ratings to «My ratings». Books are matched by title and author; the ones not found are listed.',

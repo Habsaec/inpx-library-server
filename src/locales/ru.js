@@ -2362,7 +2362,7 @@ export const ru = {
   'readerJs.close': 'Закрыть',
   'app.themeDark': 'Тёмная тема',
   'app.themeLight': 'Светлая тема',
-  'app.themeSystem': 'Тема: авто',
+  'app.themeSystem': 'Авто. {{theme}} по настройкам браузера',
   'browse.hideRead': 'Скрыть прочитанное',
   'import.reading.title': 'Импорт из Goodreads / LiveLib',
   'import.reading.hint': 'Загрузите экспорт в CSV: прочитанные книги попадут в «Прочитано», отложенные — в «Хочу прочитать», оценки — в «Мои оценки». Книги ищутся по названию и автору; что не нашлось, покажем списком.',

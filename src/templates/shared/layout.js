@@ -126,15 +126,38 @@ function uiHtmlRootAttrs() {
 function renderThemeBootScript() {
   return `<script${cspNonceAttr()}>
     (() => {
-      try {
-        const savedTheme = localStorage.getItem('theme-preference');
-        const theme = savedTheme === 'light' || savedTheme === 'dark'
-          ? savedTheme
-          : (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-        document.documentElement.dataset.theme = theme;
-      } catch {
-        document.documentElement.dataset.theme = 'dark';
-      }
+      /* Login and the library share the same preference, including changes in other tabs. */
+      const key = 'theme-preference';
+      const root = document.documentElement;
+      const light = window.matchMedia?.('(prefers-color-scheme: light)');
+      const applyTheme = () => {
+        const pref = root.dataset.themePreference;
+        const theme = pref === 'system' ? (light?.matches ? 'light' : 'dark') : pref;
+        if (root.dataset.theme !== theme) root.dataset.theme = theme;
+      };
+      const syncTheme = () => {
+        let saved;
+        try { saved = localStorage.getItem(key); } catch { /* storage disabled */ }
+        root.dataset.themePreference = saved === 'light' || saved === 'dark' ? saved : 'system';
+        applyTheme();
+      };
+      window.inpxSetTheme = (pref) => {
+        if (!['light', 'dark', 'system'].includes(pref)) return;
+        try {
+          if (pref === 'system') localStorage.removeItem(key);
+          else localStorage.setItem(key, pref);
+        } catch { /* keep the choice for this page */ }
+        root.dataset.themePreference = pref;
+        applyTheme();
+      };
+      syncTheme();
+      if (light?.addEventListener) light.addEventListener('change', applyTheme);
+      else light?.addListener?.(applyTheme);
+      window.addEventListener('storage', (event) => {
+        if (event.key === key || event.key === null) syncTheme();
+      });
+      window.addEventListener('pageshow', (event) => { if (event.persisted) syncTheme(); });
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) applyTheme(); });
       /* Page transitions (CSS @view-transition, Chrome 126+): a cover flies from its card to the book page
          and back. Must be registered before the first render (pagereveal), hence here in <head>. Off with
          the admin switch (data-ui-transitions="0"), in E-Ink mode and with reduced motion (CSS). */

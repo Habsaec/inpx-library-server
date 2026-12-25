@@ -128,6 +128,37 @@ test('renderLogin returns HTML with login form', async () => {
   assert.ok(html.includes('action="/login"'));
 });
 
+test('automatic web theme tracks the browser, other tabs and history restores even without app.js', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const { renderLogin } = await import('../src/templates/auth.js');
+  const boot = [...renderLogin().matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
+    .find(([, source]) => source.includes('theme-preference'))[1];
+  const media = Object.assign(new EventTarget(), { matches: true });
+  const window = Object.assign(new EventTarget(), { matchMedia: () => media });
+  const root = { dataset: {} };
+  const document = Object.assign(new EventTarget(), { documentElement: root });
+  const localStorage = new Map();
+  localStorage.getItem = (key) => localStorage.get(key) ?? null;
+  runInNewContext(boot, { window, document, localStorage });
+  assert.equal(root.dataset.theme, 'light');
+  media.matches = false;
+  media.dispatchEvent(new Event('change'));
+  assert.equal(root.dataset.theme, 'dark');
+
+  const key = 'theme-preference';
+  localStorage.set(key, 'light');
+  window.dispatchEvent(Object.assign(new Event('storage'), { key }));
+  assert.equal(root.dataset.theme, 'light');
+  media.dispatchEvent(new Event('change'));
+  assert.equal(root.dataset.theme, 'light');
+  localStorage.delete(key);
+  window.dispatchEvent(Object.assign(new Event('storage'), { key }));
+  assert.equal(root.dataset.theme, 'dark');
+  media.matches = true;
+  window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  assert.equal(root.dataset.theme, 'light');
+});
+
 test('renderLogin omits the anonymous entry link when anonymous browse is off', async () => {
   const { renderLogin } = await import('../src/templates/auth.js');
   const html = renderLogin();
