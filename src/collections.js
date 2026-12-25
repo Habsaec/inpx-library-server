@@ -207,6 +207,12 @@ export function deleteCollection(id) {
 
 /* ---------- reading ---------- */
 
+const COLLECTION_SELECT = `
+  SELECT id, slug, title, description, source, source_url AS sourceUrl,
+         builtin, enabled, matched_at AS matchedAt
+  FROM collections
+`;
+
 function mapCollectionRow(row) {
   return {
     id: row.id,
@@ -217,42 +223,56 @@ function mapCollectionRow(row) {
     sourceUrl: row.sourceUrl,
     builtin: Boolean(row.builtin),
     enabled: Boolean(row.enabled),
-    total: Number(row.total) || 0,
-    found: Number(row.found) || 0,
+    total: 0,
+    found: 0,
     matching: !row.matchedAt
   };
 }
 
+// Preserve the original rows for future rematches. Display the first occurrence of
+// each catalog book, or of each author/title pair when no match is available.
+const UNIQUE_ITEMS_SQL = `
+  SELECT MIN(position) AS position, book_id
+  FROM collection_items WHERE collection_id = ?
+  GROUP BY book_id,
+           CASE WHEN book_id IS NULL THEN lower_unicode(author) END,
+           CASE WHEN book_id IS NULL THEN lower_unicode(title) END
+`;
+
+// Probe visibility by id. A LEFT JOIN on active_books can materialize the whole catalog.
+function collectionSummaryStatement() {
+  return db.prepare(`
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM active_books ab WHERE ab.id = ci.book_id)
+                THEN ci.book_id END AS id
+    FROM (${UNIQUE_ITEMS_SQL}) ci ORDER BY ci.position
+  `).pluck();
+}
+
 /**
- * All collections with counts. `found` = items whose matched book is visible now (active_books).
+ * All collections with counts. `found` counts distinct visible books.
  * → [{ id, slug, title, description, source, sourceUrl, builtin, enabled, total, found, matching, previewBookIds }]
  */
 export function listCollections({ includeDisabled = false, username = '' } = {}) {
   ensureSchema();
   const pinned = username ? pinnedCollectionIds(username) : null;
   const rows = db.prepare(`
-    SELECT c.id, c.slug, c.title, c.description, c.source, c.source_url AS sourceUrl, c.builtin, c.enabled,
-           c.matched_at AS matchedAt,
-           (SELECT COUNT(*) FROM collection_items ci WHERE ci.collection_id = c.id) AS total,
-           /* EXISTS per item, not LEFT JOIN active_books: a LEFT JOIN on that view materialized the whole
-              catalog (1.5 s on every /api/collections call). */
-           (SELECT COUNT(*) FROM collection_items ci2 WHERE ci2.collection_id = c.id
-              AND EXISTS (SELECT 1 FROM active_books ab WHERE ab.id = ci2.book_id)) AS found
-    FROM collections c
-    ${includeDisabled ? '' : 'WHERE c.enabled = 1'}
-    ORDER BY c.display_order ASC, c.title COLLATE NOCASE ASC
+    ${COLLECTION_SELECT}
+    ${includeDisabled ? '' : 'WHERE enabled = 1'}
+    ORDER BY display_order ASC, title COLLATE NOCASE ASC
   `).all();
-  const previewStmt = db.prepare(`
-    SELECT ci.book_id AS id FROM collection_items ci
-    JOIN active_books ab ON ab.id = ci.book_id
-    WHERE ci.collection_id = ?
-    ORDER BY ci.position LIMIT ${PREVIEW_COUNT}
-  `);
-  const list = rows.map((row) => ({
-    ...mapCollectionRow(row),
-    previewBookIds: previewStmt.all(row.id).map((r) => r.id),
-    ...(pinned ? { onHome: pinned.has(row.id) ? 1 : 0 } : {})
-  }));
+  const summary = collectionSummaryStatement();
+  const list = rows.map((row) => {
+    const collection = mapCollectionRow(row);
+    collection.previewBookIds = [];
+    for (const id of summary.iterate(row.id)) {
+      collection.total++;
+      if (!id) continue;
+      collection.found++;
+      if (collection.previewBookIds.length < PREVIEW_COUNT) collection.previewBookIds.push(id);
+    }
+    if (pinned) collection.onHome = pinned.has(row.id) ? 1 : 0;
+    return collection;
+  });
   // The user's drag order (homeLayout.collectionOrder), like shelves.
   return username ? orderCollections(list, getUserHomeLayout(username).collectionOrder) : list;
 }
@@ -289,15 +309,14 @@ export function listPinnedCollections(username) {
 /** First `limit` books of a collection the library has, in list order (home shelf preview). */
 export function getCollectionBooks(collectionId, limit = 24) {
   ensureSchema();
-  const ids = db.prepare(`
-    SELECT ci.book_id AS id FROM collection_items ci
-    JOIN active_books ab ON ab.id = ci.book_id
-    WHERE ci.collection_id = ?
-    ORDER BY ci.position LIMIT ?
-  `).all(Number(collectionId), Math.max(1, Math.min(200, Number(limit) || 24))).map((r) => r.id);
-  const unique = [...new Set(ids)];
-  const books = unique.length ? getBooksByIds(unique) : new Map();
-  return unique.map((id) => books.get(id)).filter(Boolean);
+  const ids = [];
+  const max = Math.max(1, Math.min(200, Number(limit) || 24));
+  for (const id of collectionSummaryStatement().iterate(Number(collectionId))) {
+    if (id) ids.push(id);
+    if (ids.length >= max) break;
+  }
+  const books = getBooksByIds(ids);
+  return ids.map(id => books.get(id)).filter(Boolean);
 }
 
 /**
@@ -308,13 +327,15 @@ export function getCollection(slug, { username = '', includeDisabled = false } =
   ensureSchema();
   const key = String(slug || '').trim().toLowerCase();
   if (!SLUG_RE.test(key)) return null;
-  const row = listCollections({ includeDisabled, username }).find((c) => c.slug === key);
-  if (!row) return null;
+  const row = db.prepare(`${COLLECTION_SELECT} WHERE slug = ?`).get(key);
+  if (!row || (!includeDisabled && !row.enabled)) return null;
   const items = db.prepare(`
     SELECT position, author, title, year, note, book_id AS bookId
-    FROM collection_items WHERE collection_id = ? ORDER BY position
-  `).all(row.id);
-  const ids = [...new Set(items.map((i) => i.bookId).filter(Boolean))];
+    FROM collection_items WHERE collection_id = ?
+      AND position IN (SELECT position FROM (${UNIQUE_ITEMS_SQL}))
+    ORDER BY position
+  `).all(row.id, row.id);
+  const ids = items.map((i) => i.bookId).filter(Boolean);
   const books = ids.length ? getBooksByIds(ids) : new Map();
   let readSet = new Set();
   if (username && ids.length) {
@@ -334,8 +355,15 @@ export function getCollection(slug, { username = '', includeDisabled = false } =
       read: Boolean(book && readSet.has(book.id))
     };
   });
-  const { previewBookIds, ...rest } = row;
-  return { ...rest, found: mapped.filter((i) => i.book).length, read: mapped.filter((i) => i.read).length, items: mapped };
+  const collection = mapCollectionRow(row);
+  if (username) collection.onHome = pinnedCollectionIds(username).has(row.id) ? 1 : 0;
+  return {
+    ...collection,
+    total: mapped.length,
+    found: books.size,
+    read: mapped.filter((i) => i.read).length,
+    items: mapped
+  };
 }
 
 /* ---------- matching ---------- */

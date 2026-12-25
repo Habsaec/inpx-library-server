@@ -4,8 +4,8 @@ import express from 'express';
 import { initDb, db, createUser } from '../src/db.js';
 import { createSortKey, addReadBooksIfMissing } from '../src/inpx.js';
 import {
-  parseCollection, importCollectionJson, matchCollectionItem, matchCollectionsNow,
-  listCollections, getCollection, setCollectionEnabled, deleteCollection, syncBundledCollections, setCollectionOnHome
+  parseCollection, importCollectionJson, matchCollectionItem, isCollectionsMatchRunning,
+  listCollections, getCollection, getCollectionBooks, setCollectionEnabled, deleteCollection, syncBundledCollections, setCollectionOnHome
 } from '../src/collections.js';
 import { registerCollectionRoutes } from '../src/routes/collections.js';
 import { collectionGuide } from '../src/help/collection-guide.js';
@@ -29,6 +29,16 @@ let server;
 let baseUrl;
 
 const auth = { Authorization: `Basic ${Buffer.from(`${USER}:${PASSWORD}`).toString('base64')}` };
+
+// Import already starts matching. Asking for a second pass queues it behind
+// the current one and can leave work running during the next test.
+async function waitForImport() {
+  const deadline = Date.now() + 30_000;
+  while (isCollectionsMatchRunning()) {
+    assert.ok(Date.now() < deadline, 'collection import did not finish');
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}
 
 before(async () => {
   initDb();
@@ -117,7 +127,7 @@ test('import → match → list / get with read counts; disable and delete', asy
   assert.equal(slug, 'test-classics');
   assert.equal(items, 3);
   assert.throws(() => importCollectionJson('{not json'), /JSON/);
-  await matchCollectionsNow();
+  await waitForImport();
 
   const listed = listCollections().find((c) => c.slug === 'test-classics');
   assert.equal(listed.total, 3);
@@ -181,11 +191,51 @@ test('import → match → list / get with read counts; disable and delete', asy
   assert.equal(listCollections({ includeDisabled: true }).some((c) => c.slug === 'test-classics'), false);
 });
 
+test('duplicate matches count once in the list, detail, read progress and limited previews', async () => {
+  const slug = 'test-duplicates';
+  const { id } = importCollectionJson(JSON.stringify({
+    slug, title: 'Повторы', items: [
+      { author: 'Михаил Булгаков', title: 'Мастер и Маргарита', note: 'Первая запись' },
+      { author: 'М. Булгаков', title: 'Мастер и Маргарита' },
+      { author: 'Лев Толстой', title: 'Детство' },
+      { author: 'ЛЕВ ТОЛСТОЙ', title: 'детство' },
+      { author: 'Максим Горький', title: 'Детство' },
+      { author: 'Владимир Набоков', title: 'Машенька' },
+      { author: 'Святослав Логинов', title: 'Машенька' }
+    ]
+  }));
+  try {
+    await waitForImport();
+    addReadBooksIfMissing(USER, ['col-master', 'col-mashenka']);
+    const list = await fetch(`${baseUrl}/api/collections`, { headers: auth }).then(r => r.json());
+    const row = list.items.find(c => c.slug === slug);
+    const detail = await fetch(`${baseUrl}/api/collections/${slug}`, { headers: auth }).then(r => r.json());
+    const expected = ['col-master', 'col-mashenka', 'col-mashenka-wrong'];
+    assert.deepEqual([row.found, row.total, detail.found, detail.total, detail.read], [3, 5, 3, 5, 2]);
+    assert.deepEqual(row.previewBookIds, expected);
+    assert.deepEqual(getCollectionBooks(id, 2).map(b => b.id), expected.slice(0, 2));
+    assert.deepEqual(detail.items.map(i => i.position), [1, 3, 5, 6, 7]);
+    assert.equal(detail.items[0].note, 'Первая запись');
+    assert.deepEqual(detail.items.filter(i => !i.book).map(i => i.author), ['Лев Толстой', 'Максим Горький']);
+    assert.deepEqual(detail.items.filter(i => i.book).map(i => i.book.id), expected);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM collection_items WHERE collection_id = ?').get(id).n, 7);
+  } finally {
+    deleteCollection(id);
+  }
+});
+
 test('bundled collections are loaded once and cannot be deleted', () => {
   syncBundledCollections();
   assert.equal(syncBundledCollections(), 0, 'unchanged files are not rewritten');
   const builtin = listCollections({ includeDisabled: true }).filter((c) => c.builtin);
   assert.ok(builtin.length >= 6, 'collections/*.json');
+  const gold = getCollection('world-sci-fi-gold');
+  assert.equal(gold.total, 88);
+  assert.equal(gold.items.filter(i => i.title === 'Пикник на обочине').length, 1);
+  const moon = getCollection('hugo-best-novel').items.filter(i => i.title === 'Луна — суровая хозяйка');
+  assert.equal(moon.length, 1);
+  assert.match(moon[0].note, /1966.*1967/);
+  assert.equal(getCollection('russian-classics').items.filter(i => i.title === 'Детство').length, 2);
   assert.equal(deleteCollection(builtin[0].id), false);
   // The user's drag order (homeLayout.collectionOrder) orders their list; others keep display_order.
   const last = listCollections().at(-1).slug;
@@ -220,7 +270,7 @@ test('matching resolves an exact author/title behind more than 300 same-title bo
       slug: 'test-title-cap', title: 'Тест: лимит кандидатов',
       items: [{ author: 'Лев Толстой', title }]
     }));
-    await matchCollectionsNow();
+    await waitForImport();
     assert.equal(
       db.prepare('SELECT book_id FROM collection_items WHERE collection_id = ? AND position = 1').get(id).book_id,
       'col-cap-target'

@@ -1,5 +1,7 @@
 # Performance and event-loop rules
 
+Collection summaries group only the current collection (up to 1,000 positions), probe `active_books` by ID with `EXISTS`, and retain only preview IDs. Collection detail reads its own slug directly to avoid computing every other list.
+
 Part of the INPX Library Server agent spec. The rules every task must obey are in
 [`AGENTS.md`](../../AGENTS.md); this file is the detailed reference of one subsystem.
 Read it before changing that area and update it in the same commit as the code.
