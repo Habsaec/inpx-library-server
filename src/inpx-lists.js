@@ -105,8 +105,9 @@ export function createInpxListsStore({
       const params = [...counts.params];
       let letterSql = '';
       if (letterNorm) {
-        letterSql = 'AND COALESCE(a.sort_name, LOWER(a.name)) LIKE ?';
-        params.push(`${letterNorm}%`);
+        const clause = authorColumnPrefixClause('a.sort_name', letterNorm);
+        letterSql = `AND ${clause.sql}`;
+        params.push(...clause.params);
       }
       /* preferredAuthorRowSql на каждой из ~165k строк — ~0.35 с на запрос. Вместо этого один раз
          отбрасываем лишние алиасы: они есть только у авторов с общим search_name (~1%). */
@@ -147,8 +148,9 @@ export function createInpxListsStore({
     const params = [...langClause.params];
     let letterSql = '';
     if (letterNorm) {
-      letterSql = 'AND COALESCE(a.sort_name, LOWER(a.name)) LIKE ?';
-      params.push(`${letterNorm}%`);
+      const clause = authorColumnPrefixClause('a.sort_name', letterNorm);
+      letterSql = `AND ${clause.sql}`;
+      params.push(...clause.params);
     }
     const from = `
       FROM authors a
@@ -265,8 +267,9 @@ export function createInpxListsStore({
       const whereParts = ['a.book_count > 0', preferredAuthorRowSql('a')];
       const whereParams = [];
       if (letterNorm) {
-        whereParts.push('COALESCE(a.sort_name, LOWER(a.name)) LIKE ?');
-        whereParams.push(`${letterNorm}%`);
+        const clause = authorColumnPrefixClause('a.sort_name', letterNorm);
+        whereParts.push(clause.sql);
+        whereParams.push(...clause.params);
       }
       const whereClause = `WHERE ${whereParts.join(' AND ')}`;
       /* total не зависит от страницы/сортировки — не сканировать 180k авторов на каждую страницу. */
@@ -448,8 +451,9 @@ export function createInpxListsStore({
       const params = [...counts.params];
       let letterSql = '';
       if (letterNorm) {
-        letterSql = 'WHERE COALESCE(s.sort_name, LOWER(s.name)) LIKE ?';
-        params.push(`${letterNorm}%`);
+        const clause = authorColumnPrefixClause('s.sort_name', letterNorm);
+        letterSql = `WHERE ${clause.sql}`;
+        params.push(...clause.params);
       }
       const from = `
         FROM ${counts.sql} t
@@ -471,8 +475,9 @@ export function createInpxListsStore({
     const params = [...langClause.params];
     let letterSql = '';
     if (letterNorm) {
-      letterSql = 'AND COALESCE(s.sort_name, LOWER(s.name)) LIKE ?';
-      params.push(`${letterNorm}%`);
+      const clause = authorColumnPrefixClause('s.sort_name', letterNorm);
+      letterSql = `AND ${clause.sql}`;
+      params.push(...clause.params);
     }
     const from = `
       FROM series_catalog s
@@ -516,8 +521,9 @@ export function createInpxListsStore({
       const whereParts = ['s.book_count > 0'];
       const whereParams = [];
       if (letterNorm) {
-        whereParts.push('COALESCE(s.sort_name, LOWER(s.name)) LIKE ?');
-        whereParams.push(`${letterNorm}%`);
+        const clause = authorColumnPrefixClause('s.sort_name', letterNorm);
+        whereParts.push(clause.sql);
+        whereParams.push(...clause.params);
       }
       const whereClause = `WHERE ${whereParts.join(' AND ')}`;
       const total = db.prepare(`
@@ -995,22 +1001,38 @@ export function createInpxListsStore({
     const orderBy = sort === 'name'
       ? applyOrder(`COALESCE(${alias}.sort_name, LOWER(${alias}.name)) ASC`, order)
       : applyOrder(`bookCount DESC, COALESCE(${alias}.sort_name, LOWER(${alias}.name)) ASC`, order);
-    const langExpr = "CASE WHEN NULLIF(c.lang, '') IS NULL THEN 'unknown' ELSE c.lang END";
+    if (lang === 'unknown') {
+      return {
+        totalSql: `
+          SELECT COUNT(*) AS count FROM (
+            SELECT c.id FROM catalog_lang_counts c
+            WHERE c.kind = ${Number(kind)} AND c.lang IN ('', 'unknown')
+            GROUP BY c.id HAVING SUM(c.book_count) > 0
+          )`,
+        totalParams: [],
+        itemsSql: `
+          SELECT ${alias}.name AS name, COALESCE(${alias}.display_name, ${alias}.name) AS displayName, SUM(c.book_count) AS bookCount
+          FROM catalog_lang_counts c
+          JOIN ${table} ${alias} ON ${alias}.id = c.id
+          WHERE c.kind = ${Number(kind)} AND c.lang IN ('', 'unknown')
+          GROUP BY ${alias}.id, ${alias}.name, ${alias}.display_name, ${alias}.sort_name
+          HAVING SUM(c.book_count) > 0
+          ORDER BY ${orderBy}
+          LIMIT ? OFFSET ?`,
+        itemsParams: [pageSize, offset]
+      };
+    }
     return {
       totalSql: `
-        SELECT COUNT(*) AS count FROM (
-          SELECT c.id FROM catalog_lang_counts c
-          WHERE c.kind = ${Number(kind)} AND ${langExpr} = ?
-          GROUP BY c.id HAVING SUM(c.book_count) > 0
-        )`,
+        SELECT COUNT(*) AS count
+        FROM catalog_lang_counts c
+        WHERE c.kind = ${Number(kind)} AND c.lang = ? AND c.book_count > 0`,
       totalParams: [lang],
       itemsSql: `
-        SELECT ${alias}.name AS name, COALESCE(${alias}.display_name, ${alias}.name) AS displayName, SUM(c.book_count) AS bookCount
+        SELECT ${alias}.name AS name, COALESCE(${alias}.display_name, ${alias}.name) AS displayName, c.book_count AS bookCount
         FROM catalog_lang_counts c
         JOIN ${table} ${alias} ON ${alias}.id = c.id
-        WHERE c.kind = ${Number(kind)} AND ${langExpr} = ?
-        GROUP BY ${alias}.id, ${alias}.name, ${alias}.display_name, ${alias}.sort_name
-        HAVING SUM(c.book_count) > 0
+        WHERE c.kind = ${Number(kind)} AND c.lang = ? AND c.book_count > 0
         ORDER BY ${orderBy}
         LIMIT ? OFFSET ?`,
       itemsParams: [lang, pageSize, offset]
@@ -1171,9 +1193,16 @@ export function createInpxListsStore({
   /** Books of one language from the counters (null when they are not built yet). */
   function languageBookTotal(value) {
     if (!languageTotalsReady()) return null;
+    if (value === 'unknown') {
+      const row = db.prepare(`
+        SELECT COALESCE(SUM(book_count), 0) AS c FROM catalog_lang_counts
+        WHERE kind = 0 AND lang IN ('', 'unknown')`).get();
+      return Number(row?.c) || 0;
+    }
+    if (!value) return 0;
     const row = db.prepare(`
       SELECT COALESCE(SUM(book_count), 0) AS c FROM catalog_lang_counts
-      WHERE kind = 0 AND CASE WHEN NULLIF(lang, '') IS NULL THEN 'unknown' ELSE lang END = ?`).get(value);
+      WHERE kind = 0 AND lang = ?`).get(value);
     return Number(row?.c) || 0;
   }
 

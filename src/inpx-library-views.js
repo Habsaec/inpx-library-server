@@ -7,6 +7,15 @@ import { buildGenreFilterSql, buildCatalogExtraFilters } from './inpx-filters.js
 import { ADDED_AT_PRED } from './inpx-following.js';
 import { languageFilterClause } from './user-content-langs.js';
 
+const _recentTotalsInvalidators = new Set();
+
+/** Drop only `_recentCutoffMemo.totals` entries scoped to this user's hide-read filter. */
+export function invalidateRecentTotalsForUser(username) {
+  const u = String(username || '').trim();
+  if (!u) return;
+  for (const invalidate of _recentTotalsInvalidators) invalidate(u);
+}
+
 // Only fetch the grouping fields until the requested page of groups is known.
 export function readGroupRows(username) {
   if (!username) return [];
@@ -47,6 +56,17 @@ export function createInpxLibraryViewsStore({
 
 
   let _recentCutoffMemo = null;
+
+  function invalidateRecentTotalsForUserLocal(username) {
+    const u = String(username || '').trim();
+    if (!u || !_recentCutoffMemo?.totals?.size) return;
+    const quoted = JSON.stringify(u);
+    for (const key of [..._recentCutoffMemo.totals.keys()]) {
+      if (!key.includes('read_books rb WHERE rb.username = ?') || !key.includes(quoted)) continue;
+      _recentCutoffMemo.totals.delete(key);
+    }
+  }
+  _recentTotalsInvalidators.add(invalidateRecentTotalsForUserLocal);
 
   /* Самая новая дата каталога меняется только при индексации; memo сбрасывается вместе
      с prepared statements (view rebuild) и по TTL — иначе это полный скан на каждую страницу новинок. */
@@ -508,40 +528,48 @@ export function createInpxLibraryViewsStore({
       }
 
       if (type === 'series') {
-        _stmtReadSeriesCount ??= db.prepare(`
+        const readSeriesCte = `
           WITH candidate_series AS (
-            SELECT DISTINCT ab.series AS name
+            SELECT DISTINCT sc.id AS series_id, sc.name AS name
             FROM read_books rb
             JOIN active_books ab ON ab.id = rb.book_id
-            WHERE rb.username = ? AND ab.series IS NOT NULL AND ab.series != ''
+            JOIN book_series bs ON bs.book_id = rb.book_id
+            JOIN series_catalog sc ON sc.id = bs.series_id
+            WHERE rb.username = ?
+          ),
+          volumes AS (
+            SELECT bs.series_id AS series_id,
+                   COALESCE(NULLIF(bs.series_no, ''), COALESCE(b.series_no, '')) AS volume_no,
+                   COALESCE(NULLIF(b.title_sort, ''), LOWER(COALESCE(b.title, ''))) AS title_key,
+                   MAX(CASE WHEN rb.book_id IS NOT NULL THEN 1 ELSE 0 END) AS is_read,
+                   COUNT(*) AS edition_count
+            FROM book_series bs
+            JOIN active_books b ON b.id = bs.book_id
+            LEFT JOIN read_books rb ON rb.username = ? AND rb.book_id = b.id
+            WHERE bs.series_id IN (SELECT series_id FROM candidate_series)
+            GROUP BY bs.series_id,
+                     COALESCE(NULLIF(bs.series_no, ''), COALESCE(b.series_no, '')),
+                     COALESCE(NULLIF(b.title_sort, ''), LOWER(COALESCE(b.title, '')))
+          ),
+          completed_series AS (
+            SELECT v.series_id AS series_id, SUM(v.edition_count) AS book_count
+            FROM volumes v
+            GROUP BY v.series_id
+            HAVING MIN(v.is_read) = 1
           )
+        `;
+        _stmtReadSeriesCount ??= db.prepare(`
+          ${readSeriesCte}
           SELECT COUNT(*) AS count
-          FROM candidate_series cs
-          WHERE NOT EXISTS (
-            SELECT 1
-            FROM active_books ab
-            LEFT JOIN read_books rb ON rb.username = ? AND rb.book_id = ab.id
-            WHERE ab.series = cs.name AND rb.book_id IS NULL
-          )
+          FROM completed_series
         `);
         const totalRow = _stmtReadSeriesCount.get(normalizedUsername, normalizedUsername);
 
         _stmtReadSeriesItems ??= db.prepare(`
-          WITH candidate_series AS (
-            SELECT DISTINCT ab.series AS name
-            FROM read_books rb
-            JOIN active_books ab ON ab.id = rb.book_id
-            WHERE rb.username = ? AND ab.series IS NOT NULL AND ab.series != ''
-          )
-          SELECT cs.name AS name,
-                 (SELECT COUNT(*) FROM active_books ab2 WHERE ab2.series = cs.name) AS bookCount
+          ${readSeriesCte}
+          SELECT cs.name AS name, comp.book_count AS bookCount
           FROM candidate_series cs
-          WHERE NOT EXISTS (
-            SELECT 1
-            FROM active_books ab
-            LEFT JOIN read_books rb ON rb.username = ? AND rb.book_id = ab.id
-            WHERE ab.series = cs.name AND rb.book_id IS NULL
-          )
+          JOIN completed_series comp ON comp.series_id = cs.series_id
           ORDER BY cs.name COLLATE NOCASE
           LIMIT ? OFFSET ?
         `);
@@ -580,6 +608,7 @@ export function createInpxLibraryViewsStore({
   return {
     resetStatements,
     clearRecentCutoffMemo: () => { _recentCutoffMemo = null; },
+    invalidateRecentTotalsForUser: invalidateRecentTotalsForUserLocal,
     resolveRecentCatalogCutoff,
     attachCachedAnnotationsToBooks,
     getRecentArrivals,

@@ -40,7 +40,8 @@ import {
   parseGenreMode,
   parseHasSeries,
   buildGenreFilterSql,
-  buildCatalogExtraFilters
+  buildCatalogExtraFilters,
+  registerDistinctFormatsProvider
 } from './inpx-filters.js';
 import {
   textPrefixUpperBound,
@@ -379,6 +380,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     _distinctFormatsCacheTime = now;
     return exts;
   }
+  registerDistinctFormatsProvider(getDistinctFormats);
 
   function buildAuthorWhereForBooks(query) {
     const parsed = parseSearchOperator(query);
@@ -2038,7 +2040,11 @@ function invalidateBrowseTotalMemoForUser(username) {
     const whereParts = [];
     const params = [];
     if (genreFilter) { whereParts.push(genreFilter.where.replace(/active_books\./g, 'b.')); params.push(...genreFilter.params); }
-    if (letterNorm) { whereParts.push('b.title_sort LIKE ?'); params.push(`${letterNorm}%`); }
+    if (letterNorm) {
+      const clause = authorColumnPrefixClause('b.title_sort', letterNorm);
+      whereParts.push(clause.sql);
+      params.push(...clause.params);
+    }
     for (const ef of extraFilters) { whereParts.push(ef.where.replace(/active_books\./g, 'b.')); params.push(...ef.params); }
     return { whereSql: whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '', params };
   }

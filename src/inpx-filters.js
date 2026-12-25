@@ -50,21 +50,58 @@ export function buildLanguageFilterSql(lang = '', langs = null) {
   return languageFilterClause('active_books.lang', lang, langs);
 }
 
+let _distinctFormatsProvider = null;
+
+/** Wire the cached distinct-formats lookup from `inpx-search.js` without creating an import cycle. */
+export function registerDistinctFormatsProvider(provider) {
+  _distinctFormatsProvider = typeof provider === 'function' ? provider : null;
+}
+
 export function buildFormatFilterSql(format = '') {
-  if (!format) return null;
-  return { where: 'LOWER(active_books.ext) = ?', params: [format.toLowerCase()] };
+  const raw = String(format || '').trim();
+  if (!raw) return null;
+  const target = raw.toLowerCase();
+  let distinct = null;
+  try {
+    const list = _distinctFormatsProvider ? _distinctFormatsProvider() : null;
+    if (Array.isArray(list)) distinct = list;
+  } catch {
+    distinct = null;
+  }
+  if (distinct) {
+    const spellings = [];
+    const seen = new Set();
+    for (const ext of distinct) {
+      const s = String(ext || '');
+      if (!s || seen.has(s) || s.toLowerCase() !== target) continue;
+      seen.add(s);
+      spellings.push(s);
+    }
+    if (spellings.length === 1) {
+      return { where: 'active_books.ext = ?', params: spellings };
+    }
+    if (spellings.length > 1) {
+      return { where: `active_books.ext IN (${spellings.map(() => '?').join(', ')})`, params: spellings };
+    }
+  }
+  return { where: 'LOWER(active_books.ext) = ?', params: [target] };
 }
 
 export function buildYearFilterSql(year = 0) {
   const y = Number(year);
-  if (!y || y < 1800 || y > 2100) return null;
-  return { where: 'CAST(SUBSTR(active_books.date, 1, 4) AS INTEGER) = ?', params: [y] };
+  if (!Number.isInteger(y) || y < 1800 || y > 2100) return null;
+  const start = String(y).padStart(4, '0');
+  const next = String(y + 1).padStart(4, '0');
+  return {
+    where: 'SUBSTR(active_books.date, 1, 10) >= ? AND SUBSTR(active_books.date, 1, 10) < ?',
+    params: [start, next]
+  };
 }
 
 export function buildMinRateFilterSql(minRate = 0) {
   const rate = Math.floor(Number(minRate) || 0);
   if (rate < 1 || rate > 5) return null;
-  return { where: 'COALESCE(active_books.lib_rate, 0) >= ?', params: [rate] };
+  return { where: 'active_books.lib_rate >= ?', params: [rate] };
 }
 
 /** Parse hasSeries query: 1/true = in a series, 0/false = standalone, else no filter. */

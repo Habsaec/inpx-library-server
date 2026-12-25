@@ -3,7 +3,8 @@
  */
 import { PAGE_CACHE_MAX, PAGE_CACHE_TTL_MS } from '../constants.js';
 import { invalidateRecommendationsCache } from './recommendations.js';
-import { invalidateFollowingBadge, clearRecentCutoffMemo, invalidateBrowseTotalMemoForUser } from '../inpx.js';
+import { invalidateFollowingBadge, invalidateBrowseTotalMemoForUser } from '../inpx.js';
+import { invalidateRecentTotalsForUser } from '../inpx-library-views.js';
 
 const pageDataCache = new Map();
 const refreshing = new Set();
@@ -162,6 +163,16 @@ export function invalidateFavoritesPage(username) {
   }
 }
 
+/** Сброс кэша страницы /library/continue для одного пользователя (прогресс без смены статуса «Прочитано»). */
+export function invalidateContinueReadingCache(username) {
+  const u = String(username || '').trim();
+  if (!u) return;
+  const prefix = `library:continue:${u}:`;
+  for (const key of pageDataCache.keys()) {
+    if (key.startsWith(prefix)) pageDataCache.delete(key);
+  }
+}
+
 /**
  * Сброс кэша страниц /library/continue и /library/read для юзера.
  */
@@ -176,9 +187,9 @@ export function invalidateUserLibraryViewCaches(username) {
       pageDataCache.delete(key);
     }
   }
-  /* Recent totals are memoized inside _recentCutoffMemo; hide_read totals depend on the user's
-     read state, so a read toggle must drop them together with the page cache. */
-  clearRecentCutoffMemo();
+  /* Recent totals are memoized inside _recentCutoffMemo; evict only hide_read totals
+     scoped to this user so other users and the cutoff bounds stay warm. */
+  invalidateRecentTotalsForUser(u);
   invalidateBrowseTotalMemoForUser(u);
 }
 

@@ -22,7 +22,12 @@ import {
   getReaderBookSyncMeta, getUserReaderActivitySyncMeta, getReaderSyncIndex,
   recordReadingTime, getReadingTimeSummary, getBookReadingTimeSeconds, MAX_READING_TIME_BATCH_SEC,
 } from '../db.js';
-import { invalidateUserPageCaches, clearPageDataCache } from '../services/cache.js';
+import {
+  invalidateUserPageCaches,
+  invalidateHomeUserSnapshot,
+  invalidateContinueReadingCache,
+  clearPageDataCache,
+} from '../services/cache.js';
 import { BOOK_RESOLVE_MAX_REFS, resolveBookRefs } from '../book-resolve.js';
 import {
   isBookRead,
@@ -257,7 +262,6 @@ export function registerReaderRoutes(app) {
     }
     // Last save of a closing reader (web pagehide): write and give up the hold in one request.
     if (releaseSession === true && sessionId) releaseReadingPositionSession(username, bookId, sessionId);
-    invalidateUserPageCaches(username);
     // Auto-mark as read when progress reaches 99%+
     let markedRead = false;
     let unmarkedRead = false;
@@ -268,6 +272,12 @@ export function registerReaderRoutes(app) {
       // Starting the book again makes it an active read. Keep a small
       // hysteresis below the 99% completion threshold to avoid page-end jitter.
       unmarkedRead = removeReadBookIfPresent(username, bookId);
+    }
+    if (markedRead || unmarkedRead) {
+      invalidateUserPageCaches(username);
+    } else {
+      invalidateHomeUserSnapshot(username);
+      invalidateContinueReadingCache(username);
     }
     res.json({
       ok: true,
