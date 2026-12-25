@@ -9,7 +9,7 @@ import { readBookBuffer } from '../fb2.js';
 import { decodeXmlEntities, sanitizeOpfXml } from '../folder-sidecar-meta.js';
 import { listSevenZipEntries, readSevenZipEntry } from '../seven-zip.js';
 import { isServerBusyError, sampleLimiter } from './heavy-task-limiter.js';
-import { collectCssRefs, collectMarkupRefs, countMarkupChars, sliceMarkup } from './sample-markup-slice.js';
+import { collectCssRefs, collectMarkupRefs, countMarkupChars, sliceMarkup, stripScriptElements } from './sample-markup-slice.js';
 import { t } from '../i18n.js';
 import { promiseWithTimeout } from '../utils/async-timeout.js';
 import { sampleFormat } from '../utils/book-format.js';
@@ -145,9 +145,7 @@ function stripCommentsPreserveCdata(xml) {
 }
 
 function stripScripts(markup) {
-  return String(markup || '')
-    .replace(/<(?:[\w.-]+:)?script(?:\s[^>]*)?\/>/gi, '')
-    .replace(/<((?:[\w.-]+:)?script)(?:\s[^>]*)?>[\s\S]*?<\/\1\s*>/gi, '');
+  return stripScriptElements(markup);
 }
 
 function rewriteHeadCharsetToUtf8(head) {
@@ -648,7 +646,7 @@ function sliceNativeFb2(xml, book, labels) {
     if (remaining <= 0) break;
     const res = sliceMarkup(b.inner, remaining, { htmlVoidTags: false });
     remaining -= res.chars;
-    const inner = sanitizeOpfXml(res.markup);
+    const inner = stripScripts(sanitizeOpfXml(res.markup));
     if (inner.trim() || res.chars > 0) {
       slicedMainBodies.push({ openTag: b.openTag, closeTag: b.closeTag, inner });
     }
@@ -1220,9 +1218,10 @@ async function sliceEpubArchive(readRawEntry, labels) {
 
   for (const ch of keptChapters) {
     const safeBefore = rewriteHeadCharsetToUtf8(stripScripts(ch.bodySplit.before));
+    const safeBody = stripScripts(ch.slicedBody);
     const safeAfter = stripScripts(ch.bodySplit.after);
     const fullXhtml = sanitizeOpfXml(
-      `${safeBefore}${ch.bodySplit.openTag}${ch.slicedBody}${ch.bodySplit.closeTag}${safeAfter}`
+      `${safeBefore}${ch.bodySplit.openTag}${safeBody}${ch.bodySplit.closeTag}${safeAfter}`
     );
     keptChapterPaths.add(ch.item.resolvedPath.toLowerCase());
     keptItemIds.add(ch.item.id);

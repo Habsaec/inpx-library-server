@@ -105,9 +105,14 @@ public sealed class Setup : Form {
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
             foreach (var item in zip.Entries) {
                 var name = item.FullName.Substring(item.FullName.IndexOf('/') + 1);
+                if (string.IsNullOrEmpty(name)) continue;
                 var dest = Path.GetFullPath(Path.Combine(root, name));
                 if (!dest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || name.Contains(":"))
                     throw new InvalidDataException();
+                if (name.EndsWith("/") || name.EndsWith("\\")) {
+                    Directory.CreateDirectory(dest);
+                    continue;
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(dest));
                 item.ExtractToFile(dest, false);
             }

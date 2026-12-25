@@ -77,6 +77,8 @@ const BLOCK_TAGS = new Set([
 ]);
 
 const OPAQUE_SKIP_TAGS = new Set(['script', 'style', 'svg', 'binary']);
+const SCRIPT_OPAQUE_TAGS = new Set(['script']);
+const SCRIPT_TAG_HINT_RE = /<\/?(?:[\w.-]+:)?script(?=[\s/>]|$)/i;
 const EXTERNAL_SCHEME_RE = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/)/;
 const WS_CHAR_RE = /\s/;
 const ENTITY_NAME_RE = /^[a-zA-Z][a-zA-Z0-9]+$/;
@@ -478,6 +480,31 @@ function* tokenizeMarkup(markup, { opaqueTags = OPAQUE_SKIP_TAGS } = {}) {
 }
 
 /**
+ * Strip all `<script>...</script>`, self-closing `<script/>`, namespaced `<ns:script>`,
+ * and stray `</script>` tags from XML/XHTML markup while preserving comments and CDATA.
+ */
+export function stripScriptElements(markup) {
+  const src = String(markup ?? '');
+  if (!src || !SCRIPT_TAG_HINT_RE.test(src)) return src;
+
+  const out = [];
+  for (const token of tokenizeMarkup(src, { opaqueTags: SCRIPT_OPAQUE_TAGS })) {
+    if (token.type === 'opaque') continue;
+    if (token.type === 'tag') {
+      if (token.localName === 'script') continue;
+      out.push(token.raw);
+      continue;
+    }
+    if (token.type === 'cdata') {
+      out.push(src.slice(token.rawStart, token.rawEnd));
+      continue;
+    }
+    out.push(src.slice(token.start, token.end));
+  }
+  return out.join('');
+}
+
+/**
  * Count visible Unicode code points in an XML/XHTML body fragment up to `maxCount`.
  */
 export function countMarkupChars(markup, { maxCount = Infinity } = {}) {
@@ -614,7 +641,11 @@ export function sliceMarkup(markup, limit, { htmlVoidTags = false, selfCloseVoid
 
     if (token.type === 'opaque') {
       if (token.localName === 'script') continue; // Strip <script>...</script> completely
-      const rawBlock = token.closed ? token.raw : `${token.raw}</${token.rawName}>`;
+      const openTag = src.slice(token.start, token.openEnd);
+      const rawInner = src.slice(token.openEnd, token.contentEnd);
+      const closeTag = token.closed ? src.slice(token.contentEnd, token.end) : `</${token.rawName}>`;
+      const safeInner = token.localName === 'binary' ? rawInner : stripScriptElements(rawInner);
+      const rawBlock = `${openTag}${safeInner}${closeTag}`;
       if (isAtLimit()) {
         pending.push({ kind: 'raw', text: rawBlock });
       } else {
@@ -921,7 +952,7 @@ export function collectMarkupRefs(markup) {
       continue;
     }
 
-    if (token.type !== 'tag' || token.isClosing) continue;
+    if (token.type !== 'tag' || token.isClosing || token.localName === 'script') continue;
 
     const attrText = src.slice(token.attrStart, token.attrEnd);
     if (!attrText || !attrText.includes('=')) continue;

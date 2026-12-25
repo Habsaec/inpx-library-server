@@ -397,7 +397,7 @@ export async function indexMetabib(source, { incremental = true, onProgress = nu
       if (staleIds.length) {
         stashUserDataRefsForSource(source.id);
         deleteBooksByIds(source.id, staleIds);
-        invalidateCoverThumbCachesMany(staleIds, { clearGlobalDiskDir: false });
+        await invalidateCoverThumbCachesMany(staleIds, { clearGlobalDiskDir: false });
         await new Promise((resolve) => setImmediate(resolve));
       }
     }

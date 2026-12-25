@@ -6,7 +6,12 @@ import { spawn } from 'node:child_process';
 import { config } from './config.js';
 import { getSetting } from './db.js';
 import { logSystemEvent } from './services/system-events.js';
-import { readBookBuffer, readBookBufferForDelivery, patchFb2TitleInfo, getStoredBookAnnotation } from './fb2.js';
+import {
+  readBookBuffer,
+  readBookBufferForDelivery,
+  patchFb2TitleInfo,
+  getStoredBookAnnotationInfo
+} from './fb2.js';
 import { ZipArchive } from 'archiver';
 import {
   DOWNLOAD_FORMATS,
@@ -276,7 +281,13 @@ export function isOverwriteFb2InfoEnabled() {
 function fb2MetaForBook(book) {
   const meta = { ...book };
   if (!meta.annotation && book?.id) {
-    try { meta.annotation = getStoredBookAnnotation(book.id); } catch { /* optional cache */ }
+    try {
+      const stored = getStoredBookAnnotationInfo(book.id);
+      if (stored.annotation) {
+        meta.annotation = stored.annotation;
+        meta.annotationIsHtml = stored.annotationIsHtml;
+      }
+    } catch { /* optional cache */ }
   }
   return meta;
 }
@@ -285,10 +296,18 @@ function fb2OverwriteCacheTag(book) {
   if (!isOverwriteFb2InfoEnabled()) return [];
   const meta = fb2MetaForBook(book);
   const hash = crypto.createHash('sha1')
-    .update([meta.title, meta.authors, meta.series, meta.seriesNo, meta.genres, meta.lang, meta.annotation]
-      .map((v) => String(v ?? '')).join('\u0000'))
+    .update([
+      meta.title,
+      meta.authors,
+      meta.series,
+      meta.seriesNo,
+      meta.genres,
+      meta.lang,
+      meta.annotation,
+      meta.annotationIsHtml ? '1' : '0'
+    ].map((v) => String(v ?? '')).join('\u0000'))
     .digest('hex');
-  return ['overwrite-fb2-info-v2', hash];
+  return ['overwrite-fb2-info-v3', hash];
 }
 
 function applyFb2InfoOverwrite(book, buffer) {

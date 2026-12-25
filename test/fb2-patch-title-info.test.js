@@ -8,7 +8,7 @@ import unzipper from 'unzipper';
 import { initDb, db, addSource, getSetting, setSetting } from '../src/db.js';
 import { indexFolder } from '../src/folder-indexer.js';
 import { getBookById } from '../src/inpx.js';
-import { patchFb2TitleInfo } from '../src/fb2.js';
+import { patchFb2TitleInfo, getStoredBookAnnotation, getStoredBookAnnotationInfo } from '../src/fb2.js';
 import { resolveDownload } from '../src/conversion.js';
 
 initDb();
@@ -169,4 +169,79 @@ test('FB2 patch ignores comments, CDATA and processing instructions', () => {
     '<?test <lang> ?><lang>ru</lang></title-info></description></FictionBook>';
   assert.equal(patchFb2TitleInfo(Buffer.from(xml), { title: 'New', lang: 'en' }).toString(),
     xml.replace('Old', 'New').replace('>ru<', '>en<'));
+});
+
+test('patchFb2TitleInfo converts HTML annotations into clean FB2 paragraphs without leaking raw tags', () => {
+  const original = Buffer.from(makeFb2(), 'utf8');
+
+  const htmlPatched = patchFb2TitleInfo(original, {
+    annotation: '<p>First <b>bold</b> &amp; <i>italic</i></p>' +
+      '<p>Second<br/>Third &mdash; &laquo;quote&raquo;&nbsp;1</p>' +
+      '<div><script>alert(1)</script><!-- comment --><a title="a > b" href="https://x">Link</a> &lt;tag&gt;</div>',
+    annotationIsHtml: true
+  }).toString('utf8');
+  assert.match(
+    htmlPatched,
+    /<annotation><p>First bold &amp; italic<\/p><p>Second<\/p><p>Third — «quote» 1<\/p><p>Link &lt;tag&gt;<\/p><\/annotation>/
+  );
+  assert.doesNotMatch(htmlPatched, /&lt;p&gt;|&lt;b&gt;|alert\(1\)|comment/);
+
+  // Entity-encoded HTML annotation (Flibusta sidecar style)
+  const encodedPatched = patchFb2TitleInfo(original, {
+    annotation: '&lt;p&gt;Encoded &lt;b&gt;one&lt;/b&gt;&lt;/p&gt;&lt;p&gt;Two&lt;/p&gt;',
+    annotationIsHtml: true
+  }).toString('utf8');
+  assert.match(encodedPatched, /<annotation><p>Encoded one<\/p><p>Two<\/p><\/annotation>/);
+
+  // Tag-only / empty HTML annotation keeps the existing FB2 annotation untouched
+  const emptyHtmlPatched = patchFb2TitleInfo(original, {
+    annotation: '<p><br/>&nbsp;</p>',
+    annotationIsHtml: true
+  });
+  assert.equal(emptyHtmlPatched, original);
+
+  // Multiline plain text splits into separate <p> elements while keeping XML escaping
+  const plainMultiline = patchFb2TitleInfo(original, {
+    annotation: 'Line 1 & <raw>\n\nLine 2\r\nLine 3'
+  }).toString('utf8');
+  assert.match(
+    plainMultiline,
+    /<annotation><p>Line 1 &amp; &lt;raw&gt;<\/p><p>Line 2<\/p><p>Line 3<\/p><\/annotation>/
+  );
+});
+
+test('resolveDownload cleans cached HTML annotations (annotation_is_html = 1) when overwrite_fb2_info is enabled', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-overwrite-html-ann-'));
+  const source = addSource({ name: 'Overwrite HTML ann folder', type: 'folder', path: root });
+  const previous = getSetting('overwrite_fb2_info');
+  try {
+    const file = path.join(root, 'Book.fb2');
+    fs.writeFileSync(file, Buffer.from(makeFb2(), 'utf8'));
+    await indexFolder(source, { incremental: false });
+    const book = db.prepare('SELECT id FROM books WHERE source_id = ?').get(source.id);
+    const htmlAnn = '<p>Первый <b>абзац</b></p><p>Второй<br>абзац &amp; &laquo;цитата&raquo;</p>';
+    db.prepare(`
+      INSERT OR REPLACE INTO book_details_cache (book_id, title, annotation, annotation_is_html, annotation_resolved, updated_at)
+      VALUES (?, ?, ?, 1, 1, strftime('%s','now'))
+    `).run(book.id, 'Старое название', htmlAnn);
+
+    // Backward-compatible string return from getStoredBookAnnotation + structured info helper
+    assert.equal(getStoredBookAnnotation(book.id), htmlAnn);
+    assert.deepEqual(getStoredBookAnnotationInfo(book.id), { annotation: htmlAnn, annotationIsHtml: true });
+
+    setSetting('overwrite_fb2_info', '1');
+    const row = getBookById(book.id);
+    const patched = await resolveDownload(row, 'fb2');
+    const xml = patched.content.toString('utf8');
+    assert.match(xml, /<annotation><p>Первый абзац<\/p><p>Второй<\/p><p>абзац &amp; «цитата»<\/p><\/annotation>/);
+    assert.doesNotMatch(xml, /&lt;p&gt;|&lt;br&gt;|&lt;b&gt;/);
+  } finally {
+    setSetting('overwrite_fb2_info', previous || '0');
+    for (const table of ['book_details_cache', 'book_authors', 'book_series', 'book_genres']) {
+      db.prepare(`DELETE FROM ${table} WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)`).run(source.id);
+    }
+    db.prepare('DELETE FROM books WHERE source_id = ?').run(source.id);
+    db.prepare('DELETE FROM sources WHERE id = ?').run(source.id);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

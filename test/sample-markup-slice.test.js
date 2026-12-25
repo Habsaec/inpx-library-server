@@ -176,6 +176,41 @@ test('sliceMarkup strips <script> and comments while preserving <style> and <svg
   assert.ok(full.markup.includes('<style>.lead { font-style: italic; } div > p { margin: 0; }</style>'));
 });
 
+test('sliceMarkup strips <script> elements nested inside <svg> and <style> while preserving normal <svg>', () => {
+  const svgWithScripts =
+    '<svg xmlns="http://www.w3.org/2000/svg">' +
+    '<script>alert(1)</script>' +
+    '<script xlink:href="evil.js"/>' +
+    '<script/>' +
+    '<svg:script type="text/ecmascript">steal()</svg:script>' +
+    '<g><svg><script>nested()</script><text>ok</text></svg></g>' +
+    '<text>ok</text>' +
+    '</svg><p>Body</p>';
+
+  const res = sliceMarkup(svgWithScripts, 100, { htmlVoidTags: true, selfCloseVoidTags: true });
+  assert.equal(res.chars, 4);
+  assert.equal(res.truncated, false);
+  assert.equal(
+    res.markup,
+    '<svg xmlns="http://www.w3.org/2000/svg"><g><svg><text>ok</text></svg></g><text>ok</text></svg><p>Body</p>'
+  );
+  assert.doesNotMatch(res.markup, /<script|alert|steal|nested|evil\.js/i);
+
+  // Unclosed <script> inside <svg> must not swallow </svg>
+  const unclosedInner = '<svg><script>alert(1)</svg><p>Ok</p>';
+  const unclosedRes = sliceMarkup(unclosedInner, 10, { htmlVoidTags: true });
+  assert.equal(unclosedRes.markup, '<svg></svg><p>Ok</p>');
+
+  // <script> inside <style> (valid child in XHTML) is stripped while normal CSS stays intact
+  const styleWithScript = '<style><script>alert(1)</script>.a { font-family: "Brush Script"; }</style><p>Ok</p>';
+  const styleRes = sliceMarkup(styleWithScript, 10, { htmlVoidTags: true });
+  assert.equal(styleRes.markup, '<style>.a { font-family: "Brush Script"; }</style><p>Ok</p>');
+
+  // collectMarkupRefs ignores self-closing <script> inside <svg>
+  const { assetRefs } = collectMarkupRefs('<svg><script href="evil.js"/><image xlink:href="good.png"/></svg>');
+  assert.deepEqual([...assetRefs], ['good.png']);
+});
+
 test('sliceMarkup trims mid-word cuts at word boundary after 80% and cleans trailing whitespace', () => {
   // "Alpha beta gamma delta": "Alpha beta g" is 12 chars; boundary after "Alpha beta" is at 10 (> 12*0.8 = 9.6)
   const r1 = sliceMarkup('<p>Alpha beta gamma delta</p>', 12);

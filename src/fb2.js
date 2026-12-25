@@ -29,7 +29,12 @@ import {
 } from './flibusta-sidecar.js';
 import { ensureEpubZipFromBookBuffer } from './epub-seven-zip.js';
 import { mergedFb2CacheKey, readMergedFb2, storeMergedFb2, withMergedFb2Lock } from './fb2-sidecar-cache.js';
-import { decodeXmlEntitiesOnce, normalizeCachedAnnotation, unwrapEscapedMarkup } from './html-sanitize.js';
+import {
+  decodeXmlEntitiesOnce,
+  normalizeCachedAnnotation,
+  stripFlibustaMediaPlaceholders,
+  unwrapEscapedMarkup
+} from './html-sanitize.js';
 import { isCalibreBook, readCalibreBookDetails } from './calibre.js';
 import { isDocumentFormat } from './utils/book-format.js';
 import { makeFolderBookId } from './folder-book-id.js';
@@ -290,6 +295,95 @@ function splitFb2AuthorXml(authorRaw) {
   return `<author>${parts.join('')}</author>`;
 }
 
+const HTML_NAMED_ENTITIES = Object.freeze({
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ensp: ' ',
+  emsp: ' ',
+  thinsp: ' ',
+  shy: '',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  laquo: '\u00AB',
+  raquo: '\u00BB',
+  hellip: '\u2026',
+  ldquo: '\u201C',
+  rdquo: '\u201D',
+  lsquo: '\u2018',
+  rsquo: '\u2019',
+  sbquo: '\u201A',
+  bdquo: '\u201E',
+  lsaquo: '\u2039',
+  rsaquo: '\u203A',
+  copy: '\u00A9',
+  reg: '\u00AE',
+  trade: '\u2122',
+  sect: '\u00A7',
+  para: '\u00B6',
+  bull: '\u2022',
+  middot: '\u00B7',
+  deg: '\u00B0',
+  times: '\u00D7',
+  divide: '\u00F7',
+  minus: '\u2212',
+  plusmn: '\u00B1',
+  numero: '\u2116'
+});
+
+function decodeHtmlAnnotationEntities(value) {
+  return String(value || '').replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z][a-z0-9]+));/gi, (all, dec, hex, name) => {
+    if (dec) {
+      const code = Number(dec);
+      if (code === 0x00AD) return '';
+      return code > 0 && code < 0x110000 && !(code >= 0xD800 && code <= 0xDFFF)
+        ? String.fromCodePoint(code) : all;
+    }
+    if (hex) {
+      const code = parseInt(hex, 16);
+      if (code === 0x00AD) return '';
+      return code > 0 && code < 0x110000 && !(code >= 0xD800 && code <= 0xDFFF)
+        ? String.fromCodePoint(code) : all;
+    }
+    const key = name.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(HTML_NAMED_ENTITIES, key)
+      ? HTML_NAMED_ENTITIES[key] : all;
+  });
+}
+
+function htmlAnnotationToParagraphs(html) {
+  let s = stripFlibustaMediaPlaceholders(unwrapEscapedMarkup(String(html || '')));
+  s = s
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style)(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(?:br|hr|empty-line)(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|blockquote|h[1-6]|tr|section|article|header|footer|pre|dd|dt|v|subtitle|title|epigraph|cite|stanza)\s*>/gi, '\n')
+    .replace(/<(?:p|div|li|blockquote|h[1-6]|tr|section|article|header|footer|pre|dd|dt|v|subtitle|title|epigraph|cite|stanza)(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>/gi, '\n')
+    .replace(/<\/(?:td|th)\s*>/gi, ' ')
+    .replace(/<\/?[a-zA-Z](?:[^>"']|"[^"]*"|'[^']*')*>/g, '');
+  s = decodeHtmlAnnotationEntities(s);
+  return s
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t\f\v\u00A0]+/g, ' ').trim())
+    .filter(Boolean);
+}
+
+function formatFb2AnnotationXml(rawAnnotation, isHtml = false) {
+  const paragraphs = isHtml
+    ? htmlAnnotationToParagraphs(rawAnnotation)
+    : String(rawAnnotation ?? '')
+      .replace(/\r\n?/g, '\n')
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  if (!paragraphs.length) return '';
+  return `<annotation>${paragraphs.map((p) => `<p>${escapeXmlValue(p)}</p>`).join('')}</annotation>`;
+}
+
 /**
  * OverwriteFB2Info: replace only the metadata fields present in bookMeta inside
  * `<description><title-info>`, preserving encoding (UTF-8 / Windows-1251 / UTF-16
@@ -336,8 +430,8 @@ export function patchFb2TitleInfo(fb2Buffer, bookMeta) {
       replacements.push(['lang', `<lang>${escapeXmlValue(textValue(bookMeta.lang))}</lang>`]);
     }
     if (has(bookMeta.annotation)) {
-      const annotation = escapeXmlValue(String(bookMeta.annotation).trim());
-      replacements.push(['annotation', `<annotation><p>${annotation}</p></annotation>`]);
+      const annotationXml = formatFb2AnnotationXml(bookMeta.annotation, Boolean(bookMeta.annotationIsHtml));
+      if (annotationXml) replacements.push(['annotation', annotationXml]);
     }
     if (!replacements.length) return original;
     const { prefix } = info;
@@ -1129,16 +1223,26 @@ function getCachedBookDetails(bookId) {
   };
 }
 
-/** Аннотация из book_details_cache (для OPDS и пр. — без чтения архива). */
-export function getStoredBookAnnotation(bookId) {
-  if (!bookId) return '';
+/** Аннотация и флаг HTML из book_details_cache (без чтения архива). */
+export function getStoredBookAnnotationInfo(bookId) {
+  if (!bookId) return { annotation: '', annotationIsHtml: false };
   try {
     if (!_stmtGetStoredAnnotation) {
-      _stmtGetStoredAnnotation = db.prepare(`SELECT annotation FROM book_details_cache WHERE book_id = ?`);
+      _stmtGetStoredAnnotation = db.prepare(
+        `SELECT annotation, annotation_is_html AS annotationIsHtml FROM book_details_cache WHERE book_id = ?`
+      );
     }
     const row = _stmtGetStoredAnnotation.get(bookId);
-    return unwrapEscapedMarkup(row?.annotation || '');
-  } catch { return ''; }
+    if (!row?.annotation) return { annotation: '', annotationIsHtml: false };
+    return normalizeCachedAnnotation(row.annotation, row.annotationIsHtml);
+  } catch {
+    return { annotation: '', annotationIsHtml: false };
+  }
+}
+
+/** Аннотация из book_details_cache (для OPDS и пр. — без чтения архива). */
+export function getStoredBookAnnotation(bookId) {
+  return getStoredBookAnnotationInfo(bookId).annotation;
 }
 
 /** Обложка из book_details_cache без чтения архива (для быстрых ответов /cover). */

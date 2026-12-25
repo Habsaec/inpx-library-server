@@ -14,8 +14,9 @@ import { getOrExtractBookDetails } from '../src/fb2.js';
 import { getBookById } from '../src/inpx.js';
 import { renderOpdsBookDetail } from '../src/templates/opds.js';
 import {
-  canOpenInWebReader, isDocumentFormat, isKindleEmailAddress, isKindleEmailFormat, DOCUMENT_FORMATS
+  canOpenInWebReader, sampleFormat, isDocumentFormat, isKindleEmailAddress, isKindleEmailFormat, DOCUMENT_FORMATS
 } from '../src/utils/book-format.js';
+import vm from 'node:vm';
 import { createCalibreLibrary } from './calibre-fixture.js';
 
 initDb();
@@ -45,6 +46,41 @@ test('format helpers: web reader, document formats, Kindle e-mail', () => {
   assert.equal(isKindleEmailAddress('me@pbsync.com'), false);
   for (const f of ['epub', 'epub2', 'pdf', 'docx', 'txt', 'rtf']) assert.equal(isKindleEmailFormat(f), true, f);
   for (const f of ['mobi', 'azw3', 'fb2', 'fb2zip', 'djvu', 'cbz', 'cbr', 'kfx']) assert.equal(isKindleEmailFormat(f), false, f);
+});
+
+test('client pageReadLabel matches server canOpenInWebReader and sampleFormat', () => {
+  const src = fs.readFileSync(new URL('../src/client/04-cards-and-batch.js', import.meta.url), 'utf8');
+  const match = src.match(/function pageReadLabel\([\s\S]*?\n\}/);
+  assert.ok(match, 'pageReadLabel function must exist in src/client/04-cards-and-batch.js');
+  const run = (dataset, book, key = 'book.read') => {
+    const ctx = vm.createContext({
+      document: { body: { dataset } },
+      uiT: (k) => `t:${k}`
+    });
+    vm.runInContext(match[0], ctx);
+    return ctx.pageReadLabel(book, key);
+  };
+  const exts = [
+    '', undefined, 'fb2', '.fb2', 'FB2.ZIP', 'fbz', 'epub', 'mobi', 'azw3', 'kf8', 'cbz',
+    'pdf', 'pdf.zip', '.PDF.ZIP', 'djvu', 'djvu.zip', 'cbr', 'txt', 'txt.zip', 'rtf', 'docx', 'zip'
+  ];
+  for (const ext of exts) {
+    assert.equal(
+      run({ readAllowed: '1', samplesOnly: '0' }, { ext }),
+      canOpenInWebReader(ext) ? 't:book.read' : '',
+      `normal mode ext=${String(ext)}`
+    );
+    assert.equal(
+      run({ readAllowed: '1', samplesOnly: '1' }, { ext }),
+      sampleFormat(ext) ? 't:book.readSample' : '',
+      `samplesOnly mode ext=${String(ext)}`
+    );
+    assert.equal(
+      run({ readAllowed: '0', samplesOnly: '0' }, { ext }),
+      '',
+      `readAllowed=0 ext=${String(ext)}`
+    );
+  }
 });
 
 test('Calibre books with only PDF / DJVU / CBZ / DOCX are indexed and served as is', async () => {

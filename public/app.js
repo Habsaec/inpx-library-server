@@ -4403,8 +4403,11 @@ function attachFormSubmitSpinners() {
 function pageReadLabel(book, key) {
   const data = typeof document === 'undefined' ? null : document.body?.dataset;
   if (data && data.readAllowed !== '1') return '';
-  if (data?.samplesOnly !== '1') return uiT(key);
-  return /^\.?(fb2|fbz|epub|txt)(\.zip)?$/i.test(book.ext || 'fb2') ? uiT('book.readSample') : '';
+  const ext = String(book?.ext || 'fb2');
+  if (data?.samplesOnly === '1') {
+    return /^\.?(fb2|fbz|epub|txt)(\.zip)?$/i.test(ext) ? uiT('book.readSample') : '';
+  }
+  return /^\.?(fb2|fbz|epub|mobi|azw3|kf8|cbz|pdf)(\.zip)?$/i.test(ext) ? uiT(key) : '';
 }
 
 function isPageDownloadAllowed() {

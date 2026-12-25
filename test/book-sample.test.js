@@ -839,3 +839,49 @@ test('sample subtitle renders right below title across all FB2 and EPUB opening 
   assert.match(tpCh1, /<h1>Main Title<\/h1>\n<p class="inpx-sample-subtitle" style="[^"]*">\(sample excerpt\)<\/p><p>Opening paragraph\.<\/p>/);
   assertStrictXmlBalanced(tpCh1, 'epubTitlepageH1');
 });
+
+test('EPUB and FB2 guest samples strip <script> tags nested inside <svg>', async t => {
+  const { sample } = await createSampleHelper(t);
+
+  const svgScriptEpub = await zip({
+    mimetype: 'application/epub+zip',
+    'META-INF/container.xml': '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+    'OEBPS/content.opf': `<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>SVG Script Test</dc:title></metadata>
+      <manifest>
+        <item id="img" href="fig.png" media-type="image/png"/>
+        <item id="js" href="evil.js" media-type="application/javascript"/>
+        <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+        <item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+      </manifest>
+      <spine><itemref idref="c1"/><itemref idref="c2"/></spine>
+    </package>`,
+    'OEBPS/fig.png': PNG_1PX_BUF,
+    'OEBPS/evil.js': Buffer.from('alert(2)'),
+    'OEBPS/ch1.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink"><body>
+      <svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><script xlink:href="evil.js"/><script/><image xlink:href="fig.png"/><text>ok</text></svg>
+      <p>Safe opening text.</p>
+    </body></html>`,
+    'OEBPS/ch2.xhtml': `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>${'x'.repeat(1200)}SECRET</p></body></html>`
+  });
+
+  const epubRes = (await sample('epub', svgScriptEpub)).result;
+  assert.ok(epubRes);
+  const { map } = await readZipMap(epubRes.buffer);
+  const ch1 = map.get('OEBPS/ch1.xhtml').toString('utf8');
+  assert.match(ch1, /<svg[^>]*><image xlink:href="fig\.png"\/><text>ok<\/text><\/svg>/);
+  assert.doesNotMatch(ch1, /<script|alert\(1\)|evil\.js/i);
+  assert.ok(map.has('OEBPS/fig.png'), 'legitimate SVG image asset must be preserved');
+  assert.ok(!map.has('OEBPS/evil.js'), 'script asset referenced inside SVG must not be bundled');
+  assertStrictXmlBalanced(ch1, 'svgScriptEpub ch1');
+
+  const svgScriptFb2 = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <body><section><svg><script>alert(1)</script><script/><text>ok</text></svg><p>Start ${'a'.repeat(1000)}SECRET</p></section></body>
+</FictionBook>`;
+  const { xml: fb2Xml } = await sample('fb2', svgScriptFb2);
+  assert.ok(fb2Xml);
+  assert.match(fb2Xml, /<svg><text>ok<\/text><\/svg>/);
+  assert.doesNotMatch(fb2Xml, /<script|alert\(1\)|SECRET/i);
+  assertStrictXmlBalanced(fb2Xml, 'svgScriptFb2');
+});
