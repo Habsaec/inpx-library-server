@@ -517,11 +517,14 @@ test('admin pages render on a minimal install', async (t) => {
   const guestAccess = '/admin/settings/anonymous-access';
   for (const enabled of [true, false]) {
     const fields = [['allow_anonymous_browse', '1'], ['allow_anonymous_read', '0']];
-    if (enabled) fields.push(['allow_anonymous_read', '1']);
+    fields.push(['anonymous_samples_only', '0']);
+    if (enabled) fields.push(['allow_anonymous_read', '1'], ['anonymous_samples_only', '1']);
     assert.equal((await postAdmin(guestAccess, fields)).status, 302);
     assert.equal(getSetting('allow_anonymous_read'), enabled ? '1' : '0');
     assert.equal(getSetting('allow_anonymous_download'), '0');
     const page = await (await fetch(base + '/admin/users')).text();
+    assert.equal(getSetting('anonymous_samples_only'), enabled ? '1' : '0');
+    assert.equal(/<input type="checkbox" name="anonymous_samples_only"[^>]*checked/.test(page), enabled);
     const checkbox = page.match(/<input type="checkbox" name="allow_anonymous_read"[^>]*>/);
     assert.ok(checkbox);
     assert.equal(checkbox[0].includes('checked'), enabled);

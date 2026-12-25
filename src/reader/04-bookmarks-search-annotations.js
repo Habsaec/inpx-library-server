@@ -49,6 +49,12 @@
      определилась (книга без TOC), не оставляем его висеть ни в тулбаре, ни в «Сейчас читаете». */
   function finishReaderLoading() {
     toolbarChapter?.removeAttribute('aria-busy');
+    if (window.__READER_SAMPLE) {
+      const sampleLabel = '(' + rt('book.sampleSubtitle') + ')';
+      if (toolbarChapter) toolbarChapter.textContent = sampleLabel;
+      if (ftChapter) ftChapter.textContent = sampleLabel;
+      return;
+    }
     if (toolbarChapter && (toolbarChapter.textContent || '').trim() === initialToolbarChapter) {
       toolbarChapter.textContent = '';
     }

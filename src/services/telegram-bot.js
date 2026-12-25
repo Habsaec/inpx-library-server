@@ -10,7 +10,7 @@ import cluster from 'node:cluster';
 import { isClusterLeader } from '../utils/cluster-leader.js';
 import { config } from '../config.js';
 import { getSharp } from './sharp-loader.js';
-import { getMeta, setMeta, resolveTelegramRuntimeConfig, resolveTelegramApiBase, getTelegramSettings, getUserByTelegramId, completeTelegramLink, unlinkTelegramByTelegramId, getUserShelves, getShelfBooks, getShelfById, createShelf, addBookToShelf, isTelegramBotAllowedForUser, registerTelegramChat, removeTelegramChat, listTelegramAnnounceChats, getPublicBaseUrlSetting, syncTelegramChatsFromLinkedUsers } from '../db.js';
+import { getMeta, setMeta, guestSamplesOnly, resolveTelegramRuntimeConfig, resolveTelegramApiBase, getTelegramSettings, getUserByTelegramId, completeTelegramLink, unlinkTelegramByTelegramId, getUserShelves, getShelfBooks, getShelfById, createShelf, addBookToShelf, isTelegramBotAllowedForUser, registerTelegramChat, removeTelegramChat, listTelegramAnnounceChats, getPublicBaseUrlSetting, syncTelegramChatsFromLinkedUsers } from '../db.js';
 import {
   searchCatalog,
   searchOverview,
@@ -875,12 +875,18 @@ async function loadBookPresentation(book) {
 
 async function sendBookCard(chatId, book, { allFormats = false, ownerUsername = null } = {}) {
   const pres = await withPresentationLimit(() => loadBookPresentation(book));
-  const caption = bookCaption(book, pres.annotation, pres.annotationIsHtml);
-  const markup = bookMarkup(book, {
-    allFormats,
-    shelfBtn: shelfAddButton(chatId, 'book', book.id, book.title || 'книга'),
-    ownerUsername,
-  });
+  const hideDownloads = !ownerUsername && Number(chatId) > 0 && guestSamplesOnly(resolveLinkedUser(chatId));
+  let caption = bookCaption(book, pres.annotation, pres.annotationIsHtml);
+  if (hideDownloads) {
+    caption += '\n\n🔒 Для скачивания привяжите аккаунт: Профиль на сайте → Настройки → Telegram → «Привязать».';
+  }
+  const markup = hideDownloads
+    ? null
+    : bookMarkup(book, {
+        allFormats,
+        shelfBtn: shelfAddButton(chatId, 'book', book.id, book.title || 'книга'),
+        ownerUsername,
+      });
   if (pres.cover?.data?.length) {
     const res = await sendPhoto(chatId, pres.cover.data, pres.cover.contentType, caption, markup);
     if (res?.ok) return res.result?.message_id;
@@ -889,7 +895,7 @@ async function sendBookCard(chatId, book, { allFormats = false, ownerUsername = 
       description: res?.description || 'unknown',
     });
   }
-  const res = await sendText(chatId, caption, { reply_markup: markup });
+  const res = await sendText(chatId, caption, markup ? { reply_markup: markup } : {});
   return res?.result?.message_id;
 }
 
@@ -1560,12 +1566,16 @@ async function doDownload(chatId, dlKey, cbId, fromTelegramId = null) {
     await answerCb(cbId, '⚠️ Ссылка устарела. Повторите поиск.');
     return;
   }
+  const linked = resolveLinkedUser(fromTelegramId);
   if (entry.ownerUsername) {
-    const linked = resolveLinkedUser(fromTelegramId);
     if (!linked || linked.username !== entry.ownerUsername) {
       await answerCb(cbId, '⛔ Нет доступа.');
       return;
     }
+  } else if (guestSamplesOnly(linked)) {
+    await answerCb(cbId, '🔒 Скачивание доступно только после привязки аккаунта.');
+    await sendText(chatId, '🔒 Скачивание книг в боте доступно только после привязки аккаунта.\nПрофиль на сайте → Настройки → Telegram → «Привязать».');
+    return;
   }
   await answerCb(cbId, '⏳ Готовлю файл…');
   const book = getBookById(entry.bookId);

@@ -4410,12 +4410,14 @@ button, [role="button"] {-webkit-touch-callout: none; user-select: none; -webkit
 
 .admin-checkbox-row {
   display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 20px;
   margin-top: 8px;
 }
 
+.admin-checkbox-row--flush,
 .admin-form-grid > .admin-checkbox-row {
   margin-top: 0;
 }
@@ -4449,6 +4451,32 @@ label.admin-checkbox-label,
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+.admin-checkbox-subpanel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.admin-checkbox-subpanel > .admin-checkbox-label {
+  font-weight: 500;
+}
+
+.admin-checkbox-subpanel .admin-field-hint {
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1.45;
+  max-width: 68ch;
+  padding-left: 24px;
+}
+
+.admin-checkbox-subpanel + .admin-actions-row {
+  margin-top: 16px;
 }
 
 /* Unified toolbars & utility strips */

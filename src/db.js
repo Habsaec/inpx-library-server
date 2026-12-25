@@ -808,6 +808,11 @@ export const {
   getDistinctGenres
 } = _settingsMetaStore;
 
+// Restrict every anonymous delivery path, even if downloads or OPDS were already enabled.
+export function guestSamplesOnly(user) {
+  return !user?.username && getSetting('anonymous_samples_only') === '1';
+}
+
 // Older installations granted reading together with anonymous browsing.
 export function isGuestReadingEnabled() {
   const value = getSetting('allow_anonymous_read');

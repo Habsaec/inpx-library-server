@@ -8,7 +8,7 @@ import {
   renderDownloadMenu, renderBatchDownloadToolbar,
   renderAlert, renderFavoritesNav, renderListRemoveBtn,
   bookIdDataAttr, firstAuthorValue, canSendToEmailInUi, renderAuthorLinks,
-  READ_CHECK_SVG, canReadInUi, canOpenInWebReader,
+  READ_CHECK_SVG, readActionLabel, guestSamplesOnly,
   bookPagePath, readPagePath, apiBookPath, renderCoverFallbackImage, renderCoverRatingBadge,
   t, tp, plural, countLabel, formatLocaleInt,
   formatAuthorLabel, authorInitials, formatLanguageLabel, formatGenreLabel, parseGenreCodes
@@ -96,7 +96,9 @@ export function renderBook({
       ? tp('book.authorPrefix', { name: formatAuthorLabel(book.authors) })
       : t('nav.recent');
   /* The reader opens in a new tab; announce it in the accessible name (WCAG 3.2.5 / G201). */
-  const readBookLabel = `${readProgress > 0 && !isRead ? t('home.shelfContinue') : t('home.heroReadBook')} ${t('common.newTab')}`;
+  const readLabel = readActionLabel(user, book, readProgress > 0 && !isRead ? 'home.shelfContinue' : 'home.heroReadBook');
+  const readBookLabel = `${readLabel} ${t('common.newTab')}`;
+  const sampleLoginCta = !readLabel && guestSamplesOnly(user);
   const content = `
     <section class="book-detail-shell${/^#[0-9a-f]{6}$/.test(String(book.coverColor || '')) ? ' has-cover-tone' : ''}" style="--detail-cover:url('${escapeHtml(apiBookPath(book.id, 'cover-thumb'))}')${/^#[0-9a-f]{6}$/.test(String(book.coverColor || '')) ? `;--cover-tone:${book.coverColor}` : ''}">
       <div class="book-detail-main card-detail-panel">
@@ -137,7 +139,8 @@ export function renderBook({
                 : ''
           }
           <div class="actions actions-primary">
-            ${canReadInUi(user) && canOpenInWebReader(book.ext) ? `<a href="${readPagePath(book.id)}" class="button button-primary" target="_blank" rel="noopener noreferrer" title="${escapeHtml(readBookLabel)}" aria-label="${escapeHtml(readBookLabel)}"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>${escapeHtml(readProgress > 0 && !isRead ? t('home.shelfContinue') : t('home.heroReadBook'))}</a>` : ''}
+            ${readLabel ? `<a href="${readPagePath(book.id)}" class="button button-primary" target="_blank" rel="noopener noreferrer" title="${escapeHtml(readBookLabel)}" aria-label="${escapeHtml(readBookLabel)}"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>${escapeHtml(readLabel)}</a>` : ''}
+            ${sampleLoginCta ? `<a href="/login" class="button button-primary">${escapeHtml(t('nav.login'))}</a>` : ''}
             ${renderDownloadMenu(book, { accent: true, user })}
             ${(() => {
               const sendItems = [
@@ -149,6 +152,7 @@ export function renderBook({
                 : '';
             })()}
           </div>
+          ${sampleLoginCta ? `<p class="muted">${escapeHtml(t('book.sampleUnavailable'))}</p>` : ''}
           <div class="book-detail-review-mount" data-book-review-mount data-book-review-for="${encodeURIComponent(String(book.id))}" data-review-heading="${escapeHtml(t('book.review'))}" hidden aria-hidden="true"></div>
           ${
             fantlabEnabled || litresEnabled

@@ -166,7 +166,9 @@
       if (pctLabel) pctLabel.textContent = pctDisplay + '%';
       if (progressText) progressText.textContent = pctDisplay + '%';
     }
-    const chapterLabel = tocItem?.label ? fb2TocLabel(tocItem.label, tocItem.href) : '';
+    const chapterLabel = window.__READER_SAMPLE
+      ? '(' + rt('book.sampleSubtitle') + ')'
+      : (tocItem?.label ? fb2TocLabel(tocItem.label, tocItem.href) : '');
     if (chapterLabel) {
       if (ftChapter) ftChapter.textContent = chapterLabel;
       if (toolbarChapter) toolbarChapter.textContent = chapterLabel;
@@ -779,7 +781,12 @@
     syncFinishDialogColors();
     overlay.hidden = false;
     updateFinishCue();
-    renderFinishStats(readingTimePendingSec);
+    if (window.__READER_SAMPLE) {
+      const statsEl = $('finish-stats');
+      if (statsEl) { statsEl.hidden = true; statsEl.textContent = ''; }
+    } else {
+      renderFinishStats(readingTimePendingSec);
+    }
     const nextWrap = $('finish-next-wrap');
     if (nextWrap) nextWrap.hidden = true;
 
@@ -902,6 +909,7 @@
   });
 
   function savePositionPayload(payload, reason) {
+    if (!READER_AUTH || window.__READER_SAMPLE) return;
     if (positionSaveSuppression.isSuppressed()) return;
     noteUserPositionActivity(reason);
     clearTimeout(syncTimer);

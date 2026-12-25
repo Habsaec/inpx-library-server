@@ -354,6 +354,7 @@ function renderHeroCoverWashHtml(book) {
 }
 
 function renderHeroSlideInnerHtml(book, { eager = false, heading = 'h1', showKicker = false } = {}) {
+  const readLabel = pageReadLabel(book, 'home.heroReadBook');
   const title = escapeHtml(book.title || '');
   const progress = Math.max(0, Math.min(100, Math.round(Number(book.readProgress) || 0)));
   const coverSrc = apiBookPath(book.id, 'cover-thumb');
@@ -384,7 +385,7 @@ function renderHeroSlideInnerHtml(book, { eager = false, heading = 'h1', showKic
         <span class="hero-card-progress-label">${escapeHtml(uiTp('home.heroProgress', { pct: progress }))}</span>
       </div>
       <div class="hero-card-actions">
-        ${isPageReadAllowed() ? `<a class="button button-primary hero-read-btn" href="${readPagePath(book.id)}">${READ_BOOK_ICON_SVG}${escapeHtml(uiT('home.heroReadBook'))}</a>` : ''}
+        ${readLabel ? `<a class="button button-primary hero-read-btn" href="${readPagePath(book.id)}">${READ_BOOK_ICON_SVG}${escapeHtml(readLabel)}</a>` : ''}
         <a class="button button-secondary hero-about-btn" href="${bookPagePath(book.id)}">${escapeHtml(uiT('home.heroAboutBook'))}</a>
       </div>
     </div>`;

@@ -8,11 +8,12 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import express from 'express';
-import { initDb, db, createShelf, addBookToShelf, unsuppressBook, adjustCatalogCountsForBook } from '../src/db.js';
+import { initDb, db, setSetting, createShelf, addBookToShelf, unsuppressBook, adjustCatalogCountsForBook } from '../src/db.js';
 import { toggleFavoriteAuthor, toggleFavoriteSeries, getAlphaIndex, invalidateDuplicatesCache, softDeleteBook } from '../src/inpx.js';
 import { createSmartShelf } from '../src/smart-shelves.js';
 import { registerOpdsRoutes } from '../src/routes/opds.js';
 import { registerOpdsV2Routes } from '../src/routes/opds-v2.js';
+import { registerDownloadRoutes } from '../src/routes/download.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 
 function insertBook(id, title, authors, series = '') {
@@ -63,6 +64,7 @@ test('OPDS v1 / v2 feeds answer 200 with well-formed output', async (t) => {
   const app = express();
   registerOpdsRoutes(app, { baseUrl: () => 'http://x' });
   registerOpdsV2Routes(app, { baseUrl: () => 'http://x' });
+  registerDownloadRoutes(app);
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   t.after(() => { server.close(); stopQueryWorker(); });
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -183,6 +185,28 @@ test('OPDS v1 / v2 feeds answer 200 with well-formed output', async (t) => {
 
   const unauthorized = await fetch(base + '/opds/new');
   assert.equal(unauthorized.status, 401);
+
+  // Anonymous OPDS + samples-only: catalog stays browseable, downloads challenge with 401 Basic auth.
+  setSetting('allow_anonymous_opds', '1');
+  setSetting('anonymous_samples_only', '1');
+  try {
+    const anonV1 = await fetch(base + '/opds/new');
+    assert.equal(anonV1.status, 200);
+    assert.match(await anonV1.text(), /\/download\/s1%3A1\?opds=1/);
+    const anonV2 = await fetch(base + '/opds/v2/new');
+    assert.equal(anonV2.status, 200);
+    assert.match(await anonV2.text(), /\/download\/s1%3A1\?opds=1/);
+    const anonDl = await fetch(base + '/download/s1:1?opds=1&format=fb2', { redirect: 'manual' });
+    assert.equal(anonDl.status, 401);
+    assert.match(anonDl.headers.get('www-authenticate') || '', /^Basic /i);
+    assert.equal(anonDl.headers.get('content-disposition'), null);
+    const authedDl = await fetch(base + '/download/s1:1?opds=1&format=fb2', { headers: auth });
+    assert.equal(authedDl.status, 200);
+    assert.match(authedDl.headers.get('cache-control') || '', /no-store/);
+  } finally {
+    setSetting('allow_anonymous_opds', '0');
+    setSetting('anonymous_samples_only', '0');
+  }
 
   const checkVisibility = async (visible) => {
     for (const route of ['/opds/title', '/opds/v2/titles']) {

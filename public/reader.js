@@ -151,8 +151,8 @@ import {
   const toolbarChapter = $('toolbar-chapter');
   /* Плейсхолдер «Загрузка…» из шаблона: это не название главы — не показываем его как данные
      (панель «Закладки»/«Сейчас читаете» иначе оставалась с ним, если книга без TOC). */
-  const initialToolbarChapter = (toolbarChapter?.textContent || '').trim();
-  toolbarChapter?.setAttribute('aria-busy', 'true');
+  const initialToolbarChapter = window.__READER_SAMPLE ? '' : (toolbarChapter?.textContent || '').trim();
+  if (!window.__READER_SAMPLE) toolbarChapter?.setAttribute('aria-busy', 'true');
   const progressText = $('progress-text');
   const panelKickerEl = $('panel-kicker');
   const panelTitleEl = $('panel-title');
@@ -764,6 +764,7 @@ import {
         page-break-before: auto !important;
       }
       ${READER_LITE ? 'img,svg image { filter: grayscale(100%) contrast(115%) !important; }' : ''}
+      ${window.__READER_SAMPLE ? '#inpx-sample-txt > .title, .title:has(+ #inpx-sample-subtitle), .title:has(+ #inpx-sample-subtitle-wrap) { margin-bottom: 0.25em !important; } #inpx-sample-txt > .title h1, .title:has(+ #inpx-sample-subtitle) h1, .title:has(+ #inpx-sample-subtitle-wrap) h1 { margin-bottom: 0 !important; } h1:has(+ .inpx-sample-subtitle), h2:has(+ .inpx-sample-subtitle), h3:has(+ .inpx-sample-subtitle) { margin-bottom: 0.2em !important; } #inpx-sample-subtitle-wrap { margin: 0 !important; padding: 0 !important; } #inpx-sample-txt > h2.subtitle, #inpx-sample-subtitle, p.inpx-sample-subtitle, .inpx-sample-subtitle { text-align: center !important; text-indent: 0 !important; font-size: 0.9em !important; font-weight: 400 !important; font-style: italic !important; opacity: 0.75 !important; margin: 0.25em 0 1.4em !important; margin-block-start: 0.25em !important; margin-block-end: 1.4em !important; } #inpx-sample-end, #inpx-sample-end p, p.inpx-sample-end, .inpx-sample-end { margin-top: 2em !important; margin-block-start: 2em !important; text-align: center !important; text-indent: 0 !important; font-style: italic !important; opacity: 0.85 !important; }' : ''}
     `;
     const gf = GOOGLE_FONTS[S.font];
     if (gf && !pubFont) return [`@import url("${googleFontCssUrl(gf)}");`, text];
@@ -1461,7 +1462,9 @@ import {
       if (pctLabel) pctLabel.textContent = pctDisplay + '%';
       if (progressText) progressText.textContent = pctDisplay + '%';
     }
-    const chapterLabel = tocItem?.label ? fb2TocLabel(tocItem.label, tocItem.href) : '';
+    const chapterLabel = window.__READER_SAMPLE
+      ? '(' + rt('book.sampleSubtitle') + ')'
+      : (tocItem?.label ? fb2TocLabel(tocItem.label, tocItem.href) : '');
     if (chapterLabel) {
       if (ftChapter) ftChapter.textContent = chapterLabel;
       if (toolbarChapter) toolbarChapter.textContent = chapterLabel;
@@ -2074,7 +2077,12 @@ import {
     syncFinishDialogColors();
     overlay.hidden = false;
     updateFinishCue();
-    renderFinishStats(readingTimePendingSec);
+    if (window.__READER_SAMPLE) {
+      const statsEl = $('finish-stats');
+      if (statsEl) { statsEl.hidden = true; statsEl.textContent = ''; }
+    } else {
+      renderFinishStats(readingTimePendingSec);
+    }
     const nextWrap = $('finish-next-wrap');
     if (nextWrap) nextWrap.hidden = true;
 
@@ -2197,6 +2205,7 @@ import {
   });
 
   function savePositionPayload(payload, reason) {
+    if (!READER_AUTH || window.__READER_SAMPLE) return;
     if (positionSaveSuppression.isSuppressed()) return;
     noteUserPositionActivity(reason);
     clearTimeout(syncTimer);
@@ -2440,6 +2449,12 @@ import {
      определилась (книга без TOC), не оставляем его висеть ни в тулбаре, ни в «Сейчас читаете». */
   function finishReaderLoading() {
     toolbarChapter?.removeAttribute('aria-busy');
+    if (window.__READER_SAMPLE) {
+      const sampleLabel = '(' + rt('book.sampleSubtitle') + ')';
+      if (toolbarChapter) toolbarChapter.textContent = sampleLabel;
+      if (ftChapter) ftChapter.textContent = sampleLabel;
+      return;
+    }
     if (toolbarChapter && (toolbarChapter.textContent || '').trim() === initialToolbarChapter) {
       toolbarChapter.textContent = '';
     }
@@ -4280,9 +4295,14 @@ import {
   /* ===== Error ===== */
   function showError(msg) {
     bookPagesEl?.classList.add('is-hidden');
+    const loginBtn = window.__READER_SAMPLE
+      ? '<a href="' + (READER_LITE ? '/lite/login' : '/login') + '" class="tb-btn">' + esc(rt('nav.login')) + '</a>'
+      : '';
     readerBody.innerHTML = '<div class="reader-error"><div class="reader-error-title">' + esc(rt('readerJs.errorTitle')) + '</div>' +
       '<div class="reader-error-text">' + esc(msg) + '</div>' +
-      '<a href="' + readerBookPagePath() + '" class="tb-btn" style="margin-top:12px;">' + esc(rt('readerJs.back')) + '</a></div>';
+      '<div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;justify-content:center;">' +
+      loginBtn +
+      '<a href="' + readerBookPagePath() + '" class="tb-btn">' + esc(rt('readerJs.back')) + '</a></div></div>';
   }
 
   /* foliate-js reports unreadable/odd book files with cryptic English messages ("Failed to load
@@ -4412,7 +4432,8 @@ import {
     // the browser's native PDF viewer render the file; for DJVU we surface a
     // clear download prompt (no browser has a native DJVU renderer).
     const kind = classifyExt(bookExt);
-    const contentSuffix = 'content/book.' + bookExt.toLowerCase();
+    const sampleExt = bookExt.toLowerCase() === 'epub' ? 'epub' : 'fb2';
+    const contentSuffix = window.__READER_SAMPLE ? 'content/sample.' + sampleExt : 'content/book.' + bookExt.toLowerCase();
     const url = globalThis.apiBookPath
       ? globalThis.apiBookPath(bookId, contentSuffix)
       : `/api/books/${encodeURIComponent(bookId)}/${contentSuffix}`;
@@ -4431,6 +4452,7 @@ import {
     }
 
     const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok && window.__READER_SAMPLE && (res.status === 422 || res.status === 401)) throw new Error(rt('book.sampleUnavailable'));
     if (!res.ok) throw new Error(rtp('readerJs.loadError', { status: res.status }));
     const buffer = await res.arrayBuffer();
     const effectiveExt = await sniffBookExt(buffer, bookExt);
@@ -4526,6 +4548,7 @@ import {
   applySettings();
 
   async function pollOpenBookPosition() {
+    if (!READER_AUTH || window.__READER_SAMPLE) return;
     if (document.visibilityState === 'hidden') return;
     if (crossDevicePromptPromise || pendingCrossDevicePrompt) return;
     if (!view) return;
@@ -4543,10 +4566,12 @@ import {
   }
 
   const OPEN_BOOK_POSITION_POLL_MS = 15_000;
-  setInterval(() => { void pollOpenBookPosition(); }, OPEN_BOOK_POSITION_POLL_MS);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void pollOpenBookPosition();
-  });
+  if (READER_AUTH && !window.__READER_SAMPLE) {
+    setInterval(() => { void pollOpenBookPosition(); }, OPEN_BOOK_POSITION_POLL_MS);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void pollOpenBookPosition();
+    });
+  }
   (async () => {
     try {
       await loadBookmarks(); renderBmTab();

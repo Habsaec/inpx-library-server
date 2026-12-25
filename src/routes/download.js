@@ -216,6 +216,8 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     const safeName = String(archiveName || 'books').replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 100) || 'books';
     const zipFileName = `${safeName}.zip`;
 
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.vary('Cookie, Authorization');
     res.setHeader('Content-Disposition', contentDispositionAttachment(zipFileName));
     res.setHeader('X-Batch-Requested', String(bookIds.length));
     res.type('application/zip');
@@ -548,6 +550,8 @@ export function registerDownloadRoutes(app) {
       }
 
       const download = await resolveDownload(book, req.query.format);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.vary('Cookie, Authorization');
       res.setHeader('Content-Disposition', contentDispositionAttachment(download.fileName));
       res.type(download.mimeType);
       if (req.user?.username) {

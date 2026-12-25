@@ -150,6 +150,7 @@ export function registerSetupRoutes(app, { getCachedStats, setSiteName, setAllow
         setSetting('allow_registration', body.access === 'family' ? '1' : '0');
         setSetting('allow_anonymous_browse', body.access === 'public' ? '1' : '0');
         setSetting('allow_anonymous_read', '0');
+        setSetting('anonymous_samples_only', '0');
         setSetting('allow_anonymous_download', '0');
         setSetting('allow_anonymous_opds', '0');
       })();

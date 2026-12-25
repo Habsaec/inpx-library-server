@@ -297,6 +297,7 @@
         page-break-before: auto !important;
       }
       ${READER_LITE ? 'img,svg image { filter: grayscale(100%) contrast(115%) !important; }' : ''}
+      ${window.__READER_SAMPLE ? '#inpx-sample-txt > .title, .title:has(+ #inpx-sample-subtitle), .title:has(+ #inpx-sample-subtitle-wrap) { margin-bottom: 0.25em !important; } #inpx-sample-txt > .title h1, .title:has(+ #inpx-sample-subtitle) h1, .title:has(+ #inpx-sample-subtitle-wrap) h1 { margin-bottom: 0 !important; } h1:has(+ .inpx-sample-subtitle), h2:has(+ .inpx-sample-subtitle), h3:has(+ .inpx-sample-subtitle) { margin-bottom: 0.2em !important; } #inpx-sample-subtitle-wrap { margin: 0 !important; padding: 0 !important; } #inpx-sample-txt > h2.subtitle, #inpx-sample-subtitle, p.inpx-sample-subtitle, .inpx-sample-subtitle { text-align: center !important; text-indent: 0 !important; font-size: 0.9em !important; font-weight: 400 !important; font-style: italic !important; opacity: 0.75 !important; margin: 0.25em 0 1.4em !important; margin-block-start: 0.25em !important; margin-block-end: 1.4em !important; } #inpx-sample-end, #inpx-sample-end p, p.inpx-sample-end, .inpx-sample-end { margin-top: 2em !important; margin-block-start: 2em !important; text-align: center !important; text-indent: 0 !important; font-style: italic !important; opacity: 0.85 !important; }' : ''}
     `;
     const gf = GOOGLE_FONTS[S.font];
     if (gf && !pubFont) return [`@import url("${googleFontCssUrl(gf)}");`, text];

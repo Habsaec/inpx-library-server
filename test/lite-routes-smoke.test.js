@@ -46,6 +46,8 @@ test('lite e-ink routes render pages and handle login/profile forms', async (t) 
   t.after(() => fs.rmSync(booksDir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(booksDir, 'book1.fb2'), SAMPLE_FB2, 'utf8');
   fs.writeFileSync(path.join(booksDir, 'book2.fb2'), SAMPLE_FB2, 'utf8');
+  fs.writeFileSync(path.join(booksDir, 'book3.pdf'), '%PDF-1.4\n%%EOF', 'utf8');
+  fs.writeFileSync(path.join(booksDir, 'book4.txt'), 'Lite plain text sample content '.repeat(30), 'utf8');
 
   for (const table of ['book_series', 'book_authors', 'book_genres', 'books', 'authors', 'series_catalog', 'genres_catalog']) {
     db.exec(`DELETE FROM ${table}`);
@@ -181,6 +183,44 @@ test('lite e-ink routes render pages and handle login/profile forms', async (t) 
   setSetting('allow_anonymous_read', '1');
   assert.match(await guestBook(), /lite-read-btn/);
   assert.equal((await fetch(base + '/lite/read/s1:1')).status, 200);
+  setSetting('anonymous_samples_only', '1');
+  assert.match(await guestBook(), /Читать фрагмент|Read sample/);
+  const readerRes = await fetch(base + '/lite/read/s1:1');
+  assert.match(readerRes.headers.get('cache-control') || '', /no-store/);
+  const reader = await readerRes.text();
+  assert.match(reader, /__READER_SAMPLE=true/);
+  assert.match(reader, /href="\/lite\/login"/);
+  // Non-sampleable PDF shows Sign in CTA on Lite book page; TXT and EPUB open samples for guests.
+  insertBook('s1:pdf', 'PDF книга', AUTHOR_DISPLAY, '', '', 'book3');
+  insertBook('s1:txt', 'TXT книга', AUTHOR_DISPLAY, '', '', 'book4');
+  insertBook('s1:epub', 'EPUB книга', AUTHOR_DISPLAY, '', '', 'book5');
+  db.prepare("UPDATE books SET ext = 'pdf' WHERE id = 's1:pdf'").run();
+  db.prepare("UPDATE books SET ext = 'txt' WHERE id = 's1:txt'").run();
+  db.prepare("UPDATE books SET ext = 'epub' WHERE id = 's1:epub'").run();
+  const guestPdfLite = await fetch(base + '/lite/book/s1:pdf').then(r => r.text());
+  assert.match(guestPdfLite, /href="\/lite\/login"/);
+  assert.match(guestPdfLite, /Sample unavailable|Фрагмент недоступен/);
+  assert.doesNotMatch(guestPdfLite, /lite-read-btn/);
+  const guestPdfLiteRead = await fetch(base + '/lite/read/s1:pdf', { redirect: 'manual' });
+  assert.equal(guestPdfLiteRead.status, 302);
+  assert.equal(guestPdfLiteRead.headers.get('location'), '/lite/login');
+  const guestTxtLiteRead = await fetch(base + '/lite/read/s1:txt', { redirect: 'manual' });
+  assert.equal(guestTxtLiteRead.status, 200);
+  const guestTxtLiteHtml = await guestTxtLiteRead.text();
+  assert.match(guestTxtLiteHtml, /__READER_SAMPLE=true/);
+  assert.match(guestTxtLiteHtml, /__READER_BOOK_EXT="fb2"/);
+  const guestEpubLiteRead = await fetch(base + '/lite/read/s1:epub', { redirect: 'manual' });
+  assert.equal(guestEpubLiteRead.status, 200);
+  const guestEpubLiteHtml = await guestEpubLiteRead.text();
+  assert.match(guestEpubLiteHtml, /__READER_SAMPLE=true/);
+  assert.match(guestEpubLiteHtml, /__READER_BOOK_EXT="epub"/);
+  currentUser = { username: 'litereader', role: 'user' };
+  const authedTxtLiteRead = await fetch(base + '/lite/read/s1:txt', { redirect: 'manual' });
+  assert.equal(authedTxtLiteRead.status, 302);
+  assert.equal(authedTxtLiteRead.headers.get('location'), '/lite/book/s1%3Atxt');
+  currentUser = null;
+  db.prepare("DELETE FROM books WHERE id IN ('s1:pdf', 's1:txt', 's1:epub')").run();
+  setSetting('anonymous_samples_only', '0');
   setSetting('allow_anonymous_browse', '0');
   const anonLoginPage = await fetch(`${base}/lite/login`);
   assert.equal(anonLoginPage.status, 200);

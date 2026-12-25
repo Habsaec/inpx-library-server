@@ -3,7 +3,7 @@
  */
 import crypto from 'crypto';
 import basicAuth from 'basic-auth';
-import { getUserByUsername, getSetting, isGuestReadingEnabled, getMeta, recordUserLogin } from '../db.js';
+import { getUserByUsername, getSetting, isGuestReadingEnabled, guestSamplesOnly, getMeta, recordUserLogin } from '../db.js';
 import { verifyPassword } from '../auth.js';
 import { parseSession, csrfTokenForSession, verifyCsrfToken } from '../services/session.js';
 import { trackUser } from '../services/online-tracker.js';
@@ -430,9 +430,9 @@ export function requireBrowseOrOpds(req, res, next) {
 
 export function requireDownloadAuth(req, res, next) {
   if (req.user) return next();
-  if (isAnonymousAllowed('allow_anonymous_download')) return next();
   const isOpds = String(req.query?.opds || '') === '1';
-  if (isOpds && isAnonymousAllowed('allow_anonymous_opds')) return next();
+  if (!guestSamplesOnly(req.user) && (isAnonymousAllowed('allow_anonymous_download') ||
+    (isOpds && isAnonymousAllowed('allow_anonymous_opds')))) return next();
   if (isOpds) {
     const result = tryOpdsBasicAuth(req);
     if (result.ok) {

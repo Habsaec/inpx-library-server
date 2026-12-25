@@ -15,7 +15,7 @@ import {
 import { restartScanScheduler, getScheduleConfig, getNextRunAt, parseScheduleForm } from '../services/scheduler.js';
 import { reconcileFolderWatchers } from '../services/folder-watcher.js';
 import {
-  setSetting, getSetting, isGuestReadingEnabled, encryptValue, decryptValue, getSources,
+  setSetting, getSetting, isGuestReadingEnabled, guestSamplesOnly, encryptValue, decryptValue, getSources,
   getSmtpSettings, hasAdminUser, listUsers, countAdminUsers,
   getAdminUserActivity,
   getUserActivityLog,
@@ -174,6 +174,10 @@ export function registerAdminRoutes(app, deps) {
       const read = last(req.body.allow_anonymous_read) === '1' ? '1' : '0';
       const download = last(req.body.allow_anonymous_download) === '1' ? '1' : '0';
       const opds = last(req.body.allow_anonymous_opds) === '1' ? '1' : '0';
+      // Preserve the restriction on posts from older admin pages.
+      if (req.body.anonymous_samples_only != null) {
+        setSetting('anonymous_samples_only', last(req.body.anonymous_samples_only) === '1' ? '1' : '0');
+      }
       setSetting('allow_anonymous_browse', browse);
       // Older forms omit this field. Preserve their current reading policy.
       if (req.body.allow_anonymous_read != null) setSetting('allow_anonymous_read', read);
@@ -181,7 +185,7 @@ export function registerAdminRoutes(app, deps) {
       setSetting('allow_anonymous_opds', opds);
       setAllowAnonymousDownload(download === '1');
       clearPageDataCache();
-      logSystemEvent('info', 'admin', 'anonymous access settings updated', { admin: req.user.username, browse, read: isGuestReadingEnabled(), download, opds });
+      logSystemEvent('info', 'admin', 'anonymous access settings updated', { admin: req.user.username, browse, read: isGuestReadingEnabled(), samplesOnly: guestSamplesOnly(), download, opds });
       res.redirect('/admin/users?flash=' + encodeURIComponent(t('admin.flash.anonymousSaved')) + '#access');
     } catch (error) {
       res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)) + '#access');
@@ -540,6 +544,7 @@ export function registerAdminRoutes(app, deps) {
       recaptchaSecretKey: decryptValue(getSetting('recaptcha_secret_key')),
       allowAnonymousBrowse: getSetting('allow_anonymous_browse') === '1',
       allowAnonymousRead: isGuestReadingEnabled(),
+      anonymousSamplesOnly: guestSamplesOnly(),
       allowAnonymousDownload: getSetting('allow_anonymous_download') === '1',
       allowAnonymousOpds: getSetting('allow_anonymous_opds') === '1',
       passwordResetEnabled: isPasswordResetEnabled(),

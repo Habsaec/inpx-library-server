@@ -223,6 +223,20 @@ export function canOpenInWebReader(ext) {
   return kind === 'foliate' || kind === 'pdf';
 }
 
+export function sampleFormat(ext) {
+  const format = String(ext || 'fb2').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
+  if (format === 'fb2' || format === 'fbz') return 'fb2';
+  if (format === 'epub' || format === 'txt') return format;
+  return null;
+}
+
+export function sampleContentFilename(ext) {
+  const format = sampleFormat(ext);
+  if (format === 'epub') return 'sample.epub';
+  if (format === 'fb2' || format === 'txt') return 'sample.fb2';
+  return null;
+}
+
 /** Send to Kindle by e-mail accepts EPUB, PDF, DOC/DOCX, TXT, RTF, HTML (not MOBI/AZW3/FB2/DJVU/CBZ). */
 const KINDLE_EMAIL_FORMATS = new Set(['epub', 'epub2', 'epub3', 'kepub', 'pdf', 'doc', 'docx', 'txt', 'rtf', 'htm', 'html']);
 

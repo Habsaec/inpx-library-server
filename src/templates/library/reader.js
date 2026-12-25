@@ -9,8 +9,11 @@ import {
 import { cspNonceAttr } from '../../middleware/security-headers.js';
 import { READER_ICONS, READER_THEMES, READER_EINK_UA_RE, readerQuickTile, readerSettingsRow } from '../reader-chrome.js';
 
-export function renderReader({ book, details, user, csrfToken = '', lite = false }) {
-  const ext = String(book.ext || 'fb2').toLowerCase();
+export function renderReader({ book, details, user, csrfToken = '', lite = false, sample = false }) {
+  const rawExt = String(book.ext || 'fb2').toLowerCase();
+  const ext = sample
+    ? (rawExt.replace(/^\./, '').replace(/\.zip$/, '') === 'epub' ? 'epub' : 'fb2')
+    : rawExt;
   const title = details?.title || book.title || t('opds.noTitle');
   const authorLabel = formatAuthorLabel(book.authors) || '';
   const documentTitle = authorLabel ? `${title} \u2014 ${authorLabel}` : title;
@@ -50,7 +53,7 @@ ${renderInlineDomBootScript()}
     <a href="${backHref}" class="tb-btn"${readerBackClick} title="${escapeHtml(t('reader.back'))}" aria-label="${escapeHtml(t('reader.backToBook'))}"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></a>
     <div class="tb-meta">
       <span class="tb-title">${escapeHtml(title)}</span>
-      <span class="tb-chapter" id="toolbar-chapter">${escapeHtml(t('reader.loading'))}</span>
+      <span class="tb-chapter" id="toolbar-chapter">${escapeHtml(sample ? `(${t('book.sampleSubtitle')})` : t('reader.loading'))}</span>
     </div>
   </div>
   <div class="tb-right">
@@ -67,7 +70,7 @@ ${renderInlineDomBootScript()}
 </main>
 
 <footer class="reader-footer reader-chrome" id="reader-footer">
-  <span class="ft-chapter" id="ft-chapter"></span>
+  <span class="ft-chapter" id="ft-chapter">${sample ? escapeHtml(`(${t('book.sampleSubtitle')})`) : ''}</span>
   <div class="ft-seek-wrap">
     <input type="range" class="ft-seek" id="ft-seek" name="readerSeek" min="0" max="1" step="0.001" value="0" aria-label="${escapeHtml(t('reader.position'))}">
   </div>
@@ -391,8 +394,8 @@ ${renderInlineDomBootScript()}
   </div>
 </div>
 
-<button type="button" class="finish-cue" id="finish-cue" aria-label="${escapeHtml(t('reader.finish.cueAria'))}" hidden>
-  <span class="finish-cue-label">${escapeHtml(t('reader.finish.cueLabel'))}</span>
+<button type="button" class="finish-cue" id="finish-cue" aria-label="${escapeHtml(t(sample ? 'book.sampleFinished' : 'reader.finish.cueAria'))}" hidden>
+  <span class="finish-cue-label">${escapeHtml(t(sample ? 'book.sampleFinished' : 'reader.finish.cueLabel'))}</span>
   <span class="finish-cue-arrow" aria-hidden="true">→</span>
 </button>
 
@@ -401,12 +404,12 @@ ${renderInlineDomBootScript()}
   <div class="finish-card">
     <div class="finish-head">
       <div>
-        <div class="finish-kicker">${escapeHtml(t('reader.finish.title'))}</div>
+        <div class="finish-kicker">${escapeHtml(t(sample ? 'book.sampleFinished' : 'reader.finish.title'))}</div>
         <h2 class="finish-title" id="finish-dialog-title">${escapeHtml(title)}</h2>
         ${authorLabel ? `<div class="finish-book-title">${escapeHtml(authorLabel)}</div>` : ''}
       </div>
       <button type="button" class="panel-close" id="finish-close-x" aria-label="${escapeHtml(t('reader.finish.close'))}">&times;</button>
-    </div>
+    </div>${sample ? `\n    <p class="finish-book-title" style="margin:0 0 16px">${escapeHtml(t('book.sampleEnd'))}</p>` : ''}
     <div class="finish-stats" id="finish-stats" hidden></div>
     ${readerAuth ? `
     <div class="finish-rate-section" id="finish-rate-section">
@@ -421,7 +424,7 @@ ${renderInlineDomBootScript()}
       <div class="finish-next-title" id="finish-next-title"></div>
       <a class="finish-btn finish-btn-primary" id="finish-next-link" href="#">${escapeHtml(t('reader.finish.readNext'))}</a>
     </div>
-    <div class="finish-actions">
+    <div class="finish-actions">${sample ? `\n      <a class="finish-btn finish-btn-primary" href="${lite ? '/lite/login' : '/login'}">${escapeHtml(t('nav.login'))}</a>` : ''}
       <button type="button" class="finish-btn" id="finish-close-btn">${escapeHtml(t('reader.finish.backToBook'))}</button>
       <a class="finish-btn" id="finish-to-book-link" href="${backHref}">${escapeHtml(t('reader.finish.toBook'))}</a>
     </div>
@@ -432,7 +435,7 @@ ${renderInlineDomBootScript()}
 
 <script src="/book-ref.js?v=${STATIC_ASSET_VERSION}" defer></script>
 ${liteBoot}
-<script${cspNonceAttr()}>window.__READER_BOOK_ID=${JSON.stringify(book.id).replace(/</g, '\\u003c')};window.__READER_BOOK_EXT=${JSON.stringify(ext).replace(/</g, '\\u003c')};window.__READER_AUTH=${Boolean(user)};window.__READER_BOOK_SERIES=${JSON.stringify(book.series || '').replace(/</g, '\\u003c')};window.__READER_BOOK_SERIES_DISPLAY=${JSON.stringify(book.seriesDisplay || book.seriesList?.[0]?.displayName || book.series || '').replace(/</g, '\\u003c')}</script>
+<script${cspNonceAttr()}>window.__READER_BOOK_ID=${JSON.stringify(book.id).replace(/</g, '\\u003c')};window.__READER_BOOK_EXT=${JSON.stringify(ext).replace(/</g, '\\u003c')};window.__READER_SAMPLE=${sample};window.__READER_AUTH=${Boolean(user)};window.__READER_BOOK_SERIES=${JSON.stringify(book.series || '').replace(/</g, '\\u003c')};window.__READER_BOOK_SERIES_DISPLAY=${JSON.stringify(book.seriesDisplay || book.seriesList?.[0]?.displayName || book.series || '').replace(/</g, '\\u003c')}</script>
 <script type="module" src="/reader.js?v=${STATIC_ASSET_VERSION}"></script>
 </body>
 </html>`;

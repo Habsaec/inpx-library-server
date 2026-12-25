@@ -9,7 +9,8 @@ import {
   apiBookPath,
   batchScopeDownloadPath,
   canDownloadInUi,
-  canReadInUi,
+  readActionLabel,
+  guestSamplesOnly,
   formatAuthorLabel,
   formatGenreLabel,
   localizeGenreLabel,
@@ -31,7 +32,6 @@ import {
   plural
 } from './shared.js';
 import { getLocale } from '../i18n.js';
-import { canOpenInWebReader } from '../utils/book-format.js';
 
 export const LITE_BASE = '/lite';
 
@@ -39,11 +39,6 @@ export function litePath(subpath = '') {
   if (!subpath || subpath === '/') return `${LITE_BASE}/`;
   const p = subpath.startsWith('/') ? subpath : `/${subpath}`;
   return `${LITE_BASE}${p}`;
-}
-
-/** Same rule as the full site (src/utils/book-format.js): DJVU, CBR, TXT, RTF, DOCX are download only. */
-function canOpenInReader(ext) {
-  return canOpenInWebReader(ext);
 }
 
 function liteCssHref() {
@@ -583,9 +578,13 @@ export function renderLiteBook({ book, details, user, isRead = false, csrfToken 
     ? String(details.annotation || '').replace(/<[^>]+>/g, ' ').slice(0, 1200)
     : String(details?.annotation || t('book.noAnnotation')).slice(0, 1200);
   const downloads = renderLiteDownloadCell(book, user);
-  const readBtn = canReadInUi(user) && canOpenInReader(book.ext)
-    ? `<a class="lite-read-btn lite-btn lite-btn-primary" href="${liteReadPagePath(book.id)}">${escapeHtml(t('book.read'))}</a>`
-    : '';
+  const readLabel = readActionLabel(user, book);
+  const sampleLoginCta = !readLabel && guestSamplesOnly(user);
+  const readBtn = readLabel
+    ? `<a class="lite-read-btn lite-btn lite-btn-primary" href="${liteReadPagePath(book.id)}">${escapeHtml(readLabel)}</a>`
+    : sampleLoginCta
+      ? `<a class="lite-btn lite-btn-primary" href="${litePath('login')}">${escapeHtml(t('nav.login'))}</a>`
+      : '';
   const content = `
     <article class="lite-book-detail">
       <div class="lite-book-detail-head">
@@ -600,6 +599,7 @@ export function renderLiteBook({ book, details, user, isRead = false, csrfToken 
         </div>
       </div>
       ${downloads || readBtn ? `<div class="lite-book-detail-actions">${readBtn}${downloads ? `<div class="lite-book-detail-dl">${downloads}</div>` : ''}</div>` : ''}
+      ${sampleLoginCta ? `<p class="lite-hint">${escapeHtml(t('book.sampleUnavailable'))}</p>` : ''}
       <div class="lite-book-annotation">${escapeHtml(annotation)}</div>
     </article>`;
   return litePageShell({ title, content, user, csrfToken });

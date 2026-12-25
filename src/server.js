@@ -353,6 +353,7 @@ function buildPublicSettingsExport() {
       allowRegistration: getSetting('allow_registration') === '1',
       allowAnonymousBrowse: getSetting('allow_anonymous_browse') === '1',
       allowAnonymousRead: isGuestReadingEnabled(),
+      anonymousSamplesOnly: getSetting('anonymous_samples_only') === '1',
       allowAnonymousDownload: getSetting('allow_anonymous_download') === '1',
       allowAnonymousOpds: getSetting('allow_anonymous_opds') === '1',
       disabledDownloadFormats: getSetting('disabled_download_formats') || '',
@@ -953,6 +954,7 @@ if (cluster.isWorker) {
       /* Process-global delivery settings do not call getSetting() per request, so a peer
          must reload them from the just-changed DB values before handling the next download. */
       reloadRuntimeSettingsFromDb();
+      setAllowAnonymousDownload(getSetting('allow_anonymous_download') === '1');
       invalidateAllRecommendations();
       invalidateReadCache();
       markLibraryDedupProjectionStale();

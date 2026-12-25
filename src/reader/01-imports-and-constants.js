@@ -151,8 +151,8 @@ import {
   const toolbarChapter = $('toolbar-chapter');
   /* Плейсхолдер «Загрузка…» из шаблона: это не название главы — не показываем его как данные
      (панель «Закладки»/«Сейчас читаете» иначе оставалась с ним, если книга без TOC). */
-  const initialToolbarChapter = (toolbarChapter?.textContent || '').trim();
-  toolbarChapter?.setAttribute('aria-busy', 'true');
+  const initialToolbarChapter = window.__READER_SAMPLE ? '' : (toolbarChapter?.textContent || '').trim();
+  if (!window.__READER_SAMPLE) toolbarChapter?.setAttribute('aria-busy', 'true');
   const progressText = $('progress-text');
   const panelKickerEl = $('panel-kicker');
   const panelTitleEl = $('panel-title');

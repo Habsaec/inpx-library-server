@@ -93,3 +93,14 @@ export const coverRenderLimiter = createTaskLimiter({
   maxQueue: envInt('COVER_RENDER_MAX_QUEUE', 16, 0, 1_000),
   timeoutMs: envInt('COVER_RENDER_QUEUE_TIMEOUT_MS', 15_000, 1_000, 120_000)
 });
+
+/*
+ * Guest book samples run on unauthenticated requests: isolate them from downloadLimiter so a
+ * burst of guest traffic cannot starve authenticated downloads, e-mail or Telegram sends.
+ */
+export const sampleLimiter = createTaskLimiter({
+  name: 'samples',
+  max: envInt('SAMPLE_MAX_CONCURRENT', 2, 1, 16),
+  maxQueue: envInt('SAMPLE_MAX_QUEUE', 20, 0, 1_000),
+  timeoutMs: envInt('SAMPLE_QUEUE_TIMEOUT_MS', 30_000, 1_000, 300_000)
+});

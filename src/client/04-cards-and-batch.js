@@ -1,5 +1,8 @@
-function isPageReadAllowed() {
-  return typeof document === 'undefined' || document.body?.dataset?.readAllowed === '1';
+function pageReadLabel(book, key) {
+  const data = typeof document === 'undefined' ? null : document.body?.dataset;
+  if (data && data.readAllowed !== '1') return '';
+  if (data?.samplesOnly !== '1') return uiT(key);
+  return /^\.?(fb2|fbz|epub|txt)(\.zip)?$/i.test(book.ext || 'fb2') ? uiT('book.readSample') : '';
 }
 
 function isPageDownloadAllowed() {
@@ -178,6 +181,7 @@ function renderCardCoverSecondaryAction(book, bookRefAttr) {
 }
 
 function renderCardHtml(book, { batchSelect = false, seriesContext = null, readActions = false } = {}) {
+  const readLabel = readActions ? pageReadLabel(book, 'home.heroReadBook') : '';
   const id = escapeHtml(book.id);
   const authorKey = book.authorsList?.[0] || book.authors?.split(',')[0]?.trim() || '';
   const seriesInfo = seriesContext
@@ -244,14 +248,15 @@ function renderCardHtml(book, { batchSelect = false, seriesContext = null, readA
       ${bookLangBadgeHtml(book) ? `<div class="card-lang">${bookLangBadgeHtml(book)}</div>` : ''}
       ${showSeries ? `<div class="card-series">${uiRenderSeriesLinks(book.seriesList, `ajax-s-${book.id}`, authorKey)}</div>` : ''}
       ${book.readProgress > 0 ? `<div class="card-read-progress"><div class="read-progress-bar" role="progressbar" aria-valuenow="${Math.round(book.readProgress)}" aria-valuemin="0" aria-valuemax="100"><div class="read-progress-fill" style="width:${Math.round(book.readProgress)}%"></div></div><span class="read-progress-label">${Math.round(book.readProgress)}%</span></div>` : ''}
-      ${readActions && isPageReadAllowed()
-        ? `<div class="card-actions card-actions-read"><a class="button button-primary download-menu-trigger-compact" href="${readPagePath(book.id)}">${READ_BOOK_ICON_SVG}${escapeHtml(uiT('home.heroReadBook'))}</a></div>`
+      ${readLabel
+        ? `<div class="card-actions card-actions-read"><a class="button button-primary download-menu-trigger-compact" href="${readPagePath(book.id)}">${READ_BOOK_ICON_SVG}${escapeHtml(readLabel)}</a></div>`
         : ''}
     </div>
   </article>`;
 }
 
 function renderListRowHtml(book, { batchSelect = false } = {}) {
+  const readLabel = pageReadLabel(book, 'book.read');
   const id = escapeHtml(book.id);
   const title = escapeHtml(book.title || '');
   const ext = escapeHtml(String(book.ext || 'fb2').toUpperCase());
@@ -285,7 +290,7 @@ function renderListRowHtml(book, { batchSelect = false } = {}) {
   const bookRefAttr = bookIdNeedsSafeUrl(book.id)
     ? `data-book-id-ref="${escapeHtml(cardRef)}"`
     : `data-book-id-ref="${escapeHtml(cardRef)}" data-book-id="${id}"`;
-  const readBtn = !isPageReadAllowed() ? '' : `<a class="button author-flibusta-read" href="${readPagePath(book.id)}" target="_blank" rel="noopener noreferrer">${escapeHtml(uiT('book.read'))}</a>`;
+  const readBtn = !readLabel ? '' : `<a class="button author-flibusta-read" href="${readPagePath(book.id)}" target="_blank" rel="noopener noreferrer">${escapeHtml(readLabel)}</a>`;
   const sendItems = uiSendTargets();
   const emailBtn = sendItems.length === 1
     ? `<button class="button author-flibusta-email" type="button" ${bookRefAttr} ${sendItems[0][0]}>${escapeHtml(sendItems[0][1])}</button>`

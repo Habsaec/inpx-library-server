@@ -612,9 +612,14 @@
   /* ===== Error ===== */
   function showError(msg) {
     bookPagesEl?.classList.add('is-hidden');
+    const loginBtn = window.__READER_SAMPLE
+      ? '<a href="' + (READER_LITE ? '/lite/login' : '/login') + '" class="tb-btn">' + esc(rt('nav.login')) + '</a>'
+      : '';
     readerBody.innerHTML = '<div class="reader-error"><div class="reader-error-title">' + esc(rt('readerJs.errorTitle')) + '</div>' +
       '<div class="reader-error-text">' + esc(msg) + '</div>' +
-      '<a href="' + readerBookPagePath() + '" class="tb-btn" style="margin-top:12px;">' + esc(rt('readerJs.back')) + '</a></div>';
+      '<div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;justify-content:center;">' +
+      loginBtn +
+      '<a href="' + readerBookPagePath() + '" class="tb-btn">' + esc(rt('readerJs.back')) + '</a></div></div>';
   }
 
   /* foliate-js reports unreadable/odd book files with cryptic English messages ("Failed to load
@@ -744,7 +749,8 @@
     // the browser's native PDF viewer render the file; for DJVU we surface a
     // clear download prompt (no browser has a native DJVU renderer).
     const kind = classifyExt(bookExt);
-    const contentSuffix = 'content/book.' + bookExt.toLowerCase();
+    const sampleExt = bookExt.toLowerCase() === 'epub' ? 'epub' : 'fb2';
+    const contentSuffix = window.__READER_SAMPLE ? 'content/sample.' + sampleExt : 'content/book.' + bookExt.toLowerCase();
     const url = globalThis.apiBookPath
       ? globalThis.apiBookPath(bookId, contentSuffix)
       : `/api/books/${encodeURIComponent(bookId)}/${contentSuffix}`;
@@ -763,6 +769,7 @@
     }
 
     const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok && window.__READER_SAMPLE && (res.status === 422 || res.status === 401)) throw new Error(rt('book.sampleUnavailable'));
     if (!res.ok) throw new Error(rtp('readerJs.loadError', { status: res.status }));
     const buffer = await res.arrayBuffer();
     const effectiveExt = await sniffBookExt(buffer, bookExt);
@@ -858,6 +865,7 @@
   applySettings();
 
   async function pollOpenBookPosition() {
+    if (!READER_AUTH || window.__READER_SAMPLE) return;
     if (document.visibilityState === 'hidden') return;
     if (crossDevicePromptPromise || pendingCrossDevicePrompt) return;
     if (!view) return;
@@ -875,10 +883,12 @@
   }
 
   const OPEN_BOOK_POSITION_POLL_MS = 15_000;
-  setInterval(() => { void pollOpenBookPosition(); }, OPEN_BOOK_POSITION_POLL_MS);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void pollOpenBookPosition();
-  });
+  if (READER_AUTH && !window.__READER_SAMPLE) {
+    setInterval(() => { void pollOpenBookPosition(); }, OPEN_BOOK_POSITION_POLL_MS);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void pollOpenBookPosition();
+    });
+  }
   (async () => {
     try {
       await loadBookmarks(); renderBmTab();

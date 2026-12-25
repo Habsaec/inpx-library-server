@@ -4,8 +4,7 @@ import { bookPagePath, readPagePath, apiBookPath } from '../../utils/book-ref.js
 import { attachCoverTones } from '../../services/cover-tones.js';
 import { t, tp, getLocale, countLabel, formatLocaleInt, formatLocaleDateShort } from '../../i18n.js';
 import { formatSingleAuthorName } from '../../inpx.js';
-import { canOpenInWebReader } from '../../utils/book-format.js';
-import { escapeHtml, formatGenreLabel, bookIdDataAttr, bookCardDataAttrs, batchBookIdDataAttr, batchSelectInputAttrs, safeDomIdPart, renderCover, coverToneStyle, firstAuthorValue, renderAuthorLinks, renderSeriesLinks, canDownloadInUi, canReadInUi, canSendToEmailInUi, canSendToTelegramInUi, uniqueBooksById, READ_CHECK_SVG } from './helpers.js';
+import { escapeHtml, formatGenreLabel, bookIdDataAttr, bookCardDataAttrs, batchBookIdDataAttr, batchSelectInputAttrs, safeDomIdPart, renderCover, coverToneStyle, firstAuthorValue, renderAuthorLinks, renderSeriesLinks, canDownloadInUi, readActionLabel, canSendToEmailInUi, canSendToTelegramInUi, uniqueBooksById, READ_CHECK_SVG } from './helpers.js';
 import { renderDownloadMenu, renderEmptyState, renderBatchDownloadToolbar } from './controls.js';
 
 function renderCardCoverActions(book, downloadHtml = '', sendHtml = '') {
@@ -368,8 +367,9 @@ function renderAuthorFlibustaBookRow(book, {
     ? `<label class="author-flibusta-batch" title="${escapeHtml(t('batch.selectTitle'))}"><input type="checkbox" class="batch-select-cb" ${batchSelectInputAttrs(book.id)} ${batchBookIdDataAttr(book.id)} aria-label="${escapeHtml(t('batch.selectAria'))}"></label>`
     : '';
   // DJVU, CBR, TXT, RTF, DOCX: no reader — the row keeps download / send.
-  const readBtnLabel = `${t('book.read')} ${t('common.newTab')}`;
-  const readBtn = !canReadInUi(user) || !canOpenInWebReader(book.ext) ? '' : `<a class="button author-flibusta-read" href="${readPagePath(book.id)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(readBtnLabel)}" aria-label="${escapeHtml(readBtnLabel)}">${escapeHtml(t('book.read'))}</a>`;
+  const readLabel = readActionLabel(user, book);
+  const readBtnLabel = `${readLabel} ${t('common.newTab')}`;
+  const readBtn = !readLabel ? '' : `<a class="button author-flibusta-read" href="${readPagePath(book.id)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(readBtnLabel)}" aria-label="${escapeHtml(readBtnLabel)}">${escapeHtml(readLabel)}</a>`;
   const dl = canDownloadInUi(user)
     ? `<span class="author-flibusta-dl">${renderDownloadMenu(book, { compact: true, user })}</span>`
     : '';

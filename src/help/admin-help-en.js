@@ -1008,9 +1008,9 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'anonymous-access',
               name: 'Anonymous access',
               level: 'optional',
-              description: 'Choose whether guests can browse the catalog, read in the browser, download books or use OPDS. Reading also requires catalog access.',
-              advice: 'For a catalog-only library, turn off reading, downloads and OPDS. The browser receives the book when reading even if the download button is hidden.',
-              keywords: 'anonymous guest catalog reading download opds lan public'
+              description: 'Choose whether guests can browse the catalog, read in the browser, download books, or use OPDS (reading requires catalog access). Turning on "Samples only" limits guest reading on the main site and /lite to a native format-preserving sample of the opening 10% of the book (up to 25,000 characters) for FB2, FBZ, EPUB, and TXT (including .zip), keeping original formatting, cover, referenced images, and referenced footnotes for FB2/EPUB (with TXT wrapped as FB2), while disabling all guest downloads — direct, batch, OPDS, and unlinked Telegram bot users.',
+              advice: 'For a catalog-only library, turn off reading, downloads, and OPDS. Without "Samples only", the browser receives the full book when reading even if the download button is hidden; with it enabled, full reading and every download require sign-in (and a linked account in Telegram).',
+              keywords: 'anonymous guest catalog reading samples preview excerpt download opds telegram lan public anonymous_samples_only'
             },
             {
               id: 'self-register-invites',

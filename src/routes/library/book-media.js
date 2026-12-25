@@ -20,12 +20,14 @@ import {
 } from '../../services/cover.js';
 import { scheduleCoverTone, setCoverToneSource, clearCoverToneMissing } from '../../services/cover-tones.js';
 import { config } from '../../config.js';
-import { getSetting, isBookInActiveView } from '../../db.js';
+import { readBookSample } from '../../services/book-sample.js';
+import { canOpenInWebReader, sampleContentFilename, sampleFormat } from '../../utils/book-format.js';
+import { getSetting, isBookInActiveView, guestSamplesOnly } from '../../db.js';
 import { t } from '../../i18n.js';
 import { ApiErrorCode, apiFail } from '../../api-errors.js';
 import { requireReaderAccess, requireBrowseAuth, requireBrowseOrOpds } from '../../middleware/auth.js';
 import { invalidateUserPageCaches } from '../../services/cache.js';
-import { apiBookPath } from '../../utils/book-ref.js';
+import { apiBookPath, bookPagePath } from '../../utils/book-ref.js';
 import { DETAILS_CACHE_MAX } from '../../constants.js';
 import { getBookById, getBooksByIds, getBookDuplicateCandidates, getAuthorFlibustaSourceId, getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook, normalizeBookId, recordReadingHistory, resolveAuthorName, splitAuthorValues } from '../../inpx.js';
 import { getOrExtractBookDetails, getStoredBookDetailsCover, bookUsesSevenZipArchive, getBookPublishInfo } from '../../fb2.js';
@@ -437,6 +439,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
   // --- Illustrations ---
   app.get('/api/books/:id/illustrations', requireBrowseAuth, async (req, res, next) => {
     try {
+      if (guestSamplesOnly(req.user)) return res.json({ items: [] });
       const book = getBookById(req.params.id);
       if (!book || !bookFlibustaSidecarEffective(book)) {
         return res.json({ items: [] });
@@ -456,6 +459,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
 
   app.get('/api/books/:id/illustration/:idx', requireBrowseAuth, async (req, res, next) => {
     try {
+      if (guestSamplesOnly(req.user)) return res.status(404).end();
       const book = getBookById(req.params.id);
       if (!book) {
         return res.status(404).end();
@@ -557,8 +561,15 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
         safeRecordReadingHistory(username, book.id);
         invalidateUserPageCaches(username);
       }
-      const details = await getDetails(book);
-      res.send(renderReader({ book, details, user: req.user, csrfToken: req.csrfToken || '' }));
+      const sample = guestSamplesOnly(req.user);
+      if (sample && !sampleFormat(book.ext)) return res.redirect('/login');
+      if (!sample && !canOpenInWebReader(book.ext) && sampleFormat(book.ext)) {
+        return res.redirect(bookPagePath(book.id));
+      }
+      const details = sample ? null : await getDetails(book);
+      res.set('Cache-Control', 'private, no-store');
+      res.vary('Cookie, Authorization, Accept-Language');
+      res.send(renderReader({ book, details, sample, user: req.user, csrfToken: req.csrfToken || '' }));
     } catch (error) {
       next(error);
     }
@@ -569,6 +580,21 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
     try {
       const book = getBookById(req.params.id);
       if (!book) return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
+      res.set('Cache-Control', 'private, no-store');
+      res.vary('Cookie, Authorization, Accept-Language');
+      // Keep Android's /content full-file contract even if the device token expires.
+      if (guestSamplesOnly(req.user)) {
+        const expectedFilename = sampleContentFilename(book.ext);
+        if (!expectedFilename || req.params.filename !== expectedFilename) {
+          return apiFail(res, 401, ApiErrorCode.UNAUTHORIZED, t('api.auth.unauthorized'));
+        }
+        const sample = await readBookSample(book).catch(error => {
+          if (error.code === 'SERVER_BUSY' || error.code === 'BOOK_FILE_MISSING') throw error;
+          return null;
+        });
+        if (!sample?.buffer?.length) return apiFail(res, 422, ApiErrorCode.VALIDATION, t('book.sampleUnavailable'));
+        return res.type(sample.contentType).send(sample.buffer);
+      }
       const { readBookBufferForDelivery } = await import('../../fb2.js');
       const buffer = await readBookBufferForDelivery(book);
       const ext = String(book.ext || 'fb2').toLowerCase();

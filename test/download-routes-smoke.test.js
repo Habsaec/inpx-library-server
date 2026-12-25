@@ -8,7 +8,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { initDb, db, createShelf, addBookToShelf } from '../src/db.js';
+import { initDb, db, setSetting, createShelf, addBookToShelf } from '../src/db.js';
 import { registerDownloadRoutes } from '../src/routes/download.js';
 import { setDisabledDownloadFormats } from '../src/download-formats.js';
 
@@ -71,7 +71,8 @@ test('single and batch download routes stream files and handle validation errors
 
   const app = express();
   app.use(express.json());
-  app.use((req, res, next) => { req.user = { username: 'admin', role: 'admin' }; next(); });
+  let guest = true;
+  app.use((req, res, next) => { req.user = guest ? null : { username: 'admin', role: 'admin' }; next(); });
   registerDownloadRoutes(app);
   app.use((err, req, res, _next) => {
     const status = err?.code === 'BOOK_FILE_MISSING' ? 404 : 500;
@@ -84,9 +85,30 @@ test('single and batch download routes stream files and handle validation errors
   t.after(() => server.close());
   const base = `http://127.0.0.1:${server.address().port}`;
 
+  setSetting('allow_anonymous_download', '1');
+  setSetting('allow_anonymous_opds', '1');
+  setSetting('anonymous_samples_only', '1');
+  for (const [url, method, status] of [
+    ['/download/s1:1?format=fb2', 'GET', 302],
+    ['/download/s1:1?opds=1', 'GET', 401],
+    ['/download/batch?ids=s1:1', 'GET', 302],
+    ['/download/batch?opds=1', 'POST', 401]
+  ]) {
+    const res = await fetch(base + url, { redirect: 'manual', method });
+    assert.equal(res.status, status);
+    assert.equal(res.headers.get('content-disposition'), null);
+  }
+  setSetting('anonymous_samples_only', '0');
+  assert.equal((await fetch(base + '/download/s1:1?format=fb2')).status, 200);
+  guest = false;
+  setSetting('anonymous_samples_only', '1');
+
   // Single book download: FB2, FB2.ZIP, 404 unknown, 404 missing file on disk
   const fb2Res = await fetch(`${base}/download/s1:1?format=fb2`);
   assert.equal(fb2Res.status, 200);
+  assert.match(fb2Res.headers.get('cache-control') || '', /no-store/);
+  assert.match(fb2Res.headers.get('vary') || '', /Cookie/i);
+  assert.match(fb2Res.headers.get('vary') || '', /Authorization/i);
   assert.match(fb2Res.headers.get('content-disposition') || '', /^attachment;/i);
   const fb2Text = await fb2Res.text();
   assert.ok(fb2Text.includes('Текст книги для скачивания.'));

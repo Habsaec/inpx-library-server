@@ -9,6 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { ZipArchive } from 'archiver';
+import unzipper from 'unzipper';
 import express from 'express';
 import { initDb, db, setSetting } from '../src/db.js';
 import { registerLibraryRoutes } from '../src/routes/library.js';
@@ -42,6 +44,23 @@ const FB2 = `<?xml version="1.0" encoding="utf-8"?>
 const SOURCE_ID = 71;
 const BOOK_ID = 'route-book-1';
 
+async function buildSampleRouteEpub() {
+  const archive = new ZipArchive();
+  const chunks = [];
+  archive.on('data', (chunk) => chunks.push(chunk));
+  const done = new Promise((resolve, reject) => {
+    archive.on('end', () => resolve(Buffer.concat(chunks)));
+    archive.on('error', reject);
+  });
+  archive.append(Buffer.from('application/epub+zip', 'ascii'), { name: 'mimetype', store: true });
+  archive.append('<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', { name: 'META-INF/container.xml' });
+  archive.append('<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Route EPUB</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>', { name: 'OPS/content.opf' });
+  archive.append('<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>EPUB <em>Start</em></h1><p>Opening paragraph.</p></body></html>', { name: 'OPS/ch1.xhtml' });
+  archive.append('<html xmlns="http://www.w3.org/1999/xhtml"><body><p>' + 'q'.repeat(1000) + 'EPUB_SECRET</p></body></html>', { name: 'OPS/ch2.xhtml' });
+  await archive.finalize();
+  return done;
+}
+
 test('book-level library routes work against a real FB2 in a folder source', async (t) => {
   initDb();
   const anthology = { id: BOOK_ID, title: 'A & B', authors: 'Tester,Route,:Other,Writer,:' };
@@ -49,8 +68,12 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   assert.equal(coverAlt({ title: 'Title' }), 'Title');
   assert.match(renderCover(anthology), /alt="Tester Route - A &amp; B"/);
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'library-book-routes-'));
+  const routeEpubBuf = await buildSampleRouteEpub();
   fs.writeFileSync(path.join(folder, 'route-book.fb2'), FB2, 'utf8');
-  db.prepare('DELETE FROM books WHERE id = ?').run(BOOK_ID);
+  fs.writeFileSync(path.join(folder, 'route-pdf.pdf'), '%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF', 'utf8');
+  fs.writeFileSync(path.join(folder, 'route-txt.txt'), 'Sample plain text book content '.repeat(30), 'utf8');
+  fs.writeFileSync(path.join(folder, 'route-epub.epub'), routeEpubBuf);
+  db.prepare('DELETE FROM books WHERE id IN (?, ?, ?, ?)').run(BOOK_ID, 'route-book-pdf', 'route-book-txt', 'route-book-epub');
   db.prepare('DELETE FROM sources WHERE id = ?').run(SOURCE_ID);
   db.prepare(`INSERT INTO sources (id, name, type, path, enabled) VALUES (?, 'route-src', 'folder', ?, 1)`).run(SOURCE_ID, folder);
   db.prepare(`
@@ -61,6 +84,30 @@ test('book-level library routes work against a real FB2 in a folder source', asy
     ) VALUES (?, 'Route Book', 'Tester,Route', 'sf', '', '', 'route book', 'tester route', '', 0,
       'route book', 'tester route', '', 'sf', '', 'route-book', '', ?, 'rb1', 0, 'fb2', '2026-11-01', 'en', '', 0, ?)
   `).run(BOOK_ID, Buffer.byteLength(FB2), SOURCE_ID);
+  db.prepare(`
+    INSERT INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort, series_sort, series_index,
+      title_search, authors_search, series_search, genres_search, keywords_search,
+      file_name, archive_name, size, lib_id, deleted, ext, date, lang, keywords, lib_rate, source_id
+    ) VALUES ('route-book-pdf', 'Route PDF', 'Tester,Route', 'sf', '', '', 'route pdf', 'tester route', '', 0,
+      'route pdf', 'tester route', '', 'sf', '', 'route-pdf', '', 64, 'rb-pdf', 0, 'pdf', '2026-11-01', 'en', '', 0, ?)
+  `).run(SOURCE_ID);
+  db.prepare(`
+    INSERT INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort, series_sort, series_index,
+      title_search, authors_search, series_search, genres_search, keywords_search,
+      file_name, archive_name, size, lib_id, deleted, ext, date, lang, keywords, lib_rate, source_id
+    ) VALUES ('route-book-txt', 'Route TXT', 'Tester,Route', 'sf', '', '', 'route txt', 'tester route', '', 0,
+      'route txt', 'tester route', '', 'sf', '', 'route-txt', '', 1024, 'rb-txt', 0, 'txt', '2026-11-01', 'en', '', 0, ?)
+  `).run(SOURCE_ID);
+  db.prepare(`
+    INSERT INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort, series_sort, series_index,
+      title_search, authors_search, series_search, genres_search, keywords_search,
+      file_name, archive_name, size, lib_id, deleted, ext, date, lang, keywords, lib_rate, source_id
+    ) VALUES ('route-book-epub', 'Route EPUB', 'Tester,Route', 'sf', '', '', 'route epub', 'tester route', '', 0,
+      'route epub', 'tester route', '', 'sf', '', 'route-epub', '', ?, 'rb-epub', 0, 'epub', '2026-11-01', 'en', '', 0, ?)
+  `).run(routeEpubBuf.length, SOURCE_ID);
   const scopedBookId = `${SOURCE_ID}:legacy\u0000main.inp\u0000book\u0000fb2`;
   const legacyScopedId = `${SOURCE_ID}:legacy\uFFFDmain.inp\uFFFDbook\uFFFDfb2`;
   db.prepare('DELETE FROM books WHERE id = ?').run(scopedBookId);
@@ -95,8 +142,7 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   t.after(() => {
     server.close();
     stopQueryWorker();
-    db.prepare('DELETE FROM books WHERE id = ?').run(BOOK_ID);
-    db.prepare('DELETE FROM books WHERE id = ?').run(scopedBookId);
+    db.prepare('DELETE FROM books WHERE id IN (?, ?, ?, ?, ?)').run(BOOK_ID, 'route-book-pdf', 'route-book-txt', 'route-book-epub', scopedBookId);
     db.prepare('DELETE FROM sources WHERE id = ?').run(SOURCE_ID);
     fs.rmSync(folder, { recursive: true, force: true });
   });
@@ -125,6 +171,86 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   setSetting('allow_anonymous_read', '1');
   assert.match(await guestPage(), /data-read-allowed="1"/);
   assert.equal((await fetch(base + '/api/books/' + id + '/content')).status, 200);
+  setSetting('anonymous_samples_only', '1');
+  const restrictedPage = await guestPage();
+  assert.match(restrictedPage, /data-samples-only="1"/);
+  assert.match(restrictedPage, /Читать фрагмент|Read sample/);
+  assert.match(restrictedPage, /data-download-allowed="0"/);
+  const sampleReaderHtml = await (await openReader()).text();
+  assert.match(sampleReaderHtml, /__READER_SAMPLE=true/);
+  assert.match(sampleReaderHtml, /id="toolbar-chapter">\((?:ознакомительный фрагмент|sample excerpt)\)<\/span>/);
+  assert.match(sampleReaderHtml, /id="ft-chapter">\((?:ознакомительный фрагмент|sample excerpt)\)<\/span>/);
+  assert.match(sampleReaderHtml, /End of sample\. Sign in to read the full book\.|Конец фрагмента\. Войдите, чтобы прочитать книгу целиком\./);
+  // Non-sampleable format (PDF) shows Sign in CTA on book page and redirects /read to /login.
+  const guestPdfBook = await fetch(base + '/book/route-book-pdf').then(r => r.text());
+  assert.match(guestPdfBook, /href="\/login"/);
+  assert.match(guestPdfBook, /Sample unavailable|Фрагмент недоступен/);
+  assert.doesNotMatch(guestPdfBook, /href="\/read\/route-book-pdf"/);
+  const guestPdfRead = await fetch(base + '/read/route-book-pdf', { redirect: 'manual' });
+  assert.equal(guestPdfRead.status, 302);
+  assert.equal(guestPdfRead.headers.get('location'), '/login');
+  // TXT opens as a sample for guests, then redirects cleanly to /book/:id once logged in.
+  const guestTxtRead = await fetch(base + '/read/route-book-txt', { redirect: 'manual' });
+  assert.equal(guestTxtRead.status, 200);
+  assert.match(await guestTxtRead.text(), /__READER_SAMPLE=true/);
+  const contentUrl = base + '/api/books/' + id + '/content';
+  for (const suffix of ['', '/book.fb2', '/sample.epub', '/other.epub?format=fb2&opds=1']) {
+    assert.equal((await fetch(contentUrl + suffix)).status, 401);
+  }
+  const sampleUrl = contentUrl + '/sample.fb2';
+  const sample = await fetch(sampleUrl);
+  assert.equal(sample.status, 200);
+  assert.match(sample.headers.get('cache-control'), /no-store/);
+  assert.match(sample.headers.get('vary') || '', /Cookie/i);
+  assert.match(sample.headers.get('vary') || '', /Authorization/i);
+  const xml = await sample.text();
+  assert.match(xml, /<book-title>Route Book<\/book-title>/);
+  assert.match(xml, /<coverpage><image l:href="#cover\.png"\/><\/coverpage>/);
+  assert.match(xml, /<binary id="cover\.png"/);
+  assert.match(xml, /<title><p>Ch<\/p><\/title>\n<subtitle id="inpx-sample-subtitle">\((?:ознакомительный фрагмент|sample excerpt)\)<\/subtitle>/);
+  assert.doesNotMatch(xml, /Hello route world|pic\.png/);
+  assert.equal(await (await fetch(sampleUrl + '?offset=15', { headers: { Range: 'bytes=12-' } })).text(), xml);
+
+  // EPUB guest sample serves native sample.epub and rejects wrong filenames with 401
+  const guestEpubRead = await fetch(base + '/read/route-book-epub');
+  assert.equal(guestEpubRead.status, 200);
+  const guestEpubHtml = await guestEpubRead.text();
+  assert.match(guestEpubHtml, /__READER_SAMPLE=true/);
+  assert.match(guestEpubHtml, /__READER_BOOK_EXT="epub"/);
+  const epubContentUrl = base + '/api/books/route-book-epub/content';
+  for (const suffix of ['', '/sample.fb2', '/book.epub']) {
+    assert.equal((await fetch(epubContentUrl + suffix)).status, 401);
+  }
+  const epubSampleRes = await fetch(epubContentUrl + '/sample.epub');
+  assert.equal(epubSampleRes.status, 200);
+  assert.match(epubSampleRes.headers.get('content-type') || '', /application\/epub\+zip/i);
+  const epubSampleBuf = Buffer.from(await epubSampleRes.arrayBuffer());
+  const epubDir = await unzipper.Open.buffer(epubSampleBuf);
+  const epubFiles = new Map();
+  for (const entry of epubDir.files) {
+    if (entry.type !== 'Directory') epubFiles.set(entry.path, await entry.buffer());
+  }
+  assert.equal(epubFiles.get('mimetype')?.toString('ascii'), 'application/epub+zip');
+  assert.match(
+    epubFiles.get('OPS/ch1.xhtml')?.toString('utf8') || '',
+    /<h1>EPUB <em>Start<\/em><\/h1>\n<p class="inpx-sample-subtitle" style="[^"]*">\((?:ознакомительный фрагмент|sample excerpt)\)<\/p>/
+  );
+  assert.doesNotMatch(epubFiles.get('OPS/ch2.xhtml')?.toString('utf8') || '', /EPUB_SECRET/);
+  guest = false;
+  assert.match(await (await fetch(contentUrl)).text(), /Hello route world/);
+  assert.match(await (await openReader()).text(), /__READER_SAMPLE=false/);
+  const authedTxtRead = await fetch(base + '/read/route-book-txt', { redirect: 'manual' });
+  assert.equal(authedTxtRead.status, 302);
+  assert.equal(authedTxtRead.headers.get('location'), '/book/route-book-txt');
+  guest = true;
+  setSetting('allow_anonymous_read', '0');
+  assert.equal((await fetch(sampleUrl)).status, 401);
+  setSetting('allow_anonymous_read', '1');
+  setSetting('allow_anonymous_browse', '0');
+  assert.equal((await fetch(sampleUrl)).status, 401);
+  setSetting('allow_anonymous_browse', '1');
+  setSetting('anonymous_samples_only', '0');
+  assert.match(await (await fetch(contentUrl)).text(), /Hello route world/);
   setSetting('allow_anonymous_browse', '0');
   assert.equal((await openReader()).status, 302);
   setSetting('allow_anonymous_read', '0');

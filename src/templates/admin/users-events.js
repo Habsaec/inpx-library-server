@@ -56,7 +56,7 @@ export function renderAdminUsers({
   flash = '', fieldError = '', errorField = '', adminCount = 0,
   registrationEnabled = false, registrationInviteToken = '', registrationInviteUrl = '',
   recaptchaSiteKey = '', recaptchaSecretKey = '',
-  allowAnonymousBrowse = false, allowAnonymousRead = false, allowAnonymousDownload = false, allowAnonymousOpds = false,
+  allowAnonymousBrowse = false, allowAnonymousRead = false, anonymousSamplesOnly = false, allowAnonymousDownload = false, allowAnonymousOpds = false,
   publicBaseUrl = '', oidc = null, csrfToken = ''
 }) {
   const filterQ = String(filters?.q || '').trim();
@@ -497,7 +497,7 @@ export function renderAdminUsers({
           <div class="admin-card-subtitle">${escapeHtml(t('admin.users.anonymousHint'))}</div>
           <form method="post" action="/admin/settings/anonymous-access" data-track-dirty>
             ${csrfHiddenField(csrfToken)}
-            <div class="admin-checkbox-row">
+            <div class="admin-checkbox-row admin-checkbox-row--flush">
               <label class="admin-checkbox-label">
                 <input type="hidden" name="allow_anonymous_browse" value="0">
                 <input type="checkbox" name="allow_anonymous_browse" value="1" ${allowAnonymousBrowse ? 'checked' : ''}>
@@ -518,6 +518,14 @@ export function renderAdminUsers({
                 <input type="checkbox" name="allow_anonymous_opds" value="1" ${allowAnonymousOpds ? 'checked' : ''}>
                 <span>${escapeHtml(t('admin.users.opds'))}</span>
               </label>
+            </div>
+            <div class="admin-checkbox-subpanel">
+              <label class="admin-checkbox-label">
+                <input type="hidden" name="anonymous_samples_only" value="0">
+                <input type="checkbox" name="anonymous_samples_only" value="1" aria-describedby="guest-samples-hint" ${anonymousSamplesOnly ? 'checked' : ''}>
+                <span>${escapeHtml(t('admin.users.samplesOnly'))}</span>
+              </label>
+              <span class="admin-field-hint" id="guest-samples-hint">${escapeHtml(t('admin.users.samplesHint'))}</span>
             </div>
             <div class="admin-actions-row">
               <button type="submit" class="button button-primary">${escapeHtml(t('admin.save'))}</button>

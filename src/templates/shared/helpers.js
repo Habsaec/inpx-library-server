@@ -4,14 +4,14 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { formatAuthorLabel, authorInitials, localizeGenreLabel, formatLanguageLabel, parseGenreCodes } from '../../genre-map.js';
 import { getAvailableDownloadFormats, FORMAT_LABELS } from '../../conversion.js';
-import { resolveTelegramRuntimeConfig, isGuestReadingEnabled } from '../../db.js';
+import { resolveTelegramRuntimeConfig, isGuestReadingEnabled, guestSamplesOnly } from '../../db.js';
 import { config } from '../../config.js';
 import { bookPagePath, readPagePath, apiBookPath, downloadBookPath, liteBookPagePath, liteReadPagePath, encodeBookRef, bookIdNeedsSafeUrl } from '../../utils/book-ref.js';
 import { formatSingleAuthorName, splitAuthorValues } from '../../inpx.js';
 import { attachCoverTones } from '../../services/cover-tones.js';
 import { t, tp, getLocale, plural, countLabel, formatLocaleInt, formatLocaleDateShort, formatLocaleDateTimeShort, formatLocaleDateLong, serializeClientI18n, clientI18nScriptUrl } from '../../i18n.js';
 import { resolveIndexStageLine } from '../../index-stage-i18n.js';
-import { canOpenInWebReader } from '../../utils/book-format.js';
+import { canOpenInWebReader, sampleFormat } from '../../utils/book-format.js';
 import { getUiCustomization, bundledCoverUrl } from '../../services/ui-customization.js';
 import { balanceHtmlFragment, stripFlibustaMediaPlaceholders, unwrapEscapedMarkup } from '../../html-sanitize.js';
 
@@ -258,8 +258,16 @@ export function canReadInUi(user) {
   return Boolean(user?.username) || isGuestReadingEnabled();
 }
 
+export { guestSamplesOnly };
+
+export function readActionLabel(user, book, labelKey = 'book.read') {
+  if (!canReadInUi(user)) return '';
+  if (guestSamplesOnly(user)) return sampleFormat(book.ext) ? t('book.readSample') : '';
+  return canOpenInWebReader(book.ext) ? t(labelKey) : '';
+}
+
 export function canDownloadInUi(user) {
-  return Boolean(user?.username) || _allowAnonymousDownload;
+  return Boolean(user?.username) || (_allowAnonymousDownload && !guestSamplesOnly(user));
 }
 
 export function canSendToEmailInUi(user) {

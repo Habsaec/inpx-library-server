@@ -2,6 +2,8 @@
  * Lightweight e-ink UI at /lite/* — separate URL space with its own login.
  */
 import { t, tp, getLocale, translateKnownErrorMessage } from '../i18n.js';
+import { canOpenInWebReader, sampleFormat } from '../utils/book-format.js';
+import { liteBookPagePath } from '../utils/book-ref.js';
 import { requireLiteBrowseAuth, requireReaderAccess } from '../middleware/auth.js';
 import { renderWithCspNoncePlaceholder, injectCspNonce } from '../middleware/security-headers.js';
 import { getCachedPageData, getStaleOrSchedule, invalidateUserPageCaches } from '../services/cache.js';
@@ -10,7 +12,7 @@ import { logSystemEvent } from '../services/system-events.js';
 import { safePage } from '../utils/safe-int.js';
 import { PAGE_CACHE_TTL_MS } from '../constants.js';
 import {
-  getSetting,
+  getSetting, guestSamplesOnly,
   getReadBookIdSet,
   getUserByUsername,
   getEreaderEmail,
@@ -541,8 +543,14 @@ export function registerLiteRoutes(app, { getCachedStats }) {
         }
         invalidateUserPageCaches(username);
       }
-      const details = await getDetails(book);
-      res.send(renderReader({ book, details, user: req.user, csrfToken: csrf(req) || '', lite: true }));
+      const sample = guestSamplesOnly(req.user);
+      if (sample && !sampleFormat(book.ext)) return res.redirect('/lite/login');
+      if (!sample && !canOpenInWebReader(book.ext) && sampleFormat(book.ext)) {
+        return res.redirect(liteBookPagePath(book.id));
+      }
+      const details = sample ? null : await getDetails(book);
+      res.set('Cache-Control', 'private, no-store');
+      res.send(renderReader({ book, details, sample, user: req.user, csrfToken: csrf(req) || '', lite: true }));
     } catch (error) {
       next(error);
     }
