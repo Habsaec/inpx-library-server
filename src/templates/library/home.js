@@ -6,13 +6,101 @@ import {
   renderBatchDownloadToolbar, renderHomeShelf, renderSkeletonGrid,
   canDownloadInUi, renderWelcomeQuoteAuthor, isWelcomeQuoteAuthorLinkable,
   siteTitleForDisplay, renderCoverFallbackImage,
+  bookPagePath, readPagePath, apiBookPath, coverAlt,
+  formatAuthorLabel, renderAuthorLinks, renderCoverRatingBadge,
+  readActionLabel, safeDomIdPart,
   t, tp, getLocale
 } from '../shared.js';
 import { pickHomeWelcomeQuote, getHomeWelcomeQuotePool } from '../../home-welcome-quotes.js';
 import { normalizeHomeLayout, isHomeSectionVisible, WEB_HOME_SECTION_IDS } from '../../home-layout.js';
 import { renderViewToggle } from './catalog.js';
 
-export function renderHome({ user, stats, indexStatus, history = [], favoriteAuthors = [], favoriteSeries = [], sections = {}, recommendations = [], homeSubtitle = '', csrfToken = '', readBookIds = null, hasContinueData = false, listView = false, homeShelves = [], homeCollections = [], followingShelf = null, homeLayout = null }) {
+const READ_BOOK_ICON_SVG = '<svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
+const CONTINUE_HERO_MAX_SLIDES = 24;
+
+function formatHeroAnnotationText(raw, isHtml) {
+  let text = String(raw || '').trim();
+  if (!text) return '';
+  if (isHtml) {
+    text = text
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'");
+  }
+  text = text.replace(/\s+/g, ' ').trim();
+  if (text.length > 320) text = `${text.slice(0, 317)}…`;
+  return text;
+}
+
+function renderContinueHero({ book, total, user }) {
+  const safeTotal = Math.max(1, Number(total) || 1);
+  const slideCount = Math.min(safeTotal, CONTINUE_HERO_MAX_SLIDES);
+  const multi = slideCount > 1;
+  const title = escapeHtml(book.title || '');
+  const progress = Math.max(0, Math.min(100, Math.round(Number(book.readProgress) || 0)));
+  const coverSrc = apiBookPath(book.id, 'cover-thumb');
+  const washCover = String(coverSrc || '').replace(/"/g, '%22');
+  const coverRating = renderCoverRatingBadge(book.libRate);
+  const readLabel = readActionLabel(user, book, 'home.heroReadBook');
+  const authorHtml = book.authors
+    ? renderAuthorLinks(book.authorsList, { limit: 1, bookAuthors: book.authors, popoverId: `hero-a-${safeDomIdPart(book.id)}` })
+    : escapeHtml(t('book.authorUnknown'));
+  const annotationText = formatHeroAnnotationText(book.annotation, book.annotationIsHtml);
+  const annotationHtml = annotationText
+    ? `<p class="hero-card-annotation" data-hero-annotation>${escapeHtml(annotationText)}</p>`
+    : '<p class="hero-card-annotation" data-hero-annotation hidden></p>';
+  const dots = multi ? Array.from({ length: slideCount }, (_, index) => `
+    <button type="button" class="hero-carousel-dot${index === 0 ? ' is-active' : ''}" data-hero-dot="${index}" aria-label="${escapeHtml(tp('home.heroGoTo', { n: index + 1 }))}" ${index === 0 ? 'aria-current="true"' : ''}></button>`).join('') : '';
+  const more = safeTotal > slideCount
+    ? `<a class="hero-carousel-all" href="/library/continue">${escapeHtml(t('home.showAll'))}</a>`
+    : '';
+  return `
+    <section class="premium-hero-card hero-carousel" data-hero-carousel data-home-continue data-home-continue-ssr="1" data-hero-book-id="${escapeHtml(String(book.id))}" data-hero-total="${safeTotal}"${multi ? ' aria-roledescription="carousel"' : ''} aria-label="${escapeHtml(t('home.shelfContinue'))}">
+      <div class="hero-cover-wash" style="--hero-cover:${washCover ? `url('${washCover}')` : 'none'}" aria-hidden="true"></div>
+      <div class="hero-carousel-head">
+        <div class="hero-card-kicker">${escapeHtml(t('home.heroKicker'))}</div>
+        ${multi ? `<p class="hero-carousel-status" data-hero-status aria-live="polite">${escapeHtml(tp('home.heroSlide', { current: 1, total: slideCount }))}</p>` : ''}
+        ${more}
+      </div>
+      <div class="hero-carousel-viewport" data-hero-viewport tabindex="0">
+        <div class="hero-carousel-track" data-hero-track>
+          <article class="hero-carousel-slide" data-hero-slide>
+            <div class="hero-card-cover-side book-3d"><div class="book-3d-body">
+              <a class="hero-cover-link cover" href="${bookPagePath(book.id)}">
+                <img class="cover-image hero-cover-image" loading="eager" decoding="async" fetchpriority="high" draggable="false" data-img-loaded-class="is-loaded" src="${coverSrc}" data-cover-src="${coverSrc}" alt="${escapeHtml(coverAlt(book))}">
+                <span class="cover-fallback hero-cover-fallback" hidden>
+                  ${renderCoverFallbackImage()}
+                  <span class="cover-fallback-overlay"></span>
+                  <span class="cover-fallback-copy"><span class="cover-fallback-title">${title}</span><span class="cover-fallback-author">${escapeHtml(formatAuthorLabel(book.authors) || t('book.authorUnknown'))}</span></span>
+                </span>
+                ${coverRating}
+              </a>
+            </div></div>
+            <div class="hero-card-info-side">
+              <h2 class="hero-card-title">${title}</h2>
+              <div class="hero-card-author">${authorHtml}</div>
+              ${annotationHtml}
+              <div class="hero-card-progress">
+                <div class="hero-card-progress-bar" role="progressbar" aria-label="${escapeHtml(tp('home.heroProgress', { pct: progress }))}" aria-valuenow="${progress}" aria-valuemin="0" aria-valuemax="100"><div class="hero-card-progress-fill" style="width:${progress}%"></div></div>
+                <span class="hero-card-progress-label">${escapeHtml(tp('home.heroProgress', { pct: progress }))}</span>
+              </div>
+              <div class="hero-card-actions">
+                ${readLabel ? `<a class="button button-primary hero-read-btn" href="${readPagePath(book.id)}">${READ_BOOK_ICON_SVG}${escapeHtml(readLabel)}</a>` : ''}
+                <a class="button button-secondary hero-about-btn" href="${bookPagePath(book.id)}">${escapeHtml(t('home.heroAboutBook'))}</a>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+      ${multi ? `<div class="hero-carousel-dots" data-hero-dots>${dots}</div>` : ''}
+    </section>`;
+}
+
+export function renderHome({ user, stats, indexStatus, history = [], favoriteAuthors = [], favoriteSeries = [], sections = {}, recommendations = [], homeSubtitle = '', csrfToken = '', readBookIds = null, hasContinueData = false, continueHero = null, listView = false, homeShelves = [], homeCollections = [], followingShelf = null, homeLayout = null }) {
   const isAuthenticated = Boolean(user);
   // Profile → view «Главная страница»: order and hidden blocks (guests get the default layout).
   const layout = isAuthenticated && homeLayout ? homeLayout : normalizeHomeLayout('');
@@ -51,12 +139,16 @@ export function renderHome({ user, stats, indexStatus, history = [], favoriteAut
       <div data-home-recommendations-grid>${renderSkeletonGrid(8)}</div>
     </section>`)
     : '';
-  const continueAttr = isAuthenticated && hasContinueData && shown('continue') ? ' data-home-continue' : '';
-  const heroHtml = `
-    <section class="welcome-hero-banner home-reveal"${continueAttr}>
+  const expectsContinueHero = isAuthenticated && hasContinueData && shown('continue');
+  const hasSsrContinueHero = Boolean(expectsContinueHero && continueHero?.book);
+  const emitWelcomePortrait = Boolean(welcomeQuoteHref) && !expectsContinueHero;
+  const heroHtml = hasSsrContinueHero
+    ? renderContinueHero({ book: continueHero.book, total: continueHero.total, user })
+    : `
+    <section class="welcome-hero-banner"${expectsContinueHero ? ' data-home-continue' : ''}>
       <div class="welcome-hero-cover">
       <a class="welcome-hero-mark cover"${welcomeQuoteHref ? ` href="${escapeHtml(welcomeQuoteHref)}"` : ''} tabindex="-1" aria-hidden="true">
-        ${welcomeQuoteHref ? `<img class="cover-image" src="/api/authors/portrait?name=${escapeHtml(encodeURIComponent(welcomeQuote.author))}" alt="" data-img-loaded-class="is-loaded" data-img-error="remove">` : ''}
+        ${emitWelcomePortrait ? `<img class="cover-image" src="/api/authors/portrait?name=${escapeHtml(encodeURIComponent(welcomeQuote.author))}" alt="" data-img-loaded-class="is-loaded" data-img-error="remove">` : ''}
         <span class="cover-fallback">
           ${renderCoverFallbackImage()}
           <span class="cover-fallback-overlay"></span>

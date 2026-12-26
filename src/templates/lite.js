@@ -20,6 +20,7 @@ import {
   siteTitleForDisplay,
   renderSiteLogoImg,
   STATIC_ASSET_VERSION,
+  LITE_CSS_ASSET_FILE,
   renderFaviconLinks,
   renderInlineDomBootScript,
   renderPagination,
@@ -42,7 +43,7 @@ export function litePath(subpath = '') {
 }
 
 function liteCssHref() {
-  return `/lite.css?v=${STATIC_ASSET_VERSION}`;
+  return `/${LITE_CSS_ASSET_FILE}?v=${STATIC_ASSET_VERSION}`;
 }
 
 function liteLangSwitch() {

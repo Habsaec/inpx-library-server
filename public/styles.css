@@ -14816,27 +14816,13 @@ html[data-ui-typography="1"] .shell .welcome-hero-quote {
   font-size: var(--font-size-xl);
 }
 
-.welcome-hero-banner.home-reveal .welcome-hero-quote,
-.welcome-hero-banner.home-reveal .welcome-hero-author {
-  opacity: 0;
-  filter: blur(6px);
-  transform: translateY(8px);
+.welcome-hero-banner .welcome-hero-quote,
+.welcome-hero-banner .welcome-hero-author {
   transition: opacity 0.5s var(--ease-out-expo), filter 0.5s var(--ease-out-expo), transform 0.5s var(--ease-out-expo);
 }
 
-.welcome-hero-banner.home-reveal .welcome-hero-author {
-  transition-delay: 0.12s;
-}
-
-.welcome-hero-banner.home-reveal-active .welcome-hero-quote,
-.welcome-hero-banner.home-reveal-active .welcome-hero-author {
-  opacity: 1;
-  filter: none;
-  transform: none;
-}
-
-.welcome-hero-banner.home-reveal-active.is-quote-swapping .welcome-hero-quote,
-.welcome-hero-banner.home-reveal-active.is-quote-swapping .welcome-hero-author {
+.welcome-hero-banner.is-quote-swapping .welcome-hero-quote,
+.welcome-hero-banner.is-quote-swapping .welcome-hero-author {
   opacity: 0;
   filter: blur(8px);
   transform: translateY(-6px);
@@ -14871,7 +14857,7 @@ html[data-ui-typography="1"] .shell .welcome-hero-quote {
   transition: opacity 0.55s var(--ease-out-expo), filter 0.55s var(--ease-out-expo);
 }
 
-.welcome-hero-banner.home-reveal-active.is-quote-swapping .welcome-hero-cover {
+.welcome-hero-banner.is-quote-swapping .welcome-hero-cover {
   opacity: 0;
   filter: blur(8px);
 }
@@ -15215,8 +15201,8 @@ html[data-theme="light"] .book-detail-shell > .book-detail-main {
     animation: none;
   }
 
-  .welcome-hero-banner.home-reveal .welcome-hero-quote,
-  .welcome-hero-banner.home-reveal .welcome-hero-author {
+  .welcome-hero-banner .welcome-hero-quote,
+  .welcome-hero-banner .welcome-hero-author {
     opacity: 1;
     filter: none;
     transform: none;

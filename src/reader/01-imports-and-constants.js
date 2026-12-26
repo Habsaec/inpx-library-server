@@ -37,7 +37,6 @@ import {
   shouldRetryPositionConflict,
   adoptConflictBaseRevision,
 } from '/reader-shared/position-revision.js';
-import { createReaderTts, normalizeTtsSettings, TTS_SETTING_DEFAULTS } from '/reader-shared/reader-tts.js';
 import {
   TAP_ZONE_IDS,
   TAP_ACTIONS,

@@ -86,27 +86,108 @@ async function loadHomeRecommendationsProgressively(attempt = 0) {
   }
 }
 
+function hydrateSsrContinueHeroChrome(root, items, total) {
+  const multi = items.length > 1;
+  if (multi) root.setAttribute('aria-roledescription', 'carousel');
+  else root.removeAttribute('aria-roledescription');
+  const head = root.querySelector('.hero-carousel-head');
+  if (head) {
+    let status = head.querySelector('[data-hero-status]');
+    if (multi) {
+      const statusText = uiTp('home.heroSlide', { current: 1, total: items.length });
+      if (!status) {
+        status = document.createElement('p');
+        status.className = 'hero-carousel-status';
+        status.dataset.heroStatus = '';
+        status.setAttribute('aria-live', 'polite');
+        head.append(status);
+      }
+      status.textContent = statusText;
+    } else {
+      status?.remove();
+    }
+    let more = head.querySelector('.hero-carousel-all');
+    if (total > items.length) {
+      if (!more) {
+        more = document.createElement('a');
+        more.className = 'hero-carousel-all';
+        more.href = '/library/continue';
+        more.textContent = uiT('home.showAll');
+        head.append(more);
+      }
+    } else {
+      more?.remove();
+    }
+  }
+  let dotsWrap = root.querySelector('[data-hero-dots]');
+  if (multi) {
+    if (!dotsWrap) {
+      dotsWrap = document.createElement('div');
+      dotsWrap.className = 'hero-carousel-dots';
+      dotsWrap.dataset.heroDots = '';
+      root.append(dotsWrap);
+    }
+    if (dotsWrap.querySelectorAll('[data-hero-dot]').length !== items.length) {
+      dotsWrap.innerHTML = items.map((_, index) => `
+        <button type="button" class="hero-carousel-dot${index === 0 ? ' is-active' : ''}" data-hero-dot="${index}" aria-label="${escapeHtml(uiTp('home.heroGoTo', { n: index + 1 }))}" ${index === 0 ? 'aria-current="true"' : ''}></button>`).join('');
+    }
+  } else {
+    dotsWrap?.remove();
+  }
+}
+
 async function loadHomeContinueProgressively() {
   const mount = document.querySelector('[data-home-continue]');
   if (!mount || mount.dataset.loaded === '1') return;
+  const isSsrContinue = mount.dataset.homeContinueSsr === '1';
+  if (isSsrContinue) {
+    attachCoverErrorFallback(mount);
+    const ssrBookId = String(mount.dataset.heroBookId || '');
+    const ssrTotal = Math.max(1, Number(mount.dataset.heroTotal) || 1);
+    if (ssrTotal <= 1) {
+      const slot = mount.querySelector('[data-hero-annotation]');
+      if (slot && slot.hidden && ssrBookId) void fetchHeroBookAnnotation(ssrBookId, slot);
+      mount.dataset.loaded = '1';
+      return;
+    }
+  }
   try {
     const r = await fetch('/api/library/continue?page=1&pageSize=24', { credentials: 'same-origin' });
-    if (!r.ok) { revealHomeBlock(mount); return; }
+    if (!r.ok) {
+      if (!isSsrContinue) revealHomeBlock(mount);
+      return;
+    }
     const data = await r.json();
     const items = Array.isArray(data?.items) ? data.items : [];
-    if (!items.length) { revealHomeBlock(mount); return; }
+    if (!items.length) {
+      if (!isSsrContinue) revealHomeBlock(mount);
+      return;
+    }
     const total = Number(data?.total) || items.length;
+    if (isSsrContinue && String(items[0].id) === String(mount.dataset.heroBookId || '')) {
+      hydrateSsrContinueHeroChrome(mount, items, total);
+      if (items.length > 1) initHeroCarousel(mount, items);
+      else applyHeroBookAnnotation(items[0], mount);
+      mount.dataset.loaded = '1';
+      return;
+    }
     const heroTmp = document.createElement('div');
     heroTmp.innerHTML = renderPremiumHeroCarouselHtml(items, total);
     const heroCard = heroTmp.firstElementChild;
-    if (!heroCard) { revealHomeBlock(mount); return; }
-    heroCard.classList.add('home-reveal');
+    if (!heroCard) {
+      if (!isSsrContinue) revealHomeBlock(mount);
+      return;
+    }
+    if (!isSsrContinue) heroCard.classList.add('home-reveal');
+    heroCard.dataset.loaded = '1';
     mount.replaceWith(heroCard);
     attachCoverErrorFallback(heroCard);
     if (items.length > 1) initHeroCarousel(heroCard, items);
     else applyHeroBookAnnotation(items[0], heroCard);
-    revealHomeBlock(heroCard);
-  } catch { revealHomeBlock(mount); /* keep the welcome quote */ }
+    if (!isSsrContinue) revealHomeBlock(heroCard);
+  } catch {
+    if (!isSsrContinue) revealHomeBlock(mount); /* keep the welcome quote */
+  }
 }
 
 function revealHomeBlock(el) {
@@ -366,7 +447,7 @@ function renderHeroSlideInnerHtml(book, { eager = false, heading = 'h1', showKic
   return `
     <div class="hero-card-cover-side book-3d"><div class="book-3d-body">
       <a class="hero-cover-link cover" href="${bookPagePath(book.id)}">
-        <img class="cover-image hero-cover-image" loading="${eager ? 'eager' : 'lazy'}" decoding="async" draggable="false" src="${coverSrc}" data-cover-src="${coverSrc}" alt="${escapeHtml(uiCoverAlt(book))}">
+        <img class="cover-image hero-cover-image" loading="${eager ? 'eager' : 'lazy'}" decoding="async" draggable="false" data-img-loaded-class="is-loaded" src="${coverSrc}" data-cover-src="${coverSrc}" alt="${escapeHtml(uiCoverAlt(book))}">
         <span class="cover-fallback hero-cover-fallback" hidden>
           ${coverFallbackImageHtml()}
           <span class="cover-fallback-overlay"></span>
@@ -450,6 +531,11 @@ function applyHeroBookAnnotation(book, root = document) {
   if (text) {
     heroAnnotationCache.set(book.id, text);
     paintHeroAnnotation(slot, text);
+    return;
+  }
+  const existing = !slot.hidden ? String(slot.textContent || '').trim() : '';
+  if (existing && String(root.closest?.('[data-hero-book-id]')?.dataset?.heroBookId || '') === String(book.id)) {
+    heroAnnotationCache.set(book.id, existing);
     return;
   }
   void fetchHeroBookAnnotation(book.id, slot);

@@ -1,4 +1,36 @@
   /* ===== Settings ===== */
+  /* Lightweight TTS setting defaults & normalizer so reader-tts.js (79 KB) loads lazily on first TTS use. */
+  const TTS_SETTING_DEFAULTS = Object.freeze({
+    ttsRate: 1,
+    ttsVoice: '',
+    ttsPitch: 1,
+    ttsHighlight: 'word',
+    ttsHlColor: 'yellow',
+    ttsHlStyle: 'fill',
+    ttsFollow: true,
+    ttsSkipNoteRefs: true,
+    ttsParaPause: 0,
+    ttsSleepMotion: true,
+    ttsSleepMotionLevel: 'medium',
+  });
+  function normalizeTtsSettings(settings) {
+    const d = TTS_SETTING_DEFAULTS;
+    const rate = Number(settings.ttsRate);
+    settings.ttsRate = Number.isFinite(rate) ? Math.min(3, Math.max(0.5, Math.round(rate * 100) / 100)) : d.ttsRate;
+    const pitch = Number(settings.ttsPitch);
+    settings.ttsPitch = Number.isFinite(pitch) ? Math.min(2, Math.max(0.5, Math.round(pitch * 100) / 100)) : d.ttsPitch;
+    if (typeof settings.ttsVoice !== 'string') settings.ttsVoice = d.ttsVoice;
+    if (!['off', 'sentence', 'word'].includes(settings.ttsHighlight)) settings.ttsHighlight = d.ttsHighlight;
+    if (!['yellow', 'green', 'blue', 'pink', 'gray'].includes(settings.ttsHlColor)) settings.ttsHlColor = d.ttsHlColor;
+    if (!['fill', 'underline'].includes(settings.ttsHlStyle)) settings.ttsHlStyle = d.ttsHlStyle;
+    settings.ttsFollow = typeof settings.ttsFollow === 'boolean' ? settings.ttsFollow : d.ttsFollow;
+    settings.ttsSkipNoteRefs = typeof settings.ttsSkipNoteRefs === 'boolean' ? settings.ttsSkipNoteRefs : d.ttsSkipNoteRefs;
+    const pp = Number(settings.ttsParaPause);
+    settings.ttsParaPause = [0, 1, 2].includes(pp) ? pp : d.ttsParaPause;
+    settings.ttsSleepMotion = typeof settings.ttsSleepMotion === 'boolean' ? settings.ttsSleepMotion : d.ttsSleepMotion;
+    if (!['high', 'medium', 'low'].includes(settings.ttsSleepMotionLevel)) settings.ttsSleepMotionLevel = d.ttsSleepMotionLevel;
+    return settings;
+  }
   /* Justified text needs workable hyphenation; narrow phone columns space words out instead. */
   const NARROW_READER = window.matchMedia('(max-width: 600px)').matches;
   const defaults = {

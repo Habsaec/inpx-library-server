@@ -768,7 +768,9 @@
       return;
     }
 
-    const res = await fetch(url, { credentials: 'same-origin' });
+    const contentFetchPromise = fetch(url, { credentials: 'same-origin' });
+    const savedPositionPromise = loadSavedPosition();
+    const res = await contentFetchPromise;
     if (!res.ok && window.__READER_SAMPLE && (res.status === 422 || res.status === 401)) throw new Error(rt('book.sampleUnavailable'));
     if (!res.ok) throw new Error(rtp('readerJs.loadError', { status: res.status }));
     const buffer = await res.arrayBuffer();
@@ -832,7 +834,7 @@
 
     await positionSaveSuppression.run(async () => {
       const urlPos = new URLSearchParams(location.search).get('pos');
-      const saved = await loadSavedPosition();
+      const saved = await savedPositionPromise;
       const restoreTarget = await resolveCrossDevicePositionOnOpen(saved, urlPos);
       await restoreReadingPosition(restoreTarget, urlPos);
       await waitForLayoutSettled(2000);
@@ -891,11 +893,18 @@
   }
   (async () => {
     try {
-      await loadBookmarks(); renderBmTab();
-      await loadAnnotations();
+      const bookmarksPromise = loadBookmarks().then(() => {
+        renderBmTab();
+      });
+      const annotationsPromise = loadAnnotations().then(() => {
+        if (view) applyAllAnnotations();
+        if (activePanelTab === 'notes') renderNotesTab();
+      });
       await loadBook();
       applyAllAnnotations();
       finishReaderLoading();
+      void bookmarksPromise;
+      void annotationsPromise;
     } catch (e) {
       console.error(e);
       finishReaderLoading();

@@ -261,6 +261,17 @@ export function registerLibraryRoutes(app, deps) {
     // Profile «Главная страница»: hidden blocks are not even computed.
     const homeLayout = username ? getUserHomeLayout(username) : null;
     const homeShown = (id) => !homeLayout || isHomeSectionVisible(homeLayout, id);
+    let continueHero = null;
+    if (username && hasContinueData && homeShown('continue')) {
+      try {
+        const continueData = getLibraryView('continue', { username, page: 1, pageSize: 1 });
+        if (continueData?.items?.[0]) {
+          continueHero = { book: continueData.items[0], total: Number(continueData.total) || 1 };
+        }
+      } catch (err) {
+        console.warn('[home] continue hero failed:', err.message);
+      }
+    }
     // totals of the pinned smart shelves are counted on the query worker, not here
     if (username && homeShown('shelves')) await warmSmartShelfTotals(username, { home: true, pageSize: DISPLAY_COUNT });
     const homeShelves = username && homeShown('shelves') ? getPinnedHomeShelves(username, DISPLAY_COUNT) : [];
@@ -284,10 +295,10 @@ export function registerLibraryRoutes(app, deps) {
     const html = canUseAnonymousHomeHtmlCache
       ? injectCspNonce(getCachedPageData(
         `page:home:anon:${getLocale()}`,
-        () => renderWithCspNoncePlaceholder(() => renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken: '', hasContinueData: false, listView: false })),
+        () => renderWithCspNoncePlaceholder(() => renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken: '', hasContinueData: false, continueHero: null, listView: false })),
         1000 * 60 * 2
       ))
-      : renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken, hasContinueData, readBookIds, listView, homeShelves, homeCollections, followingShelf, homeLayout });
+      : renderHome({ user, stats, indexStatus, sections: displaySections, homeSubtitle, csrfToken, hasContinueData, continueHero, readBookIds, listView, homeShelves, homeCollections, followingShelf, homeLayout });
     res.send(html);
     // Фоновый прогрев per-user кэшей для последующих переходов
     if (username) {

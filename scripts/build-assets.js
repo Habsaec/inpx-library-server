@@ -125,6 +125,7 @@ function isSwFresh() {
     path.join(publicDir, 'decor.js'),
     path.join(publicDir, 'reader.js'),
     path.join(publicDir, 'reader.css'),
+    path.join(publicDir, 'lite.css'),
     path.join(publicDir, 'reader-shortcuts.js'),
     path.join(publicDir, 'position-sync.js'),
     ...getReaderSharedFiles()
@@ -143,15 +144,23 @@ async function main() {
   const decorJsPath = path.join(publicDir, 'decor.js');
   const decorMinJsPath = path.join(publicDir, 'decor.min.js');
   const readerJsPath = path.join(publicDir, 'reader.js');
+  const readerMinJsPath = path.join(publicDir, 'reader.min.js');
+  const readerCssPath = path.join(publicDir, 'reader.css');
+  const readerMinCssPath = path.join(publicDir, 'reader.min.css');
+  const liteCssPath = path.join(publicDir, 'lite.css');
+  const liteMinCssPath = path.join(publicDir, 'lite.min.css');
   if (ifStale && !watch) {
     const freshStylePartials = stylesPartials.every((src) => isOutputFresh(src, stylesMinCssPath));
     const freshClientPartials = clientPartials.every((src) => isOutputFresh(src, appMinJsPath));
-    const freshReaderPartials = readerPartials.every((src) => isOutputFresh(src, readerJsPath));
+    const freshReaderPartials = readerPartials.every((src) => isOutputFresh(src, readerMinJsPath));
     const freshJs = freshClientPartials && isOutputFresh(appJsPath, appMinJsPath);
     const freshCss = freshStylePartials && isOutputFresh(stylesCssPath, stylesMinCssPath);
     const freshDecor = isOutputFresh(decorJsPath, decorMinJsPath);
+    const freshReaderJs = freshReaderPartials && isOutputFresh(readerJsPath, readerMinJsPath);
+    const freshReaderCss = isOutputFresh(readerCssPath, readerMinCssPath);
+    const freshLiteCss = isOutputFresh(liteCssPath, liteMinCssPath);
     const freshSw = isSwFresh();
-    if (freshJs && freshCss && freshDecor && freshReaderPartials && freshSw) {
+    if (freshJs && freshCss && freshDecor && freshReaderJs && freshReaderCss && freshLiteCss && freshSw) {
       console.log('[assets] up-to-date, skipping rebuild');
       return;
     }
@@ -195,6 +204,24 @@ async function main() {
       outfile: path.join(publicDir, 'decor.min.js'),
       loader: { '.js': 'js' },
       ...common
+    },
+    {
+      entryPoints: [path.join(publicDir, 'reader.js')],
+      outfile: path.join(publicDir, 'reader.min.js'),
+      loader: { '.js': 'js' },
+      ...common
+    },
+    {
+      entryPoints: [path.join(publicDir, 'reader.css')],
+      outfile: path.join(publicDir, 'reader.min.css'),
+      loader: { '.css': 'css' },
+      ...common
+    },
+    {
+      entryPoints: [path.join(publicDir, 'lite.css')],
+      outfile: path.join(publicDir, 'lite.min.css'),
+      loader: { '.css': 'css' },
+      ...common
     }
   ];
 
@@ -229,7 +256,7 @@ async function main() {
     if (!out) throw new Error(`esbuild produced no output for ${cfg.outfile}`);
     writeFileSync(cfg.outfile, out.contents);
   }));
-  console.log('[assets] built public/app.min.js, public/styles.min.css and public/decor.min.js');
+  console.log('[assets] built public/app.min.js, public/styles.min.css, public/decor.min.js, public/reader.min.js, public/reader.min.css and public/lite.min.css');
 
   // Обновляем CACHE_NAME в sw.js хешем от собранного кода: и клиентского JS,
   // и reader.js (последний обслуживается как отдельный файл, не входит в
@@ -250,8 +277,9 @@ async function main() {
     readFileSync(path.join(publicDir, 'app.min.js'), 'utf8'),
     readFileSync(path.join(publicDir, 'styles.min.css'), 'utf8'),
     readFileSync(path.join(publicDir, 'decor.min.js'), 'utf8'),
-    readFileSync(path.join(publicDir, 'reader.js'), 'utf8'),
-    readFileSync(path.join(publicDir, 'reader.css'), 'utf8'),
+    readFileSync(path.join(publicDir, 'reader.min.js'), 'utf8'),
+    readFileSync(path.join(publicDir, 'reader.min.css'), 'utf8'),
+    readFileSync(path.join(publicDir, 'lite.min.css'), 'utf8'),
     readFileSync(path.join(publicDir, 'reader-shortcuts.js'), 'utf8'),
     readFileSync(path.join(publicDir, 'position-sync.js'), 'utf8'),
     ...readerSharedInputs

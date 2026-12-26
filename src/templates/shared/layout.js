@@ -397,6 +397,39 @@ function renderSiteHeaderBanner(ui) {
   return `<div class="site-header-banner" aria-hidden="true">${images}</div>`;
 }
 
+function renderSpeculationRulesScript(isAdmin) {
+  if (isAdmin) return '';
+  const rules = {
+    prefetch: [
+      {
+        where: {
+          and: [
+            {
+              or: [
+                { href_matches: '/book/*' },
+                { href_matches: '/facet/*' },
+                { href_matches: '/catalog*' },
+                { href_matches: '/authors*' },
+                { href_matches: '/series*' },
+                { href_matches: '/shelves/*' }
+              ]
+            },
+            { not: { href_matches: '/logout*' } },
+            { not: { href_matches: '/set-lang*' } },
+            { not: { href_matches: '/download/*' } },
+            { not: { href_matches: '/read/*' } },
+            { not: { href_matches: '/admin/*' } },
+            { not: { href_matches: '/api/*' } },
+            { not: { selector_matches: '[rel~="nofollow"], [data-no-prefetch], [download]' } }
+          ]
+        },
+        eagerness: 'moderate'
+      }
+    ]
+  };
+  return `<script type="speculationrules"${cspNonceAttr()}>${JSON.stringify(rules)}</script>`;
+}
+
 export function pageShell({ title, content, user, query = '', field = 'all', stats, flash = '', indexStatus, breadcrumbs = [], mode = 'user', currentPath = '', csrfToken = '', readBookIds = null }) {
   const isAdmin = mode === 'admin';
   const isAuthenticated = Boolean(user);
@@ -489,6 +522,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
   </script>
+  ${renderSpeculationRulesScript(isAdmin)}
 </body>
 </html>`;
 }

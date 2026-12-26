@@ -37,7 +37,6 @@ import {
   shouldRetryPositionConflict,
   adoptConflictBaseRevision,
 } from '/reader-shared/position-revision.js';
-import { createReaderTts, normalizeTtsSettings, TTS_SETTING_DEFAULTS } from '/reader-shared/reader-tts.js';
 import {
   TAP_ZONE_IDS,
   TAP_ACTIONS,
@@ -466,6 +465,38 @@ import {
   }
 
   /* ===== Settings ===== */
+  /* Lightweight TTS setting defaults & normalizer so reader-tts.js (79 KB) loads lazily on first TTS use. */
+  const TTS_SETTING_DEFAULTS = Object.freeze({
+    ttsRate: 1,
+    ttsVoice: '',
+    ttsPitch: 1,
+    ttsHighlight: 'word',
+    ttsHlColor: 'yellow',
+    ttsHlStyle: 'fill',
+    ttsFollow: true,
+    ttsSkipNoteRefs: true,
+    ttsParaPause: 0,
+    ttsSleepMotion: true,
+    ttsSleepMotionLevel: 'medium',
+  });
+  function normalizeTtsSettings(settings) {
+    const d = TTS_SETTING_DEFAULTS;
+    const rate = Number(settings.ttsRate);
+    settings.ttsRate = Number.isFinite(rate) ? Math.min(3, Math.max(0.5, Math.round(rate * 100) / 100)) : d.ttsRate;
+    const pitch = Number(settings.ttsPitch);
+    settings.ttsPitch = Number.isFinite(pitch) ? Math.min(2, Math.max(0.5, Math.round(pitch * 100) / 100)) : d.ttsPitch;
+    if (typeof settings.ttsVoice !== 'string') settings.ttsVoice = d.ttsVoice;
+    if (!['off', 'sentence', 'word'].includes(settings.ttsHighlight)) settings.ttsHighlight = d.ttsHighlight;
+    if (!['yellow', 'green', 'blue', 'pink', 'gray'].includes(settings.ttsHlColor)) settings.ttsHlColor = d.ttsHlColor;
+    if (!['fill', 'underline'].includes(settings.ttsHlStyle)) settings.ttsHlStyle = d.ttsHlStyle;
+    settings.ttsFollow = typeof settings.ttsFollow === 'boolean' ? settings.ttsFollow : d.ttsFollow;
+    settings.ttsSkipNoteRefs = typeof settings.ttsSkipNoteRefs === 'boolean' ? settings.ttsSkipNoteRefs : d.ttsSkipNoteRefs;
+    const pp = Number(settings.ttsParaPause);
+    settings.ttsParaPause = [0, 1, 2].includes(pp) ? pp : d.ttsParaPause;
+    settings.ttsSleepMotion = typeof settings.ttsSleepMotion === 'boolean' ? settings.ttsSleepMotion : d.ttsSleepMotion;
+    if (!['high', 'medium', 'low'].includes(settings.ttsSleepMotionLevel)) settings.ttsSleepMotionLevel = d.ttsSleepMotionLevel;
+    return settings;
+  }
   /* Justified text needs workable hyphenation; narrow phone columns space words out instead. */
   const NARROW_READER = window.matchMedia('(max-width: 600px)').matches;
   const defaults = {
@@ -3012,7 +3043,7 @@ import {
     if (page) {
       enhanceRangeSteppers(page);
       page.querySelectorAll('input[type="range"]').forEach(guardRangeSliderTouchScroll);
-      if (name === 'tts') readerTts?.onSettingsOpen();
+      if (name === 'tts') void ensureReaderTts().then((tts) => tts?.onSettingsOpen());
       if (push && panelHistoryPushed && !settingsPageHistory) {
         history.pushState({ readerSettingsPage: true }, '');
         settingsPageHistory = true;
@@ -3424,53 +3455,112 @@ import {
     refreshSettingsSummaries();
   }
 
-  /* ===== TTS (read aloud): player, highlight, settings — public/reader-shared/reader-tts.js ===== */
-  readerTts = createReaderTts({
-    getView: () => view,
-    getSettings: () => S,
-    saveSettings,
-    toast,
-    locale: rLocale,
-    getChapterLabel: () => ftChapter?.textContent || '',
-    getSelectionRange: () => activeSel?.range || null,
-    onReadFromSelection: () => {
+  /* ===== TTS (read aloud): lazy-loaded on first TTS interaction from /reader-shared/reader-tts.js ===== */
+  let readerTtsPromise = null;
+  function ensureReaderTts() {
+    if (readerTts) return Promise.resolve(readerTts);
+    if (readerTtsPromise) return readerTtsPromise;
+    readerTtsPromise = import('/reader-shared/reader-tts.js')
+      .then((mod) => {
+        if (typeof mod.normalizeTtsSettings === 'function') mod.normalizeTtsSettings(S);
+        readerTts = mod.createReaderTts({
+          getView: () => view,
+          getSettings: () => S,
+          saveSettings,
+          toast,
+          locale: rLocale,
+          getChapterLabel: () => ftChapter?.textContent || '',
+          getSelectionRange: () => activeSel?.range || null,
+          onReadFromSelection: () => {
+            hideSelMenu();
+            try { activeSel?.doc?.getSelection?.()?.removeAllRanges?.(); } catch { /* */ }
+            activeSel = null;
+          },
+          onBeforeStart: () => {
+            try { view?.deselect?.(); } catch { /* */ }
+            hideSelMenu();
+            activeSel = null;
+            initReaderMediaSessionHandlers();
+            setChromeVisible(false);
+          },
+          onSpeechStart: () => { void startTtsKeepalivePlayback(); },
+          /* Пока страница скрыта, Chrome/Android отменяет фразу без произнесения и всё равно шлёт
+             onend/onerror — не продвигаемся; resumeTtsAfterHidden() повторит фразу при возврате. */
+          canAdvance: () => document.visibilityState !== 'hidden',
+          onStateChange: ({ active, paused }) => {
+            ttsChainActive = active;
+            ttsPausedByUser = paused;
+            if (active && !paused) {
+              void acquireReaderWakeLock();
+              void startTtsKeepalivePlayback();
+              if (document.visibilityState === 'hidden') maintainTtsInBackground();
+            } else {
+              clearTtsBackgroundMaintain();
+              pauseTtsKeepalive();
+              releaseReaderWakeLock();
+            }
+            syncTtsMediaSessionPlayback();
+            if (active) syncTtsMediaMetadata();
+          },
+          openSettings: () => openSettingsPage('tts'),
+          afterControl: () => scheduleChromeHide(),
+        });
+        return readerTts;
+      })
+      .catch((err) => {
+        readerTtsPromise = null;
+        console.error('[reader TTS load]', err);
+        toast(rt('app.loadFailed') || 'Error');
+        return null;
+      });
+    return readerTtsPromise;
+  }
+
+  function startReaderTts(opts) {
+    if (readerTts) return readerTts.start(opts);
+    return ensureReaderTts().then((tts) => tts?.start(opts));
+  }
+  function stopReaderTts() { readerTts?.stop(); }
+  function toggleReaderTts() {
+    if (readerTts) return readerTts.toggle();
+    return ensureReaderTts().then((tts) => tts?.toggle());
+  }
+
+  /* Bootstrap click triggers so reader-tts.js loads only when the user actually invokes TTS. */
+  let ttsBootstrapPending = false;
+  $('btn-tts')?.addEventListener('click', (e) => {
+    if (readerTts) return;
+    e.preventDefault();
+    if (ttsBootstrapPending) return;
+    ttsBootstrapPending = true;
+    void ensureReaderTts().then((tts) => {
+      ttsBootstrapPending = false;
+      if (!tts) return;
+      tts.toggle();
+      scheduleChromeHide();
+    });
+  });
+  (() => {
+    const m = $('reader-sel-menu');
+    if (!m || m.querySelector('#rsm-tts')) return;
+    const label = rLocale() === 'en' ? 'Read from here' : 'Читать отсюда';
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rsm-btn';
+    b.id = 'rsm-tts';
+    b.textContent = label;
+    b.title = label;
+    const before = m.querySelector('#rsm-copy') || m.querySelector('#rsm-remove');
+    if (before) m.insertBefore(b, before);
+    else m.appendChild(b);
+    b.addEventListener('click', () => {
+      const r = activeSel?.range || null;
       hideSelMenu();
       try { activeSel?.doc?.getSelection?.()?.removeAllRanges?.(); } catch { /* */ }
       activeSel = null;
-    },
-    onBeforeStart: () => {
-      try { view?.deselect?.(); } catch { /* */ }
-      hideSelMenu();
-      activeSel = null;
-      initReaderMediaSessionHandlers();
-      setChromeVisible(false);
-    },
-    onSpeechStart: () => { void startTtsKeepalivePlayback(); },
-    /* Пока страница скрыта, Chrome/Android отменяет фразу без произнесения и всё равно шлёт
-       onend/onerror — не продвигаемся; resumeTtsAfterHidden() повторит фразу при возврате. */
-    canAdvance: () => document.visibilityState !== 'hidden',
-    onStateChange: ({ active, paused }) => {
-      ttsChainActive = active;
-      ttsPausedByUser = paused;
-      if (active && !paused) {
-        void acquireReaderWakeLock();
-        void startTtsKeepalivePlayback();
-        if (document.visibilityState === 'hidden') maintainTtsInBackground();
-      } else {
-        clearTtsBackgroundMaintain();
-        pauseTtsKeepalive();
-        releaseReaderWakeLock();
-      }
-      syncTtsMediaSessionPlayback();
-      if (active) syncTtsMediaMetadata();
-    },
-    openSettings: () => openSettingsPage('tts'),
-    afterControl: () => scheduleChromeHide(),
-  });
-
-  function startReaderTts() { return readerTts.start(); }
-  function stopReaderTts() { readerTts?.stop(); }
-  function toggleReaderTts() { readerTts.toggle(); }
+      void startReaderTts(r ? { range: r } : {});
+    });
+  })();
 
   /* ===== Toolbar buttons ===== */
   const btnFullscreen = $('btn-fullscreen');
@@ -4451,7 +4541,9 @@ import {
       return;
     }
 
-    const res = await fetch(url, { credentials: 'same-origin' });
+    const contentFetchPromise = fetch(url, { credentials: 'same-origin' });
+    const savedPositionPromise = loadSavedPosition();
+    const res = await contentFetchPromise;
     if (!res.ok && window.__READER_SAMPLE && (res.status === 422 || res.status === 401)) throw new Error(rt('book.sampleUnavailable'));
     if (!res.ok) throw new Error(rtp('readerJs.loadError', { status: res.status }));
     const buffer = await res.arrayBuffer();
@@ -4515,7 +4607,7 @@ import {
 
     await positionSaveSuppression.run(async () => {
       const urlPos = new URLSearchParams(location.search).get('pos');
-      const saved = await loadSavedPosition();
+      const saved = await savedPositionPromise;
       const restoreTarget = await resolveCrossDevicePositionOnOpen(saved, urlPos);
       await restoreReadingPosition(restoreTarget, urlPos);
       await waitForLayoutSettled(2000);
@@ -4574,11 +4666,18 @@ import {
   }
   (async () => {
     try {
-      await loadBookmarks(); renderBmTab();
-      await loadAnnotations();
+      const bookmarksPromise = loadBookmarks().then(() => {
+        renderBmTab();
+      });
+      const annotationsPromise = loadAnnotations().then(() => {
+        if (view) applyAllAnnotations();
+        if (activePanelTab === 'notes') renderNotesTab();
+      });
       await loadBook();
       applyAllAnnotations();
       finishReaderLoading();
+      void bookmarksPromise;
+      void annotationsPromise;
     } catch (e) {
       console.error(e);
       finishReaderLoading();

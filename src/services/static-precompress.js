@@ -22,7 +22,8 @@ const DYNAMIC_BROTLI_HIGH_QUALITY_MAX_BYTES = 256 * 1024;
 
 export const DEFAULT_WARM_STATIC_FILES = [
   'app.js', 'app.min.js', 'styles.css', 'styles.min.css', 'book-ref.js',
-  'reader.js', 'reader.css', 'lite.css', 'position-sync.js', 'tap-zones.js',
+  'reader.js', 'reader.min.js', 'reader.css', 'reader.min.css',
+  'lite.css', 'lite.min.css', 'position-sync.js', 'tap-zones.js',
   'decor.js', 'decor.min.js'
 ];
 

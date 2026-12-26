@@ -2,7 +2,8 @@
  * Web reader template.
  */
 import {
-  escapeHtml, STATIC_ASSET_VERSION, renderFaviconLinks, renderInlineDomBootScript,
+  escapeHtml, STATIC_ASSET_VERSION, READER_JS_ASSET_FILE, READER_CSS_ASSET_FILE,
+  renderFaviconLinks, renderInlineDomBootScript,
   bookPagePath, liteBookPagePath,
   t, getLocale, clientI18nScriptUrl, formatAuthorLabel
 } from '../shared.js';
@@ -40,7 +41,7 @@ export function renderReader({ book, details, user, csrfToken = '', lite = false
 ${csrfToken ? `<meta name="csrf-token" content="${escapeHtml(csrfToken)}">` : ''}
 <title>${escapeHtml(documentTitle)}</title>
 ${renderFaviconLinks()}
-<link rel="stylesheet" href="/reader.css?v=${STATIC_ASSET_VERSION}">
+<link rel="stylesheet" href="/${READER_CSS_ASSET_FILE}?v=${STATIC_ASSET_VERSION}">
 <script${cspNonceAttr()}>${themeBoot}</script>
 ${renderInlineDomBootScript()}
 </head>
@@ -436,7 +437,7 @@ ${renderInlineDomBootScript()}
 <script src="/book-ref.js?v=${STATIC_ASSET_VERSION}" defer></script>
 ${liteBoot}
 <script${cspNonceAttr()}>window.__READER_BOOK_ID=${JSON.stringify(book.id).replace(/</g, '\\u003c')};window.__READER_BOOK_EXT=${JSON.stringify(ext).replace(/</g, '\\u003c')};window.__READER_SAMPLE=${sample};window.__READER_AUTH=${Boolean(user)};window.__READER_BOOK_SERIES=${JSON.stringify(book.series || '').replace(/</g, '\\u003c')};window.__READER_BOOK_SERIES_DISPLAY=${JSON.stringify(book.seriesDisplay || book.seriesList?.[0]?.displayName || book.series || '').replace(/</g, '\\u003c')}</script>
-<script type="module" src="/reader.js?v=${STATIC_ASSET_VERSION}"></script>
+<script type="module" src="/${READER_JS_ASSET_FILE}?v=${STATIC_ASSET_VERSION}"></script>
 </body>
 </html>`;
 }

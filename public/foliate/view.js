@@ -20,27 +20,220 @@ const sectionTextNodes = doc => {
     return nodes
 }
 
-const normalizedSectionText = doc => {
-    const root = doc?.body ?? doc?.documentElement
-    return root ? String(root.textContent ?? '').replace(/[\t\n\f\r ]+/g, ' ').trim() : ''
+const SECTION_TEXT_CACHE = new WeakMap()
+
+const isAsciiSpaceCode = code =>
+    code === 32 || code === 9 || code === 10 || code === 12 || code === 13
+
+const allSectionTextNodes = root => {
+    const doc = root.ownerDocument ?? root
+    const win = doc.defaultView ?? globalThis
+    const showText = win.NodeFilter?.SHOW_TEXT ?? 4
+    const walker = doc.createTreeWalker(root, showText)
+    const nodes = []
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node)
+    return nodes
 }
+
+const buildSectionTextIndex = (doc, root) => {
+    const nodes = allSectionTextNodes(root)
+    const nodeIndex = new Map()
+    const baseLen = new Int32Array(nodes.length)
+    const startedAt = new Uint8Array(nodes.length)
+    const inSpaceAt = new Uint8Array(nodes.length)
+    const nodeLengths = new Int32Array(nodes.length)
+    const chunks = []
+    let len = 0
+    let started = false
+    let inSpace = false
+
+    for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i]
+        nodeIndex.set(node, i)
+        baseLen[i] = len
+        startedAt[i] = started ? 1 : 0
+        inSpaceAt[i] = inSpace ? 1 : 0
+        const value = node.nodeValue ?? ''
+        nodeLengths[i] = value.length
+        let runStart = -1
+        for (let j = 0; j < value.length; j += 1) {
+            if (isAsciiSpaceCode(value.charCodeAt(j))) {
+                if (runStart >= 0) {
+                    chunks.push(value.slice(runStart, j))
+                    runStart = -1
+                }
+                if (started && !inSpace) {
+                    chunks.push(' ')
+                    len += 1
+                    inSpace = true
+                }
+            } else {
+                if (runStart < 0) runStart = j
+                len += 1
+                started = true
+                inSpace = false
+            }
+        }
+        if (runStart >= 0) chunks.push(value.slice(runStart))
+    }
+
+    const joined = chunks.join('')
+    const text = inSpace && joined.endsWith(' ') ? joined.slice(0, -1) : joined
+    const entry = {
+        root,
+        childCount: root.childNodes?.length ?? 0,
+        nodes,
+        nodeIndex,
+        baseLen,
+        startedAt,
+        inSpaceAt,
+        nodeLengths,
+        endLen: len,
+        text,
+        observer: null,
+    }
+
+    const ObserverCtor = doc.defaultView?.MutationObserver ?? globalThis.MutationObserver
+    if (typeof ObserverCtor === 'function') {
+        try {
+            const observer = new ObserverCtor(() => {
+                if (SECTION_TEXT_CACHE.get(doc) === entry) SECTION_TEXT_CACHE.delete(doc)
+                observer.disconnect()
+            })
+            observer.observe(root, { subtree: true, childList: true, characterData: true })
+            entry.observer = observer
+        } catch { /* minimal/mock DOM without MutationObserver support */ }
+    }
+
+    SECTION_TEXT_CACHE.set(doc, entry)
+    return entry
+}
+
+const getSectionTextIndex = doc => {
+    const root = doc?.body ?? doc?.documentElement
+    if (!root) return null
+    let entry = SECTION_TEXT_CACHE.get(doc)
+    if (entry) {
+        let valid = entry.root === root && (root.childNodes?.length ?? 0) === entry.childCount
+        if (valid && entry.observer) {
+            const pending = entry.observer.takeRecords?.()
+            if (pending && pending.length > 0) valid = false
+        } else if (valid) {
+            const { nodes, nodeLengths } = entry
+            for (let i = 0; i < nodes.length; i += 1) {
+                if (nodes[i].isConnected === false || (nodes[i].nodeValue?.length ?? 0) !== nodeLengths[i]) {
+                    valid = false
+                    break
+                }
+            }
+        }
+        if (!valid) {
+            try { entry.observer?.disconnect?.() } catch { /* */ }
+            SECTION_TEXT_CACHE.delete(doc)
+            entry = null
+        }
+    }
+    return entry ?? buildSectionTextIndex(doc, root)
+}
+
+const collapsedLengthWithinText = (value, rawOffset, base, started, inSpace) => {
+    const limit = Math.max(0, Math.min(value.length, rawOffset))
+    let len = base
+    let hasStarted = started
+    let prevSpace = inSpace
+    for (let j = 0; j < limit; j += 1) {
+        if (isAsciiSpaceCode(value.charCodeAt(j))) {
+            if (hasStarted && !prevSpace) {
+                len += 1
+                prevSpace = true
+            }
+        } else {
+            len += 1
+            hasStarted = true
+            prevSpace = false
+        }
+    }
+    return len
+}
+
+export const normalizedSectionText = doc => getSectionTextIndex(doc)?.text ?? ''
 
 // Layout-independent offset of the first visible character. Paginator's numeric
 // `fraction` is page/column based and changes with font, viewport and column count.
-const textAnchorFromRange = (doc, range) => {
+export const textAnchorFromRange = (doc, range) => {
     if (!doc || !range) return null
     const root = doc.body ?? doc.documentElement
     if (!root?.contains(range.startContainer)) return null
-    const prefix = doc.createRange()
-    prefix.selectNodeContents(root)
-    try {
-        prefix.setEnd(range.startContainer, range.startOffset)
-    } catch {
-        return null
+    let index = getSectionTextIndex(doc)
+    if (!index) return null
+
+    const container = range.startContainer
+    const rawOffset = range.startOffset
+    let collapsedLen = null
+
+    if (container.nodeType === 3) {
+        const value = container.nodeValue ?? ''
+        if (rawOffset < 0 || rawOffset > value.length) return null
+        let nodeIdx = index.nodeIndex.get(container)
+        if (nodeIdx === undefined) {
+            SECTION_TEXT_CACHE.delete(doc)
+            index = buildSectionTextIndex(doc, root)
+            nodeIdx = index.nodeIndex.get(container)
+        }
+        if (nodeIdx !== undefined) {
+            collapsedLen = collapsedLengthWithinText(
+                value,
+                rawOffset,
+                index.baseLen[nodeIdx],
+                index.startedAt[nodeIdx] === 1,
+                index.inSpaceAt[nodeIdx] === 1,
+            )
+        }
+    } else {
+        const children = container.childNodes
+        const childLen = children?.length ?? 0
+        if (rawOffset < 0 || rawOffset > childLen) return null
+        const { nodes, baseLen, endLen } = index
+        if (container === root && rawOffset === 0) {
+            collapsedLen = 0
+        } else if (nodes.length === 0) {
+            collapsedLen = 0
+        } else if (rawOffset < childLen && typeof children[rawOffset]?.compareDocumentPosition === 'function') {
+            const boundary = children[rawOffset]
+            let lo = 0
+            let hi = nodes.length
+            while (lo < hi) {
+                const mid = (lo + hi) >>> 1
+                if (boundary.compareDocumentPosition(nodes[mid]) & 2 /* DOCUMENT_POSITION_PRECEDING */) lo = mid + 1
+                else hi = mid
+            }
+            collapsedLen = lo < nodes.length ? baseLen[lo] : endLen
+        } else if (rawOffset === childLen && typeof container.compareDocumentPosition === 'function') {
+            let lo = 0
+            let hi = nodes.length
+            while (lo < hi) {
+                const mid = (lo + hi) >>> 1
+                const pos = container.compareDocumentPosition(nodes[mid])
+                if ((pos & 2 /* DOCUMENT_POSITION_PRECEDING */) || (pos & 16 /* DOCUMENT_POSITION_CONTAINED_BY */)) lo = mid + 1
+                else hi = mid
+            }
+            collapsedLen = lo < nodes.length ? baseLen[lo] : endLen
+        }
     }
-    const text = normalizedSectionText(doc)
-    const collapsed = prefix.toString().replace(/[\t\n\f\r ]+/g, ' ').replace(/^ /, '')
-    const textOffset = Math.max(0, Math.min(text.length, collapsed.length))
+
+    if (collapsedLen === null) {
+        const prefix = doc.createRange()
+        prefix.selectNodeContents(root)
+        try {
+            prefix.setEnd(container, rawOffset)
+        } catch {
+            return null
+        }
+        collapsedLen = prefix.toString().replace(/[\t\n\f\r ]+/g, ' ').replace(/^ /, '').length
+    }
+
+    const text = index.text
+    const textOffset = Math.max(0, Math.min(text.length, collapsedLen))
     return {
         textOffset,
         textQuote: text.slice(textOffset, textOffset + 96),
