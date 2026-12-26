@@ -1,0 +1,1195 @@
+.ui-asset-block {
+  padding: 12px 0;
+}
+
+.ui-asset-block-meta strong {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ui-asset-block-meta .muted {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.ui-asset-block-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 320px) auto;
+  justify-content: start;
+  gap: 16px 24px;
+  align-items: start;
+  margin-top: 10px;
+}
+
+.ui-asset-block-preview {
+  min-height: 132px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.ui-asset-block-preview .muted {
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.ui-asset-block-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  width: min(100%, 220px);
+  align-items: stretch;
+  justify-self: start;
+}
+
+.ui-asset-block-buttons {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
+.ui-asset-pick-btn {
+  cursor: pointer;
+  flex-shrink: 0;
+  width: 100%;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.ui-asset-remove-form {
+  display: flex;
+  margin: 0;
+  flex-shrink: 0;
+  width: 100%;
+}
+
+.ui-asset-remove-form button {
+  width: 100%;
+  justify-content: center;
+}
+
+.ui-asset-remove-form[hidden] {
+  display: none;
+}
+
+.ui-asset-block-status {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  min-height: 2.8em;
+  max-width: 36em;
+}
+
+.ui-asset-block-extra {
+  margin-top: 2px;
+}
+
+.ui-asset-checkbox {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.ui-asset-checkbox input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+
+.ui-asset-preview {
+  display: block;
+  max-width: 180px;
+  max-height: 72px;
+  object-fit: contain;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--field-bg);
+  padding: 6px;
+}
+
+.ui-asset-preview--favicon {
+  max-width: 48px;
+  max-height: 48px;
+  padding: 4px;
+}
+
+.ui-asset-preview--bg {
+  max-width: 280px;
+  max-height: 120px;
+}
+
+@media (max-width: 720px) {
+  .ui-asset-block-row {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .ui-asset-block-preview {
+    min-height: 0;
+  }
+
+  .ui-asset-block-controls {
+    width: 100%;
+    justify-self: stretch;
+  }
+}
+
+.ui-glass-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.ui-glass-theme-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel-soft-bg);
+}
+
+.ui-glass-theme-card-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+
+.ui-glass-preview {
+  min-height: 72px;
+  border-radius: var(--radius);
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 500;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.ui-glass-preview-main {
+  font-weight: 600;
+}
+
+.ui-glass-preview-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ui-glass-preview-accent {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 12px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--preview-accent, var(--accent));
+  color: var(--preview-accent, var(--accent));
+  background: color-mix(in srgb, var(--preview-accent, var(--accent)) 14%, transparent);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.ui-color-rows {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ui-color-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.ui-color-row-label {
+  font-size: 0.8125rem;
+  color: var(--text);
+  min-width: 0;
+}
+
+.ui-color-row-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-color-row-value input[type="color"] {
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ui-color-row-value input[type="color"]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ui-color-row-value code {
+  font-size: 0.75rem;
+  color: var(--muted);
+  min-width: 4.6em;
+}
+
+.ui-color-row-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ui-contrast-badge {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #2f7d46;
+  background: rgba(47, 125, 70, 0.14);
+  white-space: nowrap;
+}
+
+html:not([data-theme="light"]) .ui-contrast-badge {
+  color: #7fd197;
+  background: rgba(127, 209, 151, 0.12);
+}
+
+.ui-contrast-badge.is-low {
+  color: #b53848;
+  background: rgba(181, 56, 72, 0.14);
+}
+
+html:not([data-theme="light"]) .ui-contrast-badge.is-low {
+  color: #f08a96;
+  background: rgba(240, 138, 150, 0.14);
+}
+
+/* ── Admin → Appearance (theme list + editor) ── */
+
+.ui-theme-set-schedule,
+.ui-theme-set-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.ui-theme-set-schedule {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.ui-theme-set-modes {
+  display: grid;
+  gap: 8px;
+}
+
+.ui-theme-set-rotate-only {
+  display: grid;
+  gap: 10px;
+}
+
+/* Fields of the other mode follow the chosen radio (without :has support everything stays visible). */
+.ui-set-options > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 4px;
+}
+
+.ui-set-options[open] > summary {
+  margin-bottom: 10px;
+}
+
+.ui-theme-set-schedule:has(input[name="mode"]:not([value="calendar"]):checked) .ui-theme-set-calendar-only,
+.ui-theme-set-schedule:has(input[name="mode"]:not([value="rotate"]):checked) .ui-theme-set-rotate-only {
+  display: none;
+}
+
+.ui-theme-set-every {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.ui-theme-set-every input[type="number"] {
+  width: 6em;
+}
+
+.ui-theme-set-every select {
+  width: auto;
+}
+
+/* ── Theme editor head: which set the tabs below edit ── */
+.ui-theme-editor-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 22px;
+}
+
+.ui-theme-editor-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+
+.ui-theme-editor-meta .admin-field-hint {
+  flex-basis: 100%;
+}
+
+.ui-theme-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.ui-theme-editor-actions form {
+  margin: 0;
+}
+
+.ui-theme-editor-status {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  font-size: 0.9em;
+}
+
+.ui-theme-editor-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.ui-theme-editor-scope {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--panel-soft-bg, transparent);
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.ui-theme-editor-props {
+  margin-top: 12px;
+}
+
+.ui-theme-editor-props > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 4px;
+}
+
+.ui-theme-editor-props[open] > summary {
+  margin-bottom: 10px;
+}
+
+/* Two pages: the theme list (site content + cards + schedule) and the editor of one theme. */
+.admin-page-intro {
+  max-width: 72ch;
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+
+.admin-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 0.9em;
+  text-decoration: none;
+}
+
+.admin-back-link:hover,
+.admin-back-link:focus-visible {
+  color: var(--text);
+}
+
+.ui-theme-cards-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.ui-theme-cards-head form {
+  margin: 0;
+}
+
+.ui-site-settings-form .admin-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-scope-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--panel-soft-bg, color-mix(in srgb, var(--accent) 10%, transparent));
+  color: var(--muted);
+  font-size: 0.78em;
+  font-weight: 600;
+  text-transform: none;
+}
+
+/* ── Theme cards: a look preview, status and actions per set ── */
+.ui-theme-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 14px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ui-theme-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 12px);
+  background: var(--surface, var(--bg-solid, var(--bg)));
+}
+
+.ui-theme-card.is-active {
+  border-color: var(--accent);
+}
+
+.ui-theme-card.is-main {
+  border-style: dashed;
+}
+
+.ui-theme-card-preview {
+  position: relative;
+  height: 118px;
+  overflow: hidden;
+  background: var(--card-dark, #1a1612);
+}
+
+.ui-theme-card-preview::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--card-bg, none);
+  background-size: cover;
+  background-position: center;
+  opacity: 0.5;
+}
+
+.ui-theme-card-preview-head {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 34%;
+  background-color: color-mix(in srgb, var(--card-accent, #c4a35a) 26%, var(--card-dark, #1a1612));
+  background-image: var(--card-header, none);
+  background-size: cover;
+  background-position: center;
+}
+
+.ui-theme-card-preview-panel {
+  position: absolute;
+  inset: 48% 8% 10% 42%;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--card-light, #fff9f0) 86%, transparent);
+}
+
+.ui-theme-card-preview-cover {
+  position: absolute;
+  left: 16%;
+  top: 46%;
+  width: 22%;
+  aspect-ratio: 2 / 3;
+  border-radius: 3px;
+  background: linear-gradient(155deg, var(--card-accent, #c4a35a), color-mix(in srgb, var(--card-accent, #c4a35a) 35%, var(--card-dark, #1a1612)));
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
+}
+
+.ui-theme-card-body {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.ui-theme-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.ui-theme-card-meta {
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.ui-theme-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.ui-theme-card-actions form {
+  margin: 0;
+}
+
+.ui-theme-card-actions--muted .button {
+  padding-block: 3px;
+}
+
+.ui-theme-set-badge--edit {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+}
+
+
+.ui-theme-set-schedule .admin-field-hint {
+  display: block;
+}
+
+.ui-theme-set-upcoming {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.ui-theme-set-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: var(--font-size-sm, 0.85rem);
+  font-weight: 600;
+}
+
+/* «Panels are quite transparent» note under a theme color card: its own block, set off from the hint. */
+.ui-glass-contrast-warning:not([hidden]) {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--panel-soft-bg, transparent);
+  color: var(--text);
+}
+
+@media (max-width: 520px) {
+  .ui-color-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+  }
+  .ui-color-row-label {
+    grid-column: 1 / -1;
+  }
+}
+
+.ui-glass-preview-meta {
+  display: flex;
+  gap: 12px;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.ui-color-field label {
+  display: block;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin-bottom: 6px;
+}
+
+.ui-color-field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ui-color-field-row input[type="color"] {
+  width: 56px;
+  height: 40px;
+  min-width: 56px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--field-bg);
+  cursor: pointer;
+}
+
+.ui-color-field-row code {
+  font-family: ui-monospace, 'Cascadia Code', 'Consolas', monospace;
+  font-size: 0.8125rem;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+
+.ui-glass-auto-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.ui-glass-auto-label input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+
+.ui-font-preview {
+  display: flex;
+  align-items: center;
+  min-height: 72px;
+  padding: var(--space-md, 14px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel-soft-bg);
+  font-size: var(--font-size-lg, 1rem);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.admin-typography-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ui-font-upload-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-font-upload-btn {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.ui-font-upload-preview {
+  display: flex;
+  align-items: center;
+  min-height: 0;
+}
+
+.ui-font-upload-preview .ui-font-preview {
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 12px;
+}
+
+.ui-font-upload-preview>.muted {
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.ui-font-upload-toolbar+.ui-font-upload-preview {
+  margin-top: 2px;
+}
+
+.ui-font-upload-toolbar~.ui-asset-block-status {
+  min-height: 0;
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .ui-glass-theme-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+html[data-ui-typography="1"] .shell .admin-card {
+  padding: var(--space-md) var(--space-lg);
+}
+
+html[data-ui-typography="1"] .shell .admin-card.admin-card-collapsible {
+  padding: 0;
+}
+
+html[data-ui-typography="1"] .shell .admin-card-collapsible > summary .admin-card-title,
+html[data-ui-typography="1"] .shell .admin-card-collapsible > summary .admin-card-subtitle {
+  margin-bottom: 0;
+}
+
+html[data-ui-typography="1"] .shell .admin-card-title {
+  margin-bottom: var(--space-sm);
+  gap: var(--space-xs);
+}
+
+html[data-ui-typography="1"] .shell .admin-card-subtitle {
+  margin-bottom: var(--space-md);
+}
+
+html[data-ui-typography="1"] .admin-appearance-layout {
+  gap: var(--space-lg);
+}
+
+html[data-ui-typography="1"] .shell .admin-form-grid {
+  gap: var(--space-md);
+}
+
+
+/* ?? ???????? ??????????: ?????? ????? ?????? ?? */
+.admin-appearance-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.admin-appearance-layout>.admin-card {
+  margin: 0;
+}
+
+.ui-shape-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.ui-shape-preview-label {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.ui-shape-preview-chip {
+  width: 72px;
+  height: 34px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--ui-glass-panel-bg, var(--surface));
+  box-shadow: var(--shadow-md);
+}
+
+.ui-shape-preview-chip--soft {
+  width: 54px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Live preview status bar */
+.admin-appearance-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--text);
+  font-size: 0.8125rem;
+  box-shadow: var(--shadow-sm);
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+}
+
+.admin-appearance-preview-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent);
+  animation: ui-preview-pulse 1.8s ease-out infinite;
+  flex: none;
+}
+
+@keyframes ui-preview-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+
+  100% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-appearance-preview-dot {
+    animation: none;
+  }
+}
+
+/* Theme presets */
+.ui-preset-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 10px;
+  margin: 4px 0 8px;
+}
+
+.ui-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px;
+  min-height: 64px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  background: var(--button-bg);
+  color: var(--text);
+  font-size: 0.8125rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.05s ease;
+}
+
+.ui-preset-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: var(--button-bg-hover);
+}
+
+.ui-preset-btn:active {
+  transform: translateY(1px);
+}
+
+.ui-preset-btn.is-active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.ui-preset-swatch {
+  position: relative;
+  width: 100%;
+  height: 28px;
+  border-radius: 6px;
+  flex: none;
+  background: linear-gradient(90deg, var(--preset-dark, #222) 0 50%, var(--preset-light, #eee) 50% 100%);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+/* Accent dot of each mode on its own half. */
+.ui-preset-swatch::before,
+.ui-preset-swatch::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 50%;
+}
+
+.ui-preset-swatch::before {
+  left: calc(25% - 5px);
+  background: var(--preset-accent-dark, #c4a35a);
+}
+
+.ui-preset-swatch::after {
+  left: calc(75% - 5px);
+  background: var(--preset-accent-light, #8a6230);
+}
+
+.ui-preset-custom {
+  align-self: center;
+  justify-self: start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px dashed var(--accent);
+  color: var(--accent-text, var(--accent));
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.ui-preset-name {
+  font-size: 0.75rem;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.ui-color-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ui-accent-auto-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+
+/* ????? ???????? ? ??????? ?????? ? ?????? ???????????? ?? ???? ??????? */
+.ui-color-field input[type="color"]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.admin-card-reset {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.admin-card-reset--inline {
+  margin-top: 10px;
+  padding-top: 0;
+  border-top: 0;
+  justify-content: flex-start;
+}
+
+/* ?????? ??? ?????????? ????? ???????? ?????????? */
+.admin-appearance-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px 12px;
+  margin-top: 2px;
+  padding: 14px 0;
+  background: linear-gradient(to top, var(--shell-bg) 60%, transparent);
+}
+
+.ui-theme-editor .admin-field-hint {
+  flex-basis: 100%;
+}
+
+.admin-appearance-save-target {
+  color: var(--muted);
+  font-size: 0.92em;
+}
+
+.admin-appearance-save-btn {
+  font-size: 0.9375rem;
+  padding: 11px 32px;
+}
+
+.admin-appearance-save-btn.button-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.admin-appearance-save-btn.button-primary:hover {
+  background: var(--btn-primary-hover);
+  border-color: var(--btn-primary-hover);
+  color: #fffdf8;
+}
+
+@media (max-width: 720px) {
+  .admin-appearance-save-btn {
+    width: auto;
+    max-width: 100%;
+    padding: 9px 18px;
+  }
+}
+
+/* ── Admin layout: заголовок страницы, группы сайдбара, вкладки, ритм карточек ── */
+.topbar-page-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+
+/* Карточки админки без инлайновых отступов не должны слипаться. */
+.admin-card + .admin-card,
+.admin-tab-panel > .admin-card + .admin-card {
+  margin-top: 16px;
+}
+
+.admin-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 16px;
+}
+
+.admin-tab {
+  font-size: 0.8125rem;
+}
+
+.admin-tab.is-active {
+  background-color: color-mix(in srgb, var(--accent) 14%, var(--button-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--text);
+}
+
+.admin-tab-panel[hidden] {
+  display: none;
+}
+
+/* Одноколоночные формы (Access, SSO, Mail, Delivery, Site settings) не растягиваем на всю ширину. */
+.admin-card--form {
+  max-width: 880px;
+}
+
+.admin-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.admin-card-head > :first-child {
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .topbar-page-title {
+    font-size: 0.9375rem;
+  }
+}
+
+.admin-action-item--stack {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* Admin → Контент: чипы форматов, подразделы, фильтр списков */
+.admin-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-chip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button, 999px);
+  background: var(--field-bg);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.18s, border-color 0.18s, color 0.18s;
+}
+
+.admin-chip-toggle input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.admin-chip-toggle:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--field-bg));
+  color: var(--text);
+}
+
+.admin-subsection + .admin-subsection {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.admin-subsection-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.admin-list-filter {
+  margin-left: auto;
+  width: 200px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.acg-table tr.is-filtered-out {
+  display: none !important;
+}
+
+.acg.is-filtered-out {
+  display: none;
+}
+
+/* Admin → Оформление: вкладки внутри общего flex-контейнера */
+.admin-appearance-layout .admin-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.admin-appearance-layout .admin-tab-panel[hidden] {
+  display: none;
+}
+
+.admin-appearance-layout .admin-tab-panel > .admin-card {
+  margin: 0;
+}
+
+html[data-ui-typography="1"] .admin-appearance-layout .admin-tab-panel {
+  gap: var(--space-lg);
+}
+
+.admin-appearance-layout > .admin-tabs {
+  margin: 0;
+}
+
+/* Admin → Effects: the seasonal decoration checkboxes in a row */
+.ui-decor-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 6px 0 4px;
+}

@@ -20,6 +20,20 @@ test('src/styles/*.css partials reassemble cleanly to public/styles.css', () => 
   assert.equal(assembled, publicCss, 'Run `node scripts/build-assets.js` after editing src/styles/*.css');
 });
 
+test('src/styles/admin/*.css partials reassemble cleanly to public/admin.css', () => {
+  const partialsDir = path.join(root, 'src', 'styles', 'admin');
+  const files = fs.readdirSync(partialsDir)
+    .filter((name) => name.endsWith('.css'))
+    .sort();
+  assert.ok(files.length >= 2, 'expected multiple admin CSS partials');
+  const publicCss = fs.readFileSync(path.join(root, 'public', 'admin.css'), 'utf8');
+  const eol = publicCss.includes('\r\n') ? '\r\n' : '\n';
+  const assembled = files
+    .map((name) => fs.readFileSync(path.join(partialsDir, name), 'utf8').replace(/\r?\n/g, eol))
+    .join(eol);
+  assert.equal(assembled, publicCss, 'Run `node scripts/build-assets.js` after editing src/styles/admin/*.css');
+});
+
 test('src/client/*.js partials reassemble cleanly to public/app.js', () => {
   const partialsDir = path.join(root, 'src', 'client');
   const files = fs.readdirSync(partialsDir)
@@ -32,6 +46,20 @@ test('src/client/*.js partials reassemble cleanly to public/app.js', () => {
     .map((name) => fs.readFileSync(path.join(partialsDir, name), 'utf8').replace(/\r?\n/g, eol))
     .join(eol);
   assert.equal(assembled, publicJs, 'Run `node scripts/build-assets.js` after editing src/client/*.js');
+});
+
+test('src/client/admin/*.js partials reassemble cleanly to public/admin.js', () => {
+  const partialsDir = path.join(root, 'src', 'client', 'admin');
+  const files = fs.readdirSync(partialsDir)
+    .filter((name) => name.endsWith('.js'))
+    .sort();
+  assert.ok(files.length >= 2, 'expected multiple admin client JS partials');
+  const publicJs = fs.readFileSync(path.join(root, 'public', 'admin.js'), 'utf8');
+  const eol = publicJs.includes('\r\n') ? '\r\n' : '\n';
+  const assembled = files
+    .map((name) => fs.readFileSync(path.join(partialsDir, name), 'utf8').replace(/\r?\n/g, eol))
+    .join(eol);
+  assert.equal(assembled, publicJs, 'Run `node scripts/build-assets.js` after editing src/client/admin/*.js');
 });
 
 test('src/reader/*.js partials reassemble cleanly to public/reader.js', () => {

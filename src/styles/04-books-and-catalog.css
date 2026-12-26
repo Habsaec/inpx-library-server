@@ -1934,7 +1934,7 @@ button.download-format-link {
   pointer-events: auto;
 }
 
-body:has(.bottom-nav) .batch-fab {
+body.has-bottom-nav .batch-fab {
   bottom: calc(66px + env(safe-area-inset-bottom, 0px));
 }
 

@@ -7,7 +7,7 @@ import { getUiCustomization, getThemeCssVars, coverFallbackToCssVars, manuscript
 import { APP_DOWNLOAD_URL, appDownloadQrSvg } from '../../app-download-qr.js';
 import { currentThemeSetPreview } from '../../services/theme-sets.js';
 import { csrfTokenForSession } from '../../services/session.js';
-import { escapeHtml, csrfHiddenField, renderAlert, renderIndexStatus, renderAdminIndexControls, siteTitleForDisplay, canDownloadInUi, canReadInUi, guestSamplesOnly, coverFallbackPair, getPackageVersion, STATIC_ASSET_VERSION, APP_ASSET_FILE, CSS_ASSET_FILE, DECOR_ASSET_FILE } from './helpers.js';
+import { escapeHtml, csrfHiddenField, renderAlert, renderIndexStatus, renderAdminIndexControls, siteTitleForDisplay, canDownloadInUi, canReadInUi, guestSamplesOnly, coverFallbackPair, getPackageVersion, STATIC_ASSET_VERSION, APP_ASSET_FILE, CSS_ASSET_FILE, ADMIN_JS_ASSET_FILE, ADMIN_CSS_ASSET_FILE, DECOR_ASSET_FILE } from './helpers.js';
 import { renderBreadcrumbs, renderSidebarNavigation, renderTopbarSearch, renderChromeAccountTools, renderLangToggle } from './controls.js';
 import { resolveHelpSectionForPath } from '../../help/admin-help-schema.js';
 
@@ -387,10 +387,11 @@ function renderSiteHeaderBanner(ui) {
   if (light === dark) {
     const img = `<img src="${escapeHtml(light)}" alt="" loading="eager" decoding="async" fetchpriority="high">`;
     /* Bundled banner ships responsive WebP and an optimized PNG fallback; uploaded headers are WebP already. */
-    const picture = ui.headerBundledSrcset && light === ui.headerUrl
+    const hasPicture = Boolean(ui.headerBundledSrcset && light === ui.headerUrl);
+    const picture = hasPicture
       ? `<picture><source srcset="${escapeHtml(ui.headerBundledSrcset)}" sizes="(min-width: 1000px) 1240px, 100vw" type="image/webp">${img}</picture>`
       : img;
-    return `<div class="site-header-banner" aria-hidden="true">${picture}</div>`;
+    return `<div class="site-header-banner${hasPicture ? ' site-header-banner--picture' : ''}" aria-hidden="true">${picture}</div>`;
   }
   const images = [[light, 'light'], [dark, 'dark']].filter(([url]) => url).map(([url, theme]) =>
     `<img src="${escapeHtml(url)}" data-header-theme="${theme}" alt="" loading="eager" decoding="async" fetchpriority="high">`).join('');
@@ -444,6 +445,9 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   const adminHelpButton = adminHelpSection
     ? `<a class="topbar-help-btn" href="/admin/help?section=${encodeURIComponent(adminHelpSection)}" target="_blank" rel="noopener noreferrer" title="${adminHelpTitle}" aria-label="${adminHelpTitle}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.5a2.7 2.7 0 0 1 5.2 1c0 1.8-2.6 2.2-2.6 3.7"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg></a>`
     : '';
+  const bodyClasses = ['has-shell'];
+  if (!isAdmin) bodyClasses.push('has-bottom-nav');
+  if (/\b(?:catalog-page-intro|book-detail-shell)\b/.test(String(content || ''))) bodyClasses.push('has-compact-header');
   return `<!doctype html>
 <html lang="${htmlLang}"${uiHtmlRootAttrs(pageUi)}>
 <head>
@@ -459,6 +463,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   ${renderWebFontLinks(pageUi)}
   ${renderUiFontFaceStyle(pageUi)}
   <link rel="stylesheet" href="/${CSS_ASSET_FILE}?v=${STATIC_ASSET_VERSION}">
+  ${isAdmin ? `<link rel="stylesheet" href="/${ADMIN_CSS_ASSET_FILE}?v=${STATIC_ASSET_VERSION}">` : ''}
   ${renderUiCustomizationStyle(pageUi)}
   <style>
     .spinner{display:block;width:36px;height:36px;border:4px solid rgba(255,255,255,.15);border-top-color:var(--accent-hover,#a1671b);border-radius:50%;animation:spin .7s linear infinite;}
@@ -469,7 +474,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
     @keyframes nav-grow{0%{width:0}15%{width:35%}40%{width:65%}65%{width:82%}100%{width:97%}}
   </style>
 </head>
-<body data-download-allowed="${canDownloadInUi(user) ? '1' : '0'}" data-read-allowed="${canReadInUi(user) ? '1' : '0'}" data-samples-only="${guestSamplesOnly(user) ? '1' : '0'}" data-batch-zip-max="${BATCH_ZIP_MAX}">
+<body class="${bodyClasses.join(' ')}" data-download-allowed="${canDownloadInUi(user) ? '1' : '0'}" data-read-allowed="${canReadInUi(user) ? '1' : '0'}" data-samples-only="${guestSamplesOnly(user) ? '1' : '0'}" data-batch-zip-max="${BATCH_ZIP_MAX}">
 <div class="ui-decor" aria-hidden="true"></div>
   <div class="nav-progress" id="nav-progress"></div>
   <script${cspNonceAttr()}>!function(){var b=document.getElementById('nav-progress');if(!b)return;function done(){b.classList.remove('active')}done();window.addEventListener('pageshow',done);window.addEventListener('popstate',done);document.addEventListener('click',function(e){var a=e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href');if(!h||h.charAt(0)==='#'||a.target==='_blank'||e.ctrlKey||e.metaKey||e.shiftKey)return;b.classList.add('active')});document.addEventListener('submit',function(){b.classList.add('active')})}()</script>
@@ -516,6 +521,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   <button class="scroll-to-top" type="button" data-scroll-top aria-label="${escapeHtml(t('scrollTop'))}">↑</button>
   <script src="/book-ref.js?v=${STATIC_ASSET_VERSION}" defer></script>
   <script src="/${APP_ASSET_FILE}?v=${STATIC_ASSET_VERSION}" defer></script>
+  ${isAdmin ? `<script src="/${ADMIN_JS_ASSET_FILE}?v=${STATIC_ASSET_VERSION}" defer></script>` : ''}
   ${pageUi.decor || isAdmin ? `<script src="/${DECOR_ASSET_FILE}?v=${STATIC_ASSET_VERSION}" defer></script>` : ''}
   <script${cspNonceAttr()}>
     if ('serviceWorker' in navigator) {
@@ -660,7 +666,7 @@ export function renderLoginScreen({
         var cols = Math.max(1, parseInt(style.columnCount, 10) || 1);
         var lines = Math.ceil(el.clientHeight / lineHeight) + 2;
         var chars = Math.max(16, Math.floor((el.clientWidth / cols) / (fontSize * 0.42)));
-        var copies = Math.min(40, Math.max(1, Math.ceil((lines * chars * cols) / text.length)));
+        var copies = Math.min(16, Math.max(1, Math.ceil((lines * chars * cols) / text.length)));
         el.textContent = copies === 1 ? text : new Array(copies).fill(text).join(' ');
       };
       requestAnimationFrame(paint);

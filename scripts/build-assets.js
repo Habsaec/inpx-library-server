@@ -9,7 +9,9 @@ const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
 const publicDir = path.join(projectRoot, 'public');
 const stylesPartialsDir = path.join(projectRoot, 'src', 'styles');
+const adminStylesPartialsDir = path.join(projectRoot, 'src', 'styles', 'admin');
 const clientPartialsDir = path.join(projectRoot, 'src', 'client');
+const adminClientPartialsDir = path.join(projectRoot, 'src', 'client', 'admin');
 const readerPartialsDir = path.join(projectRoot, 'src', 'reader');
 
 const args = new Set(process.argv.slice(2));
@@ -62,6 +64,29 @@ function assembleStylesCss() {
   return false;
 }
 
+function getAdminStylePartials() {
+  if (!existsSync(adminStylesPartialsDir)) return [];
+  return readdirSync(adminStylesPartialsDir)
+    .filter((name) => name.endsWith('.css'))
+    .sort()
+    .map((name) => path.join(adminStylesPartialsDir, name));
+}
+
+function assembleAdminCss() {
+  const partials = getAdminStylePartials();
+  if (!partials.length) return false;
+  const adminOut = path.join(publicDir, 'admin.css');
+  const existing = existsSync(adminOut) ? readFileSync(adminOut, 'utf8') : '';
+  const eol = existing.includes('\r\n') ? '\r\n' : '\n';
+  const assembled = partials.map((file) => normalizeEol(readFileSync(file, 'utf8'), eol)).join(eol);
+  if (assembled !== existing) {
+    writeFileSync(adminOut, assembled, 'utf8');
+    console.log(`[assets] assembled public/admin.css from ${partials.length} partials in src/styles/admin/`);
+    return true;
+  }
+  return false;
+}
+
 function getClientPartials() {
   if (!existsSync(clientPartialsDir)) return [];
   return readdirSync(clientPartialsDir)
@@ -80,6 +105,29 @@ function assembleAppJs() {
   if (assembled !== existing) {
     writeFileSync(appOut, assembled, 'utf8');
     console.log(`[assets] assembled public/app.js from ${partials.length} partials in src/client/`);
+    return true;
+  }
+  return false;
+}
+
+function getAdminClientPartials() {
+  if (!existsSync(adminClientPartialsDir)) return [];
+  return readdirSync(adminClientPartialsDir)
+    .filter((name) => name.endsWith('.js'))
+    .sort()
+    .map((name) => path.join(adminClientPartialsDir, name));
+}
+
+function assembleAdminJs() {
+  const partials = getAdminClientPartials();
+  if (!partials.length) return false;
+  const adminOut = path.join(publicDir, 'admin.js');
+  const existing = existsSync(adminOut) ? readFileSync(adminOut, 'utf8') : '';
+  const eol = existing.includes('\r\n') ? '\r\n' : '\n';
+  const assembled = partials.map((file) => normalizeEol(readFileSync(file, 'utf8'), eol)).join(eol);
+  if (assembled !== existing) {
+    writeFileSync(adminOut, assembled, 'utf8');
+    console.log(`[assets] assembled public/admin.js from ${partials.length} partials in src/client/admin/`);
     return true;
   }
   return false;
@@ -122,6 +170,8 @@ function isSwFresh() {
   const inputs = [
     path.join(publicDir, 'app.js'),
     path.join(publicDir, 'styles.css'),
+    path.join(publicDir, 'admin.js'),
+    path.join(publicDir, 'admin.css'),
     path.join(publicDir, 'decor.js'),
     path.join(publicDir, 'reader.js'),
     path.join(publicDir, 'reader.css'),
@@ -135,12 +185,18 @@ function isSwFresh() {
 
 async function main() {
   const stylesPartials = getStylePartials();
+  const adminStylesPartials = getAdminStylePartials();
   const clientPartials = getClientPartials();
+  const adminClientPartials = getAdminClientPartials();
   const readerPartials = getReaderPartials();
   const stylesCssPath = path.join(publicDir, 'styles.css');
   const stylesMinCssPath = path.join(publicDir, 'styles.min.css');
+  const adminCssPath = path.join(publicDir, 'admin.css');
+  const adminMinCssPath = path.join(publicDir, 'admin.min.css');
   const appJsPath = path.join(publicDir, 'app.js');
   const appMinJsPath = path.join(publicDir, 'app.min.js');
+  const adminJsPath = path.join(publicDir, 'admin.js');
+  const adminMinJsPath = path.join(publicDir, 'admin.min.js');
   const decorJsPath = path.join(publicDir, 'decor.js');
   const decorMinJsPath = path.join(publicDir, 'decor.min.js');
   const readerJsPath = path.join(publicDir, 'reader.js');
@@ -151,23 +207,29 @@ async function main() {
   const liteMinCssPath = path.join(publicDir, 'lite.min.css');
   if (ifStale && !watch) {
     const freshStylePartials = stylesPartials.every((src) => isOutputFresh(src, stylesMinCssPath));
+    const freshAdminStylePartials = adminStylesPartials.every((src) => isOutputFresh(src, adminMinCssPath));
     const freshClientPartials = clientPartials.every((src) => isOutputFresh(src, appMinJsPath));
+    const freshAdminClientPartials = adminClientPartials.every((src) => isOutputFresh(src, adminMinJsPath));
     const freshReaderPartials = readerPartials.every((src) => isOutputFresh(src, readerMinJsPath));
     const freshJs = freshClientPartials && isOutputFresh(appJsPath, appMinJsPath);
+    const freshAdminJs = freshAdminClientPartials && isOutputFresh(adminJsPath, adminMinJsPath);
     const freshCss = freshStylePartials && isOutputFresh(stylesCssPath, stylesMinCssPath);
+    const freshAdminCss = freshAdminStylePartials && isOutputFresh(adminCssPath, adminMinCssPath);
     const freshDecor = isOutputFresh(decorJsPath, decorMinJsPath);
     const freshReaderJs = freshReaderPartials && isOutputFresh(readerJsPath, readerMinJsPath);
     const freshReaderCss = isOutputFresh(readerCssPath, readerMinCssPath);
     const freshLiteCss = isOutputFresh(liteCssPath, liteMinCssPath);
     const freshSw = isSwFresh();
-    if (freshJs && freshCss && freshDecor && freshReaderJs && freshReaderCss && freshLiteCss && freshSw) {
+    if (freshJs && freshAdminJs && freshCss && freshAdminCss && freshDecor && freshReaderJs && freshReaderCss && freshLiteCss && freshSw) {
       console.log('[assets] up-to-date, skipping rebuild');
       return;
     }
     console.log('[assets] source newer than bundle — rebuilding…');
   }
   assembleStylesCss();
+  assembleAdminCss();
   assembleAppJs();
+  assembleAdminJs();
   assembleReaderJs();
   let esbuild;
   try {
@@ -196,6 +258,18 @@ async function main() {
     {
       entryPoints: [path.join(publicDir, 'styles.css')],
       outfile: path.join(publicDir, 'styles.min.css'),
+      loader: { '.css': 'css' },
+      ...common
+    },
+    {
+      entryPoints: [path.join(publicDir, 'admin.js')],
+      outfile: path.join(publicDir, 'admin.min.js'),
+      loader: { '.js': 'js' },
+      ...common
+    },
+    {
+      entryPoints: [path.join(publicDir, 'admin.css')],
+      outfile: path.join(publicDir, 'admin.min.css'),
       loader: { '.css': 'css' },
       ...common
     },
@@ -234,12 +308,14 @@ async function main() {
       clearTimeout(pending);
       pending = setTimeout(() => {
         assembleStylesCss();
+        assembleAdminCss();
         assembleAppJs();
+        assembleAdminJs();
         assembleReaderJs();
       }, 120);
       pending.unref?.();
     };
-    for (const dir of [stylesPartialsDir, clientPartialsDir, readerPartialsDir]) {
+    for (const dir of [stylesPartialsDir, adminStylesPartialsDir, clientPartialsDir, adminClientPartialsDir, readerPartialsDir]) {
       try {
         watchDirectory(dir, reassemble).unref?.();
       } catch {
@@ -256,7 +332,7 @@ async function main() {
     if (!out) throw new Error(`esbuild produced no output for ${cfg.outfile}`);
     writeFileSync(cfg.outfile, out.contents);
   }));
-  console.log('[assets] built public/app.min.js, public/styles.min.css, public/decor.min.js, public/reader.min.js, public/reader.min.css and public/lite.min.css');
+  console.log('[assets] built public/app.min.js, public/styles.min.css, public/admin.min.js, public/admin.min.css, public/decor.min.js, public/reader.min.js, public/reader.min.css and public/lite.min.css');
 
   // Обновляем CACHE_NAME в sw.js хешем от собранного кода: и клиентского JS,
   // и reader.js (последний обслуживается как отдельный файл, не входит в
@@ -276,6 +352,8 @@ async function main() {
   const hashInputs = [
     readFileSync(path.join(publicDir, 'app.min.js'), 'utf8'),
     readFileSync(path.join(publicDir, 'styles.min.css'), 'utf8'),
+    readFileSync(path.join(publicDir, 'admin.min.js'), 'utf8'),
+    readFileSync(path.join(publicDir, 'admin.min.css'), 'utf8'),
     readFileSync(path.join(publicDir, 'decor.min.js'), 'utf8'),
     readFileSync(path.join(publicDir, 'reader.min.js'), 'utf8'),
     readFileSync(path.join(publicDir, 'reader.min.css'), 'utf8'),

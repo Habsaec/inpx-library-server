@@ -482,86 +482,6 @@ html[data-theme="light"] .alert-info {
   background: var(--panel-soft-bg);
 }
 
-.admin-dup-group {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  margin-bottom: 8px;
-}
-
-.admin-dup-group-summary {
-  padding: 10px 14px;
-  cursor: pointer;
-  font-size: 0.875rem;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  list-style: none;
-  border-radius: var(--radius-lg);
-}
-
-.admin-dup-group-summary::-webkit-details-marker {
-  display: none;
-}
-
-.admin-dup-group-summary::after {
-  content: '\25BE';
-  margin-left: auto;
-  color: var(--muted);
-  transform: rotate(-90deg);
-  transition: transform 0.18s ease;
-}
-
-.admin-dup-group[open]>.admin-dup-group-summary::after {
-  transform: rotate(0deg);
-}
-
-.admin-dup-group[open]>.admin-dup-group-summary {
-  border-bottom: 1px solid var(--border);
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.admin-dup-group-title {
-  min-width: 0;
-  overflow-wrap: break-word;
-  word-break: break-word;
-}
-
-.admin-dup-group-author {
-  min-width: 0;
-  overflow-wrap: break-word;
-}
-
-.admin-dup-table-wrap {
-  overflow-x: auto;
-  padding: 0 14px 14px;
-}
-
-.admin-dup-table td {
-  vertical-align: middle;
-}
-
-.admin-dup-set {
-  padding: 10px 0 0;
-}
-
-.admin-dup-set+.admin-dup-set {
-  border-top: 1px dashed var(--border);
-  margin-top: 10px;
-}
-
-.admin-dup-set-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-weight: 600;
-  font-size: 0.8125rem;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
 
 /* Inline button spinner */
 .btn-spinner {
@@ -750,33 +670,6 @@ html[data-theme="light"] .alert-info {
 
 .table-row .muted {
   opacity: 0.9;
-}
-
-[data-operations-field="serviceValidationOk"] {
-  letter-spacing: 0.02em;
-}
-
-/* ?? Light theme: remaining overrides for hardcoded dark-only values ?? */
-
-html[data-theme="light"] .topbar-admin {
-  border-bottom-color: rgba(97, 78, 55, 0.18);
-}
-
-html[data-theme="light"] .role-badge-admin {
-  color: #6b5530;
-  border-color: rgba(140, 110, 50, 0.2);
-  background: rgba(140, 110, 50, 0.08);
-}
-
-html[data-theme="light"] .role-badge-user {
-  color: #2f7a5d;
-  border-color: rgba(47, 122, 93, 0.2);
-  background: rgba(47, 122, 93, 0.08);
-}
-
-html[data-theme="light"] .table-row.event-error {
-  border-color: rgba(200, 77, 104, 0.25);
-  background: rgba(200, 77, 104, 0.05);
 }
 
 /* ?? Scroll to top ?? */
@@ -1058,11 +951,6 @@ html[data-theme="light"] .sidebar-overlay {
     min-height: 44px;
   }
 
-  .admin-sidebar-footer .sidebar-tools {
-    margin: 0 0 12px;
-    padding-top: 0;
-    border-top: none;
-  }
 
   .topbar .brand {
     display: block;
@@ -1237,10 +1125,6 @@ html[data-theme="light"] .sidebar-overlay {
     gap: 16px;
   }
 
-  .admin-form-grid,
-  .admin-form-grid--3 {
-    grid-template-columns: 1fr;
-  }
 
   .profile-list-item .profile-remove-btn,
   .profile-list-item .account-list-remove {
@@ -1562,24 +1446,6 @@ html[data-theme="light"] .sidebar-overlay {
     flex-shrink: 0;
   }
 
-  /* ?? Admin items in library context ?? */
-  .admin-action-item {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
-
-  .admin-action-item>.admin-actions-row,
-  .admin-action-item .admin-actions-row {
-    min-width: 0;
-    width: 100%;
-    justify-content: flex-start;
-  }
-
-  .admin-user-row-date {
-    margin-left: 0;
-    flex-basis: 100%;
-  }
 
   /* Shelves: keep «+ Создать» a button, not a full-width row. */
 
@@ -1629,7 +1495,7 @@ html[data-theme="light"] .sidebar-overlay {
     transform: translateY(calc(100% + 24px));
   }
 
-  body:has(.bottom-nav) .batch-fab {
+  body.has-bottom-nav .batch-fab {
     bottom: calc(66px + env(safe-area-inset-bottom, 0px));
   }
 

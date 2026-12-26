@@ -58,6 +58,10 @@ const APP_MIN_PATH = path.join(config.publicDir, 'app.min.js');
 const CSS_MIN_PATH = path.join(config.publicDir, 'styles.min.css');
 const APP_SRC_PATH = path.join(config.publicDir, 'app.js');
 const CSS_SRC_PATH = path.join(config.publicDir, 'styles.css');
+const ADMIN_JS_PATH = path.join(config.publicDir, 'admin.js');
+const ADMIN_MIN_JS_PATH = path.join(config.publicDir, 'admin.min.js');
+const ADMIN_CSS_PATH = path.join(config.publicDir, 'admin.css');
+const ADMIN_MIN_CSS_PATH = path.join(config.publicDir, 'admin.min.css');
 const LITE_CSS_PATH = path.join(config.publicDir, 'lite.css');
 const LITE_MIN_CSS_PATH = path.join(config.publicDir, 'lite.min.css');
 const READER_JS_PATH = path.join(config.publicDir, 'reader.js');
@@ -120,6 +124,10 @@ if (_isProdEnv && _hasMinifiedFiles && !_minifiedFresh) {
 
 export const APP_ASSET_FILE = USE_MINIFIED_ASSETS ? 'app.min.js' : 'app.js';
 export const CSS_ASSET_FILE = USE_MINIFIED_ASSETS ? 'styles.min.css' : 'styles.css';
+const _adminJsMinFresh = fs.existsSync(ADMIN_MIN_JS_PATH) && isMinifiedFresh(ADMIN_MIN_JS_PATH, ADMIN_JS_PATH);
+export const ADMIN_JS_ASSET_FILE = _isProdEnv && _adminJsMinFresh ? 'admin.min.js' : 'admin.js';
+const _adminCssMinFresh = fs.existsSync(ADMIN_MIN_CSS_PATH) && isMinifiedFresh(ADMIN_MIN_CSS_PATH, ADMIN_CSS_PATH);
+export const ADMIN_CSS_ASSET_FILE = _isProdEnv && _adminCssMinFresh ? 'admin.min.css' : 'admin.css';
 const _decorMinFresh = fs.existsSync(DECOR_MIN_PATH) && isMinifiedFresh(DECOR_MIN_PATH, DECOR_PATH);
 export const DECOR_ASSET_FILE = _isProdEnv && _decorMinFresh ? 'decor.min.js' : 'decor.js';
 const _readerJsMinFresh = fs.existsSync(READER_MIN_JS_PATH) && isMinifiedFresh(READER_MIN_JS_PATH, READER_JS_PATH);
@@ -154,14 +162,16 @@ function listFontCssAssetPaths() {
 function computeStaticAssetVersion() {
   const readerShared = listReaderSharedAssetPaths();
   const fontCss = listFontCssAssetPaths();
+  const adminJsPath = ADMIN_JS_ASSET_FILE === 'admin.min.js' ? ADMIN_MIN_JS_PATH : ADMIN_JS_PATH;
+  const adminCssPath = ADMIN_CSS_ASSET_FILE === 'admin.min.css' ? ADMIN_MIN_CSS_PATH : ADMIN_CSS_PATH;
   const decorPath = DECOR_ASSET_FILE === 'decor.min.js' ? DECOR_MIN_PATH : DECOR_PATH;
   const readerJsPath = READER_JS_ASSET_FILE === 'reader.min.js' ? READER_MIN_JS_PATH : READER_JS_PATH;
   const readerCssPath = READER_CSS_ASSET_FILE === 'reader.min.css' ? READER_MIN_CSS_PATH : READER_CSS_PATH;
   const liteCssPath = LITE_CSS_ASSET_FILE === 'lite.min.css' ? LITE_MIN_CSS_PATH : LITE_CSS_PATH;
   const files = USE_MINIFIED_ASSETS
-    ? [APP_MIN_PATH, CSS_MIN_PATH, liteCssPath, readerJsPath, READER_SHORTCUTS_PATH, readerCssPath, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, decorPath,
+    ? [APP_MIN_PATH, CSS_MIN_PATH, adminJsPath, adminCssPath, liteCssPath, readerJsPath, READER_SHORTCUTS_PATH, readerCssPath, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, decorPath,
       ...fontCss, ...readerShared, FOLIATE_PROGRESS_PATH, FOLIATE_VIEW_PATH, FOLIATE_FB2_PATH, FOLIATE_FB2_SECTIONS_PATH]
-    : [APP_SRC_PATH, CSS_SRC_PATH, LITE_CSS_PATH, READER_JS_PATH, READER_SHORTCUTS_PATH, READER_CSS_PATH, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, DECOR_PATH,
+    : [APP_SRC_PATH, CSS_SRC_PATH, ADMIN_JS_PATH, ADMIN_CSS_PATH, LITE_CSS_PATH, READER_JS_PATH, READER_SHORTCUTS_PATH, READER_CSS_PATH, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, DECOR_PATH,
       ...fontCss, ...readerShared, FOLIATE_PROGRESS_PATH, FOLIATE_VIEW_PATH, FOLIATE_FB2_PATH, FOLIATE_FB2_SECTIONS_PATH];
   const hash = crypto.createHash('md5');
   for (const p of files) {

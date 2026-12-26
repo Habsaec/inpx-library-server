@@ -34,6 +34,8 @@ skills-lock.json
 scripts/deepseek-headless.yml
 
 # Built minified frontend bundles (rebuilt by `npm run build:assets` / prestart / Docker)
+public/admin.min.css
+public/admin.min.js
 public/app.min.js
 public/decor.min.js
 public/lite.min.css

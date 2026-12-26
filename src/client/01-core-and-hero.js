@@ -198,7 +198,7 @@ function revealHomeBlock(el) {
   });
 }
 
-/* Faint Pochaevsk wash of the Tale, repeated until it nearly fills the page. */
+/* Faint Pochaevsk wash of the Tale, repeated to fill the bounded top fade area. */
 function fillManuscript(el) {
   const passage = el.dataset.passage || '';
   if (!passage || el.clientHeight < 8 || el.clientWidth < 8) return;
@@ -208,7 +208,7 @@ function fillManuscript(el) {
   const cols = Math.max(1, parseInt(style.columnCount, 10) || 1);
   const lines = Math.ceil(el.clientHeight / lineHeight) + 2;
   const charsPerLine = Math.max(16, Math.floor((el.clientWidth / cols) / (fontSize * 0.42)));
-  const copies = Math.min(80, Math.max(1, Math.ceil((lines * charsPerLine * cols) / passage.length)));
+  const copies = Math.min(16, Math.max(1, Math.ceil((lines * charsPerLine * cols) / passage.length)));
   const next = copies === 1 ? passage : Array.from({ length: copies }, () => passage).join(' ');
   if (el.textContent !== next) el.textContent = next;
 }
@@ -239,6 +239,9 @@ function syncSidebarBrandToHeader() {
   window.addEventListener('resize', apply);
 }
 
+let _manuscriptResizeBound = false;
+let _manuscriptResizeRaf = 0;
+
 function mountManuscriptWash() {
   const root = document.documentElement;
   if (root.dataset.eink === '1' || root.dataset.uiManuscript === '0') {
@@ -257,10 +260,6 @@ function mountManuscriptWash() {
       el.className = 'magic-manuscript';
       el.setAttribute('aria-hidden', 'true');
       host.prepend(el);
-      const paint = () => fillManuscript(el);
-      requestAnimationFrame(paint);
-      if (document.fonts?.ready) document.fonts.ready.then(paint);
-      if (typeof ResizeObserver === 'function') new ResizeObserver(paint).observe(host);
     }
     if (el.dataset.passage !== text) {
       el.dataset.passage = text;
@@ -269,6 +268,16 @@ function mountManuscriptWash() {
     const paint = () => fillManuscript(el);
     requestAnimationFrame(paint);
     if (document.fonts?.ready) document.fonts.ready.then(paint);
+  }
+  if (!_manuscriptResizeBound) {
+    _manuscriptResizeBound = true;
+    window.addEventListener('resize', () => {
+      if (_manuscriptResizeRaf) return;
+      _manuscriptResizeRaf = requestAnimationFrame(() => {
+        _manuscriptResizeRaf = 0;
+        document.querySelectorAll('.magic-manuscript').forEach(fillManuscript);
+      });
+    }, { passive: true });
   }
 }
 
