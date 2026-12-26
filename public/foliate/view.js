@@ -22,8 +22,18 @@ const sectionTextNodes = doc => {
 
 const SECTION_TEXT_CACHE = new WeakMap()
 
-const isAsciiSpaceCode = code =>
-    code === 32 || code === 9 || code === 10 || code === 12 || code === 13
+const isWhitespaceCode = code => {
+    if (code <= 32) return code === 32 || (code >= 9 && code <= 13)
+    if (code < 0x1680) return code === 0x00A0
+    return code === 0x1680
+        || (code >= 0x2000 && code <= 0x200A)
+        || code === 0x2028
+        || code === 0x2029
+        || code === 0x202F
+        || code === 0x205F
+        || code === 0x3000
+        || code === 0xFEFF
+}
 
 const allSectionTextNodes = root => {
     const doc = root.ownerDocument ?? root
@@ -57,7 +67,7 @@ const buildSectionTextIndex = (doc, root) => {
         nodeLengths[i] = value.length
         let runStart = -1
         for (let j = 0; j < value.length; j += 1) {
-            if (isAsciiSpaceCode(value.charCodeAt(j))) {
+            if (isWhitespaceCode(value.charCodeAt(j))) {
                 if (runStart >= 0) {
                     chunks.push(value.slice(runStart, j))
                     runStart = -1
@@ -142,7 +152,7 @@ const collapsedLengthWithinText = (value, rawOffset, base, started, inSpace) => 
     let hasStarted = started
     let prevSpace = inSpace
     for (let j = 0; j < limit; j += 1) {
-        if (isAsciiSpaceCode(value.charCodeAt(j))) {
+        if (isWhitespaceCode(value.charCodeAt(j))) {
             if (hasStarted && !prevSpace) {
                 len += 1
                 prevSpace = true
@@ -229,7 +239,7 @@ export const textAnchorFromRange = (doc, range) => {
         } catch {
             return null
         }
-        collapsedLen = prefix.toString().replace(/[\t\n\f\r ]+/g, ' ').replace(/^ /, '').length
+        collapsedLen = prefix.toString().replace(/\s+/g, ' ').replace(/^ /, '').length
     }
 
     const text = index.text
@@ -252,7 +262,7 @@ const rangeFromTextOffset = (doc, requestedOffset, quote = '') => {
         const value = node.nodeValue ?? ''
         for (let offset = 0; offset < value.length; offset += 1) {
             const char = value[offset]
-            if (/[\t\n\f\r ]/.test(char)) {
+            if (isWhitespaceCode(value.charCodeAt(offset))) {
                 if (chars.length && pendingSpace == null) pendingSpace = { node, offset }
                 continue
             }
@@ -267,7 +277,7 @@ const rangeFromTextOffset = (doc, requestedOffset, quote = '') => {
     }
     const normalized = chars.join('')
     let textOffset = Math.max(0, Math.min(normalized.length, Math.round(Number(requestedOffset) || 0)))
-    const normalizedQuote = String(quote ?? '').replace(/[\t\n\f\r ]+/g, ' ').trim()
+    const normalizedQuote = String(quote ?? '').replace(/\s+/g, ' ').trim()
     if (normalizedQuote && normalized.slice(textOffset, textOffset + normalizedQuote.length) !== normalizedQuote) {
         const from = Math.max(0, textOffset - 2000)
         const nearby = normalized.indexOf(normalizedQuote, from)

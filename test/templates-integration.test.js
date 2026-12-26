@@ -599,7 +599,7 @@ test('renderReader returns standalone reader HTML', async () => {
     user: null
   });
   assert.ok(html.includes('<!DOCTYPE html>'));
-  assert.ok(html.includes('reader.js'));
+  assert.match(html, /\/reader(?:\.min)?\.js/);
   assert.ok(html.includes('__READER_BOOK_ID'));
 });
 

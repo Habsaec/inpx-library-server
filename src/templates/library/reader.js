@@ -11,6 +11,8 @@ import { cspNonceAttr } from '../../middleware/security-headers.js';
 import { READER_ICONS, READER_THEMES, READER_EINK_UA_RE, readerQuickTile, readerSettingsRow } from '../reader-chrome.js';
 
 export function renderReader({ book, details, user, csrfToken = '', lite = false, sample = false }) {
+  const readerCssFile = typeof READER_CSS_ASSET_FILE === 'string' ? READER_CSS_ASSET_FILE : 'reader.css';
+  const readerJsFile = typeof READER_JS_ASSET_FILE === 'string' ? READER_JS_ASSET_FILE : 'reader.js';
   const rawExt = String(book.ext || 'fb2').toLowerCase();
   const ext = sample
     ? (rawExt.replace(/^\./, '').replace(/\.zip$/, '') === 'epub' ? 'epub' : 'fb2')
@@ -41,7 +43,7 @@ export function renderReader({ book, details, user, csrfToken = '', lite = false
 ${csrfToken ? `<meta name="csrf-token" content="${escapeHtml(csrfToken)}">` : ''}
 <title>${escapeHtml(documentTitle)}</title>
 ${renderFaviconLinks()}
-<link rel="stylesheet" href="/${READER_CSS_ASSET_FILE}?v=${STATIC_ASSET_VERSION}">
+<link rel="stylesheet" href="/${readerCssFile}?v=${STATIC_ASSET_VERSION}">
 <script${cspNonceAttr()}>${themeBoot}</script>
 ${renderInlineDomBootScript()}
 </head>
@@ -437,7 +439,7 @@ ${renderInlineDomBootScript()}
 <script src="/book-ref.js?v=${STATIC_ASSET_VERSION}" defer></script>
 ${liteBoot}
 <script${cspNonceAttr()}>window.__READER_BOOK_ID=${JSON.stringify(book.id).replace(/</g, '\\u003c')};window.__READER_BOOK_EXT=${JSON.stringify(ext).replace(/</g, '\\u003c')};window.__READER_SAMPLE=${sample};window.__READER_AUTH=${Boolean(user)};window.__READER_BOOK_SERIES=${JSON.stringify(book.series || '').replace(/</g, '\\u003c')};window.__READER_BOOK_SERIES_DISPLAY=${JSON.stringify(book.seriesDisplay || book.seriesList?.[0]?.displayName || book.series || '').replace(/</g, '\\u003c')}</script>
-<script type="module" src="/${READER_JS_ASSET_FILE}?v=${STATIC_ASSET_VERSION}"></script>
+<script type="module" src="/${readerJsFile}?v=${STATIC_ASSET_VERSION}"></script>
 </body>
 </html>`;
 }

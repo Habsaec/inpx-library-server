@@ -273,8 +273,8 @@ function referenceTextAnchorFromRange(doc, range) {
   } catch {
     return null;
   }
-  const text = String(root.textContent ?? '').replace(/[\t\n\f\r ]+/g, ' ').trim();
-  const collapsed = prefix.toString().replace(/[\t\n\f\r ]+/g, ' ').replace(/^ /, '');
+  const text = String(root.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const collapsed = prefix.toString().replace(/\s+/g, ' ').replace(/^ /, '');
   const textOffset = Math.max(0, Math.min(text.length, collapsed.length));
   return {
     textOffset,
@@ -450,6 +450,27 @@ test('foliate/view.js textAnchorFromRange matches reference output, caches per d
   const afterEdit = textAnchorFromRange(noObsMock.doc, { startContainer: t0, startOffset: 12 });
   assert.deepEqual(afterEdit, referenceTextAnchorFromRange(noObsMock.doc, { startContainer: t0, startOffset: 12 }));
   assert.equal(noObsMock.getWalkCount(), 2);
+
+  // Unicode whitespace (NBSP \u00A0, BOM \uFEFF, thin space \u2009) matches JS /\s+/g + .trim()
+  const unicodeMock = createMockDocument([
+    { tag: 'p', children: ['\uFEFF\u00A0  Привет\u00A0\u2009мир \u00A0'] },
+    { tag: 'p', children: ['\u00A0второй\u3000абзац\uFEFF\u00A0'] },
+  ]);
+  assert.equal(normalizedSectionText(unicodeMock.doc), 'Привет мир второй абзац');
+  const uNodes = [
+    unicodeMock.body.childNodes[0].childNodes[0],
+    unicodeMock.body.childNodes[1].childNodes[0],
+  ];
+  for (const node of uNodes) {
+    for (let off = 0; off <= node.nodeValue.length; off += 1) {
+      const range = { startContainer: node, startOffset: off };
+      assert.deepEqual(
+        textAnchorFromRange(unicodeMock.doc, range),
+        referenceTextAnchorFromRange(unicodeMock.doc, range),
+        `Unicode whitespace parity mismatch @ ${off}`,
+      );
+    }
+  }
 });
 
 test('additive reader.min.js, reader.min.css, lite.min.css are built, gitignored, precompressed, and served with CSP compliance', () => {
