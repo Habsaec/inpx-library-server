@@ -516,18 +516,18 @@ test('Home / SSR renders primary continue-reading hero for logged-in user and pa
   clearPageDataCache();
 
   const user = ensureTestUser('perf_p2_hero_user');
-  seedActiveBook('perf-p2-book-1', 'Первая книга героя', 'Иванов Иван');
+  seedActiveBook("perf-p2-O'Henry(1)", 'Первая книга героя', 'Иванов Иван');
   seedActiveBook('perf-p2-book-2', 'Вторая книга героя', 'Петров Пётр');
   recordReadingHistory(user.username, 'perf-p2-book-2');
-  recordReadingHistory(user.username, 'perf-p2-book-1');
+  recordReadingHistory(user.username, "perf-p2-O'Henry(1)");
   db.prepare(`UPDATE reading_history SET last_opened_at = '2026-01-01 10:00:00' WHERE username = ? AND book_id = ?`)
     .run(user.username, 'perf-p2-book-2');
   db.prepare(`UPDATE reading_history SET last_opened_at = '2026-01-02 10:00:00' WHERE username = ? AND book_id = ?`)
-    .run(user.username, 'perf-p2-book-1');
+    .run(user.username, "perf-p2-O'Henry(1)");
   db.prepare(`
     INSERT OR REPLACE INTO reading_positions (username, book_id, position, progress, fraction)
     VALUES (?, ?, ?, ?, ?)
-  `).run(user.username, 'perf-p2-book-1', 'epubcfi(/6/2)', 42, 0.42);
+  `).run(user.username, "perf-p2-O'Henry(1)", 'epubcfi(/6/2)', 42, 0.42);
 
   const app = express();
   app.use(securityHeaders);
@@ -568,6 +568,7 @@ test('Home / SSR renders primary continue-reading hero for logged-in user and pa
   assert.match(authHtml, /Первая книга героя/);
   assert.match(authHtml, /aria-valuenow="42"/);
   assert.match(authHtml, /class="cover-image hero-cover-image" loading="eager" decoding="async" fetchpriority="high"[^>]*data-img-loaded-class="is-loaded"/);
+  assert.match(authHtml, /class="hero-cover-wash" style="[^"]*O%27Henry/);
   assert.match(authHtml, /data-hero-dots/);
   assert.doesNotMatch(authHtml, /welcome-hero-banner/, 'logged-in continue hero must not render discarded welcome banner');
   assert.doesNotMatch(authHtml, /\/api\/authors\/portrait/, 'logged-in continue hero must not emit discarded author portrait <img>');

@@ -155,7 +155,13 @@ export function queryAsync(sql, params = [], { mode = 'all', timeoutMs = DEFAULT
       }
     }, timeoutMs);
     pending.set(id, { resolve, reject, timer, worker: w });
-    w.postMessage({ id, sql, params, mode });
+    try {
+      w.postMessage({ id, sql, params, mode });
+    } catch (error) {
+      pending.delete(id);
+      clearTimeout(timer);
+      reject(error);
+    }
   }).catch((error) => {
     if (fallback) return fallback();
     throw error;

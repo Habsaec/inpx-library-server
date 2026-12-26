@@ -60,7 +60,7 @@ import { drainAsyncStdout } from './utils/async-stdout.js';
 import { drainAsyncLogs } from './utils/async-log-append.js';
 import {
   attachSessionUser, csrfGuard,
-  requireAdminWeb, clearSessionUserCache
+  requireAdminWeb, clearSessionUserCache, invalidateSessionUserCache, invalidateDeviceMetaKey
 } from './middleware/auth.js';
 
 import {
@@ -203,7 +203,7 @@ app.use(express.static(config.publicDir, {
   redirect: false,
   setHeaders: (res, filePath) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (filePath.endsWith('sw.js')) {
+    if (filePath.toLowerCase().endsWith('sw.js')) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       return;
     }
@@ -803,7 +803,7 @@ app.use((req, res, next) => {
     p === '/set-lang' ||
     p.startsWith('/lite') ||
     p === '/manifest.webmanifest' ||
-    p === '/sw.js' ||
+    p.toLowerCase() === '/sw.js' ||
     p.startsWith('/custom/ui/')
   ) return next();
   // Only intercept GET/HEAD HTML requests
@@ -884,6 +884,11 @@ if (cluster.isWorker) {
   process.on('message', (message) => {
     if (message?.type === 'shutdown') {
       handleShutdownSignal(message.signal || 'SIGTERM');
+      return;
+    }
+    if (message?.type === 'auth-invalidated') {
+      if (message.username) invalidateSessionUserCache(message.username);
+      if (typeof message.key === 'string') invalidateDeviceMetaKey(message.key);
       return;
     }
     if (message?.type === 'user-read-changed') {

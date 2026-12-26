@@ -114,15 +114,14 @@ function invalidateBrowseTotalMemoForUser(username) {
   const u = String(username || '').trim();
   if (!u) return;
   const quoted = JSON.stringify(u);
-  for (const key of [..._browseTotalMemo.keys()]) {
-    if (!key.includes(quoted)) continue;
-    _browseTotalMemo.delete(key);
-    _browseTotalInflight.delete(key);
-  }
-  for (const key of [..._ftsSearchMemo.keys()]) {
-    if (!key.includes(quoted)) continue;
-    _ftsSearchMemo.delete(key);
-    _ftsSearchInflight.delete(key);
+  for (const cache of [
+    _browseTotalMemo, _browseTotalInflight,
+    _browsePageMemo, _browsePageInflight,
+    _ftsSearchMemo, _ftsSearchInflight
+  ]) {
+    for (const key of cache.keys()) {
+      if (key.includes(quoted)) cache.delete(key);
+    }
   }
   for (const hook of _userCacheInvalidationHooks) {
     try { hook(u); } catch { /* ignore */ }
@@ -132,6 +131,7 @@ function invalidateBrowseTotalMemoForUser(username) {
   function clearRuntimeCaches() {
     clearBrowseTotalMemo();
     _browsePageMemo.clear();
+    _browsePageInflight.clear();
     _ftsSearchMemo.clear();
     _ftsSearchInflight.clear();
     _distinctLangsCache = null;
@@ -2737,12 +2737,12 @@ function invalidateBrowseTotalMemoForUser(username) {
       if (!job) {
         job = queryAsync(pageQuery.sql, pageQuery.params, { mode: 'all', lane: 'interactive' })
           .then((rows) => {
-            if (!Array.isArray(rows)) return;
+            if (_browsePageInflight.get(pageQuery.key) !== job || !Array.isArray(rows)) return;
             if (_browsePageMemo.size >= 32) _browsePageMemo.delete(_browsePageMemo.keys().next().value);
             _browsePageMemo.set(pageQuery.key, { rows, at: Date.now() });
           })
           .catch(() => {})
-          .finally(() => _browsePageInflight.delete(pageQuery.key));
+          .finally(() => { if (_browsePageInflight.get(pageQuery.key) === job) _browsePageInflight.delete(pageQuery.key); });
         _browsePageInflight.set(pageQuery.key, job);
       }
       await job;

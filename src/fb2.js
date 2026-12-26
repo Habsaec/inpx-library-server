@@ -462,10 +462,22 @@ export function patchFb2TitleInfo(fb2Buffer, bookMeta) {
   }
 }
 
-const DESC_CLOSE_RE = /<\/(?:[\w.-]+:)?description\s*>/gi;
+const DESC_CLOSE_RE = /<!--|<!\[CDATA\[|<\/(?:[\w.-]+:)?description\s*>/gi;
 const BINARY_CLOSE_RE = /<\/binary\s*>/gi;
 const FB2_DESCRIPTION_PREFIX_MAX_BYTES = 256 * 1024;
 const NON_ASCII_COMPAT_ENCODING_RE = /^(?:utf-?16|utf-?32|ucs-?[24]|iso-?2022|ebcdic|ibm)/i;
+
+function findDescriptionClose(text) {
+  DESC_CLOSE_RE.lastIndex = 0;
+  let match;
+  while ((match = DESC_CLOSE_RE.exec(text))) {
+    if (match[0].startsWith('</')) return match;
+    const end = text.indexOf(match[0] === '<!--' ? '-->' : ']]>', DESC_CLOSE_RE.lastIndex);
+    if (end < 0) return null;
+    DESC_CLOSE_RE.lastIndex = end + 3;
+  }
+  return null;
+}
 
 /**
  * Slice decoded FB2 XML up to and including `</description>` (case-insensitive),
@@ -473,8 +485,7 @@ const NON_ASCII_COMPAT_ENCODING_RE = /^(?:utf-?16|utf-?32|ucs-?[24]|iso-?2022|eb
  */
 export function sliceFb2Description(xml) {
   const text = String(xml || '');
-  DESC_CLOSE_RE.lastIndex = 0;
-  const match = DESC_CLOSE_RE.exec(text);
+  const match = findDescriptionClose(text);
   if (match) return text.slice(0, match.index + match[0].length);
   return text;
 }
@@ -509,8 +520,7 @@ export function decodeFb2DescriptionPrefix(rawBuffer, maxPrefixBytes = FB2_DESCR
   // latin1 maps 1 byte -> 1 code unit, so regex match indices are exact byte offsets
   // and never trigger mid-character UTF-8 decoding errors.
   const latin1 = windowBuf.toString('latin1');
-  DESC_CLOSE_RE.lastIndex = 0;
-  const match = DESC_CLOSE_RE.exec(latin1);
+  const match = findDescriptionClose(latin1);
   if (!match) return null;
   const closeIdx = match.index;
   const closeLen = match[0].length;

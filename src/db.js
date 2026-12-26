@@ -1950,8 +1950,7 @@ WHERE rp.progress >= 99
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_insert
       AFTER INSERT ON books BEGIN
         ${updateProjectedBookSql('NEW.id')}
-        UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1'
-          AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
+        UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1';
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_update
       AFTER UPDATE OF id, deleted, lang, source_id, rowid ON books
@@ -1959,12 +1958,14 @@ WHERE rp.progress >= 99
         OR OLD.lang IS NOT NEW.lang OR OLD.source_id IS NOT NEW.source_id
         OR OLD.rowid IS NOT NEW.rowid BEGIN
         ${updateProjectedBookSql('NEW.id', 'OLD.id')}
+        UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1';
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_delete
       AFTER DELETE ON books BEGIN
         DELETE FROM active_book_ids WHERE book_id = OLD.id
           AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
         UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty = 2;
+        UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1';
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_sources_change
       AFTER UPDATE OF enabled ON sources WHEN OLD.enabled IS NOT NEW.enabled BEGIN

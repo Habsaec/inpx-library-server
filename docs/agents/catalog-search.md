@@ -94,3 +94,5 @@ Plain browse and its worker warmups use the same size-dependent join order descr
 - Single-book suppression and restoration update the raw language total (catalog_lang_counts kind 0, id 0) alongside the author, series and genre counters. Hide zero counts from the language list and use active_books while counts are marked unready. The statistics snapshot counts distinct non-empty languages of undeleted books in enabled or absent sources.
 
 Title boosts only rank rows matching the requested field. Bounded edition checks follow unicode61 for combining stress marks inside Cyrillic words and Greek final sigma, and preserve precomposed Latin letters with multiple diacritics such as Hội.
+
+Read-state changes invalidate completed and pending per-user totals, pages and FTS results. Only the current job can publish results or remove its pending entry. Book inserts, projection-relevant updates and deletes clear catalog_lang_counts_live. Check that flag before reusing counts-backed languages. The fallback list retains its 60 s TTL.

@@ -374,8 +374,13 @@ export async function readFirstMatchingZipEntry(archivePath, candidates, options
     const directHit = entryLookup.get(normalized.toLowerCase());
     const entry = directHit || (normalized.includes('/') ? findEntryInZipFiles(directory.files, normalized) : undefined);
     if (!entry) continue;
-    const buffer = await readResolvedZipEntry(archivePath, entry, normalized, maxBytes);
-    return { entryName: normalizeEntryKey(entry.path), buffer };
+    try {
+      const buffer = await readResolvedZipEntry(archivePath, entry, normalized, maxBytes);
+      return { entryName: normalizeEntryKey(entry.path), buffer };
+    } catch (error) {
+      // Only a corrupt deflate stream is local to this candidate. Propagate I/O and budget errors.
+      if (!options.skipCorrupt || !['Z_DATA_ERROR', 'Z_BUF_ERROR'].includes(error.code)) throw error;
+    }
   }
   return null;
 }

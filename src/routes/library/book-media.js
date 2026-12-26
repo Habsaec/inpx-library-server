@@ -14,7 +14,7 @@ import {
   getCachedCoverThumb,
   setCachedCoverThumb,
   getDiskCachedCoverThumb,
-  setDiskCachedCoverThumb,
+  cacheGeneratedCoverThumb,
   invalidateCoverThumbCaches,
   coverThumbCacheKey,
   getCoverWidth,
@@ -242,14 +242,12 @@ async function generateCoverThumb(bookId, cacheKey, hd) {
       outBuf = coverBuffer;
     }
 
-    const etag = computeBufferEtag(outBuf);
+    const etag = await cacheGeneratedCoverThumb(cacheKey, outType, outBuf, hd);
     if (!hd) {
-      setCachedCoverThumb(cacheKey, outType, outBuf, etag);
       const thumb = outBuf;
       clearCoverToneMissing(book.id);
       scheduleCoverTone(book.id, async () => thumb, SHARP_SLOTS);
     }
-    setDiskCachedCoverThumb(cacheKey, outType, outBuf);
     return { status: 200, contentType: outType, data: outBuf, etag };
   }).finally(() => {
     if (coverThumbInflight.get(cacheKey) === job) {
@@ -649,6 +647,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!sample && !canOpenInWebReader(book.ext) && sampleFormat(book.ext)) {
         return res.redirect(bookPagePath(book.id));
       }
+      if (!sample && !allowBookDetails(req, res, book)) return;
       const details = sample ? null : await getDetails(book);
       res.set('Cache-Control', 'private, no-store');
       res.vary('Cookie, Authorization, Accept-Language');

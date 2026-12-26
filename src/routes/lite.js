@@ -550,6 +550,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       if (!sample && !canOpenInWebReader(book.ext) && sampleFormat(book.ext)) {
         return res.redirect(liteBookPagePath(book.id));
       }
+      if (!sample && !allowBookDetails(req, res, book)) return;
       const details = sample ? null : await getDetails(book);
       res.set('Cache-Control', 'private, no-store');
       res.send(renderReader({ book, details, sample, user: req.user, csrfToken: csrf(req) || '', lite: true }));

@@ -82,3 +82,5 @@ Web and Lite book cover alt text uses the first formatted author and title separ
 ## Read status on book covers
 
 Web and Android use the same local /read-ribbon.webp at the top right, opposite the rating. Both brighten the ribbon only (12% of the cover width, 15–24 px) and omit its shadows on E-Ink. The web read library still omits this redundant marker. Series use a separate inline check.
+
+Encode both quote characters in the continue-reading background URL in SSR and carousel updates. Generated cover thumbnails use the file stat ETag after a successful disk write, including HD. If storage is unavailable or deferred, use a buffer ETag.

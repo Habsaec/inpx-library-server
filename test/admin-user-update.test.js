@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 const {
   initDb, db, createUser, deleteUser, updateUser, getUserByUsername,
-  setUserTelegramId, setUserEreaderEmail, getEreaderEmail,
+  setUserTelegramBotAllowed, setUserEreaderEmailAllowed, setUserTelegramId, setUserEreaderEmail, getEreaderEmail,
 } = await import('../src/db.js');
 const { isAdminUserScopedFieldsReady } = await import('../src/routes/admin.js');
 const { attachSessionUser, invalidateSessionUserCache } = await import('../src/middleware/auth.js');
@@ -113,4 +113,16 @@ test('invalidateSessionUserCache refreshes cached role after direct DB demotion 
   updateUser({ username: USERNAME, role: 'user' });
   attachSessionUser(req, {}, () => {});
   assert.equal(req.user?.role, 'user');
+});
+
+test('delivery permissions refresh an already cached session', () => {
+  const req = fakeReq({ cookies: { session: createSessionValue(USERNAME, getUserByUsername(USERNAME).sessionGen || 0) } });
+  for (const [setter, field] of [[setUserTelegramBotAllowed, 'telegramBotAllowed'], [setUserEreaderEmailAllowed, 'ereaderEmailAllowed']]) {
+    attachSessionUser(req, {}, () => {});
+    const old = req.user[field];
+    setter(USERNAME, !old);
+    attachSessionUser(req, {}, () => {});
+    assert.equal(req.user[field], !old);
+    setter(USERNAME, old);
+  }
 });

@@ -133,3 +133,4 @@ Reading time uses the device calendar. Web and Android send optional `utcOffsetM
 - KOSync FB2 body cache (10 min, max 4 books) is cleared by `invalidateIndexedCatalog()` (all workers on reindex/catalog-indexed) and by folder reread invalidation, so a rewritten/reindexed FB2 resolves xpointers against the new text instead of a stale cached body. Regression: `test/kosync-reindex-cache.test.js`.
 
 - KOSync FB2 XML cache carries an invalidation generation; `clearKosyncXmlCache()` clears in-flight entries and a pre-invalidation load cannot write its old XML into the cache afterwards; its stale finally does not delete a newer in-flight job. Regression: `test/kosync-xml-cache-invalidation-race.test.js`.
+In the web reader, initialize slider steppers and touch guards after the lazy TTS panel mounts. The button, shortcut and tap zone share a single pending toggle during module loading.

@@ -1,3 +1,4 @@
+import cluster from 'node:cluster';
 /**
  * Authentication and authorization middleware.
  */
@@ -260,7 +261,7 @@ export function clearSessionUserCache() {
   deviceBearerCache.clear();
 }
 
-onMetaChange(({ key }) => {
+export function invalidateDeviceMetaKey(key) {
   if (key.startsWith('device_token_hash:')) {
     invalidateDeviceBearerTokenHash(key.slice('device_token_hash:'.length));
     return;
@@ -272,10 +273,24 @@ onMetaChange(({ key }) => {
       invalidateDeviceBearerByTokenId(rest.slice(0, sep), rest.slice(sep + 1));
     }
   }
+}
+
+function broadcastAuthChange(change) {
+  if (!cluster.isWorker) return;
+  // A listener can run inside a synchronous SQLite transaction. Notify peers after commit.
+  queueMicrotask(() => {
+    if (process.connected) process.send({ type: 'auth-invalidated', ...change }, () => {});
+  });
+}
+
+onMetaChange(({ key }) => {
+  invalidateDeviceMetaKey(key);
+  broadcastAuthChange({ key });
 });
 
 onUserMutation((username) => {
   invalidateSessionUserCache(username);
+  broadcastAuthChange({ username });
 });
 
 /** Extract the authenticated user from the session cookie. */

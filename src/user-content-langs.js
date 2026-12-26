@@ -136,7 +136,9 @@ function presentRawLangs({ includeExcluded = false } = {}) {
     return _stmtPresentLangsFromBooks.all().map((row) => String(row.code || ''));
   }
   const now = Date.now();
-  if (_presentLangsCache && (_presentLangsCacheFromCounts || now - _presentLangsCacheAt < PRESENT_LANGS_FALLBACK_TTL_MS)) {
+  if (_presentLangsCache && (_presentLangsCacheFromCounts
+    ? getMeta('catalog_lang_counts_live') !== '0'
+    : now - _presentLangsCacheAt < PRESENT_LANGS_FALLBACK_TTL_MS)) {
     return _presentLangsCache;
   }
   if (canReadPresentLangsFromCounts()) {

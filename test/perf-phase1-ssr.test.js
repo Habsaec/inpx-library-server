@@ -335,6 +335,10 @@ test('service worker precaches only prod bundles and throttles cover trimCache',
   );
   const precached = [...block.matchAll(/'(\/[^']+)'/g)].map((m) => m[1]);
 
+  for (const ext of ['css', 'js']) {
+    assert.ok(precached.includes('/reader.min.' + ext));
+    assert.ok(!precached.includes('/reader.' + ext));
+  }
   // Prod minified bundles precached; no raw+min duplication and no double locale download
   assert.ok(precached.includes('/styles.min.css'));
   assert.ok(precached.includes('/app.min.js'));

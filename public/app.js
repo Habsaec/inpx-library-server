@@ -435,7 +435,7 @@ function syncCoverFallbackImages(dark, light) {
 }
 
 function heroCoverWashValue(book) {
-  const url = String(apiBookPath(book?.id, 'cover-thumb') || '').replace(/"/g, '%22');
+  const url = String(apiBookPath(book?.id, 'cover-thumb') || '').replace(/'/g, '%27').replace(/"/g, '%22');
   return url ? `url('${url}')` : 'none';
 }
 

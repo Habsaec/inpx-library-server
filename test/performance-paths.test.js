@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { initDb, db, refreshCatalogBookCounts } from '../src/db.js';
 import {
-  searchCatalog, warmBrowseTotal, warmBrowsePage, listSearchGenres, listSearchGenresAsync, listLanguages, getBooksByFacet,
+  invalidateBrowseTotalMemoForUser, searchCatalog, warmBrowseTotal, warmBrowsePage, listSearchGenres, listSearchGenresAsync, listLanguages, getBooksByFacet,
   ensureLanguageTotals, opdsQuery, listAuthorsByLanguage, listEntitiesByLanguageAsync, listEntitiesByGenreAsync,
   listAuthorsByGenre
 } from '../src/inpx.js';
@@ -161,4 +161,25 @@ test('alphabet index: letters → groups → names, range on search_name, profil
   assert.equal(z.groups.length, 0);
   const ruOnly = await getAlphaIndex('authors', 'zzperf', { langs: ['ru'] });
   assert.deepEqual(ruOnly.items.map((i) => [i.name, i.bookCount]), [['zzperf,alpha', 2]], 'only books in the profile languages count');
+});
+
+test('hide-read invalidation drops finished pages and ignores worker results still in flight', async () => {
+  const hideReadUser = 'perf-read';
+  const args = { query: '', format: 'fb2', hideReadUser, page: 1, pageSize: 24, sort: 'title' };
+  for (const inFlight of [true, false]) {
+    const job = Promise.all([warmBrowseTotal(args), warmBrowsePage(args)]);
+    if (!inFlight) await job;
+    invalidateBrowseTotalMemoForUser(hideReadUser);
+    await job;
+    // The old worker snapshot must no longer be usable by the next request.
+    db.prepare("INSERT INTO read_books(username,book_id) VALUES(?, 'pp1')").run(hideReadUser);
+    try {
+      const result = searchCatalog(args);
+      assert.equal(result.total, 2);
+      assert.deepEqual(result.items.map(b => b.id).sort(), ['pp3', 'pp4']);
+    } finally {
+      db.prepare('DELETE FROM read_books WHERE username=?').run(hideReadUser);
+      invalidateBrowseTotalMemoForUser(hideReadUser);
+    }
+  }
 });

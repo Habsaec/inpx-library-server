@@ -99,6 +99,7 @@ if (numWorkers > 1 && cluster.isPrimary) {
       || msg?.type === 'cover-tools-installed'
       || msg?.type === 'cover-cache-invalidated'
       || msg?.type === 'user-read-changed'
+      || msg?.type === 'auth-invalidated'
     ) {
       for (const other of Object.values(cluster.workers || {})) {
         if (other.id !== worker.id && other.isConnected()) other.send(msg, () => {});

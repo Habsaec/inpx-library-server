@@ -15,6 +15,7 @@ import express from 'express';
 import { initDb, db, setSetting } from '../src/db.js';
 import { allowGuestMedia, GUEST_MEDIA_PER_MINUTE } from '../src/middleware/rate-limiter-browse.js';
 import { registerLibraryRoutes, clearBookDetailsCache } from '../src/routes/library.js';
+import { registerLiteRoutes } from '../src/routes/lite.js';
 import { registerOpdsRoutes } from '../src/routes/opds.js';
 import { registerOpdsV2Routes } from '../src/routes/opds-v2.js';
 import { getCachedBookDetails } from '../src/fb2.js';
@@ -113,6 +114,7 @@ test('guest media limits guard series hero fallback, OPDS cold details, and neve
       'renderReaderBookmarksPage', 'renderReaderNotesPage'
     ].map((name) => [name, templates[name]]))
   });
+  registerLiteRoutes(app, { getCachedStats: () => ({}) });
   registerOpdsRoutes(app, { baseUrl: (req) => `http://${req.headers.host}` });
   registerOpdsV2Routes(app, { baseUrl: (req) => `http://${req.headers.host}` });
   app.use((err, _req, res, _next) => res.status(500).send(String(err?.message || err)));
@@ -147,6 +149,13 @@ test('guest media limits guard series hero fallback, OPDS cold details, and neve
 
   // That last token must still be available (proving zero-I/O publish-info consumed 0 tokens).
   assert.equal(allowGuestMedia({ ip }, null, 1), true);
+
+  setSetting('anonymous_samples_only', '0');
+  for (const prefix of ['/read', '/lite/read']) {
+    const response = await fetch(base + prefix + '/' + opdsBookId, { headers });
+    assert.equal(response.status, 429, prefix);
+    assert.ok(response.headers.has('retry-after'));
+  }
 
   // Now budget is 0: archive non-FB2 /publish-info STILL returns 200 (never 429).
   const zeroIoExhausted = await fetch(`${base}/api/books/${archiveEpubId}/publish-info`, { headers });
@@ -247,6 +256,13 @@ test('server sends X-Robots-Tag: noindex, nofollow on HTML, API, static, OPDS, a
     await new Promise((r) => setTimeout(r, 150));
   }
   assert.equal(ready, true, `server did not become ready on ${base}: ${stderr}`);
+
+  if (process.platform === 'win32') {
+    const sw = await fetch(base + '/SW.js', { headers: { 'Accept-Encoding': 'br' } });
+    assert.equal(sw.status, 200);
+    assert.match(sw.headers.get('cache-control'), /no-store/);
+    await sw.arrayBuffer();
+  }
 
   const paths = [
     '/login',                  // HTML

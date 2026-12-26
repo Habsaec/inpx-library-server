@@ -13,18 +13,18 @@ import path from 'node:path';
 const DEFAULT_TTL_MS = 30_000;
 const MAX_ENTRIES = 4000;
 
-const _existsCache = new Map(); // key: abs path → { exists, expiresAt }
-const _statCache = new Map();   // key: abs path → { stat|null, expiresAt }
+const _existsCache = new Map(); // key: abs path → { exists, ts, ttlMs }
+const _statCache = new Map();   // key: abs path → { stat|null, ts, ttlMs }
 
 function normalizeKey(p) {
   if (!p) return '';
   try { return path.resolve(String(p)); } catch { return String(p); }
 }
 
-function getCached(map, key) {
+function getCached(map, key, ttlMs) {
   const hit = map.get(key);
   if (!hit) return null;
-  if (Date.now() > hit.expiresAt) {
+  if (Date.now() - hit.ts >= Math.min(hit.ttlMs, ttlMs)) {
     map.delete(key);
     return null;
   }
@@ -42,17 +42,17 @@ function setCached(map, key, entry) {
 export function existsSyncCached(p, ttlMs = DEFAULT_TTL_MS) {
   const key = normalizeKey(p);
   if (!key) return false;
-  const hit = getCached(_existsCache, key);
+  const hit = getCached(_existsCache, key, ttlMs);
   if (hit) return hit.exists;
   const exists = fs.existsSync(key);
-  setCached(_existsCache, key, { exists, expiresAt: Date.now() + ttlMs });
+  setCached(_existsCache, key, { exists, ts: Date.now(), ttlMs });
   return exists;
 }
 
 export function statSyncCached(p, ttlMs = DEFAULT_TTL_MS) {
   const key = normalizeKey(p);
   if (!key) return null;
-  const hit = getCached(_statCache, key);
+  const hit = getCached(_statCache, key, ttlMs);
   if (hit) return hit.stat;
   let stat = null;
   try {
@@ -60,7 +60,7 @@ export function statSyncCached(p, ttlMs = DEFAULT_TTL_MS) {
   } catch {
     stat = null;
   }
-  setCached(_statCache, key, { stat, expiresAt: Date.now() + ttlMs });
+  setCached(_statCache, key, { stat, ts: Date.now(), ttlMs });
   return stat;
 }
 

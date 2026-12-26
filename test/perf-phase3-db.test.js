@@ -609,3 +609,24 @@ test('(d) query-worker PRAGMA temp_store = MEMORY, 4 GiB RAM gating, lane classi
   assert.deepEqual(getQueryPoolStats().activeLanes, [], 'stopQueryWorker must terminate all lane workers');
   assert.equal(getQueryPoolStats().pendingCount, 0);
 });
+
+test('failed structured clone leaves no pending worker timeout', async () => {
+  const before = getQueryPoolStats().pendingCount;
+  await assert.rejects(queryAsync('SELECT ?', [() => {}]), { name: 'DataCloneError' });
+  assert.equal(getQueryPoolStats().pendingCount, before);
+});
+
+test('direct book mutations invalidate warmed language counts', async () => {
+  clearAllCatalogData();
+  insertBookRow({ id: 'raw-lang', title: 'Lang', lang: 'ru' });
+  await ensureActiveBooksProjection();
+  for (const [expected, sql, next] of [
+    [['ru'], "UPDATE books SET lang='en' WHERE id='raw-lang'", ['en']],
+    [['en'], "DELETE FROM books WHERE id='raw-lang'", []]
+  ]) {
+    await refreshCatalogBookCounts();
+    assert.deepEqual(listEnabledContentLangs(), expected);
+    db.exec(sql);
+    assert.deepEqual(listEnabledContentLangs(), next);
+  }
+});

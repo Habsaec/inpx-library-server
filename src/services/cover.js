@@ -259,7 +259,16 @@ export async function getDiskCachedCoverThumb(bookId, { ifNoneMatch = '' } = {})
 
 const _createdThumbDirs = new Set();
 
-export function setDiskCachedCoverThumb(bookId, contentType, data) {
+export async function cacheGeneratedCoverThumb(key, contentType, data, hd) {
+  const version = _coverThumbInvalidationVersion;
+  const etag = await setDiskCachedCoverThumb(key, contentType, data) || computeBufferEtag(data);
+  if (!hd && version === _coverThumbInvalidationVersion && !isCoverThumbInvalidationPending(key)) {
+    setCachedCoverThumb(key, contentType, data, etag);
+  }
+  return etag;
+}
+
+export async function setDiskCachedCoverThumb(bookId, contentType, data) {
   const key = String(bookId || '').trim();
   if (!key || !data?.length) return;
   if (isCoverThumbInvalidationPending(key)) {
@@ -270,21 +279,13 @@ export function setDiskCachedCoverThumb(bookId, contentType, data) {
   try {
     const diskPath = coverThumbDiskPath(key);
     const dir = path.dirname(diskPath);
-    const write = () => {
-      if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return Promise.resolve();
-      return fs.promises.writeFile(diskPath, data).catch(() => {});
-    };
-    if (_createdThumbDirs.has(dir)) {
-      write();
-    } else {
-      fs.promises.mkdir(dir, { recursive: true })
-        .then(() => {
-          if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return;
-          _createdThumbDirs.add(dir);
-          return write();
-        })
-        .catch(() => {});
+    if (!_createdThumbDirs.has(dir)) {
+      await fs.promises.mkdir(dir, { recursive: true });
+      if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return;
+      _createdThumbDirs.add(dir);
     }
+    await fs.promises.writeFile(diskPath, data);
+    return diskCoverThumbEtag(await fs.promises.stat(diskPath));
   } catch {
     /* ignore */
   }

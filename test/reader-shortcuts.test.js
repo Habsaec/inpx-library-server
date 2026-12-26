@@ -294,7 +294,7 @@ describe('reader-shortcuts cache hashes and precache', () => {
     const block = sw.slice(sw.indexOf('const STATIC_ASSETS = ['), sw.indexOf('];', sw.indexOf('const STATIC_ASSETS = [')));
     const assets = [...block.matchAll(/'(\/[^']+)'/g)].map((m) => m[1]);
     assert.ok(assets.includes('/reader-shortcuts.js'));
-    assert.ok(assets.includes('/reader.js'));
+    assert.ok(assets.includes('/reader.min.js'));
     const imports = readSource('src/reader/01-imports-and-constants.js');
     assert.match(imports, /from '\/reader-shortcuts\.js';/);
   });

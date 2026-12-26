@@ -73,7 +73,7 @@ function resolvePublicFile(publicDir, urlPath) {
   const abs = path.resolve(publicDir, '.' + path.posix.normalize('/' + rel));
   const root = path.resolve(publicDir) + path.sep;
   if (!abs.startsWith(root)) return null;
-  if (NEVER.has(path.basename(abs))) return null;
+  if (NEVER.has(path.basename(abs).toLowerCase())) return null;
   return abs;
 }
 

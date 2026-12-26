@@ -43,7 +43,7 @@ function renderContinueHero({ book, total, user }) {
   const title = escapeHtml(book.title || '');
   const progress = Math.max(0, Math.min(100, Math.round(Number(book.readProgress) || 0)));
   const coverSrc = apiBookPath(book.id, 'cover-thumb');
-  const washCover = String(coverSrc || '').replace(/"/g, '%22');
+  const washCover = String(coverSrc || '').replace(/'/g, '%27').replace(/"/g, '%22');
   const coverRating = renderCoverRatingBadge(book.libRate);
   const readLabel = readActionLabel(user, book, 'home.heroReadBook');
   const authorHtml = book.authors

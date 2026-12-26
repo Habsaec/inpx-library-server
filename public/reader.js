@@ -3041,9 +3041,15 @@ import {
       panelTitleEl.textContent = page ? page.dataset.rsTitle : getPanelMeta('settings').title;
     }
     if (page) {
-      enhanceRangeSteppers(page);
-      page.querySelectorAll('input[type="range"]').forEach(guardRangeSliderTouchScroll);
-      if (name === 'tts') void ensureReaderTts().then((tts) => tts?.onSettingsOpen());
+      const setupRanges = () => {
+        enhanceRangeSteppers(page);
+        page.querySelectorAll('input[type="range"]').forEach(guardRangeSliderTouchScroll);
+      };
+      if (name === 'tts') void ensureReaderTts().then((tts) => {
+        tts?.onSettingsOpen();
+        setupRanges();
+      });
+      else setupRanges();
       if (push && panelHistoryPushed && !settingsPageHistory) {
         history.pushState({ readerSettingsPage: true }, '');
         settingsPageHistory = true;
@@ -3521,24 +3527,24 @@ import {
     return ensureReaderTts().then((tts) => tts?.start(opts));
   }
   function stopReaderTts() { readerTts?.stop(); }
+  let ttsBootstrapPending = false;
   function toggleReaderTts() {
     if (readerTts) return readerTts.toggle();
-    return ensureReaderTts().then((tts) => tts?.toggle());
-  }
-
-  /* Bootstrap click triggers so reader-tts.js loads only when the user actually invokes TTS. */
-  let ttsBootstrapPending = false;
-  $('btn-tts')?.addEventListener('click', (e) => {
-    if (readerTts) return;
-    e.preventDefault();
     if (ttsBootstrapPending) return;
     ttsBootstrapPending = true;
-    void ensureReaderTts().then((tts) => {
+    return ensureReaderTts().then((tts) => {
       ttsBootstrapPending = false;
       if (!tts) return;
       tts.toggle();
       scheduleChromeHide();
     });
+  }
+
+  /* Once loaded the module handles button clicks itself. */
+  $('btn-tts')?.addEventListener('click', (e) => {
+    if (readerTts) return;
+    e.preventDefault();
+    void toggleReaderTts();
   });
   (() => {
     const m = $('reader-sel-menu');

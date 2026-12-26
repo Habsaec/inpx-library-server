@@ -268,6 +268,13 @@ test('cover-thumb supports precomputed ETag/304, disk 304 without readFile, and 
       assert.equal(etags[i], etags[0], 'all coalesced responses share identical ETag');
     }
     assert.equal(sharpEncodeCalls, 1, 'concurrent cold cover-thumb requests coalesce to one Sharp encode');
+    for (const suffix of ['', '?hd=1']) {
+      const url = srv.baseUrl + '/api/books/' + coldBookId + '/cover-thumb' + suffix;
+      const firstTag = suffix ? (await fetch(url)).headers.get('etag') : etags[0];
+      assert.equal(firstTag, (await getDiskCachedCoverThumb(coverThumbCacheKey(coldBookId, !!suffix))).etag);
+      const again = await fetch(url, { headers: { 'if-none-match': firstTag } });
+      assert.equal(again.status, 304);
+    }
   } finally {
     sharp.prototype.toBuffer = origToBuffer;
   }

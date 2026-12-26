@@ -300,7 +300,6 @@ test('contract: every GET route in book-media.js guards guest media/CPU cost or 
   // Media endpoints (/cover, /cover-thumb, /details, /publish-info, /review, /illustrations,
   // /illustration/:idx, /author-photo, /api/authors/portrait) MUST NOT be allowlisted here.
   const NON_MEDIA_GET_ALLOWLIST = new Map([
-    ['/read/:id', 'HTML reader page — gated by requireReaderAccess and browseLimiter (not exempt)'],
     ['/api/books/:id/content', 'Book content stream — gated by requireReaderAccess, guestSamplesOnly check, and browseLimiter'],
     ['/api/books/:id/content/:filename', 'Book content/sample stream — gated by requireReaderAccess and browseLimiter']
   ]);
@@ -522,4 +521,14 @@ test('contract: public/sw.js CACHE_NAME matches scripts/build-assets.js hash com
     `inpx-v1-${expectedHash}`,
     'public/sw.js CACHE_NAME is stale — run `npm run build:assets` and commit public/sw.js'
   );
+});
+
+test('contract: both HTML readers gate cold details before extraction', () => {
+  for (const [file, route] of [['library/book-media.js', '/read/:id'], ['lite.js', '/lite/read/:id']]) {
+    const rel = 'src/routes/' + file;
+    const reader = parseAppRoutes(readUtf8(rel), rel).find(r => r.paths.includes(route));
+    assert.ok(reader.middlewares.includes('requireReaderAccess'));
+    const guard = reader.handlerCode.indexOf('allowBookDetails(');
+    assert.ok(guard >= 0 && guard < reader.handlerCode.indexOf('getDetails('), route);
+  }
 });

@@ -34,11 +34,11 @@ import { TINY_JPEG } from './calibre-fixture.js';
 
 initDb();
 
-function writeZip(filePath, entries) {
+function writeZip(filePath, entries, level = 0) {
   return new Promise((resolve, reject) => {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const out = fs.createWriteStream(filePath);
-    const zip = new ZipArchive({ zlib: { level: 0 } });
+    const zip = new ZipArchive({ zlib: { level } });
     out.on('close', resolve);
     zip.on('error', reject);
     zip.pipe(out);
@@ -506,4 +506,31 @@ test('getBookPublishInfo does not invoke allowRead for zero-I/O archive non-FB2 
     null
   );
   assert.equal(allowCalls, 2, 'cold FB2 must check allowRead before reading description XML');
+});
+
+test('FB2 description skips comments and CDATA', () => {
+  const desc = '<description><!-- </description> --><![CDATA[</description>]]>Я</description>';
+  const bytes = Buffer.from(desc + '<body/>');
+  assert.equal(sliceFb2Description(bytes.toString()), desc);
+  assert.equal(decodeFb2DescriptionPrefix(bytes), desc);
+  assert.equal(decodeFb2DescriptionPrefix(bytes, 35), null);
+});
+
+test('corrupt deflate stream does not hide a second cover in the same ZIP', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cover-deflate-'));
+  t.after(() => {
+    clearArchiveReadCaches();
+    clearFlibustaLayoutCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const name = 'fb2-001-010.zip';
+  const zip = path.join(dir, 'covers', name);
+  await writeZip(path.join(dir, name), { '3.fb2': '<FictionBook/>' });
+  await writeZip(zip, { '3': TINY_JPEG, '3.jpg': TINY_JPEG }, 6);
+  const bytes = fs.readFileSync(zip);
+  assert.equal(bytes.readUInt16LE(8), 8);
+  bytes[30 + bytes.readUInt16LE(26) + bytes.readUInt16LE(28)] = 7; // reserved deflate block type
+  fs.writeFileSync(zip, bytes);
+  await assert.rejects(readFirstMatchingZipEntry(zip, ['3']), { code: 'Z_DATA_ERROR' });
+  assert.deepEqual((await readFlibustaCover(dir, name, '3'))?.data, TINY_JPEG);
 });

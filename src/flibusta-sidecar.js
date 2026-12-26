@@ -1054,7 +1054,7 @@ export async function readFlibustaCover(libraryRoot, archiveName, libIdOrKeys) {
       let remaining = entriesTry;
       while (remaining.length) {
         try {
-          const hit = await readFirstMatchingZipEntry(coverArchivePath, remaining);
+          const hit = await readFirstMatchingZipEntry(coverArchivePath, remaining, { skipCorrupt: true });
           if (!hit) break;
           const out = await acceptBuffer(hit.buffer);
           if (out) return out;
@@ -1064,9 +1064,9 @@ export async function readFlibustaCover(libraryRoot, archiveName, libIdOrKeys) {
             return hitLow === low || hitLow.endsWith(`/${low}`);
           });
           remaining = hitIdx >= 0 ? remaining.slice(hitIdx + 1) : [];
-        } catch (err) {
-          if (isTransientSidecarError(err)) transient = true;
-          break;
+        } catch {
+          // Archive access and resource failures must not become negative cache hits.
+          return null;
         }
       }
     } else {

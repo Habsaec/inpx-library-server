@@ -124,6 +124,7 @@ export function createUsersStore({
     db.prepare(`
       UPDATE users SET telegram_bot_allowed = ? WHERE username = ?
     `).run(allowed ? 1 : 0, normalizedUsername);
+    notifyUserMutation(normalizedUsername);
     return getUserByUsername(normalizedUsername);
   }
 
@@ -134,6 +135,7 @@ export function createUsersStore({
     db.prepare(`
       UPDATE users SET ereader_email_allowed = ? WHERE username = ?
     `).run(allowed ? 1 : 0, normalizedUsername);
+    notifyUserMutation(normalizedUsername);
     return getUserByUsername(normalizedUsername);
   }
 
