@@ -8,6 +8,8 @@ import {
   ALLOWED_BOOK_IMAGE_TYPES,
   detectImageMimeFromBuffer,
   normalizeBookImageForClient,
+  computeBufferEtag,
+  matchesIfNoneMatch,
   getCachedCoverThumb,
   setCachedCoverThumb,
   getDiskCachedCoverThumb,
@@ -145,6 +147,90 @@ async function tryFastSidecarCover(book) {
 
 const COVER_RESOLVE_MS = parseEnvTimeoutMs('COVER_RESOLVE_TIMEOUT_MS', 8_000);
 const coverResolveInflight = new Map();
+const coverThumbInflight = new Map();
+
+function sendCachedMedia(req, res, contentType, data, etag = computeBufferEtag(data)) {
+  res.set('Cache-Control', 'private, max-age=86400');
+  if (etag) {
+    res.set('ETag', etag);
+    if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
+      return res.status(304).end();
+    }
+  }
+  res.type(contentType);
+  return res.send(data);
+}
+
+async function generateCoverThumb(bookId, cacheKey, hd) {
+  const existing = coverThumbInflight.get(cacheKey);
+  if (existing) return existing;
+
+  const job = Promise.resolve().then(async () => {
+    const book = getBookById(bookId);
+    if (!book) {
+      return { status: 404, transient: false };
+    }
+    let details;
+    try {
+      details = await promiseWithTimeout(resolveBestCoverDetails(book), COVER_RESOLVE_MS, `cover-thumb ${bookId}`);
+    } catch {
+      return { status: 404, transient: true };
+    }
+    const coverMimeHead = detectImageMimeFromBuffer(details?.cover?.data);
+    if (!coverMimeHead || !ALLOWED_BOOK_IMAGE_TYPES.has(coverMimeHead)) {
+      invalidateCoverThumbCaches(book.id);
+      return { status: 404, transient: false };
+    }
+
+    const coverBuffer = details.cover.data;
+    const coverMime = coverMimeHead;
+    let outBuf = coverBuffer;
+    let outType = 'image/webp';
+    const sharp = await getSharp();
+    if (sharp) {
+      let gotSlot = false;
+      try {
+        await acquireSharpSlot();
+        gotSlot = true;
+        outBuf = await sharp(coverBuffer, { failOn: 'none' })
+          .resize({
+            width: hd ? Math.min(1200, getCoverWidth() * 2) : getCoverWidth(),
+            height: hd ? Math.min(1600, getCoverHeight() * 2) : getCoverHeight(),
+            fit: 'inside',
+            withoutEnlargement: true
+          })
+          .webp({ quality: getCoverQuality(), effort: hd ? 4 : 2 })
+          .toBuffer();
+      } catch {
+        outType = coverMime;
+        outBuf = coverBuffer;
+      } finally {
+        if (gotSlot) releaseSharpSlot();
+      }
+    } else {
+      /* Обработка отключена — отдаём оригинал без ресайза */
+      outType = coverMime;
+      outBuf = coverBuffer;
+    }
+
+    const etag = computeBufferEtag(outBuf);
+    if (!hd) {
+      setCachedCoverThumb(cacheKey, outType, outBuf, etag);
+      const thumb = outBuf;
+      clearCoverToneMissing(book.id);
+      scheduleCoverTone(book.id, async () => thumb, SHARP_SLOTS);
+    }
+    setDiskCachedCoverThumb(cacheKey, outType, outBuf);
+    return { status: 200, contentType: outType, data: outBuf, etag };
+  }).finally(() => {
+    if (coverThumbInflight.get(cacheKey) === job) {
+      coverThumbInflight.delete(cacheKey);
+    }
+  });
+
+  coverThumbInflight.set(cacheKey, job);
+  return job;
+}
 
 async function resolveBestCoverDetails(book) {
   if (!book?.id) return null;
@@ -323,9 +409,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       }
       const coverMime = detectImageMimeFromBuffer(details?.cover?.data);
       if (coverMime && ALLOWED_BOOK_IMAGE_TYPES.has(coverMime)) {
-        res.set('Cache-Control', 'private, max-age=86400');
-        res.type(coverMime);
-        return res.send(details.cover.data);
+        return sendCachedMedia(req, res, coverMime, details.cover.data);
       }
       invalidateCoverThumbCaches(book.id);
       return res.status(404).end();
@@ -347,90 +431,40 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       // the normal thumb is upscaled and looks soft. Cached apart from the normal one.
       const hd = req.query.hd === '1';
       const cacheKey = coverThumbCacheKey(bookId, hd);
+      const ifNoneMatch = req.headers['if-none-match'] || '';
 
       // 1. Check in-memory cache FIRST (cheapest). HD thumbs skip it: ~4× larger, disk is enough.
       const cached = hd ? null : getCachedCoverThumb(cacheKey);
       if (cached?.data?.length) {
-  clearCoverToneMissing(bookId);
-  scheduleCoverTone(bookId, async () => cached.data, SHARP_SLOTS);
-        res.set('Cache-Control', 'private, max-age=86400');
-        res.type(cached.contentType || 'image/webp');
-        return res.send(cached.data);
+        clearCoverToneMissing(bookId);
+        scheduleCoverTone(bookId, async () => cached.data, SHARP_SLOTS);
+        return sendCachedMedia(req, res, cached.contentType || 'image/webp', cached.data, cached.etag);
       }
 
-      // 2. Check disk cache BEFORE expensive cover resolution
-      const diskCached = await getDiskCachedCoverThumb(cacheKey);
+      // 2. Check disk cache BEFORE expensive cover resolution (stat + ETag 304 before readFile)
+      const diskCached = await getDiskCachedCoverThumb(cacheKey, { ifNoneMatch });
+      if (diskCached?.notModified) {
+        res.set('Cache-Control', 'private, max-age=86400');
+        res.set('ETag', diskCached.etag);
+        return res.status(304).end();
+      }
       if (diskCached?.data?.length) {
+        const etag = diskCached.etag || computeBufferEtag(diskCached.data);
         if (!hd) {
-          setCachedCoverThumb(cacheKey, diskCached.contentType, diskCached.data);
-  clearCoverToneMissing(bookId);
-  scheduleCoverTone(bookId, async () => diskCached.data, SHARP_SLOTS);
+          setCachedCoverThumb(cacheKey, diskCached.contentType, diskCached.data, etag);
+          clearCoverToneMissing(bookId);
+          scheduleCoverTone(bookId, async () => diskCached.data, SHARP_SLOTS);
         }
-        res.set('Cache-Control', 'private, max-age=86400');
-        res.type(diskCached.contentType || 'image/webp');
-        return res.send(diskCached.data);
+        return sendCachedMedia(req, res, diskCached.contentType || 'image/webp', diskCached.data, etag);
       }
 
-      // 3. Cache miss — resolve cover from archives (expensive)
-      const book = getBookById(bookId);
-      if (!book) {
-        return res.status(404).end();
+      // 3. Cache miss — coalesce concurrent cover-thumb generation by cacheKey
+      const generated = await generateCoverThumb(bookId, cacheKey, hd);
+      if (generated.status !== 200) {
+        if (generated.transient) res.set('X-Cover-Transient', '1');
+        return res.status(generated.status).end();
       }
-      let details;
-      try {
-        details = await promiseWithTimeout(resolveBestCoverDetails(book), COVER_RESOLVE_MS, `cover-thumb ${bookId}`);
-      } catch {
-        res.set('X-Cover-Transient', '1');
-        return res.status(404).end();
-      }
-      const coverMimeHead = detectImageMimeFromBuffer(details?.cover?.data);
-      if (!coverMimeHead || !ALLOWED_BOOK_IMAGE_TYPES.has(coverMimeHead)) {
-        invalidateCoverThumbCaches(book.id);
-        return res.status(404).end();
-      }
-
-      let coverBuffer = details.cover.data;
-      let coverMime = coverMimeHead;
-
-      let outBuf = coverBuffer;
-      let outType = 'image/webp';
-      const sharp = await getSharp();
-      if (sharp) {
-        let gotSlot = false;
-        try {
-          await acquireSharpSlot();
-          gotSlot = true;
-          outBuf = await sharp(coverBuffer, { failOn: 'none' })
-            .resize({
-              width: hd ? Math.min(1200, getCoverWidth() * 2) : getCoverWidth(),
-              height: hd ? Math.min(1600, getCoverHeight() * 2) : getCoverHeight(),
-              fit: 'inside',
-              withoutEnlargement: true
-            })
-            .webp({ quality: getCoverQuality(), effort: hd ? 4 : 2 })
-            .toBuffer();
-        } catch {
-          outType = coverMime;
-          outBuf = coverBuffer;
-        } finally {
-          if (gotSlot) releaseSharpSlot();
-        }
-      } else {
-        /* Обработка отключена — отдаём оригинал без ресайза */
-        outType = coverMime;
-        outBuf = coverBuffer;
-      }
-
-      if (!hd) {
-        setCachedCoverThumb(cacheKey, outType, outBuf);
-        const thumb = outBuf;
-  clearCoverToneMissing(book.id);
-  scheduleCoverTone(book.id, async () => thumb, SHARP_SLOTS);
-      }
-      setDiskCachedCoverThumb(cacheKey, outType, outBuf);
-      res.set('Cache-Control', 'private, max-age=86400');
-      res.type(outType);
-      return res.send(outBuf);
+      return sendCachedMedia(req, res, generated.contentType, generated.data, generated.etag);
     } catch (error) {
       next(error);
     }
@@ -480,8 +514,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!normalized) {
         return res.status(415).end();
       }
-      res.type(normalized.contentType);
-      res.send(normalized.data);
+      return sendCachedMedia(req, res, normalized.contentType, normalized.data);
     } catch (error) {
       next(error);
     }
@@ -511,8 +544,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!normalized) {
         return res.status(415).end();
       }
-      res.type(normalized.contentType);
-      res.send(normalized.data);
+      return sendCachedMedia(req, res, normalized.contentType, normalized.data);
     } catch (error) {
       next(error);
     }
@@ -544,8 +576,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!normalized) {
         return res.status(415).end();
       }
-      res.type(normalized.contentType);
-      res.send(normalized.data);
+      return sendCachedMedia(req, res, normalized.contentType, normalized.data);
     } catch (error) {
       next(error);
     }

@@ -3,6 +3,25 @@ import os from 'node:os';
 import { config } from '../config.js';
 
 const LIBRARY_STATS_META_KEY = 'library_stats_snapshot';
+const ACTIVE_BOOKS_PROJECTION_VERSION = 'v1';
+
+const _metaChangeListeners = new Set();
+
+/** Subscribe to meta mutations on device-token keys so auth caches evict immediately on revoke. */
+export function onMetaChange(listener) {
+  if (typeof listener !== 'function') return () => {};
+  _metaChangeListeners.add(listener);
+  return () => { _metaChangeListeners.delete(listener); };
+}
+
+function notifyMetaChange(op, key) {
+  if (!_metaChangeListeners.size) return;
+  const k = String(key || '');
+  if (!k.startsWith('device_token_hash:') && !k.startsWith('device_token:')) return;
+  for (const listener of _metaChangeListeners) {
+    try { listener({ op, key: k }); } catch { /* listener error must not break meta writes */ }
+  }
+}
 
 /* ── SQLite memory (page cache + mmap), editable in Admin → Dashboard ── */
 export const DB_MEMORY_LIMITS = { cacheMinMb: 8, cacheMaxMb: 2048, mmapMinMb: 0, mmapMaxMb: 2048 };
@@ -35,7 +54,8 @@ export function createSettingsMetaStore({
   getCacheSizeKb,
   setCacheSizeKb,
   getMmapSize,
-  setMmapSize
+  setMmapSize,
+  isActiveBooksProjectionFresh
 }) {
   db.exec(`CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -52,6 +72,9 @@ export function createSettingsMetaStore({
   let _stmtSetSetting = null;
   let _stmtDistinctLanguagesDb = null;
   let _stmtDistinctGenresDb = null;
+  let _stmtProjectionDirty = null;
+  let _stmtBookInActiveProjection = null;
+  let _stmtBookInActiveView = null;
 
   function resetStatements() {
     _stmtGetSetting = null;
@@ -62,6 +85,9 @@ export function createSettingsMetaStore({
     _stmtLibraryStats = null;
     _stmtDistinctLanguagesDb = null;
     _stmtDistinctGenresDb = null;
+    _stmtProjectionDirty = null;
+    _stmtBookInActiveProjection = null;
+    _stmtBookInActiveView = null;
   }
 
   function getMeta(key) {
@@ -76,12 +102,15 @@ export function createSettingsMetaStore({
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `);
     _stmtSetMeta.run(key, value);
+    notifyMetaChange('set', key);
   }
 
   /** Hard-remove a meta row (unlike setMeta(key, '') it leaves no tombstone). */
   function deleteMeta(key) {
     _stmtDeleteMeta ??= db.prepare('DELETE FROM meta WHERE key = ?');
-    return _stmtDeleteMeta.run(key).changes;
+    const changes = _stmtDeleteMeta.run(key).changes;
+    notifyMetaChange('delete', key);
+    return changes;
   }
 
   /** Дешёвые счётчики дашборда: без COUNT(DISTINCT) по VIEW на миллионах строк.
@@ -179,8 +208,32 @@ export function createSettingsMetaStore({
     })();
   }
 
+  function isProjectionFresh() {
+    if (typeof isActiveBooksProjectionFresh === 'function') {
+      return Boolean(isActiveBooksProjectionFresh());
+    }
+    try {
+      _stmtProjectionDirty ??= db.prepare('SELECT dirty FROM active_books_projection_state WHERE id = 1');
+      if (Number(_stmtProjectionDirty.get()?.dirty ?? 1) !== 0) return false;
+      _stmtGetSetting ??= db.prepare('SELECT value FROM settings WHERE key = ?');
+      const excluded = _stmtGetSetting.get('excluded_languages')?.value || '';
+      const excludedGenres = _stmtGetSetting.get('excluded_genres')?.value || '';
+      const showDeleted = _stmtGetSetting.get('show_deleted_books')?.value === '1';
+      const fp = `${ACTIVE_BOOKS_PROJECTION_VERSION}\n${excluded}\n${excludedGenres}\n${showDeleted ? '1' : '0'}`;
+      return getMeta('active_books_projection_fp') === fp;
+    } catch {
+      return false;
+    }
+  }
+
   function isBookInActiveView(bookId) {
-    return Boolean(db.prepare('SELECT 1 FROM active_books WHERE id = ? LIMIT 1').get(String(bookId)));
+    const id = String(bookId);
+    if (isProjectionFresh()) {
+      _stmtBookInActiveProjection ??= db.prepare('SELECT 1 FROM active_book_ids WHERE book_id = ? LIMIT 1');
+      return Boolean(_stmtBookInActiveProjection.get(id));
+    }
+    _stmtBookInActiveView ??= db.prepare('SELECT 1 FROM active_books WHERE id = ? LIMIT 1');
+    return Boolean(_stmtBookInActiveView.get(id));
   }
 
   function invalidateSettingsCache() {

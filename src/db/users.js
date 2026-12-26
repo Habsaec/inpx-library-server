@@ -6,6 +6,23 @@ const TELEGRAM_LINK_TOKEN_TTL_MS = 10 * 60_000;
 const APP_PAIRING_TOKEN_TTL_MS = 10 * 60_000;
 const PASSWORD_RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
 
+const _userMutationListeners = new Set();
+
+/** Subscribe to account mutations (block/unblock/delete/role/password) for immediate auth cache invalidation. */
+export function onUserMutation(listener) {
+  if (typeof listener !== 'function') return () => {};
+  _userMutationListeners.add(listener);
+  return () => { _userMutationListeners.delete(listener); };
+}
+
+function notifyUserMutation(username) {
+  const key = String(username || '').trim();
+  if (!key || !_userMutationListeners.size) return;
+  for (const listener of _userMutationListeners) {
+    try { listener(key); } catch { /* listener error must not break user writes */ }
+  }
+}
+
 export function normalizeTelegramId(value) {
   const s = String(value ?? '').trim();
   if (!/^\d{5,20}$/.test(s)) return null;
@@ -328,6 +345,7 @@ export function createUsersStore({
     ).run(passwordHash, username);
     if (result.changes === 0) throw new Error('Пользователь не найден');
     db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(username);
+    notifyUserMutation(username);
   }
 
   function completePasswordReset(token, newPassword) {
@@ -530,6 +548,7 @@ export function createUsersStore({
       session_gen = COALESCE(users.session_gen, 0) + 1
   `).run(normalizedUsername, passwordHash, normalizedRole, newSessionGeneration());
   db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(normalizedUsername);
+  notifyUserMutation(normalizedUsername);
 
   return getUserByUsername(normalizedUsername);
   }
@@ -562,12 +581,13 @@ export function createUsersStore({
       `).run(normalizedRole, normalizedUsername);
     }
 
+    notifyUserMutation(normalizedUsername);
     return getUserByUsername(normalizedUsername);
   }
 
   function deleteUser(username) {
     const normalizedUsername = String(username || '').trim();
-    return db.transaction(() => {
+    const changes = db.transaction(() => {
       const existing = getUserByUsername(normalizedUsername);
       if (!existing) {
         return 0;
@@ -612,16 +632,22 @@ export function createUsersStore({
       db.prepare(`DELETE FROM meta WHERE key = ?`).run(`telegram_digest_sent:${normalizedUsername}`);
       return db.prepare(`DELETE FROM users WHERE username = ?`).run(normalizedUsername).changes;
     })();
+    if (changes > 0) notifyUserMutation(normalizedUsername);
+    return changes;
   }
 
   function blockUser(username) {
+    const normalizedUsername = String(username || '').trim();
     _stmtBlockUser ??= db.prepare(`UPDATE users SET blocked = 1 WHERE username = ?`);
-    _stmtBlockUser.run(String(username || '').trim());
+    _stmtBlockUser.run(normalizedUsername);
+    notifyUserMutation(normalizedUsername);
   }
 
   function unblockUser(username) {
+    const normalizedUsername = String(username || '').trim();
     _stmtUnblockUser ??= db.prepare(`UPDATE users SET blocked = 0 WHERE username = ?`);
-    _stmtUnblockUser.run(String(username || '').trim());
+    _stmtUnblockUser.run(normalizedUsername);
+    notifyUserMutation(normalizedUsername);
   }
 
   function createUser({ username, password }) {

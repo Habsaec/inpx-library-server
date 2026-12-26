@@ -4,6 +4,8 @@
 import crypto from 'crypto';
 import basicAuth from 'basic-auth';
 import { getUserByUsername, getSetting, isGuestReadingEnabled, guestSamplesOnly, getMeta, recordUserLogin } from '../db.js';
+import { onMetaChange } from '../db/settings-meta.js';
+import { onUserMutation } from '../db/users.js';
 import { verifyPassword } from '../auth.js';
 import { parseSession, csrfTokenForSession, verifyCsrfToken } from '../services/session.js';
 import { trackUser } from '../services/online-tracker.js';
@@ -176,16 +178,105 @@ function setCachedUser(username, user) {
   }
 }
 
-/** Drop cached user row after password/session generation changes. */
+const DEVICE_BEARER_CACHE_TTL_MS = 45_000;
+const DEVICE_BEARER_CACHE_MAX = 2000;
+const deviceBearerCache = new Map();
+
+function getCachedDeviceBearer(tokenHash) {
+  const cached = deviceBearerCache.get(tokenHash);
+  if (!cached) return null;
+  if (Date.now() > cached.expiresAt) {
+    deviceBearerCache.delete(tokenHash);
+    return null;
+  }
+  return cached;
+}
+
+function setCachedDeviceBearer(tokenHash, username, tokenId) {
+  if (!tokenHash || !username) return;
+  deviceBearerCache.delete(tokenHash);
+  deviceBearerCache.set(tokenHash, {
+    username,
+    tokenId,
+    expiresAt: Date.now() + DEVICE_BEARER_CACHE_TTL_MS
+  });
+  while (deviceBearerCache.size > DEVICE_BEARER_CACHE_MAX) {
+    const oldest = deviceBearerCache.keys().next().value;
+    if (oldest === undefined) break;
+    deviceBearerCache.delete(oldest);
+  }
+}
+
+export function invalidateDeviceBearerTokenHash(tokenHash) {
+  const key = String(tokenHash || '').trim();
+  if (key) deviceBearerCache.delete(key);
+}
+
+export function invalidateDeviceBearerByTokenId(username, tokenId) {
+  const userKey = String(username || '').trim();
+  const idKey = String(tokenId || '').trim();
+  if (!userKey || !idKey) return;
+  for (const [hash, entry] of deviceBearerCache) {
+    if (entry.username === userKey && entry.tokenId === idKey) {
+      deviceBearerCache.delete(hash);
+    }
+  }
+}
+
+export function invalidateDeviceBearerCacheForUser(username) {
+  const key = String(username || '').trim();
+  if (!key) return;
+  for (const [hash, entry] of deviceBearerCache) {
+    if (entry.username === key) {
+      deviceBearerCache.delete(hash);
+    }
+  }
+}
+
+export function clearDeviceBearerCache() {
+  deviceBearerCache.clear();
+}
+
+export function getDeviceBearerCacheStats() {
+  return {
+    entries: deviceBearerCache.size,
+    maxEntries: DEVICE_BEARER_CACHE_MAX,
+    ttlMs: DEVICE_BEARER_CACHE_TTL_MS
+  };
+}
+
+/** Drop cached user row after password/session generation/role/block changes. */
 export function invalidateSessionUserCache(username) {
   const key = String(username || '').trim();
-  if (key) sessionUserCache.delete(key);
+  if (key) {
+    sessionUserCache.delete(key);
+    invalidateDeviceBearerCacheForUser(key);
+  }
 }
 
 /** Clear every cached session-user row (portable restore may replace arbitrary accounts). */
 export function clearSessionUserCache() {
   sessionUserCache.clear();
+  deviceBearerCache.clear();
 }
+
+onMetaChange(({ key }) => {
+  if (key.startsWith('device_token_hash:')) {
+    invalidateDeviceBearerTokenHash(key.slice('device_token_hash:'.length));
+    return;
+  }
+  if (key.startsWith('device_token:')) {
+    const rest = key.slice('device_token:'.length);
+    const sep = rest.indexOf(':');
+    if (sep > 0) {
+      invalidateDeviceBearerByTokenId(rest.slice(0, sep), rest.slice(sep + 1));
+    }
+  }
+});
+
+onUserMutation((username) => {
+  invalidateSessionUserCache(username);
+});
 
 /** Extract the authenticated user from the session cookie. */
 export function getSessionUser(req) {
@@ -294,6 +385,15 @@ function hashDeviceToken(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
+function getOrLoadSessionUser(username) {
+  let user = getCachedUser(username);
+  if (!user) {
+    user = getUserByUsername(username);
+    if (user) setCachedUser(username, user);
+  }
+  return user;
+}
+
 function tryDeviceBearerAuth(req) {
   const header = String(req.get('authorization') || '').trim();
   const match = /^Bearer\s+(.+)$/i.exec(header);
@@ -302,6 +402,23 @@ function tryDeviceBearerAuth(req) {
   if (!token) return { ok: false, reason: 'empty-bearer' };
 
   const tokenHash = hashDeviceToken(token);
+  const cached = getCachedDeviceBearer(tokenHash);
+  if (cached) {
+    const user = getOrLoadSessionUser(cached.username);
+    if (!user?.passwordHash) {
+      deviceBearerCache.delete(tokenHash);
+      return { ok: false, reason: 'unknown-user' };
+    }
+    if (user.blocked) {
+      deviceBearerCache.delete(tokenHash);
+      return { ok: false, reason: 'blocked' };
+    }
+    return {
+      ok: true,
+      user: { username: user.username, role: user.role || 'user' },
+    };
+  }
+
   const ref = getMeta(`device_token_hash:${tokenHash}`);
   if (!ref) return { ok: false, reason: 'unknown-token' };
 
@@ -321,10 +438,11 @@ function tryDeviceBearerAuth(req) {
   }
   if (meta.tokenHash !== tokenHash) return { ok: false, reason: 'hash-mismatch' };
 
-  const user = getUserByUsername(username);
+  const user = getOrLoadSessionUser(username);
   if (!user?.passwordHash) return { ok: false, reason: 'unknown-user' };
   if (user.blocked) return { ok: false, reason: 'blocked' };
 
+  setCachedDeviceBearer(tokenHash, user.username, tokenId);
   return {
     ok: true,
     user: { username: user.username, role: user.role || 'user' },

@@ -220,6 +220,32 @@ function vividColor(raw, channels, fallback) {
   return `#${hex2(r)}${hex2(g)}${hex2(b)}`;
 }
 
+function downsampleRgb4x4(raw, width, height, channels) {
+  if (width !== 48 || height !== 72 || channels < 3) return null;
+  const out = Buffer.allocUnsafe(12 * 18 * 3);
+  let oi = 0;
+  for (let by = 0; by < 18; by += 1) {
+    for (let bx = 0; bx < 12; bx += 1) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let dy = 0; dy < 4; dy += 1) {
+        const rowBase = ((by * 4 + dy) * 48 + bx * 4) * channels;
+        for (let dx = 0; dx < 4; dx += 1) {
+          const idx = rowBase + dx * channels;
+          r += raw[idx];
+          g += raw[idx + 1];
+          b += raw[idx + 2];
+        }
+      }
+      out[oi++] = Math.round(r / 16);
+      out[oi++] = Math.round(g / 16);
+      out[oi++] = Math.round(b / 16);
+    }
+  }
+  return out;
+}
+
 /**
  * `{ color, lqip }` from image bytes (a cover thumb), or null without sharp / on a broken image.
  * color = the most vivid color (else sharp's histogram dominant one); lqip = 8×12 WebP, smooth when the
@@ -230,13 +256,30 @@ export async function computeCoverTone(buffer) {
   const sharp = await getSharp();
   if (!sharp) return null;
   try {
-    const small = sharp(buffer, { failOn: 'none' }).resize(48, 72, { fit: 'cover' });
-    const stats = await small.clone().stats();
+    // Decode the encoded cover ONCE into a tiny 48×72 RGB buffer (~10 KB) instead of 3 separate Sharp decodes.
+    const { data: smallRaw, info } = await sharp(buffer, { failOn: 'none' })
+      .resize(48, 72, { fit: 'cover' })
+      .removeAlpha()
+      .toColorspace('srgb')
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const rawOpts = {
+      raw: {
+        width: info.width,
+        height: info.height,
+        channels: info.channels
+      }
+    };
+    const [stats, tiny] = await Promise.all([
+      sharp(smallRaw, rawOpts).stats(),
+      sharp(smallRaw, rawOpts).resize(8, 12, { fit: 'fill' }).webp({ quality: 50, effort: 4 }).toBuffer()
+    ]);
     const d = stats.dominant || {};
     const dominant = `#${hex2(d.r)}${hex2(d.g)}${hex2(d.b)}`;
-    const { data: raw, info } = await small.clone().resize(12, 18, { fit: 'fill' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-    const color = vividColor(raw, info.channels, dominant);
-    const tiny = await small.clone().resize(8, 12, { fit: 'fill' }).webp({ quality: 50, effort: 4 }).toBuffer();
+    const sample12x18 = downsampleRgb4x4(smallRaw, info.width, info.height, info.channels);
+    const color = sample12x18
+      ? vividColor(sample12x18, 3, dominant)
+      : vividColor(smallRaw, info.channels, dominant);
     const lqip = `data:image/webp;base64,${tiny.toString('base64')}`;
     return { color, lqip: lqip.length <= LQIP_MAX_CHARS ? lqip : '' };
   } catch {

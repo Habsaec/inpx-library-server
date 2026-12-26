@@ -1,44 +1,64 @@
 import { decodeBookRef } from '../utils/book-ref.js';
 
+const RE_BOOK = /^\/book\/b64\/([A-Za-z0-9_-]+)(\/edit)?$/;
+const RE_READ = /^\/read\/b64\/([A-Za-z0-9_-]+)$/;
+const RE_LITE_READ = /^\/lite\/read\/b64\/([A-Za-z0-9_-]+)$/;
+const RE_LITE_BOOK = /^\/lite\/book\/b64\/([A-Za-z0-9_-]+)$/;
+const RE_DOWNLOAD = /^\/download\/b64\/([A-Za-z0-9_-]+)$/;
+const RE_API_BOOKS = /^\/api\/books\/b64\/([A-Za-z0-9_-]+)(\/.*)?$/;
+const API_B64_PREFIX_PATTERNS = [
+  '/api/read',
+  '/api/bookmarks',
+  '/api/want',
+  '/api/rating',
+  '/api/reading-history',
+  '/api/send-to-ereader',
+  '/api/send-to-telegram'
+].map((prefix) => ({
+  prefix,
+  re: new RegExp(`^${prefix.replace(/\//g, '\\/')}\\/b64\\/([A-Za-z0-9_-]+)$`)
+}));
+
 function rewritePath(path) {
-  let m = path.match(/^\/book\/b64\/([A-Za-z0-9_-]+)(\/edit)?$/);
+  if (!path.includes('/b64/')) return null;
+
+  let m = path.match(RE_BOOK);
   if (m) {
     const id = decodeBookRef(m[1]);
     return id ? `/book/${encodeURIComponent(id)}${m[2] || ''}` : null;
   }
 
-  m = path.match(/^\/read\/b64\/([A-Za-z0-9_-]+)$/);
+  m = path.match(RE_READ);
   if (m) {
     const id = decodeBookRef(m[1]);
     return id ? `/read/${encodeURIComponent(id)}` : null;
   }
 
-  m = path.match(/^\/lite\/read\/b64\/([A-Za-z0-9_-]+)$/);
+  m = path.match(RE_LITE_READ);
   if (m) {
     const id = decodeBookRef(m[1]);
     return id ? `/lite/read/${encodeURIComponent(id)}` : null;
   }
 
-  m = path.match(/^\/lite\/book\/b64\/([A-Za-z0-9_-]+)$/);
+  m = path.match(RE_LITE_BOOK);
   if (m) {
     const id = decodeBookRef(m[1]);
     return id ? `/lite/book/${encodeURIComponent(id)}` : null;
   }
 
-  m = path.match(/^\/download\/b64\/([A-Za-z0-9_-]+)$/);
+  m = path.match(RE_DOWNLOAD);
   if (m) {
     const id = decodeBookRef(m[1]);
     return id ? `/download/${encodeURIComponent(id)}` : null;
   }
 
-  m = path.match(/^\/api\/books\/b64\/([A-Za-z0-9_-]+)(\/.*)?$/);
+  m = path.match(RE_API_BOOKS);
   if (m) {
     const id = decodeBookRef(m[1]);
     return id ? `/api/books/${encodeURIComponent(id)}${m[2] || ''}` : null;
   }
 
-  for (const prefix of ['/api/read', '/api/bookmarks', '/api/want', '/api/rating', '/api/reading-history', '/api/send-to-ereader', '/api/send-to-telegram']) {
-    const re = new RegExp(`^${prefix.replace(/\//g, '\\/')}\\/b64\\/([A-Za-z0-9_-]+)$`);
+  for (const { prefix, re } of API_B64_PREFIX_PATTERNS) {
     m = path.match(re);
     if (m) {
       const id = decodeBookRef(m[1]);
@@ -52,6 +72,7 @@ function rewritePath(path) {
 /** Переписывает /…/b64/<token> в обычные маршруты с percent-encoded id для Express. */
 export function bookRefUrlRewrite(req, res, next) {
   const raw = req.url || '';
+  if (!raw.includes('/b64/')) return next();
   const qIdx = raw.indexOf('?');
   const pathOnly = qIdx === -1 ? raw : raw.slice(0, qIdx);
   const query = qIdx === -1 ? '' : raw.slice(qIdx);

@@ -160,7 +160,30 @@ export function clearCoverThumbMemoryCache() {
   coverThumbCacheBytes = 0;
 }
 
-export function setCachedCoverThumb(bookId, contentType, data) {
+export function computeBufferEtag(data) {
+  if (!data?.length) return '';
+  const hash = crypto.createHash('sha1').update(data).digest('base64url').slice(0, 16);
+  return `W/"${data.length.toString(16)}-${hash}"`;
+}
+
+export function diskCoverThumbEtag(stat) {
+  return `W/"${stat.size}-${Math.trunc(stat.mtimeMs)}"`;
+}
+
+export function matchesIfNoneMatch(headerValue, etag) {
+  if (!headerValue || !etag) return false;
+  const raw = String(headerValue).trim();
+  if (!raw) return false;
+  if (raw === '*') return true;
+  const stripWeak = (tag) => tag.trim().replace(/^W\//i, '');
+  const target = stripWeak(etag);
+  for (const part of raw.split(',')) {
+    if (stripWeak(part) === target) return true;
+  }
+  return false;
+}
+
+export function setCachedCoverThumb(bookId, contentType, data, etag = '') {
   const key = String(bookId || '').trim();
   if (!key || !data?.length) return;
   const previous = coverThumbCache.get(key);
@@ -172,7 +195,8 @@ export function setCachedCoverThumb(bookId, contentType, data) {
   /* A single oversized cover (e.g. the original returned when sharp failed) must not empty
      the cache or blow the budget: skip it, the disk cache still holds it. */
   if (!bytes || bytes > COVER_THUMB_CACHE_MAX_BYTES) return;
-  coverThumbCache.set(key, { contentType, data, ts: Date.now(), bytes });
+  const resolvedEtag = etag || computeBufferEtag(data);
+  coverThumbCache.set(key, { contentType, data, etag: resolvedEtag, ts: Date.now(), bytes });
   coverThumbCacheBytes += bytes;
   while (coverThumbCache.size > COVER_THUMB_CACHE_MAX_ENTRIES || coverThumbCacheBytes > COVER_THUMB_CACHE_MAX_BYTES) {
     const oldest = coverThumbCache.keys().next().value;
@@ -207,7 +231,7 @@ function coverThumbDiskPath(bookId) {
   return path.join(COVER_THUMB_DISK_DIR, subDir, `${hash}.webp`);
 }
 
-export async function getDiskCachedCoverThumb(bookId) {
+export async function getDiskCachedCoverThumb(bookId, { ifNoneMatch = '' } = {}) {
   const key = String(bookId || '').trim();
   if (!key) return null;
   const version = _coverThumbInvalidationVersion;
@@ -216,13 +240,18 @@ export async function getDiskCachedCoverThumb(bookId) {
     ensureCoverThumbDiskDir();
     const diskPath = coverThumbDiskPath(key);
     const stat = await fs.promises.stat(diskPath);
+    if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return null;
     if (Date.now() - stat.mtimeMs > COVER_THUMB_DISK_TTL_MS) {
       void fs.promises.unlink(diskPath).catch(() => {});
       return null;
     }
+    const etag = diskCoverThumbEtag(stat);
+    if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, etag)) {
+      return { notModified: true, etag };
+    }
     const data = await fs.promises.readFile(diskPath);
     if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return null;
-    return data?.length ? { contentType: detectImageMimeFromBuffer(data) || 'image/webp', data } : null;
+    return data?.length ? { contentType: detectImageMimeFromBuffer(data) || 'image/webp', data, etag } : null;
   } catch {
     return null;
   }

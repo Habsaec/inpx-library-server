@@ -3,8 +3,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import cluster from 'node:cluster';
 import { spawn } from 'node:child_process';
-import { brotliCompress, constants as zlibConstants } from 'node:zlib';
-import { precompressedStatic, warmPrecompressedStatic, pickAcceptedEncoding } from './services/static-precompress.js';
+import {
+  precompressedStatic,
+  warmPrecompressedStatic,
+  createPrecompressedI18nHandler,
+  createCachedManifestHandler,
+  createDynamicBrotliMiddleware
+} from './services/static-precompress.js';
 import { reloadRuntimeSettingsFromDb } from './services/runtime-settings.js';
 import { isServerBusyError } from './services/heavy-task-limiter.js';
 import { isBookFileMissingError } from './fb2.js';
@@ -156,10 +161,64 @@ installRuntimeLogCapture();
 
 const app = express();
 app.set('trust proxy', config.trustProxy);
-app.use(securityHeaders);
 // Сбор пер-роутовых таймингов (count/avg/p95/max) — для диагностики медленных страниц.
 // Монтируем максимально рано, чтобы учитывать полное время обработки запроса.
 app.use(createPerfMetricsMiddleware());
+
+/* `?v=<STATIC_ASSET_VERSION>` is a content hash (templates/shared.js), so those URLs can be
+   cached for a year; files without it (foliate modules, position-sync.js) keep revalidating. */
+const ONE_YEAR_IMMUTABLE = 'public, max-age=31536000, immutable';
+function isContentHashedAsset(req) {
+  return String(req?.query?.v || '') === STATIC_ASSET_VERSION;
+}
+
+/* Public static assets are mounted BEFORE securityHeaders (CSP nonce + ALS), body parsers,
+   cookieParser, session/device auth, CSRF, and rate limiting. Every static response keeps
+   `X-Content-Type-Options: nosniff`. `/custom/ui/:asset` stays below `themeSetPreviewMiddleware`. */
+app.get('/i18n/:locale.js', createPrecompressedI18nHandler({
+  getClientI18nScript,
+  oneYearImmutable: ONE_YEAR_IMMUTABLE
+}));
+app.get('/manifest.webmanifest', createCachedManifestHandler({
+  publicDir: config.publicDir,
+  versionManifestIcons,
+  bundledAssetUrl
+}));
+app.use(precompressedStatic({
+  publicDir: config.publicDir,
+  cacheControl: (req) => (isContentHashedAsset(req) ? ONE_YEAR_IMMUTABLE : 'no-cache')
+}));
+warmPrecompressedStatic(config.publicDir, [
+  'app.js', 'app.min.js', 'styles.css', 'styles.min.css', 'book-ref.js',
+  'reader.js', 'reader.css', 'lite.css', 'position-sync.js', 'tap-zones.js',
+  'decor.js', 'decor.min.js'
+]);
+app.use(express.static(config.publicDir, {
+  maxAge: '365d',
+  immutable: true,
+  etag: false,
+  lastModified: true,
+  index: false,
+  redirect: false,
+  setHeaders: (res, filePath) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (filePath.endsWith('sw.js')) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      return;
+    }
+    if (isContentHashedAsset(res.req)) return;
+    // JS/CSS-модули (reader.js, position-sync.js, foliate/*.js …) импортируются по
+    // относительным путям БЕЗ кэш-бастера `?v=`. С `immutable, max-age=365d` браузер
+    // держал бы устаревшие копии год — после обновления foliate/position-sync читалка
+    // ломалась бы (старый progress.js без EqualSectionProgress, старые подписи глав).
+    // Отдаём их с `no-cache` → браузер ревалидирует (обычно дешёвый 304 по Last-Modified).
+    if (filePath.endsWith('.js') || filePath.endsWith('.css')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+  }
+}));
+
+app.use(securityHeaders);
 const serverStartedAt = new Date();
 let lastKnownIndexActive = false;
 let lastIndexProgressLog = 0;
@@ -320,12 +379,15 @@ function getServiceValidation() {
   };
 }
 
+let _cachedPackageVersion = null;
 function readPackageVersion() {
+  if (_cachedPackageVersion !== null) return _cachedPackageVersion;
   try {
-    return JSON.parse(fs.readFileSync(path.join(config.rootDir, 'package.json'), 'utf8')).version;
+    _cachedPackageVersion = JSON.parse(fs.readFileSync(path.join(config.rootDir, 'package.json'), 'utf8')).version || '?';
   } catch {
-    return '?';
+    _cachedPackageVersion = '?';
   }
+  return _cachedPackageVersion;
 }
 
 /** Сводка настроек для экспорта: без паролей и секретов (только флаги «задано»). */
@@ -611,49 +673,7 @@ app.use(compression({
 // Используем встроенный zlib (Node 18+). Middleware стоит ПОСЛЕ compression:
 // наш патч res.end вызывается первым; если br применён, compression видит
 // Content-Encoding: br и пропускает повторное сжатие.
-function brotliCompressible(ct) {
-  if (!ct) return false;
-  if (ct.includes('event-stream')) return false;
-  return /text|json|xml|javascript|css|svg|html|atom|font/i.test(ct);
-}
-app.use(function brotli(req, res, next) {
-  if (pickAcceptedEncoding(req.headers['accept-encoding'], ['br', 'gzip']) !== 'br') return next();
-
-  const _end = res.end;
-  res.end = function brotliEnd(chunk, encoding, cb) {
-    if (typeof chunk === 'function') { cb = chunk; chunk = null; encoding = undefined; }
-    if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
-
-    const ce = res.getHeader('content-encoding');
-    const ct = String(res.getHeader('content-type') || '');
-    if (ce || res.headersSent || !brotliCompressible(ct)) {
-      return _end.call(res, chunk, encoding, cb);
-    }
-
-    let body = chunk;
-    if (body != null && !Buffer.isBuffer(body)) {
-      body = Buffer.from(String(body), encoding || 'utf8');
-    }
-    if (!body || body.length < 1024) {
-      return _end.call(res, chunk, encoding, cb);
-    }
-
-    brotliCompress(body, {
-      params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 1 }
-    }, (err, compressed) => {
-      if (err || !compressed || compressed.length >= body.length) {
-        return _end.call(res, body, cb);
-      }
-      res._brotliApplied = true;
-      res.setHeader('Content-Encoding', 'br');
-      res.setHeader('Vary', 'Accept-Encoding');
-      res.removeHeader('Content-Length');
-      res.setHeader('Content-Length', compressed.length);
-      _end.call(res, compressed, cb);
-    });
-  };
-  next();
-});
+app.use(createDynamicBrotliMiddleware());
 app.use((req, res, next) => runWithLocale(req, () => next()));
 app.get('/set-lang', (req, res) => {
   const lang = req.query.lang === 'en' ? 'en' : 'ru';
@@ -753,69 +773,6 @@ app.get('/custom/ui/:asset', (req, res) => {
 app.get('/api/settings/ui', (req, res) => {
   res.json(getPublicUiSettingsJson());
 });
-
-/* `?v=<STATIC_ASSET_VERSION>` is a content hash (templates/shared.js), so those URLs can be
-   cached for a year; files without it (foliate modules, position-sync.js) keep revalidating. */
-const ONE_YEAR_IMMUTABLE = 'public, max-age=31536000, immutable';
-function isContentHashedAsset(req) {
-  return String(req?.query?.v || '') === STATIC_ASSET_VERSION;
-}
-
-/* Client dictionary (was ~105 KB inline JSON in every page); URL carries its own content hash. */
-app.get('/i18n/:locale.js', (req, res) => {
-  const asset = getClientI18nScript(String(req.params.locale || ''));
-  if (!asset) return res.status(404).end();
-  res.type('application/javascript');
-  res.setHeader('Cache-Control', String(req.query.v || '') === asset.version ? ONE_YEAR_IMMUTABLE : 'no-cache');
-  res.setHeader('ETag', `"i18n-${asset.version}"`);
-  if (req.headers['if-none-match'] === `"i18n-${asset.version}"`) return res.status(304).end();
-  res.send(asset.script);
-});
-
-/* The manifest names its icons; those files are immutable for a year, so the icon URLs must carry
-   the content hash. The manifest itself stays revalidated: a changed icon set or shortcut is picked
-   up by installed apps on the next visit. */
-app.get('/manifest.webmanifest', (req, res) => {
-  try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(config.publicDir, 'manifest.webmanifest'), 'utf8'));
-    res.type('application/manifest+json');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.send(JSON.stringify(versionManifestIcons(manifest, bundledAssetUrl)));
-  } catch {
-    res.status(500).end();
-  }
-});
-
-app.use(precompressedStatic({
-  publicDir: config.publicDir,
-  cacheControl: (req) => (isContentHashedAsset(req) ? ONE_YEAR_IMMUTABLE : 'no-cache')
-}));
-warmPrecompressedStatic(config.publicDir, [
-  'app.js', 'app.min.js', 'styles.css', 'styles.min.css', 'book-ref.js',
-  'reader.js', 'reader.css', 'lite.css', 'position-sync.js', 'tap-zones.js'
-]);
-
-app.use(express.static(config.publicDir, {
-  maxAge: '365d',
-  immutable: true,
-  etag: false,
-  lastModified: true,
-  setHeaders: (res, filePath) => {
-    if (filePath.endsWith('sw.js')) {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      return;
-    }
-    if (isContentHashedAsset(res.req)) return;
-    // JS/CSS-модули (reader.js, position-sync.js, foliate/*.js …) импортируются по
-    // относительным путям БЕЗ кэш-бастера `?v=`. С `immutable, max-age=365d` браузер
-    // держал бы устаревшие копии год — после обновления foliate/position-sync читалка
-    // ломалась бы (старый progress.js без EqualSectionProgress, старые подписи глав).
-    // Отдаём их с `no-cache` → браузер ревалидирует (обычно дешёвый 304 по Last-Modified).
-    if (filePath.endsWith('.js') || filePath.endsWith('.css')) {
-      res.setHeader('Cache-Control', 'no-cache');
-    }
-  }
-}));
 
 registerAuthRoutes(app, { getCachedStats });
 registerOidcRoutes(app);
