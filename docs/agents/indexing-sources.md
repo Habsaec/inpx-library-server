@@ -94,4 +94,4 @@ Hardening: filename metadata takes a year only from an explicit trailing `[YYYY]
 
 Metabib batch writes use BEGIN IMMEDIATE before reading existing IDs to avoid a stale WAL snapshot during upsert. Keep file parsing outside the transaction.
 
-Metabib loose files resolve only as the indexed stem plus extension. Missing files must never fall back to an extensionless sibling. INPX imports recognize UTF-8 BOM per .inp entry, otherwise retaining Windows-1251.
+Metabib loose files resolve only as the indexed stem plus extension. Missing files must never fall back to an extensionless sibling. INPX imports recognize UTF-8 BOM per .inp entry, otherwise retaining Windows-1251. Magic-byte format sniffing, `.fbd` sidecars and `metabib` indexing are server/admin-only features (no Android client changes required).
