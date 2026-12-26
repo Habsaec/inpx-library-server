@@ -89,3 +89,9 @@ On Unix, setup initializes the database as the service user after fixing applica
 ## Initial setup
 
 Only creation of the users table marks a new library for setup. Local web, admin and OIDC sign-in redirect administrators to `/admin/setup` while `admin_setup_pending=1`. Pausing or finishing clears the prompt. No unauthenticated first-user endpoint. Docker and headless bootstrap stay unchanged. Inline administrator profile forms still require the authenticated session and CSRF checks. Refresh the wizard CSRF token after changing the password. Generate the Android pairing code only when the panel opens.
+
+## Guest catalog protection
+
+GET /api/books/:id/fantlab and /litres require authentication even for open catalogs (401 for guests). Guest /details returns false for both provider flags. Android already sends authenticated requests. All responses, including static files, send X-Robots-Tag: noindex, nofollow. This directive relies on crawler cooperation. Do not block crawling in robots.txt if crawlers need to see the header.
+
+Guest full covers, uncached thumbnail generation, uncached publish-info and book details missing from the in-memory cache share a separate 240-token bucket per client IP per process, refilling at four per second. Web, Lite and /details use the same check. Batch requests reserve one token per distinct uncached book before extraction. A 429 includes Retry-After. The ordinary browse limit still applies separately. Configure TRUST_PROXY for the trusted proxy address or network so Express req.ip identifies clients.

@@ -153,7 +153,7 @@ function countDetailCalls(calls, from = 0) {
   return calls.slice(from).filter((u) => /\/work\/\d+/.test(u) || /\/arts\/\d+/.test(u)).length;
 }
 
-test('review links require real auth/CSRF while anonymous GET stays readable and device sessions work', async (t) => {
+test('review links require real auth/CSRF while anonymous GET is denied and device sessions work', async (t) => {
   initDb();
   for (const table of ['fantlab_responses_cache', 'fantlab_book_links', 'litres_reviews_cache', 'litres_book_links', 'books']) {
     db.exec(`DELETE FROM ${table}`);
@@ -192,9 +192,9 @@ test('review links require real auth/CSRF while anonymous GET stays readable and
     return { status: res.status, body };
   };
 
-  // Anonymous browse can still read review data (auto-match finds nothing here).
-  assert.equal((await request('/api/books/a1/fantlab')).status, 200);
-  assert.equal((await request('/api/books/a1/litres')).status, 200);
+  for (const source of ['fantlab', 'litres']) {
+    assert.equal((await request('/api/books/a1/' + source)).status, 401);
+  }
 
   // A plain cross-site HTML form (urlencoded, no session) cannot link or unlink.
   const formHeaders = { 'Content-Type': 'application/x-www-form-urlencoded' };
@@ -304,7 +304,7 @@ test('canMutateReviewOnGet follows device, Basic fetch-site and session CSRF rul
   );
 });
 
-test('review GETs auto-link/refresh only with mutation permission; anonymous and tokenless sessions stay read-only', async (t) => {
+test('review GETs auto-link/refresh only with mutation permission; guests are denied and tokenless sessions stay read-only', async (t) => {
   initDb();
   for (const table of ['fantlab_responses_cache', 'fantlab_book_links', 'litres_reviews_cache', 'litres_book_links', 'books']) {
     db.exec(`DELETE FROM ${table}`);
@@ -366,12 +366,12 @@ test('review GETs auto-link/refresh only with mutation permission; anonymous and
   for (const source of ['fantlab', 'litres']) {
     const workId = REVIEW_STUB[source].workId;
 
-    // Anonymous GET with one exact candidate must not mutate: candidates, no link, no cache.
+    // Reject guests before search, linking or cache access.
     let mark = calls.length;
     const anon = await request(`/api/books/g_anon/${source}?auto=1&refresh=1`);
-    assert.equal(anon.status, 200, `${source} anonymous GET stays readable`);
-    assert.equal(anon.body.status, 'candidates', `${source} anonymous GET returns candidates instead of linking`);
-    assert.equal(anon.body.candidates[0].workId, workId);
+    assert.equal(anon.status, 401);
+    assert.equal(anon.body.code, 'UNAUTHORIZED');
+    assert.equal(calls.length, mark);
     assert.equal(reviewLinkRow(source, 'g_anon'), null);
     assert.equal(reviewCacheCount(source), 0);
     assert.equal(countDetailCalls(calls, mark), 0, `${source} anonymous GET did not fetch the work/art`);

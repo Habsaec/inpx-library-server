@@ -459,3 +459,5 @@ Web /library/read and Android MyBooksTab group finished books by series by defau
 Android marks the pre-login GET /api/profile probe with X-INPX-Connection-Test: 1 to avoid duplicate Basic and device login events. GET /api/shelves/:id/export-inpx returns 422 BATCH_NO_BOOKS when no book can be exported. Web and Android show a localized error. Partial ZIPs include skipped.txt with a count and up to 50 titles. Unicode indexes use UTF-8 BOM when Windows-1251 would lose data.
 
 GET /api/series-info may include description (plain text). Web and Android prefer it to the first volume annotation. Editing is restricted to administrators on the web series page.
+
+GET /api/books/:id/fantlab and /litres require authentication even for open catalogs (401 for guests). Guest /details returns false for both provider flags. Android already sends authenticated requests.

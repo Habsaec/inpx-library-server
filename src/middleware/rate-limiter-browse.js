@@ -2,9 +2,11 @@
  * Token-bucket per-IP rate limiter для просмотра каталога / API.
  * Защищает от спам-запросов поиском и каталогом, которые блокируют event loop.
  *
- * Обложки и портреты не считаются — иначе сетка книг + live-поиск Android
+ * Обложки и портреты не расходуют общий лимит — иначе сетка книг + live-поиск Android
  * легко упираются в 429 при нормальном использовании.
  */
+import { t } from '../i18n.js';
+import { apiFail, ApiErrorCode } from '../api-errors.js';
 import { getClientKey } from '../services/rate-limiter.js';
 import {
   BROWSE_WINDOW_MS,
@@ -22,6 +24,9 @@ export const BROWSE_MAX_HITS_AUTH = Number.isFinite(envAuthLimit) && envAuthLimi
   : BROWSE_MAX_HITS_AUTH_DEFAULT;
 const STALE_RECORD_MS = BROWSE_WINDOW_MS * 2;
 
+// Separate from navigation so a cold grid cannot exhaust the catalog allowance.
+const guestMedia = new Map();
+export const GUEST_MEDIA_PER_MINUTE = 240; // allow one full 200-book details batch
 const hits = new Map(); // ip -> { tokens: number, lastRefillAt: number, lastSeenAt: number, maxHits: number }
 
 const EXEMPT_PATHS = new Set(['/health', '/health/perf', '/ready', '/api/index-status']);
@@ -56,10 +61,10 @@ function maxHitsFor(req) {
   return isAuthenticatedRequest(req) ? BROWSE_MAX_HITS_AUTH : BROWSE_MAX_HITS;
 }
 
-function pruneOldHits() {
+function pruneOldHits(records) {
   const now = Date.now();
-  for (const [key, record] of hits) {
-    if (now - record.lastSeenAt > STALE_RECORD_MS) hits.delete(key);
+  for (const [key, record] of records) {
+    if (now - record.lastSeenAt > STALE_RECORD_MS) records.delete(key);
   }
 }
 
@@ -73,17 +78,16 @@ function refillTokens(record, now, maxHits) {
 }
 
 // Чистка каждые 2 минуты
-setInterval(pruneOldHits, BROWSE_PRUNE_INTERVAL_MS).unref();
+setInterval(() => {
+  pruneOldHits(hits);
+  pruneOldHits(guestMedia);
+}, BROWSE_PRUNE_INTERVAL_MS).unref();
 
-export function browseLimiter(req, res, next) {
-  if (isExemptPath(req.path)) return next();
-  const key = getClientKey(req);
+function takeTokens(hits, key, maxHits, cost) {
   const now = Date.now();
-  const maxHits = maxHitsFor(req);
-
   let record = hits.get(key);
   if (!record) {
-    if (hits.size >= BROWSE_MAX_TRACKED) pruneOldHits();
+    if (hits.size >= BROWSE_MAX_TRACKED) pruneOldHits(hits);
     if (hits.size >= BROWSE_MAX_TRACKED) {
       const oldest = hits.keys().next().value;
       if (oldest !== undefined) hits.delete(oldest);
@@ -95,12 +99,31 @@ export function browseLimiter(req, res, next) {
   refillTokens(record, now, maxHits);
   record.lastSeenAt = now;
 
-  if (record.tokens < 1) {
-    const rate = maxHits / BROWSE_WINDOW_MS;
-    const retryAfterSec = Math.max(1, Math.ceil((1 - record.tokens) / rate / 1000));
-    res.set('Retry-After', String(retryAfterSec));
+  if (record.tokens < cost) {
+    return Math.max(1, Math.ceil((cost - record.tokens) * BROWSE_WINDOW_MS / maxHits / 1000));
+  }
+  record.tokens -= cost;
+  return 0;
+}
+
+export function allowGuestMedia(req, res, cost = 1) {
+  if (!cost || isAuthenticatedRequest(req)) return true;
+  const wait = takeTokens(guestMedia, getClientKey(req), GUEST_MEDIA_PER_MINUTE, cost);
+  if (!wait) return true;
+  res.set('Retry-After', String(wait));
+  res.set('Cache-Control', 'private, no-store');
+  const message = t('errors.guestMediaLimit');
+  if (req.path?.startsWith('/api/')) apiFail(res, 429, ApiErrorCode.RATE_LIMITED, message);
+  else res.status(429).type('text').send(message);
+  return false;
+}
+
+export function browseLimiter(req, res, next) {
+  if (isExemptPath(req.path)) return next();
+  const wait = takeTokens(hits, getClientKey(req), maxHitsFor(req), 1);
+  if (wait) {
+    res.set('Retry-After', String(wait));
     return res.status(429).json({ error: 'Слишком много запросов. Попробуйте через минуту.' });
   }
-  record.tokens -= 1;
   next();
 }

@@ -1,3 +1,4 @@
+import { allowGuestMedia } from '../../middleware/rate-limiter-browse.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import iconv from 'iconv-lite';
@@ -61,7 +62,7 @@ const CONTENT_MIME_BY_EXT = {
   txt: 'text/plain; charset=utf-8'
 };
 
-async function getDetails(book) {
+function cachedDetails(book) {
   const cached = detailsCache.get(book.id);
   if (cached) {
     const staleDbFlibusta =
@@ -74,6 +75,16 @@ async function getDetails(book) {
     }
     detailsCache.delete(book.id);
   }
+  return null;
+}
+
+export function allowBookDetails(req, res, book) {
+  return Boolean(req.user?.username || cachedDetails(book)) || allowGuestMedia(req, res);
+}
+
+async function getDetails(book) {
+  const cached = cachedDetails(book);
+  if (cached) return cached;
   const details = await getOrExtractBookDetails(book, { skipCoverAugment: true });
   // BB-codes become HTML here, so the book page, /details (Android) and card hovers all get it.
   const annotation = annotationBbCodeToHtml(details.annotation, details.annotationIsHtml);
@@ -311,6 +322,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!book) {
         return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
       }
+      if (!allowBookDetails(req, res, book)) return;
       const details = await getDetails(book);
       res.json({
         annotation: details.annotation,
@@ -318,8 +330,8 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
         coverAvailable: Boolean(details.cover),
         publishYear: details.publishYear || null,
         isbn: details.isbn || '',
-        fantlabEnabled: getSetting('fantlab_enabled') === '1',
-        litresEnabled: getSetting('litres_enabled') === '1'
+        fantlabEnabled: Boolean(req.user?.username) && getSetting('fantlab_enabled') === '1',
+        litresEnabled: Boolean(req.user?.username) && getSetting('litres_enabled') === '1'
       });
     } catch (error) {
       next(error);
@@ -333,7 +345,8 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!book) {
         return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
       }
-      const info = await getBookPublishInfo(book);
+      const info = await getBookPublishInfo(book, { allowRead: () => allowGuestMedia(req, res) });
+      if (!info) return;
       res.json({ publishYear: info.publishYear || null, isbn: info.isbn || '' });
     } catch (error) {
       next(error);
@@ -353,21 +366,32 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
 
       const canonicalById = new Map(ids.map((id) => [id, normalizeBookId(id)]));
       const booksMap = getBooksByIds([...new Set(canonicalById.values())]);
-      const items = {};
-      await asyncMapLimit(ids, 6, async (id) => {
+      const ready = new Map();
+      const missing = [];
+      function remember(book, details) {
+        ready.set(book.id, {
+          annotation: details.annotation,
+          annotationIsHtml: Boolean(details.annotationIsHtml),
+          coverAvailable: Boolean(details.cover)
+        });
+      }
+      for (const book of booksMap.values()) {
+        const cached = cachedDetails(book);
+        if (cached) remember(book, cached);
+        else missing.push(book);
+      }
+      if (!allowGuestMedia(req, res, missing.length)) return;
+      await asyncMapLimit(missing, 6, async (book) => {
         try {
-          const book = booksMap.get(canonicalById.get(id));
-          if (!book) return;
-          const details = await getDetails(book);
-          items[id] = {
-            annotation: details.annotation,
-            annotationIsHtml: Boolean(details.annotationIsHtml),
-            coverAvailable: Boolean(details.cover)
-          };
+          remember(book, await getDetails(book));
         } catch {
           /* skip broken item */
         }
       });
+      const items = {};
+      for (const [id, canonical] of canonicalById) {
+        if (ready.has(canonical)) items[id] = ready.get(canonical);
+      }
       res.json({ items });
     } catch (error) {
       next(error);
@@ -400,6 +424,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!book) {
         return res.status(404).end();
       }
+      if (!coverResolveInflight.has(String(book.id)) && !allowGuestMedia(req, res)) return;
       let details;
       try {
         details = await promiseWithTimeout(resolveBestCoverDetails(book), COVER_RESOLVE_MS, `cover ${book.id}`);
@@ -459,6 +484,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       }
 
       // 3. Cache miss — coalesce concurrent cover-thumb generation by cacheKey
+      if (!coverThumbInflight.has(cacheKey) && !allowGuestMedia(req, res)) return;
       const generated = await generateCoverThumb(bookId, cacheKey, hd);
       if (generated.status !== 200) {
         if (generated.transient) res.set('X-Cover-Transient', '1');

@@ -61,7 +61,7 @@ export function renderBook({
   litresEnabled = false
 }) {
   const similar = similarBooks || { title: t('book.similar'), items: [] };
-  const isAuthenticated = Boolean(user);
+  const isAuthenticated = Boolean(user?.username);
   /* A stored cover tone means the server has already seen a real cover (the details may not know yet). */
   const hasRealCover = Boolean(details?.cover?.data?.length || details?.cover?.hasData || book.coverLqip);
   const primaryAuthor = book.authorsList?.[0] || firstAuthorValue(book.authors);
@@ -155,7 +155,7 @@ export function renderBook({
           ${sampleLoginCta ? `<p class="muted">${escapeHtml(t('book.sampleUnavailable'))}</p>` : ''}
           <div class="book-detail-review-mount" data-book-review-mount data-book-review-for="${encodeURIComponent(String(book.id))}" data-review-heading="${escapeHtml(t('book.review'))}" hidden aria-hidden="true"></div>
           ${
-            fantlabEnabled || litresEnabled
+            isAuthenticated && (fantlabEnabled || litresEnabled)
               ? `<section class="book-detail-side-block book-fantlab" data-fantlab-root data-fantlab-for="${encodeURIComponent(String(book.id))}" data-fantlab-enabled="${fantlabEnabled ? '1' : '0'}" data-litres-enabled="${litresEnabled ? '1' : '0'}" data-fantlab-can-link="${isAuthenticated ? '1' : '0'}"><div class="book-fantlab-topbar"><div class="book-fantlab-tabs" role="tablist"><button type="button" role="tab" aria-selected="false" aria-expanded="false" class="book-fantlab-tab" data-fantlab-tab="local" hidden>${escapeHtml(t('book.review'))}</button>${fantlabEnabled ? `<button type="button" role="tab" aria-selected="false" aria-expanded="false" class="book-fantlab-tab" data-fantlab-tab="fantlab">${escapeHtml(t('book.fantlab.tabFantlab'))}</button>` : ''}${litresEnabled ? `<button type="button" role="tab" aria-selected="false" aria-expanded="false" class="book-fantlab-tab" data-fantlab-tab="litres">${escapeHtml(t('book.fantlab.tabLitres'))}</button>` : ''}</div><div class="book-fantlab-top-rating" data-fantlab-top-rating></div></div><div class="book-fantlab-body" data-fantlab-body hidden></div></section>`
               : ''
           }

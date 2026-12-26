@@ -74,6 +74,7 @@ import {
   LITE_BASE
 } from '../templates/lite.js';
 import { renderReader } from '../templates/library.js';
+import { allowBookDetails } from './library/book-media.js';
 import { getDetails } from './library.js';
 
 function requireLiteUserAuth(req, res, next) {
@@ -522,6 +523,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       }
       const user = req.user || null;
       const username = user?.username || '';
+      if (!allowBookDetails(req, res, book)) return;
       const details = await getDetails(book);
       const isRead = username ? isBookRead(username, book.id) : false;
       res.send(renderLiteBook({ book, details, user, isRead, csrfToken: csrf(req) }));

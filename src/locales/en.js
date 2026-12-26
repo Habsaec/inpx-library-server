@@ -967,6 +967,7 @@ export const en = {
   'validation.userNotFound': 'User not found',
   'common.notFound': 'Not found',
   'errors.internal': 'Internal server error',
+  'errors.guestMediaLimit': 'Too many book requests. Please try again shortly.',
   'errors.serverBusy': 'The server is busy preparing other books. Please retry in a few seconds.',
   'errors.bookFileMissing': 'The book file was not found on disk: it was deleted or moved. Check the source (for Calibre: «Check library»).',
   'errors.badRequest': 'Bad request: check the request body and data format.',

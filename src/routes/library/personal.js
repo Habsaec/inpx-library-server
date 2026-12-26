@@ -25,7 +25,7 @@ import { annotationBbCodeToHtml } from '../../html-sanitize.js';
 import { readFlibustaBookReviewHtml } from '../../flibusta-sidecar.js';
 import { clearCardHtmlCache } from '../../templates/shared.js';
 import { getUserHomeLayout, setUserHomeLayout, orderShelves, homeShelfKey, reorderShelfGroup } from '../../home-layout.js';
-import { detailsCache, getDetails, getDetailsFull, bookFlibustaSidecarEffective, clearBookDetailsCache } from './book-media.js';
+import { allowBookDetails, detailsCache, getDetails, getDetailsFull, bookFlibustaSidecarEffective, clearBookDetailsCache } from './book-media.js';
 
 export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, listShelfRefs, broadcastSettingsChanged = null }) {
   const { renderBook, renderFavorites, renderShelves, renderShelfDetail, renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage } = templates;
@@ -38,6 +38,7 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
       }
       const user = req.user || null;
       const username = user?.username || '';
+      if (!allowBookDetails(req, res, book)) return;
       const details = await getDetails(book);
       const bookmarked = username ? isBookmarked(username, book.id) : false;
       const isRead = username ? isBookRead(username, book.id) : false;

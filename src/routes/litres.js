@@ -1,6 +1,6 @@
 import { t } from '../i18n.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
-import { requireApiAuth, requireBrowseAuth, canMutateReviewOnGet } from '../middleware/auth.js';
+import { requireApiAuth, canMutateReviewOnGet } from '../middleware/auth.js';
 import { getBookById } from '../inpx.js';
 import {
   isLitresEnabled,
@@ -10,7 +10,7 @@ import {
 } from '../services/litres.js';
 
 export function registerLitresRoutes(app) {
-  app.get('/api/books/:id/litres', requireBrowseAuth, async (req, res, next) => {
+  app.get('/api/books/:id/litres', requireApiAuth, async (req, res, next) => {
     try {
       if (!isLitresEnabled()) {
         return apiFail(res, 404, 'LITRES_DISABLED', 'LitRes integration is disabled');

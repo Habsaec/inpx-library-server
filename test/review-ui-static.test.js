@@ -19,8 +19,8 @@ function render(enabled, user) {
 
 test('book template tells the review client whether the viewer may change work bindings', () => {
   const guestHtml = render(true, null);
-  assert.match(guestHtml, /data-fantlab-root/);
-  assert.match(guestHtml, /data-fantlab-can-link="0"/);
+  assert.doesNotMatch(guestHtml, /data-fantlab-root|data-fantlab-tab/);
+  assert.match(guestHtml, /data-book-review-mount/);
 
   const userHtml = render(true, { username: 'reader', role: 'user' });
   assert.match(userHtml, /data-fantlab-can-link="1"/);

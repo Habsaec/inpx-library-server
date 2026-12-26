@@ -165,6 +165,10 @@ app.set('trust proxy', config.trustProxy);
 // Сбор пер-роутовых таймингов (count/avg/p95/max) — для диагностики медленных страниц.
 // Монтируем максимально рано, чтобы учитывать полное время обработки запроса.
 app.use(createPerfMetricsMiddleware());
+app.use((_req, res, next) => {
+  res.set('X-Robots-Tag', 'noindex, nofollow');
+  next();
+});
 
 /* `?v=<STATIC_ASSET_VERSION>` is a content hash (templates/shared.js), so those URLs can be
    cached for a year; files without it (foliate modules, position-sync.js) keep revalidating. */

@@ -1,6 +1,6 @@
 import { t } from '../i18n.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
-import { requireApiAuth, requireBrowseAuth, canMutateReviewOnGet } from '../middleware/auth.js';
+import { requireApiAuth, canMutateReviewOnGet } from '../middleware/auth.js';
 import { getBookById } from '../inpx.js';
 import {
   isFantlabEnabled,
@@ -10,7 +10,7 @@ import {
 } from '../services/fantlab.js';
 
 export function registerFantlabRoutes(app) {
-  app.get('/api/books/:id/fantlab', requireBrowseAuth, async (req, res, next) => {
+  app.get('/api/books/:id/fantlab', requireApiAuth, async (req, res, next) => {
     try {
       if (!isFantlabEnabled()) {
         return apiFail(res, 404, 'FANTLAB_DISABLED', 'FantLab integration is disabled');

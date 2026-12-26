@@ -13,6 +13,7 @@ import { ZipArchive } from 'archiver';
 import unzipper from 'unzipper';
 import express from 'express';
 import { initDb, db, setSetting } from '../src/db.js';
+import { allowGuestMedia, GUEST_MEDIA_PER_MINUTE } from '../src/middleware/rate-limiter-browse.js';
 import { registerLibraryRoutes } from '../src/routes/library.js';
 import { coverAlt, renderCover } from '../src/templates/shared/helpers.js';
 import * as templates from '../src/templates.js';
@@ -121,6 +122,7 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   `).run(scopedBookId, Buffer.byteLength(FB2), SOURCE_ID);
 
   const app = express();
+  app.set('trust proxy', 'loopback');
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
   let guest = true;
@@ -152,10 +154,52 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   const guestPage = () => fetch(base + '/book/' + id).then(r => r.text());
   const openReader = () => fetch(base + '/read/' + id, { redirect: 'manual' });
   setSetting('allow_anonymous_browse', '1');
+  setSetting('fantlab_enabled', '1');
+  setSetting('litres_enabled', '1');
+  const ip = '192.0.2.207';
+  const headers = { 'X-Forwarded-For': ip, 'Content-Type': 'application/json' };
+  const batchRequest = () => fetch(base + '/api/books/details-batch', {
+    method: 'POST', headers, body: JSON.stringify({ ids: [id, 'route-book-txt'] })
+  });
+  // Leave one token. A batch with two cold books must fail without a partial extraction.
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  function reserve(cost) {
+    assert.equal(allowGuestMedia({ ip }, null, cost), true);
+  }
+  reserve(GUEST_MEDIA_PER_MINUTE - 1);
+  const limited = await batchRequest();
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).code, 'RATE_LIMITED');
+  assert.equal(limited.headers.get('retry-after'), '1');
+  reserve(1);
+  for (const path of ['/book/' + id, '/api/books/' + id + '/publish-info', '/api/books/' + id + '/details', '/api/books/' + id + '/cover', '/api/books/' + id + '/cover-thumb']) {
+    const blocked = await fetch(base + path, { headers });
+    assert.equal(blocked.status, 429, path);
+    assert.match(blocked.headers.get('content-type'), path.startsWith('/api/') ? /application\/json/ : /text\/plain/);
+  }
+  const guestDetails = await fetch(base + '/api/books/' + id + '/details');
+  const flags = await guestDetails.json();
+  assert.equal(flags.fantlabEnabled, false);
+  assert.equal(flags.litresEnabled, false);
+  const cachedPublish = await fetch(base + '/api/books/' + id + '/publish-info', { headers });
+  assert.equal(cachedPublish.status, 200);
+  assert.equal((await cachedPublish.json()).publishYear, 2001);
+  assert.equal((await fetch(base + '/book/' + id, { headers })).status, 200);
+  assert.equal((await fetch(base + '/api/books/' + id + '/cover-thumb')).status, 200);
+  assert.equal((await fetch(base + '/api/books/' + id + '/cover-thumb', { headers })).status, 200);
+  guest = false;
+  assert.equal((await batchRequest()).status, 200);
+  guest = true;
+  const warmBatch = await batchRequest();
+  assert.equal(warmBatch.status, 200);
+  assert.ok((await warmBatch.json()).items[id]);
+  Date.now.mock.restore();
   assert.ok((await guestPage()).includes('href="/read/' + id + '"'), 'legacy guest reading');
   assert.equal((await openReader()).status, 200);
   setSetting('allow_anonymous_read', '0');
   const preview = await guestPage();
+  assert.doesNotMatch(preview, /data-fantlab-root/);
   assert.match(preview, /alt="Tester Route - Route Book"/);
   assert.match(preview, /An annotation for the route test/);
   assert.match(preview, /data-read-allowed="0"/);
@@ -268,7 +312,8 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   const details = await fetch(`${base}/api/books/${id}/details`);
   assert.equal(details.status, 200);
   const detailsBody = await details.json();
-  assert.equal(typeof detailsBody, 'object');
+  assert.equal(detailsBody.fantlabEnabled, true);
+  assert.equal(detailsBody.litresEnabled, true);
 
   const publish = await fetch(`${base}/api/books/${id}/publish-info`);
   assert.equal(publish.status, 200);

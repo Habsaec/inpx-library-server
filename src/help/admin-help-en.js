@@ -661,7 +661,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'external-services',
               name: 'FantLab and LitRes reviews',
               level: 'optional',
-              description: 'Separate switches add reader ratings, reviews, and links to FantLab and LitRes on book pages.',
+              description: 'Signed-in users see ratings, reviews and links for enabled providers on book pages. Guests cannot access the FantLab and LitRes tabs.',
               advice: 'Turn both off if you want a strictly offline library with no outbound requests.',
               keywords: 'fantlab litres external links reviews services'
             },
@@ -1009,7 +1009,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               name: 'Anonymous access',
               level: 'optional',
               description: 'Choose whether guests can browse the catalog, read in the browser, download books, or use OPDS (reading requires catalog access). Turning on "Samples only" limits guest reading on the main site and /lite to a native format-preserving sample of the opening 10% of the book (up to 25,000 characters) for FB2, FBZ, EPUB, and TXT (including .zip), keeping original formatting, cover, referenced images, and referenced footnotes for FB2/EPUB (with TXT wrapped as FB2), while disabling all guest downloads — direct, batch, OPDS, and unlinked Telegram bot users.',
-              advice: 'For a catalog-only library, turn off reading, downloads, and OPDS. Without "Samples only", the browser receives the full book when reading even if the download button is hidden; with it enabled, full reading and every download require sign-in (and a linked account in Telegram).',
+              advice: 'For a catalog-only library, turn off reading, downloads, and OPDS. The server asks search engines to skip indexing. Anyone with a link can still visit public pages. Guests loading many covers and annotations may receive HTTP 429. Behind a reverse proxy, set TRUST_PROXY to the trusted proxy address to avoid sharing a limit across guests. Without "Samples only", the browser receives the full book when reading even if the download button is hidden; with it enabled, full reading and every download require sign-in (and a linked account in Telegram).',
               keywords: 'anonymous guest catalog reading samples preview excerpt download opds telegram lan public anonymous_samples_only'
             },
             {

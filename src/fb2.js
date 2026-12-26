@@ -1406,11 +1406,14 @@ const publishInfoInFlight = new Map();
  * once (Flibusta SSR never opens the archive, rows cached before 2.13 have no publish info) and the
  * result — «nothing there» included — is stored, so the archive is not read again.
  */
-export async function getBookPublishInfo(book) {
+export async function getBookPublishInfo(book, { allowRead } = {}) {
   const empty = { publishYear: null, isbn: '' };
   if (!book?.id) return empty;
   const cached = getCachedBookDetails(book.id);
   if (cached?.metaResolved) return { publishYear: cached.publishYear, isbn: cached.isbn };
+  const pending = publishInfoInFlight.get(book.id);
+  if (pending) return pending;
+  if (allowRead && !allowRead()) return null;
   if (isCalibreBook(book)) {
     const details = await getOrExtractBookDetails(book, { skipCoverAugment: true });
     return details?.metaResolved ? { publishYear: details.publishYear || null, isbn: details.isbn || '' } : empty;
@@ -1421,8 +1424,6 @@ export async function getBookPublishInfo(book) {
     const details = await getOrExtractBookDetails(book, { skipCoverAugment: true });
     return details?.metaResolved ? { publishYear: details.publishYear || null, isbn: details.isbn || '' } : empty;
   }
-  const pending = publishInfoInFlight.get(book.id);
-  if (pending) return pending;
   const work = (async () => {
     let info = empty;
     try {
