@@ -66,6 +66,56 @@ function recount(db, { table, link, key, kind }) {
   db.exec('DROP TABLE temp.cnt_lang');
 }
 
+function recountAuthorAliases(db) {
+  db.exec('DROP TABLE IF EXISTS temp.author_alias_stats');
+  db.exec(`
+    CREATE TEMP TABLE author_alias_stats (
+      id INTEGER PRIMARY KEY,
+      is_preferred INTEGER NOT NULL,
+      alias_book_count INTEGER NOT NULL
+    )
+  `);
+  /* Compute preferred alias row and summed alias book count per non-empty search_name group
+     among active authors (book_count > 0), matching preferredAuthorRowSql / authorAliasBookCountSql. */
+  db.exec(`
+    INSERT INTO temp.author_alias_stats (id, is_preferred, alias_book_count)
+    SELECT
+      id,
+      CASE
+        WHEN search_name IS NULL OR TRIM(search_name) = '' THEN 1
+        WHEN ROW_NUMBER() OVER (
+          PARTITION BY search_name
+          ORDER BY book_count DESC, LENGTH(name) DESC, id ASC
+        ) = 1 THEN 1
+        ELSE 0
+      END AS is_preferred,
+      CASE
+        WHEN search_name IS NULL OR TRIM(search_name) = '' THEN book_count
+        ELSE SUM(book_count) OVER (PARTITION BY search_name)
+      END AS alias_book_count
+    FROM authors
+    WHERE book_count > 0
+  `);
+  const range = db.prepare('SELECT MIN(id) AS lo, MAX(id) AS hi FROM authors').get();
+  if (range?.lo != null) {
+    const update = db.prepare(`
+      UPDATE authors
+      SET
+        is_preferred = COALESCE((SELECT s.is_preferred FROM temp.author_alias_stats s WHERE s.id = authors.id), 0),
+        alias_book_count = COALESCE((SELECT s.alias_book_count FROM temp.author_alias_stats s WHERE s.id = authors.id), 0)
+      WHERE id BETWEEN ? AND ?
+        AND (
+          is_preferred IS NOT COALESCE((SELECT s.is_preferred FROM temp.author_alias_stats s WHERE s.id = authors.id), 0)
+          OR alias_book_count IS NOT COALESCE((SELECT s.alias_book_count FROM temp.author_alias_stats s WHERE s.id = authors.id), 0)
+        )
+    `);
+    for (let from = Number(range.lo); from <= Number(range.hi); from += CHUNK_IDS) {
+      update.run(from, from + CHUNK_IDS - 1);
+    }
+  }
+  db.exec('DROP TABLE temp.author_alias_stats');
+}
+
 let db = null;
 try {
   db = new Database(workerData.dbPath, { timeout: 30000 });
@@ -77,6 +127,11 @@ try {
     parentPort.postMessage({ type: 'progress', stage: target.stage });
     const t0 = Date.now();
     recount(db, target);
+    if (target.table === 'authors') {
+      const ta = Date.now();
+      recountAuthorAliases(db);
+      timings.author_aliases = Date.now() - ta;
+    }
     timings[target.table] = Date.now() - t0;
   }
   /* kind 0 = books per language (id 0): the «Языки» list and the language facet totals read it instead of a
@@ -93,7 +148,14 @@ try {
   })();
   db.exec('DROP TABLE temp.cnt_lang_totals');
   timings.languages = Date.now() - tl;
-  db.prepare("INSERT INTO meta (key, value) VALUES ('catalog_lang_counts_ready', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+  const excludedLangs = db.prepare("SELECT value FROM settings WHERE key = 'excluded_languages'").get()?.value || '';
+  const upsertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  db.transaction(() => {
+    upsertMeta.run('catalog_lang_counts_ready', '1');
+    upsertMeta.run('catalog_lang_counts_live', '1');
+    upsertMeta.run('catalog_lang_counts_excluded', String(excludedLangs));
+    upsertMeta.run('authors_alias_counts_ready', '1');
+  })();
   /* Close before "done": the parent starts the stats snapshot immediately, and
      close() still holds the file. That wait has no timeout and never finishes. */
   db.close();

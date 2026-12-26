@@ -1,4 +1,13 @@
-import { db, getSetting, getUserContentLangsRaw, setUserContentLangsRaw } from './db.js';
+import {
+  db,
+  getMeta,
+  getSetting,
+  getUserContentLangsRaw,
+  setUserContentLangsRaw,
+  catalogLangCountsReady,
+  onViewRebuild,
+  onCatalogLangsChange
+} from './db.js';
 
 const LANG_CODE = /^[a-z]{2,8}$/;
 
@@ -94,24 +103,72 @@ export function contentLangCacheKey(langs) {
   return normalizeContentLangList(langs).join(',');
 }
 
-let _stmtPresentLangs = null;
+let _stmtPresentLangsFromCounts = null;
+let _stmtHasKind0LangCounts = null;
+let _stmtPresentLangsFromBooks = null;
 let _presentLangsCache = null;
+let _presentLangsCacheFromCounts = false;
 let _presentLangsCacheAt = 0;
-const PRESENT_LANGS_TTL_MS = 60_000;
+const PRESENT_LANGS_FALLBACK_TTL_MS = 60_000;
 
-/** Raw `books.lang` values: INPX may spell one language as `ru`, `RU` and `Ru`. */
-function presentRawLangs() {
-  const now = Date.now();
-  if (!_presentLangsCache || now - _presentLangsCacheAt >= PRESENT_LANGS_TTL_MS) {
-    _stmtPresentLangs ??= db.prepare(`
+function canReadPresentLangsFromCounts() {
+  if (!catalogLangCountsReady()) return false;
+  if (getMeta('catalog_lang_counts_live') === '0') return false;
+  const excludedNow = String(getSetting('excluded_languages') || '');
+  const excludedAtBuild = String(getMeta('catalog_lang_counts_excluded') || '');
+  return excludedNow === excludedAtBuild;
+}
+
+/**
+ * Raw `books.lang` values: INPX may spell one language as `ru`, `RU` and `Ru`.
+ * Reads active catalog raw languages from `catalog_lang_counts` (kind = 0) when ready
+ * and invalidated on catalog/settings changes instead of scanning `books` every 60 s.
+ * Pass `{ includeExcluded: true }` if a caller explicitly needs excluded raw languages.
+ */
+function presentRawLangs({ includeExcluded = false } = {}) {
+  if (includeExcluded) {
+    _stmtPresentLangsFromBooks ??= db.prepare(`
       SELECT lang AS code
       FROM books
       WHERE deleted = 0 AND lang != ''
       GROUP BY lang
     `);
-    _presentLangsCache = _stmtPresentLangs.all().map((row) => String(row.code || ''));
-    _presentLangsCacheAt = now;
+    return _stmtPresentLangsFromBooks.all().map((row) => String(row.code || ''));
   }
+  const now = Date.now();
+  if (_presentLangsCache && (_presentLangsCacheFromCounts || now - _presentLangsCacheAt < PRESENT_LANGS_FALLBACK_TTL_MS)) {
+    return _presentLangsCache;
+  }
+  if (canReadPresentLangsFromCounts()) {
+    _stmtPresentLangsFromCounts ??= db.prepare(`
+      SELECT lang AS code
+      FROM catalog_lang_counts
+      WHERE kind = 0 AND lang != '' AND book_count > 0
+    `);
+    const rows = _stmtPresentLangsFromCounts.all();
+    if (rows.length > 0) {
+      _presentLangsCache = rows.map((row) => String(row.code || ''));
+      _presentLangsCacheFromCounts = true;
+      _presentLangsCacheAt = now;
+      return _presentLangsCache;
+    }
+    _stmtHasKind0LangCounts ??= db.prepare('SELECT 1 FROM catalog_lang_counts WHERE kind = 0 LIMIT 1');
+    if (getMeta('catalog_lang_counts_live') === '1' || Boolean(_stmtHasKind0LangCounts.get())) {
+      _presentLangsCache = [];
+      _presentLangsCacheFromCounts = true;
+      _presentLangsCacheAt = now;
+      return _presentLangsCache;
+    }
+  }
+  _stmtPresentLangsFromBooks ??= db.prepare(`
+    SELECT lang AS code
+    FROM books
+    WHERE deleted = 0 AND lang != ''
+    GROUP BY lang
+  `);
+  _presentLangsCache = _stmtPresentLangsFromBooks.all().map((row) => String(row.code || ''));
+  _presentLangsCacheFromCounts = false;
+  _presentLangsCacheAt = now;
   return _presentLangsCache;
 }
 
@@ -158,5 +215,16 @@ function expandLangSpellings(codes) {
 
 export function clearEnabledContentLangCache() {
   _presentLangsCache = null;
+  _presentLangsCacheFromCounts = false;
   _presentLangsCacheAt = 0;
 }
+
+onViewRebuild(() => {
+  _stmtPresentLangsFromCounts = null;
+  _stmtHasKind0LangCounts = null;
+  _stmtPresentLangsFromBooks = null;
+  clearEnabledContentLangCache();
+});
+onCatalogLangsChange(() => {
+  clearEnabledContentLangCache();
+});

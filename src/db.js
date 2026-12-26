@@ -13,7 +13,7 @@ import { runMigrations } from './services/migrations.js';
 import { resolveIndexImportMode } from './index-import-mode.js';
 import { createSortKey } from './text-normalize.js';
 import { IDLE_MS, sessionStatusFromActivityAt } from '../public/position-sync.js';
-import { queryAsync } from './services/query-pool.js';
+import { queryAsync, setQueryWorkerMmapMb } from './services/query-pool.js';
 import { hasActiveRequests } from './services/perf-metrics.js';
 
 /* scrypt is deliberately slow (~25 ms); the secret is fixed per process, so derive once.
@@ -710,7 +710,13 @@ export function backfillCatalogSearchNames() {
   try {
     const repairLegacyKeys = getMeta(CATALOG_SEARCH_KEY_META) !== 'done';
     let changed = 0;
-    for (const table of ALLOWED_CATALOG_TABLES) changed += backfillCatalogNames(table, repairLegacyKeys);
+    for (const table of ALLOWED_CATALOG_TABLES) {
+      const tableChanged = backfillCatalogNames(table, repairLegacyKeys);
+      if (table === 'authors' && tableChanged > 0) {
+        setMeta('authors_alias_counts_ready', '0');
+      }
+      changed += tableChanged;
+    }
     if (repairLegacyKeys) setMeta(CATALOG_SEARCH_KEY_META, 'done');
     if (changed > 0) console.log(`[db] catalog.search_name backfilled for ${changed} row(s)`);
     return changed;
@@ -775,9 +781,11 @@ function getBootstrapAdminPassword() {
 import {
   createSettingsMetaStore,
   DB_MEMORY_LIMITS,
-  recommendDbMemory
+  recommendDbMemory,
+  onCatalogLangsChange,
+  notifyCatalogLangsChange
 } from './db/settings-meta.js';
-export { DB_MEMORY_LIMITS, recommendDbMemory };
+export { DB_MEMORY_LIMITS, recommendDbMemory, onCatalogLangsChange };
 
 const _settingsMetaStore = createSettingsMetaStore({
   db,
@@ -785,7 +793,8 @@ const _settingsMetaStore = createSettingsMetaStore({
   getCacheSizeKb: () => _cacheSizeKb,
   setCacheSizeKb: (v) => { _cacheSizeKb = v; },
   getMmapSize: () => _mmapSize,
-  setMmapSize: (v) => { _mmapSize = v; }
+  setMmapSize: (v) => { _mmapSize = v; },
+  onMmapChange: (mmapMb) => setQueryWorkerMmapMb(mmapMb)
 });
 
 export const {
@@ -1844,6 +1853,17 @@ WHERE rp.progress >= 99
     }
   }
 
+  // Additive denormalized alias columns for authors (populated by catalog-counts-worker / inline fallback).
+  {
+    const authorCols = db.pragma('table_info(authors)').map((c) => c.name);
+    if (!authorCols.includes('is_preferred')) {
+      db.exec('ALTER TABLE authors ADD COLUMN is_preferred INTEGER NOT NULL DEFAULT 1');
+    }
+    if (!authorCols.includes('alias_book_count')) {
+      db.exec('ALTER TABLE authors ADD COLUMN alias_book_count INTEGER NOT NULL DEFAULT 0');
+    }
+  }
+
   // Add book_count column to sources table (migration for existing DBs).
   {
     const cols = db.pragma('table_info(sources)').map(c => c.name);
@@ -1930,6 +1950,8 @@ WHERE rp.progress >= 99
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_insert
       AFTER INSERT ON books BEGIN
         ${updateProjectedBookSql('NEW.id')}
+        UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1'
+          AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_update
       AFTER UPDATE OF id, deleted, lang, source_id, rowid ON books
@@ -2220,8 +2242,8 @@ function refreshFtsHealthAsync() {
   if (_ftsHealthRefreshing) return;
   _ftsHealthRefreshing = true;
   Promise.all([
-    queryAsync('SELECT COUNT(*) AS c FROM books', [], { mode: 'get' }),
-    queryAsync('SELECT COUNT(*) AS c FROM books_fts_docsize', [], { mode: 'get' })
+    queryAsync('SELECT COUNT(*) AS c FROM books', [], { mode: 'get', lane: 'heavy' }),
+    queryAsync('SELECT COUNT(*) AS c FROM books_fts_docsize', [], { mode: 'get', lane: 'heavy' })
   ]).then(([books, docs]) => {
     const snapshot = buildFtsSnapshot(Number(books?.c) || 0, Number(docs?.c) || 0);
     _ftsHealthCache = snapshot.status === 'ok' || snapshot.status === 'empty'
@@ -2476,6 +2498,8 @@ export function ensureSchemaIndexes({ sync = false } = {}) {
     'CREATE INDEX IF NOT EXISTS idx_books_deleted_ext ON books(deleted, ext) WHERE deleted = 0',
     'CREATE INDEX IF NOT EXISTS idx_book_details_cache_book_id ON book_details_cache(book_id)',
     'CREATE INDEX IF NOT EXISTS idx_authors_book_count ON authors(book_count DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_authors_pref_alias_cnt ON authors(alias_book_count DESC, sort_name ASC) WHERE is_preferred = 1 AND alias_book_count > 0',
+    'CREATE INDEX IF NOT EXISTS idx_authors_pref_sort_name ON authors(sort_name ASC) WHERE is_preferred = 1 AND alias_book_count > 0',
     'CREATE INDEX IF NOT EXISTS idx_series_catalog_book_count ON series_catalog(book_count DESC)',
     'CREATE INDEX IF NOT EXISTS idx_genres_catalog_book_count ON genres_catalog(book_count DESC)',
     'CREATE INDEX IF NOT EXISTS idx_book_ratings_book ON book_ratings(book_id)',
@@ -2767,6 +2791,7 @@ export async function rebuildActiveBooksView() {
   resetDbPreparedStatements();
   for (const cb of _viewResetCallbacks) cb();
   await ensureActiveBooksProjection();
+  setMeta('authors_alias_counts_ready', '0');
   await refreshCatalogBookCounts();
   setMeta('active_books_filter_fp', `v2\n${excluded || ''}\n${excludedGenres || ''}\n${showDeleted ? '1' : '0'}`);
 }
@@ -2844,6 +2869,7 @@ export async function refreshCatalogBookCounts({ onProgress } = {}) {
     try {
       const timings = await runCatalogCountsWorker(onProgress);
       console.log(`[index] catalog: worker done in ${((Date.now() - t0) / 1000).toFixed(1)} s ${JSON.stringify(timings)}`);
+      notifyCatalogLangsChange();
       await writeLibraryStatsSnapshotOffThread();
       return;
     } catch (err) {
@@ -2853,6 +2879,8 @@ export async function refreshCatalogBookCounts({ onProgress } = {}) {
 
   /* Inline-путь не пишет catalog_lang_counts — списки с языками вернутся к подсчёту по книгам. */
   setMeta('catalog_lang_counts_ready', '0');
+  setMeta('catalog_lang_counts_live', '0');
+  setMeta('authors_alias_counts_ready', '0');
   onProgress?.({ stage: 'catalog_authors', percent: 75 });
   db.transaction(() => {
     db.exec(`
@@ -2865,7 +2893,44 @@ export async function refreshCatalogBookCounts({ onProgress } = {}) {
         ) t WHERE t.id = authors.id
       ), 0)
     `);
+    db.exec('DROP TABLE IF EXISTS temp.author_alias_stats');
+    db.exec(`
+      CREATE TEMP TABLE author_alias_stats (
+        id INTEGER PRIMARY KEY,
+        is_preferred INTEGER NOT NULL,
+        alias_book_count INTEGER NOT NULL
+      )
+    `);
+    db.exec(`
+      INSERT INTO temp.author_alias_stats (id, is_preferred, alias_book_count)
+      SELECT
+        id,
+        CASE
+          WHEN search_name IS NULL OR TRIM(search_name) = '' THEN 1
+          WHEN ROW_NUMBER() OVER (
+            PARTITION BY search_name
+            ORDER BY book_count DESC, LENGTH(name) DESC, id ASC
+          ) = 1 THEN 1
+          ELSE 0
+        END AS is_preferred,
+        CASE
+          WHEN search_name IS NULL OR TRIM(search_name) = '' THEN book_count
+          ELSE SUM(book_count) OVER (PARTITION BY search_name)
+        END AS alias_book_count
+      FROM authors
+      WHERE book_count > 0
+    `);
+    db.exec(`
+      UPDATE authors
+      SET
+        is_preferred = COALESCE((SELECT s.is_preferred FROM temp.author_alias_stats s WHERE s.id = authors.id), 0),
+        alias_book_count = COALESCE((SELECT s.alias_book_count FROM temp.author_alias_stats s WHERE s.id = authors.id), 0)
+      WHERE is_preferred IS NOT COALESCE((SELECT s.is_preferred FROM temp.author_alias_stats s WHERE s.id = authors.id), 0)
+         OR alias_book_count IS NOT COALESCE((SELECT s.alias_book_count FROM temp.author_alias_stats s WHERE s.id = authors.id), 0)
+    `);
+    db.exec('DROP TABLE temp.author_alias_stats');
   })();
+  setMeta('authors_alias_counts_ready', '1');
   await new Promise(r => setImmediate(r));
   console.log(`[index] catalog: authors done in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
@@ -2902,6 +2967,7 @@ export async function refreshCatalogBookCounts({ onProgress } = {}) {
   })();
   await new Promise(r => setImmediate(r));
   console.log(`[index] catalog: genres done in ${((Date.now() - t2) / 1000).toFixed(1)} s, total ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  notifyCatalogLangsChange();
   await writeLibraryStatsSnapshotOffThread();
 }
 
@@ -3006,6 +3072,11 @@ export const CATALOG_LANG_KIND = { authors: 1, series: 2, genres: 3 };
 /** Таблица заполнена полным пересчётом; до этого списки с языками считают по книгам. */
 export function catalogLangCountsReady() {
   return getMeta('catalog_lang_counts_ready') === '1';
+}
+
+/** Денормализованные authors.is_preferred / alias_book_count готовы к чтению по partial-индексу. */
+export function authorsAliasCountsReady() {
+  return getMeta('authors_alias_counts_ready') === '1';
 }
 
 function ensureReadingPositionsSchema() {

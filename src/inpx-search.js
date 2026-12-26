@@ -105,6 +105,7 @@ export function createInpxSearchStore({
 function clearBrowseTotalMemo() {
   _browseTotalMemo.clear();
   _browseTotalInflight.clear();
+  _unfilteredExcessDelta = null;
 }
 
 const _userCacheInvalidationHooks = [];
@@ -1343,6 +1344,11 @@ function invalidateBrowseTotalMemoForUser(username) {
     return null;
   }
 
+  /** Selective sargable filters (year, letter, format, minRate) backed by B-tree indexes on `books`. */
+  const SELECTIVE_BROWSE_FILTER_RE = /\b(?:SUBSTR\(b\.date,\s*1,\s*10\)\s*>=|b\.title_sort\s*>=|b\.ext\s*(?:=|IN\b)|b\.lib_rate\s*>=)/i;
+  /** Cached excess-edition delta for unfiltered grouped browse, keyed by `${generation}|${projected ? 'p' : 'v'}`. */
+  let _unfilteredExcessDelta = null;
+
   // Count only the excess editions. Candidate pairs stream from idx_books_author_title_id;
   // the temporary DISTINCT set then contains duplicates, not the whole library.
   function browseCountQuery(group, projected, from, where, params, driven) {
@@ -1356,7 +1362,44 @@ function invalidateBrowseTotalMemoForUser(username) {
     const base = !where && projected ? 'SELECT COUNT(*) AS count FROM active_book_ids'
       : `SELECT COUNT(*) AS count FROM ${from} ${where}`;
     if (!group) return { sql: base, params };
+    // Selective sargable filters (year, letter, format, minRate) already narrow `books` via index:
+    // count distinct works directly instead of scanning all 650k rows in `WITH pairs AS MATERIALIZED`.
+    if (where && SELECTIVE_BROWSE_FILTER_RE.test(where)) {
+      return {
+        sql: `SELECT COUNT(DISTINCT ${editionKey('b')}) AS count FROM ${from} ${where}`,
+        params
+      };
+    }
     const visible = projected ? 'CROSS JOIN active_book_ids v ON v.book_id = b.id' : '';
+    if (!where) {
+      const gen = getRuntimeQueryCacheGeneration();
+      const deltaKey = `${gen}|${projected ? 'p' : 'v'}`;
+      if (_unfilteredExcessDelta && _unfilteredExcessDelta.key === deltaKey) {
+        return {
+          sql: `SELECT MAX(0, (${base}) - ?) AS count`,
+          params: [...params, _unfilteredExcessDelta.excess]
+        };
+      }
+      const sql = `WITH pairs AS MATERIALIZED (
+          SELECT author_sort, title_sort FROM books GROUP BY author_sort, title_sort HAVING COUNT(*) > 1
+        )
+        SELECT (${base}) - COUNT(*) + COUNT(DISTINCT ${editionKey('b')}) AS count,
+               COUNT(*) - COUNT(DISTINCT ${editionKey('b')}) AS excess
+        FROM pairs p CROSS JOIN ${projected ? 'books' : 'active_books'} b
+          ON b.author_sort = p.author_sort AND b.title_sort = p.title_sort
+        ${visible}`;
+      return {
+        sql,
+        params: [...params, ...params],
+        recordRow(row) {
+          if (getRuntimeQueryCacheGeneration() !== gen) return;
+          const excess = Number(row?.excess);
+          if (Number.isFinite(excess) && excess >= 0) {
+            _unfilteredExcessDelta = { key: deltaKey, excess };
+          }
+        }
+      };
+    }
     const sql = `WITH pairs AS MATERIALIZED (
         SELECT author_sort, title_sort FROM books GROUP BY author_sort, title_sort HAVING COUNT(*) > 1
       )
@@ -1413,7 +1456,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     const countCap = 10_001;
     const mode = ['exact', 'capped', 'omit'].includes(totalMode) ? totalMode : 'exact';
 
-    const resolveSqlTotal = (exactSql, exactParams, sampleSql, sampleParams) => {
+    const resolveSqlTotal = (exactSql, exactParams, sampleSql, sampleParams, onExactRow = null) => {
       if (mode === 'omit') return { total: 0, capped: false, omitted: true };
       if (groupEditions && query.trim()) {
         const key = editionKey(sampleSql.includes('FROM books_fts') ? 'b' : 'active_books');
@@ -1428,7 +1471,9 @@ function invalidateBrowseTotalMemoForUser(username) {
         `).get(...sampleParams, countCap).count) || 0;
         return { total: n, capped: n >= countCap, omitted: false };
       }
-      const total = Number(db.prepare(exactSql).get(...exactParams).count) || 0;
+      const row = db.prepare(exactSql).get(...exactParams);
+      onExactRow?.(row);
+      const total = Number(row?.count) || 0;
       return { total, capped: false, omitted: false };
     };
 
@@ -1459,14 +1504,16 @@ function invalidateBrowseTotalMemoForUser(username) {
       const drivenCount = genreFilter ? genreDrivenBrowse(genre, genreMode, projectionFresh, letterNorm, extraFilters, GENRE_DRIVEN_DEEP_OFFSET) : null;
       const countFrom = drivenCount ? drivenCount.from : browseFrom;
       const countWhere = drivenCount ? drivenCount.whereSql : whereSql;
-      const { sql: countSql, params: countParams } = browseCountQuery(
+      const countQuery = browseCountQuery(
         groupEditions, projectionFresh, browseFrom, whereSql, gfParams, drivenCount);
+      const { sql: countSql, params: countParams } = countQuery;
       /* An expired total is served as is and recounted on the query worker: catalog changes wipe the memo anyway, so an
          old entry is only a little stale (read marks of «скрыть прочитанное»), while a sync recount cost 0.2–0.4 s. */
       const memoStale = Boolean(memoHit) && (Date.now() - memoHit.at) >= PAGE_CACHE_TTL_MS;
       if (memoStale && !_browseTotalInflight.has(memoKey)) {
-        const job = queryAsync(countSql, countParams, { mode: 'get' })
+        const job = queryAsync(countSql, countParams, { mode: 'get', lane: 'heavy' })
           .then((row) => {
+            countQuery.recordRow?.(row);
             if (_browseTotalInflight.get(memoKey) === job) _browseTotalMemo.set(memoKey, { total: Number(row?.count) || 0, at: Date.now() });
           })
           .catch(() => {})
@@ -1479,7 +1526,8 @@ function invalidateBrowseTotalMemoForUser(username) {
           countSql,
           countParams,
           `SELECT 1 FROM ${countFrom} LEFT JOIN sources s ON s.id = b.source_id ${countWhere}`,
-          drivenCount ? drivenCount.params : gfParams
+          drivenCount ? drivenCount.params : gfParams,
+          countQuery.recordRow
         );
       if (memoKey && !memoHit) {
         if (_browseTotalMemo.size >= 64) _browseTotalMemo.delete(_browseTotalMemo.keys().next().value);
@@ -2076,7 +2124,7 @@ function invalidateBrowseTotalMemoForUser(username) {
       GROUP BY g.id
       ORDER BY bookCount DESC, displayName ASC
       LIMIT ?`;
-    const rows = await queryAsync(sql, [...params, lim], { fallback: () => db.prepare(sql).all(...params, lim) });
+    const rows = await queryAsync(sql, [...params, lim], { lane: 'heavy', fallback: () => db.prepare(sql).all(...params, lim) });
     return searchGenresFinalize(searchGenresMapRows(rows));
   }
 
@@ -2593,7 +2641,7 @@ function invalidateBrowseTotalMemoForUser(username) {
       if (hit && Date.now() - hit.at < BROWSE_PAGE_MEMO_TTL_MS) return;
       let job = _browsePageInflight.get(pageQuery.key);
       if (!job) {
-        job = queryAsync(pageQuery.sql, pageQuery.params, { mode: 'all' })
+        job = queryAsync(pageQuery.sql, pageQuery.params, { mode: 'all', lane: 'interactive' })
           .then((rows) => {
             if (!Array.isArray(rows)) return;
             if (_browsePageMemo.size >= 32) _browsePageMemo.delete(_browsePageMemo.keys().next().value);
@@ -2660,8 +2708,9 @@ function invalidateBrowseTotalMemoForUser(username) {
         const driven = genreDrivenBrowse(genre, genreMode, projectionFresh, String(letter || '').trim().toLowerCase(),
           buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser }), GENRE_DRIVEN_DEEP_OFFSET);
         const count = browseCountQuery(groupEditions, projectionFresh, from, whereSql, params, driven);
-        job = queryAsync(count.sql, count.params, { mode: 'get' })
+        job = queryAsync(count.sql, count.params, { mode: 'get', lane: 'heavy' })
           .then((row) => {
+            count.recordRow?.(row);
             if (_browseTotalInflight.get(key) !== job) return;
             if (_browseTotalMemo.size >= 64) _browseTotalMemo.delete(_browseTotalMemo.keys().next().value);
             _browseTotalMemo.set(key, { total: Number(row?.count) || 0, at: Date.now() });

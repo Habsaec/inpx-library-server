@@ -13,6 +13,7 @@ const db = new Database(workerData.dbPath, { readonly: true, fileMustExist: true
 try {
   db.pragma(`cache_size = -${Math.max(8, Number(workerData.cacheMb) || 64) * 1024}`);
   if (Number(workerData.mmapMb) > 0) db.pragma(`mmap_size = ${Math.floor(Number(workerData.mmapMb) * 1024 * 1024)}`);
+  db.pragma('temp_store = MEMORY');
   db.pragma('busy_timeout = 30000');
 } catch { /* defaults are fine */ }
 

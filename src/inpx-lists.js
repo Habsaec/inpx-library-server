@@ -5,6 +5,7 @@ import {
   isBooksFtsUsable,
   catalogNameTokensReady,
   catalogLangCountsReady,
+  authorsAliasCountsReady,
   CATALOG_LANG_KIND
 } from './db.js';
 import { queryAsync } from './services/query-pool.js';
@@ -109,12 +110,11 @@ export function createInpxListsStore({
         letterSql = `AND ${clause.sql}`;
         params.push(...clause.params);
       }
-      /* preferredAuthorRowSql на каждой из ~165k строк — ~0.35 с на запрос. Вместо этого один раз
-         отбрасываем лишние алиасы: они есть только у авторов с общим search_name (~1%). */
-      const from = `
-        FROM ${counts.sql} t
-        JOIN authors a ON a.id = t.id
-        WHERE a.id NOT IN (
+      /* preferredAuthorRowSql на каждой из ~165k строк — ~0.35 с на запрос. Когда денормализованный
+         a.is_preferred готов — проверяем его напрямую; иначе один раз отбрасываем лишние алиасы. */
+      const aliasFilterSql = authorsAliasCountsReady()
+        ? 'a.is_preferred = 1'
+        : `a.id NOT IN (
           SELECT a_alias.id FROM authors a_alias
           WHERE a_alias.search_name IN (
               SELECT search_name FROM authors
@@ -122,7 +122,11 @@ export function createInpxListsStore({
               GROUP BY search_name HAVING COUNT(*) > 1
             )
             AND NOT ${preferredAuthorRowSql('a_alias')}
-        )
+        )`;
+      const from = `
+        FROM ${counts.sql} t
+        JOIN authors a ON a.id = t.id
+        WHERE ${aliasFilterSql}
           ${letterSql}
       `;
       /* total не зависит от страницы/сортировки — как _authorsTotalMemo в пути без языков. */
@@ -261,10 +265,17 @@ export function createInpxListsStore({
       if (langClause) {
         return listAuthorsForLangs({ page, pageSize, sort, order, letterNorm, langClause, langs });
       }
-      const orderBy = sort === 'name'
-        ? applyOrder('COALESCE(a.sort_name, LOWER(a.name)) ASC', order)
-        : applyOrder('bookCount DESC, COALESCE(a.sort_name, LOWER(a.name)) ASC', order);
-      const whereParts = ['a.book_count > 0', preferredAuthorRowSql('a')];
+      const useDenorm = authorsAliasCountsReady();
+      const orderBy = useDenorm
+        ? (sort === 'name'
+          ? applyOrder('a.sort_name ASC', order)
+          : applyOrder('a.alias_book_count DESC, a.sort_name ASC', order))
+        : (sort === 'name'
+          ? applyOrder('COALESCE(a.sort_name, LOWER(a.name)) ASC', order)
+          : applyOrder('bookCount DESC, COALESCE(a.sort_name, LOWER(a.name)) ASC', order));
+      const whereParts = useDenorm
+        ? ['a.is_preferred = 1', 'a.alias_book_count > 0']
+        : ['a.book_count > 0', preferredAuthorRowSql('a')];
       const whereParams = [];
       if (letterNorm) {
         const clause = authorColumnPrefixClause('a.sort_name', letterNorm);
@@ -273,7 +284,8 @@ export function createInpxListsStore({
       }
       const whereClause = `WHERE ${whereParts.join(' AND ')}`;
       /* total не зависит от страницы/сортировки — не сканировать 180k авторов на каждую страницу. */
-      const memo = getAuthorsTotalMemo(letterNorm);
+      const memoKey = `${useDenorm ? 'd:' : 'f:'}${letterNorm}`;
+      const memo = getAuthorsTotalMemo(memoKey);
       let total;
       if (memo) {
         total = memo.total;
@@ -281,13 +293,14 @@ export function createInpxListsStore({
         total = Number(db.prepare(`
           SELECT COUNT(*) AS count FROM authors a ${whereClause}
         `).get(...whereParams).count) || 0;
-        setAuthorsTotalMemo(letterNorm, total);
+        setAuthorsTotalMemo(memoKey, total);
       }
+      const countExpr = useDenorm ? 'a.alias_book_count' : authorAliasBookCountSql('a');
       const items = db.prepare(`
         SELECT a.name AS name,
                COALESCE(a.display_name, a.name) AS displayName,
                COALESCE(a.sort_name, LOWER(a.name)) AS sortKey,
-               ${authorAliasBookCountSql('a')} AS bookCount
+               ${countExpr} AS bookCount
         FROM authors a
         ${whereClause}
         ORDER BY ${orderBy}
@@ -890,13 +903,13 @@ export function createInpxListsStore({
       WHERE g.name = ? ${langSql}`;
     try {
       const [totalRow, items] = await Promise.all([
-        queryAsync(`SELECT COUNT(DISTINCT ${alias}.id) AS count ${from}`, [value, ...langParams], { mode: 'get' }),
+        queryAsync(`SELECT COUNT(DISTINCT ${alias}.id) AS count ${from}`, [value, ...langParams], { mode: 'get', lane: 'heavy' }),
         queryAsync(`
           SELECT ${alias}.name AS name, COALESCE(${alias}.display_name, ${alias}.name) AS displayName, COUNT(DISTINCT b.id) AS bookCount
           ${from}
           GROUP BY ${alias}.id, ${alias}.name, ${alias}.display_name, ${alias}.sort_name
           ORDER BY ${orderBy}
-          LIMIT ? OFFSET ?`, [value, ...langParams, pageSize, offset])
+          LIMIT ? OFFSET ?`, [value, ...langParams, pageSize, offset], { lane: 'heavy' })
       ]);
       return { total: Number(totalRow?.count) || 0, items };
     } catch {
@@ -1061,8 +1074,8 @@ export function createInpxListsStore({
     const q = languageEntityQueries(kind === 'series' ? 2 : 1, { lang: value, page, pageSize, sort, order });
     try {
       const [totalRow, items] = await Promise.all([
-        queryAsync(q.totalSql, q.totalParams, { mode: 'get' }),
-        queryAsync(q.itemsSql, q.itemsParams)
+        queryAsync(q.totalSql, q.totalParams, { mode: 'get', lane: 'heavy' }),
+        queryAsync(q.itemsSql, q.itemsParams, { lane: 'heavy' })
       ]);
       return { total: Number(totalRow?.count) || 0, items };
     } catch {
@@ -1161,10 +1174,12 @@ export function createInpxListsStore({
     return _languageTotalsReady;
   }
 
-  /** Boot: databases built before the language counters existed get them from one background refresh. */
+  /** Boot: databases built before the language totals or author alias counters existed get them from one background refresh. */
   function ensureLanguageTotals() {
     try {
-      if (!catalogLangCountsReady() || languageTotalsReady()) return Promise.resolve(false);
+      const needsLangTotals = catalogLangCountsReady() && !languageTotalsReady();
+      const needsAuthorAliases = catalogLangCountsReady() && !authorsAliasCountsReady();
+      if (!needsLangTotals && !needsAuthorAliases) return Promise.resolve(false);
       return refreshCatalogBookCounts().then(() => {
         _languageTotalsReady = false;
         _languageTotalsReadyAt = 0;

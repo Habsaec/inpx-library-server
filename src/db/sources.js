@@ -682,6 +682,7 @@ export function createSourcesStore({
         : 0;
 
       onProgress?.({ deleted, total, stage: 'catalogs' });
+      setMeta('authors_alias_counts_ready', '0');
       try { await cleanupOrphanedCatalogs(); } catch {}
       await new Promise((r) => setImmediate(r));
       /* book_count авторов/серий/жанров иначе остаётся с учётом удалённых книг (после удаления
@@ -812,6 +813,7 @@ export function createSourcesStore({
     } finally {
       db.pragma(`foreign_keys = ${Number(fkPrev) ? 'ON' : 'OFF'}`);
     }
+    setMeta('authors_alias_counts_ready', '0');
     try { await cleanupOrphanedCatalogs(); } catch { /* best-effort */ }
     try { await refreshCatalogBookCounts(); } catch (err) {
       console.warn('[db] catalog recount after forced source detach failed:', err?.message || err);

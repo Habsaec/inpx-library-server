@@ -6,6 +6,7 @@ const LIBRARY_STATS_META_KEY = 'library_stats_snapshot';
 const ACTIVE_BOOKS_PROJECTION_VERSION = 'v1';
 
 const _metaChangeListeners = new Set();
+const _catalogLangsChangeListeners = new Set();
 
 /** Subscribe to meta mutations on device-token keys so auth caches evict immediately on revoke. */
 export function onMetaChange(listener) {
@@ -14,9 +15,25 @@ export function onMetaChange(listener) {
   return () => { _metaChangeListeners.delete(listener); };
 }
 
+/** Subscribe to catalog language / excluded_languages mutations so cached raw langs evict immediately. */
+export function onCatalogLangsChange(listener) {
+  if (typeof listener !== 'function') return () => {};
+  _catalogLangsChangeListeners.add(listener);
+  return () => { _catalogLangsChangeListeners.delete(listener); };
+}
+
+export function notifyCatalogLangsChange() {
+  for (const listener of _catalogLangsChangeListeners) {
+    try { listener(); } catch { /* listener error must not break callers */ }
+  }
+}
+
 function notifyMetaChange(op, key) {
-  if (!_metaChangeListeners.size) return;
   const k = String(key || '');
+  if (k === 'catalog_lang_counts_ready' || k === 'catalog_lang_counts_live' || k === 'catalog_lang_counts_excluded') {
+    notifyCatalogLangsChange();
+  }
+  if (!_metaChangeListeners.size) return;
   if (!k.startsWith('device_token_hash:') && !k.startsWith('device_token:')) return;
   for (const listener of _metaChangeListeners) {
     try { listener({ op, key: k }); } catch { /* listener error must not break meta writes */ }
@@ -55,6 +72,7 @@ export function createSettingsMetaStore({
   setCacheSizeKb,
   getMmapSize,
   setMmapSize,
+  onMmapChange,
   isActiveBooksProjectionFresh
 }) {
   db.exec(`CREATE TABLE IF NOT EXISTS settings (
@@ -178,6 +196,57 @@ export function createSettingsMetaStore({
     db.transaction(() => {
       db.prepare(`UPDATE authors SET book_count = MAX(0, COALESCE(book_count, 0) + ?)
         WHERE id IN (SELECT author_id FROM book_authors WHERE book_id = ?)`).run(delta, id);
+      if (getMeta('authors_alias_counts_ready') === '1') {
+        const touchedAuthors = db.prepare(`
+          SELECT a.id, a.search_name AS searchName
+          FROM authors a
+          WHERE a.id IN (SELECT author_id FROM book_authors WHERE book_id = ?)
+        `).all(id);
+        if (touchedAuthors.length) {
+          const updateAuthorAlias = db.prepare(`
+            UPDATE authors SET is_preferred = ?, alias_book_count = ?
+            WHERE id = ? AND (is_preferred IS NOT ? OR alias_book_count IS NOT ?)
+          `);
+          const groupStmt = db.prepare(`
+            SELECT id, book_count AS bookCount
+            FROM authors
+            WHERE search_name = ?
+            ORDER BY book_count DESC, LENGTH(name) DESC, id ASC
+          `);
+          const singleStmt = db.prepare('SELECT id, book_count AS bookCount FROM authors WHERE id = ?');
+          const seenSearchNames = new Set();
+          for (const row of touchedAuthors) {
+            const key = row.searchName == null ? '' : String(row.searchName);
+            if (!key.trim()) {
+              const cur = singleStmt.get(row.id);
+              if (!cur) continue;
+              const cnt = Math.max(0, Number(cur.bookCount) || 0);
+              const pref = cnt > 0 ? 1 : 0;
+              updateAuthorAlias.run(pref, cnt, cur.id, pref, cnt);
+              continue;
+            }
+            if (seenSearchNames.has(key)) continue;
+            seenSearchNames.add(key);
+            const members = groupStmt.all(key);
+            let groupTotal = 0;
+            for (const m of members) {
+              const cnt = Math.max(0, Number(m.bookCount) || 0);
+              if (cnt > 0) groupTotal += cnt;
+            }
+            let preferredAssigned = false;
+            for (const m of members) {
+              const cnt = Math.max(0, Number(m.bookCount) || 0);
+              if (cnt > 0) {
+                const pref = preferredAssigned ? 0 : 1;
+                preferredAssigned = true;
+                updateAuthorAlias.run(pref, groupTotal, m.id, pref, groupTotal);
+              } else {
+                updateAuthorAlias.run(0, 0, m.id, 0, 0);
+              }
+            }
+          }
+        }
+      }
       db.prepare(`UPDATE series_catalog SET book_count = MAX(0, COALESCE(book_count, 0) + ?)
         WHERE id IN (SELECT series_id FROM book_series WHERE book_id = ?)`).run(delta, id);
       db.prepare(`UPDATE genres_catalog SET book_count = MAX(0, COALESCE(book_count, 0) + ?)
@@ -206,6 +275,7 @@ export function createSettingsMetaStore({
         setMeta(LIBRARY_STATS_META_KEY, JSON.stringify(snapshot));
       }
     })();
+    notifyCatalogLangsChange();
   }
 
   function isProjectionFresh() {
@@ -281,6 +351,7 @@ export function createSettingsMetaStore({
     _stmtSetSetting ??= db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
     _stmtSetSetting.run(key, String(value ?? ''));
     _settingCache.delete(key);
+    if (key === 'excluded_languages') notifyCatalogLangsChange();
     try { _settingsChangedNotifier?.(); } catch { /* peer refresh is best-effort */ }
   }
 
@@ -295,6 +366,7 @@ export function createSettingsMetaStore({
     setMmapSize(nextMmap);
     db.pragma(`cache_size = -${nextCacheKb}`);
     db.pragma(`mmap_size = ${nextMmap}`);
+    try { onMmapChange?.(mmapMb); } catch { /* ignore */ }
     return { cacheMb, mmapMb };
   }
 
