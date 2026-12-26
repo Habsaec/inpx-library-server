@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 const {
-  initDb, createUser, deleteUser, updateUser, getUserByUsername,
+  initDb, db, createUser, deleteUser, updateUser, getUserByUsername,
   setUserTelegramId, setUserEreaderEmail, getEreaderEmail,
 } = await import('../src/db.js');
 const { isAdminUserScopedFieldsReady } = await import('../src/routes/admin.js');
@@ -86,7 +86,7 @@ test('admin update with hydration may clear telegram when field emptied intentio
   setUserTelegramId(USERNAME, TG_ID);
 });
 
-test('invalidateSessionUserCache refreshes cached role after admin demotion', () => {
+test('invalidateSessionUserCache refreshes cached role after direct DB demotion and updateUser auto-invalidates', () => {
   updateUser({ username: USERNAME, role: 'admin' });
   const user = getUserByUsername(USERNAME);
   assert.equal(user.role, 'admin');
@@ -96,13 +96,21 @@ test('invalidateSessionUserCache refreshes cached role after admin demotion', ()
   attachSessionUser(req, {}, () => {});
   assert.equal(req.user?.role, 'admin');
 
-  updateUser({ username: USERNAME, role: 'user' });
+  // Direct DB write (simulating another cluster worker) stays cached until explicit invalidation
+  db.prepare('UPDATE users SET role = ? WHERE username = ?').run('user', USERNAME);
   attachSessionUser(req, {}, () => {});
-  assert.equal(req.user?.role, 'admin', 'stale cache keeps old role');
+  assert.equal(req.user?.role, 'admin', 'stale cache keeps old role until invalidated');
 
   invalidateSessionUserCache(USERNAME);
   attachSessionUser(req, {}, () => {});
   assert.equal(req.user?.role, 'user');
 
+  // In-process updateUser() auto-invalidates sessionUserCache immediately
+  updateUser({ username: USERNAME, role: 'admin' });
+  attachSessionUser(req, {}, () => {});
+  assert.equal(req.user?.role, 'admin', 'updateUser auto-invalidates cached role');
+
   updateUser({ username: USERNAME, role: 'user' });
+  attachSessionUser(req, {}, () => {});
+  assert.equal(req.user?.role, 'user');
 });

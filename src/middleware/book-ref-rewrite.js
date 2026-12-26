@@ -6,7 +6,8 @@ const RE_LITE_READ = /^\/lite\/read\/b64\/([A-Za-z0-9_-]+)$/;
 const RE_LITE_BOOK = /^\/lite\/book\/b64\/([A-Za-z0-9_-]+)$/;
 const RE_DOWNLOAD = /^\/download\/b64\/([A-Za-z0-9_-]+)$/;
 const RE_API_BOOKS = /^\/api\/books\/b64\/([A-Za-z0-9_-]+)(\/.*)?$/;
-const API_B64_PREFIX_PATTERNS = [
+const API_B64_PREFIX_PATTERNS = [];
+for (const prefix of [
   '/api/read',
   '/api/bookmarks',
   '/api/want',
@@ -14,10 +15,12 @@ const API_B64_PREFIX_PATTERNS = [
   '/api/reading-history',
   '/api/send-to-ereader',
   '/api/send-to-telegram'
-].map((prefix) => ({
-  prefix,
-  re: new RegExp(`^${prefix.replace(/\//g, '\\/')}\\/b64\\/([A-Za-z0-9_-]+)$`)
-}));
+]) {
+  API_B64_PREFIX_PATTERNS.push({
+    prefix,
+    re: new RegExp(`^${prefix.replace(/\//g, '\\/')}\\/b64\\/([A-Za-z0-9_-]+)$`)
+  });
+}
 
 function rewritePath(path) {
   if (!path.includes('/b64/')) return null;

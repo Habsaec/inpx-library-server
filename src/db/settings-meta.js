@@ -215,10 +215,9 @@ export function createSettingsMetaStore({
     try {
       _stmtProjectionDirty ??= db.prepare('SELECT dirty FROM active_books_projection_state WHERE id = 1');
       if (Number(_stmtProjectionDirty.get()?.dirty ?? 1) !== 0) return false;
-      _stmtGetSetting ??= db.prepare('SELECT value FROM settings WHERE key = ?');
-      const excluded = _stmtGetSetting.get('excluded_languages')?.value || '';
-      const excludedGenres = _stmtGetSetting.get('excluded_genres')?.value || '';
-      const showDeleted = _stmtGetSetting.get('show_deleted_books')?.value === '1';
+      const excluded = getSetting('excluded_languages');
+      const excludedGenres = getSetting('excluded_genres');
+      const showDeleted = getSetting('show_deleted_books') === '1';
       const fp = `${ACTIVE_BOOKS_PROJECTION_VERSION}\n${excluded}\n${excludedGenres}\n${showDeleted ? '1' : '0'}`;
       return getMeta('active_books_projection_fp') === fp;
     } catch {
