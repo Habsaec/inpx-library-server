@@ -104,7 +104,7 @@ export function renderBook({
       <div class="book-detail-main card-detail-panel">
         <div class="book-detail-cover book-3d" ${bookIdDataAttr(book.id)}><div class="book-3d-body">
           <div class="cover ${hasRealCover ? '' : 'cover-fallback-active'}">
-            <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" data-full-cover-src="${apiBookPath(book.id, 'cover')}" alt="${escapeHtml(coverAlt(book))}">
+            <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" data-img-loaded-class="is-loaded" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" data-full-cover-src="${apiBookPath(book.id, 'cover')}" alt="${escapeHtml(coverAlt(book))}">
             <span class="cover-fallback" aria-hidden="${hasRealCover ? 'true' : 'false'}">
               ${renderCoverFallbackImage()}
               <span class="cover-fallback-overlay"></span>
@@ -276,7 +276,7 @@ export function renderFavorites({
         ${books.length ? `<div class="actions">${renderSortControl({ action: '/favorites', sort, order, options: bookSortOptions, extraHidden: { view: 'books' } })}</div>` : ''}
       </div>
       ${pageHint}
-      ${books.length ? `<div class="batch-select-scope">${renderBatchDownloadToolbar({ adhoc: true }, { user })}${renderFavoriteBookGrid(books, { batchSelect: true, user, readBookIds })}</div>${booksPagination}` : renderEmptyState({ kind: 'heart', title: t('favorites.emptyBooksTitle'), text: t('favorites.emptyBooksText'), actionHref: '/catalog', actionLabel: t('favorites.toCatalog'), secondaryHref: '/library/recent', secondaryLabel: t('library.openRecent') })}
+      ${books.length ? `<div class="batch-select-scope">${renderBatchDownloadToolbar({ adhoc: true }, { user })}${renderFavoriteBookGrid(books, { batchSelect: true, user, readBookIds, eagerCount: 6 })}</div>${booksPagination}` : renderEmptyState({ kind: 'heart', title: t('favorites.emptyBooksTitle'), text: t('favorites.emptyBooksText'), actionHref: '/catalog', actionLabel: t('favorites.toCatalog'), secondaryHref: '/library/recent', secondaryLabel: t('library.openRecent') })}
     </section>`;
   const readSection = `
     <section class="library-shelf library-shelf-secondary favorites-section favorites-section-books">
@@ -285,7 +285,7 @@ export function renderFavorites({
         ${readBooks.length ? `<div class="actions">${renderSortControl({ action: '/favorites', sort, order, options: bookSortOptions, extraHidden: { view: 'read' } })}</div>` : ''}
       </div>
       ${pageHint}
-      ${readBooks.length ? `<div class="batch-select-scope">${renderBatchDownloadToolbar({ adhoc: true }, { user })}${renderFavoriteBookGrid(readBooks, { batchSelect: true, user, readBookIds })}</div>${readPagination}` : renderEmptyState({ title: t('favorites.emptyReadTitle'), text: t('favorites.emptyReadText'), actionHref: '/library/continue', actionLabel: t('favorites.emptyReadAction'), secondaryHref: '/catalog', secondaryLabel: t('favorites.toCatalog') })}
+      ${readBooks.length ? `<div class="batch-select-scope">${renderBatchDownloadToolbar({ adhoc: true }, { user })}${renderFavoriteBookGrid(readBooks, { batchSelect: true, user, readBookIds, eagerCount: 6 })}</div>${readPagination}` : renderEmptyState({ title: t('favorites.emptyReadTitle'), text: t('favorites.emptyReadText'), actionHref: '/library/continue', actionLabel: t('favorites.emptyReadAction'), secondaryHref: '/catalog', secondaryLabel: t('favorites.toCatalog') })}
     </section>`;
   const authorsSection = `
     <section class="library-shelf library-shelf-secondary favorites-section">

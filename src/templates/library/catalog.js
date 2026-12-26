@@ -494,7 +494,7 @@ export function renderCatalog({
   const showBatch = Boolean(canDownloadInUi(user) && items.length);
   const booksList = isListView
     ? renderBookFlibustaList(items, { user, batchSelect: showBatch })
-    : renderBookGrid(items, { isAuthenticated: Boolean(user), batchSelect: showBatch, user, readBookIds });
+    : renderBookGrid(items, { isAuthenticated: Boolean(user), batchSelect: showBatch, user, readBookIds, eagerCount: 6 });
   const booksMarkup = showBatch
     ? `<div class="batch-select-scope">${renderBatchDownloadToolbar({ adhoc: true }, { user })}${booksList}</div>`
     : booksList;
@@ -700,10 +700,10 @@ export function renderLibraryView({
   const showBatch = Boolean(canDownloadInUi(user) && items.length);
   const removeReading = Boolean(view === 'continue' && user);
   const removeWant = Boolean(view === 'want' && user);
-  const renderBooks = (items) => isListView
-    ? renderBookFlibustaList(items, { user, batchSelect: showBatch, removeReading, removeWant })
-    : renderBookGrid(items, { isAuthenticated: Boolean(user), batchSelect: showBatch, user, readBookIds, removeReading, removeWant });
-  const booksList = readGroups ? renderReadGroups(readGroups, group, renderBooks) : renderBooks(items);
+  const renderBooks = (list, eagerCount = 0) => isListView
+    ? renderBookFlibustaList(list, { user, batchSelect: showBatch, removeReading, removeWant })
+    : renderBookGrid(list, { isAuthenticated: Boolean(user), batchSelect: showBatch, user, readBookIds, removeReading, removeWant, eagerCount });
+  const booksList = readGroups ? renderReadGroups(readGroups, group, (list) => renderBooks(list, 0)) : renderBooks(items, 6);
   const grouping = group && total ? `<nav class="read-modes" aria-label="${escapeHtml(t('readGroup.label'))}">${['series','author','date','all'].map(mode => {
     const params = new URLSearchParams(viewParams);
     params.set('group', mode);

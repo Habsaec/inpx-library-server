@@ -177,7 +177,7 @@ export function renderEmptyState({
     </div>`;
 }
 
-export function renderDownloadMenu(book, { compact = false, accent = false, user = null } = {}) {
+export function renderDownloadMenu(book, { compact = false, accent = false, user = null, preferredFormat = null } = {}) {
   if (!canDownloadInUi(user)) return '';
   const formats = getAvailableDownloadFormats(book).map((f) => [f, FORMAT_LABELS[f] || f.toUpperCase()]);
   if (!formats.length) return '';
@@ -186,7 +186,9 @@ export function renderDownloadMenu(book, { compact = false, accent = false, user
     'download-menu-trigger',
     compact ? 'download-menu-trigger-compact' : ''
   ].filter(Boolean).join(' ');
-  const preferred = user?.username ? getUserDownloadFormat(user.username) : '';
+  const preferred = preferredFormat !== null
+    ? String(preferredFormat || '')
+    : (user?.username ? getUserDownloadFormat(user.username) : '');
   const preferredPair = formats.length > 1 ? formats.find(([f]) => f === preferred) : null;
   /* Short hints for the two formats new users actually pick; other formats stay unannotated. */
   const formatHint = (format) => (format === 'fb2'

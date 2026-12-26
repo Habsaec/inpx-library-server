@@ -180,7 +180,11 @@
     return { pts, base: 90, veins: 'pinnate', tip: 4 };
   }
 
-  const LEAF_SHAPES = [mapleOutline(), oakOutline(), elmOutline()];
+  let leafShapes = null;
+  function getLeafShapes() {
+    if (!leafShapes) leafShapes = [mapleOutline(), oakOutline(), elmOutline()];
+    return leafShapes;
+  }
   const LEAF_COLORS = [
     ['#d9822b', '#9c4a12'], ['#e3a127', '#a8650f'], ['#c8452c', '#7e2214'],
     ['#b8322a', '#6d1a15'], ['#d6b23a', '#94721a'], ['#a8662c', '#5f3612'],
@@ -197,7 +201,7 @@
 
   function leafSprite(shapeIndex, colors, back) {
     const size = 96;
-    const shape = LEAF_SHAPES[shapeIndex];
+    const shape = getLeafShapes()[shapeIndex];
     const c = makeCanvas(size, size);
     const g = c.getContext('2d');
     const path = leafPath(shape);
@@ -275,7 +279,7 @@
     const g = c.getContext('2d');
     g.scale(size / 100, size / 100);
     g.fillStyle = '#1b0c04';
-    g.fill(leafPath(LEAF_SHAPES[shapeIndex]));
+    g.fill(leafPath(getLeafShapes()[shapeIndex]));
     return c;
   }
 
@@ -289,8 +293,9 @@
       };
     }
     if (want.leaves) {
+      const shapes = getLeafShapes();
       out.leaves = [];
-      for (let s = 0; s < LEAF_SHAPES.length; s += 1) {
+      for (let s = 0; s < shapes.length; s += 1) {
         const shade = leafShade(s);
         for (const colors of LEAF_COLORS) out.leaves.push({ front: leafSprite(s, colors, false), back: leafSprite(s, colors, true), shade });
       }

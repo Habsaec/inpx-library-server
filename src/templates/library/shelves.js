@@ -12,6 +12,7 @@ import {
   t, tp, countLabel, formatLocaleInt, formatGenreLabel
 } from '../shared.js';
 import { orderShelves } from '../../home-layout.js';
+import { getUserDownloadFormat } from '../../db.js';
 import { renderViewToggle } from './catalog.js';
 import { renderSortHandle } from './profile.js';
 
@@ -204,7 +205,7 @@ export function renderCollection({ collection, listView = false, user, stats, in
   const showBatch = Boolean(canDownloadInUi(user) && books.length);
   const booksList = listView
     ? renderBookFlibustaList(books, { user, batchSelect: showBatch })
-    : renderBookGrid(books, { isAuthenticated: Boolean(user), batchSelect: showBatch, user, readBookIds });
+    : renderBookGrid(books, { isAuthenticated: Boolean(user), batchSelect: showBatch, user, readBookIds, eagerCount: 6 });
   const source = collection.source
     ? `<p class="muted">${escapeHtml(t('collections.source'))}: ${collection.sourceUrl
       ? `<a href="${escapeHtml(collection.sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(collection.source)}</a>`
@@ -260,6 +261,7 @@ export function renderShelfDetail({ shelf, books = [], page = 1, pageSize = 24, 
   const uniqueBooks = uniqueBooksById(books);
   const isOwner = shelf.isOwner !== false;
   const shelfBatch = Boolean(uniqueBooks.length && canDownloadInUi(user));
+  const preferredFormat = canDownloadInUi(user) && user?.username ? getUserDownloadFormat(user.username) : '';
   const ownerLine = !isOwner && (shelf.owner || shelf.username)
     ? `<p class="muted">${escapeHtml(tp('shelves.sharedBy', { owner: shelf.owner || shelf.username }))}</p>`
     : '';
@@ -278,10 +280,10 @@ export function renderShelfDetail({ shelf, books = [], page = 1, pageSize = 24, 
     ${uniqueBooks.length ? `
       <h2 class="visually-hidden">${escapeHtml(t('catalog.booksHeading'))}</h2>
       <div class="grid">
-        ${uniqueBooks.map((book) => `
+        ${uniqueBooks.map((book, idx) => `
           <article class="card" ${bookCardDataAttrs(book.id)}>
             ${shelfBatch ? `<label class="batch-select-hit" title="${escapeHtml(t('batch.selectTitle'))}"><input type="checkbox" class="batch-select-cb" ${batchSelectInputAttrs(book.id)} ${batchBookIdDataAttr(book.id)} aria-label="${escapeHtml(t('batch.selectAria'))}"></label>` : ''}
-            ${renderCardCover(book, { readBookIds, downloadHtml: renderDownloadMenu(book, { compact: true, user }), user })}
+            ${renderCardCover(book, { readBookIds, downloadHtml: renderDownloadMenu(book, { compact: true, user, preferredFormat }), user, eager: idx < 6, fetchPriority: idx < 2 ? 'high' : '' })}
             <div class="meta">
               <h3><a href="${bookPagePath(book.id)}">${escapeHtml(book.title)}</a></h3>
               <div class="author">${book.authors ? renderAuthorLinks(book.authorsList, { limit: 1, bookAuthors: book.authors, popoverId: `shelf-a-${book.id}` }) : escapeHtml(t('book.authorUnknown'))}</div>

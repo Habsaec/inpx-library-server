@@ -65,8 +65,10 @@ const READER_CSS_PATH = path.join(config.publicDir, 'reader.css');
 const TAP_ZONES_PATH = path.join(config.publicDir, 'tap-zones.js');
 const BOOK_REF_PATH = path.join(config.publicDir, 'book-ref.js');
 const DECOR_PATH = path.join(config.publicDir, 'decor.js');
+const DECOR_MIN_PATH = path.join(config.publicDir, 'decor.min.js');
 const POSITION_SYNC_PATH = path.join(config.publicDir, 'position-sync.js');
 const READER_SHARED_DIR = path.join(config.publicDir, 'reader-shared');
+const FONTS_DIR = path.join(config.publicDir, 'fonts');
 const FOLIATE_DIR = path.join(config.publicDir, 'foliate');
 const FOLIATE_PROGRESS_PATH = path.join(FOLIATE_DIR, 'progress.js');
 const FOLIATE_VIEW_PATH = path.join(FOLIATE_DIR, 'view.js');
@@ -115,6 +117,8 @@ if (_isProdEnv && _hasMinifiedFiles && !_minifiedFresh) {
 
 export const APP_ASSET_FILE = USE_MINIFIED_ASSETS ? 'app.min.js' : 'app.js';
 export const CSS_ASSET_FILE = USE_MINIFIED_ASSETS ? 'styles.min.css' : 'styles.css';
+const _decorMinFresh = fs.existsSync(DECOR_MIN_PATH) && isMinifiedFresh(DECOR_MIN_PATH, DECOR_PATH);
+export const DECOR_ASSET_FILE = _isProdEnv && _decorMinFresh ? 'decor.min.js' : 'decor.js';
 
 function listReaderSharedAssetPaths() {
   try {
@@ -127,13 +131,26 @@ function listReaderSharedAssetPaths() {
   }
 }
 
+function listFontCssAssetPaths() {
+  try {
+    return fs.readdirSync(FONTS_DIR)
+      .filter((name) => name.endsWith('.css'))
+      .sort()
+      .map((name) => path.join(FONTS_DIR, name));
+  } catch {
+    return [];
+  }
+}
+
 function computeStaticAssetVersion() {
   const readerShared = listReaderSharedAssetPaths();
+  const fontCss = listFontCssAssetPaths();
+  const decorPath = DECOR_ASSET_FILE === 'decor.min.js' ? DECOR_MIN_PATH : DECOR_PATH;
   const files = USE_MINIFIED_ASSETS
-    ? [APP_MIN_PATH, CSS_MIN_PATH, LITE_CSS_PATH, READER_JS_PATH, READER_SHORTCUTS_PATH, READER_CSS_PATH, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, DECOR_PATH,
-      ...readerShared, FOLIATE_PROGRESS_PATH, FOLIATE_VIEW_PATH, FOLIATE_FB2_PATH, FOLIATE_FB2_SECTIONS_PATH]
+    ? [APP_MIN_PATH, CSS_MIN_PATH, LITE_CSS_PATH, READER_JS_PATH, READER_SHORTCUTS_PATH, READER_CSS_PATH, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, decorPath,
+      ...fontCss, ...readerShared, FOLIATE_PROGRESS_PATH, FOLIATE_VIEW_PATH, FOLIATE_FB2_PATH, FOLIATE_FB2_SECTIONS_PATH]
     : [APP_SRC_PATH, CSS_SRC_PATH, LITE_CSS_PATH, READER_JS_PATH, READER_SHORTCUTS_PATH, READER_CSS_PATH, TAP_ZONES_PATH, POSITION_SYNC_PATH, BOOK_REF_PATH, DECOR_PATH,
-      ...readerShared, FOLIATE_PROGRESS_PATH, FOLIATE_VIEW_PATH, FOLIATE_FB2_PATH, FOLIATE_FB2_SECTIONS_PATH];
+      ...fontCss, ...readerShared, FOLIATE_PROGRESS_PATH, FOLIATE_VIEW_PATH, FOLIATE_FB2_PATH, FOLIATE_FB2_SECTIONS_PATH];
   const hash = crypto.createHash('md5');
   for (const p of files) {
     try {
@@ -150,18 +167,19 @@ export const STATIC_ASSET_VERSION = computeStaticAssetVersion();
 export const READ_CHECK_SVG = '<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>';
 
 /** Dark leather and light parchment, or the one uploaded image for both themes. */
-export function coverFallbackPair() {
-  const custom = getUiCustomization().coverFallbackUrl;
+export function coverFallbackPair(ui = getUiCustomization()) {
+  const custom = ui?.coverFallbackUrl;
   if (custom) return { dark: custom, light: custom };
   return { dark: bundledCoverUrl('dark'), light: bundledCoverUrl('light') };
 }
 
+/**
+ * Fallback background is painted via CSS (`.cover-fallback::before` using `--cover-fallback-img-dark`
+ * / `--cover-fallback-img-light` emitted by `coverFallbackToCssVars`), avoiding 2 eager `<img>` nodes
+ * per book card and preventing preload-scanner fetches of both theme PNGs.
+ */
 export function renderCoverFallbackImage() {
-  const { dark, light } = coverFallbackPair();
-  if (dark === light) {
-    return `<img class="cover-fallback-image" draggable="false" src="${escapeHtml(dark)}" alt="">`;
-  }
-  return `<img class="cover-fallback-image cover-fallback-image--dark" draggable="false" src="${escapeHtml(dark)}" alt=""><img class="cover-fallback-image cover-fallback-image--light" draggable="false" src="${escapeHtml(light)}" alt="">`;
+  return '';
 }
 
 const COVER_TONE_RE = /^#[0-9a-f]{6}$/;
@@ -184,7 +202,7 @@ export function coverAlt(book) {
   return [author && formatSingleAuthorName(author), book.title].filter(Boolean).join(' - ');
 }
 
-export function renderCover(book, { readBookIds = null } = {}) {
+export function renderCover(book, { readBookIds = null, eager = false, fetchPriority = '' } = {}) {
   /* Lists come from caches built before a tone existed: look it up at render time (grids batch it). */
   if (book && book.coverColor === undefined) attachCoverTones([book]);
   const readBadge = readBookIds && readBookIds.has(book.id) ? `<span class="read-badge" role="img" aria-label="${escapeHtml(t('book.markedRead'))}"></span>` : '';
@@ -192,6 +210,8 @@ export function renderCover(book, { readBookIds = null } = {}) {
     ? `<span class="deleted-badge" title="${escapeHtml(t('book.deletedHint'))}">${escapeHtml(t('book.deletedBadge'))}</span>`
     : '';
   const coverRating = renderCoverRatingBadge(book.libRate);
+  const loadingAttr = eager ? 'eager' : 'lazy';
+  const priorityAttr = fetchPriority ? ` fetchpriority="${escapeHtml(fetchPriority)}"` : '';
   return `
     <a class="cover" href="${bookPagePath(book.id)}" data-role="cover"${coverToneStyle(book)}>
       <span class="cover-fallback">
@@ -202,7 +222,7 @@ export function renderCover(book, { readBookIds = null } = {}) {
           <span class="cover-fallback-author">${escapeHtml(formatAuthorLabel(book.authors) || t('book.authorUnknown'))}</span>
         </span>
       </span>
-      <img class="cover-image" loading="lazy" decoding="async" draggable="false" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(coverAlt(book))}">
+      <img class="cover-image" loading="${loadingAttr}" decoding="async"${priorityAttr} draggable="false" data-img-loaded-class="is-loaded" src="${apiBookPath(book.id, 'cover-thumb')}" data-cover-src="${apiBookPath(book.id, 'cover-thumb')}" alt="${escapeHtml(coverAlt(book))}">
       ${readBadge}
       ${deletedBadge}
       ${coverRating}
@@ -228,14 +248,18 @@ export function browseTotalLine(path, total, query) {
 }
 
 const _pkgDir = path.dirname(fileURLToPath(import.meta.url));
+let _packageVersion = null;
 export function getPackageVersion() {
-  try {
-    const raw = fs.readFileSync(path.join(_pkgDir, '..', '..', '..', 'package.json'), 'utf8');
-    const pkg = JSON.parse(raw);
-    return String(pkg.version || '?');
-  } catch {
-    return '?';
+  if (_packageVersion === null) {
+    try {
+      const raw = fs.readFileSync(path.join(_pkgDir, '..', '..', '..', 'package.json'), 'utf8');
+      const pkg = JSON.parse(raw);
+      _packageVersion = String(pkg.version || '?');
+    } catch {
+      _packageVersion = '?';
+    }
   }
+  return _packageVersion;
 }
 
 let _siteName = '';

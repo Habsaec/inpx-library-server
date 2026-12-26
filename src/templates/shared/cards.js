@@ -4,6 +4,7 @@ import { bookPagePath, readPagePath, apiBookPath } from '../../utils/book-ref.js
 import { attachCoverTones } from '../../services/cover-tones.js';
 import { t, tp, getLocale, countLabel, formatLocaleInt, formatLocaleDateShort } from '../../i18n.js';
 import { formatSingleAuthorName } from '../../inpx.js';
+import { getUserDownloadFormat } from '../../db.js';
 import { escapeHtml, formatGenreLabel, bookIdDataAttr, bookCardDataAttrs, batchBookIdDataAttr, batchSelectInputAttrs, safeDomIdPart, renderCover, coverToneStyle, firstAuthorValue, renderAuthorLinks, renderSeriesLinks, canDownloadInUi, readActionLabel, canSendToEmailInUi, canSendToTelegramInUi, uniqueBooksById, READ_CHECK_SVG } from './helpers.js';
 import { renderDownloadMenu, renderEmptyState, renderBatchDownloadToolbar } from './controls.js';
 
@@ -12,9 +13,9 @@ function renderCardCoverActions(book, downloadHtml = '', sendHtml = '') {
   return `<div class="card-cover-actions">${downloadHtml || ''}${more}</div>`;
 }
 
-export function renderCardCover(book, { readBookIds = null, downloadHtml = '', user = null } = {}) {
+export function renderCardCover(book, { readBookIds = null, downloadHtml = '', user = null, eager = false, fetchPriority = '' } = {}) {
   const sendHtml = user ? renderCardSendMenu(book, user) : '';
-  return `<div class="card-cover-hit"><div class="card-cover">${renderCover(book, { readBookIds })}</div>${renderCardCoverActions(book, downloadHtml, sendHtml)}</div>`;
+  return `<div class="card-cover-hit"><div class="card-cover">${renderCover(book, { readBookIds, eager, fetchPriority })}</div>${renderCardCoverActions(book, downloadHtml, sendHtml)}</div>`;
 }
 
 /* ── Card HTML fragment cache (M7) ── */
@@ -57,33 +58,37 @@ function renderWantRemoveButton(book, className) {
   return `<button class="button ${className}" type="button" ${bookIdDataAttr(book.id)} data-want-button="1" title="${label}" aria-label="${label}">${escapeHtml(t('book.remove'))}</button>`;
 }
 
-export function renderBookGrid(items = [], { isAuthenticated = false, lazyDetails = false, batchSelect = false, user = null, hideDownloads = false, readBookIds = null, seriesContext = null, removeReading = false, removeWant = false } = {}) {
+export function renderBookGrid(items = [], { isAuthenticated = false, lazyDetails = false, batchSelect = false, user = null, hideDownloads = false, readBookIds = null, seriesContext = null, removeReading = false, removeWant = false, eagerCount = 0 } = {}) {
   const uniqueItems = uniqueBooksById(items);
   attachCoverTones(uniqueItems.filter((b) => b && !b.coverColor));
   const effectiveBatch = batchSelect && !hideDownloads;
   const canDl = canDownloadInUi(user);
+  const preferredFormat = !hideDownloads && canDl && user?.username ? getUserDownloadFormat(user.username) : '';
   // Flags string encodes rendering-affecting state for cache key
   /* a3: per-card download stays visible alongside batch checkboxes (series / outside-series). */
   const coverUser = hideDownloads ? null : user;
   const sendKey = `${canSendToEmailInUi(coverUser) ? 'e' : ''}${canSendToTelegramInUi(coverUser) ? 't' : ''}`;
-  const flags = `${getLocale()}|${effectiveBatch ? '1' : '0'}${hideDownloads ? '1' : '0'}${canDl ? '1' : '0'}${seriesContext ? 's' : ''}|${sendKey}a5`;
+  const flags = `${getLocale()}|${effectiveBatch ? '1' : '0'}${hideDownloads ? '1' : '0'}${canDl ? '1' : '0'}${seriesContext ? 's' : ''}|${sendKey}|pf:${preferredFormat}|a5`;
   const batchCb = (book) =>
     effectiveBatch
       ? `<label class="batch-select-hit" title="${escapeHtml(t('batch.selectTitle'))}"><input type="checkbox" class="batch-select-cb" ${batchSelectInputAttrs(book.id)} ${batchBookIdDataAttr(book.id)} aria-label="${escapeHtml(t('batch.selectAria'))}"></label>`
       : '';
   return `
     <div class="grid">
-      ${uniqueItems.map((book) => {
+      ${uniqueItems.map((book, idx) => {
     const isRead = readBookIds && readBookIds.has(book.id);
+    const eager = idx < eagerCount;
+    const fetchPriority = eager && idx < 2 ? 'high' : '';
+    const loadTier = fetchPriority ? '2' : (eager ? '1' : '0');
     /* readProgress входит в ключ кеша: иначе HTML карточки, отрендеренный
        без прогресса (на каталоге), переиспользуется на /library/continue,
        где прогресс реально присутствует — и полоска не появляется. */
     const progressKey = Math.round(Number(book.readProgress) || 0);
-    const cacheKey = _cardCacheKey(book, `s${book.sentToEreader ? 1 : 0}|e${book.editionCount || 0}|${flags}${isRead ? '1' : '0'}${book.libRate || 0}|p${progressKey}|d${Number(book.deleted) ? 1 : 0}|t${book.coverColor ? 1 : 0}`);
+    const cacheKey = _cardCacheKey(book, `s${book.sentToEreader ? 1 : 0}|e${book.editionCount || 0}|l${loadTier}|${flags}${isRead ? '1' : '0'}${book.libRate || 0}|p${progressKey}|d${Number(book.deleted) ? 1 : 0}|t${book.coverColor ? 1 : 0}`);
     // The reading page card embeds per-user open history, so it is never shared through the cache.
     const cached = removeReading || removeWant ? null : getCachedCardHtml(cacheKey);
     if (cached) return cached;
-    const cardDl = hideDownloads ? '' : renderDownloadMenu(book, { compact: true, user });
+    const cardDl = hideDownloads ? '' : renderDownloadMenu(book, { compact: true, user, preferredFormat });
     const seriesInfo = seriesContext
       ? (book.seriesList?.find((s) => s.name === seriesContext) || null)
       : null;
@@ -98,7 +103,7 @@ export function renderBookGrid(items = [], { isAuthenticated = false, lazyDetail
     const html = `
         <article class="card" ${bookCardDataAttrs(book.id)}>
           ${batchCb(book)}
-          ${renderCardCover(book, { readBookIds, downloadHtml: cardDl, user: coverUser })}
+          ${renderCardCover(book, { readBookIds, downloadHtml: cardDl, user: coverUser, eager, fetchPriority })}
           <div class="meta">
             <h3><a href="${bookPagePath(book.id)}">${titlePrefix}${escapeHtml(book.title)}</a></h3>
             <div class="author">${book.authors ? renderAuthorLinks(book.authorsList, { limit: 1, bookAuthors: book.authors, popoverId: `card-a-${book.id}` }) : escapeHtml(t('book.authorUnknown'))}</div>
@@ -115,15 +120,18 @@ export function renderBookGrid(items = [], { isAuthenticated = false, lazyDetail
     </div>`;
 }
 
-export function renderFavoriteBookGrid(items = [], { batchSelect = false, user = null, readBookIds = null, seriesContext = null } = {}) {
+export function renderFavoriteBookGrid(items = [], { batchSelect = false, user = null, readBookIds = null, seriesContext = null, eagerCount = 0 } = {}) {
   const uniqueItems = uniqueBooksById(items);
+  const preferredFormat = canDownloadInUi(user) && user?.username ? getUserDownloadFormat(user.username) : '';
   const batchCb = (book) =>
     batchSelect
       ? `<label class="batch-select-hit" title="${escapeHtml(t('batch.selectTitle'))}"><input type="checkbox" class="batch-select-cb" ${batchSelectInputAttrs(book.id)} ${batchBookIdDataAttr(book.id)} aria-label="${escapeHtml(t('batch.selectAria'))}"></label>`
       : '';
   return `
     <div class="grid">
-      ${uniqueItems.map((book) => {
+      ${uniqueItems.map((book, idx) => {
+    const eager = idx < eagerCount;
+    const fetchPriority = eager && idx < 2 ? 'high' : '';
     const seriesInfo = seriesContext
       ? (book.seriesList?.find((s) => s.name === seriesContext) || null)
       : null;
@@ -132,7 +140,7 @@ export function renderFavoriteBookGrid(items = [], { batchSelect = false, user =
     return `
         <article class="card" ${bookCardDataAttrs(book.id)}>
           ${batchCb(book)}
-          ${renderCardCover(book, { readBookIds, downloadHtml: renderDownloadMenu(book, { compact: true, user }), user })}
+          ${renderCardCover(book, { readBookIds, downloadHtml: renderDownloadMenu(book, { compact: true, user, preferredFormat }), user, eager, fetchPriority })}
           <div class="meta">
             <h3><a href="${bookPagePath(book.id)}">${titlePrefix}${escapeHtml(book.title)}</a></h3>
             <div class="author">${book.authors ? renderAuthorLinks(book.authorsList, { limit: 1, bookAuthors: book.authors, popoverId: `fav-a-${book.id}` }) : escapeHtml(t('book.authorUnknown'))}</div>
@@ -350,7 +358,7 @@ function renderListSendMenu(book, user) {
 }
 
 function renderAuthorFlibustaBookRow(book, {
-  user = null, showSeriesNo = true, batchSelect = false, showAuthor = false, removeReading = false, removeWant = false
+  user = null, showSeriesNo = true, batchSelect = false, showAuthor = false, removeReading = false, removeWant = false, preferredFormat = null
 } = {}) {
   const no = showSeriesNo ? formatAuthorListSeriesNo(book) : '';
   const noHtml = no ? `<span class="author-flibusta-no">${escapeHtml(no)}</span>` : '';
@@ -371,7 +379,7 @@ function renderAuthorFlibustaBookRow(book, {
   const readBtnLabel = `${readLabel} ${t('common.newTab')}`;
   const readBtn = !readLabel ? '' : `<a class="button author-flibusta-read" href="${readPagePath(book.id)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(readBtnLabel)}" aria-label="${escapeHtml(readBtnLabel)}">${escapeHtml(readLabel)}</a>`;
   const dl = canDownloadInUi(user)
-    ? `<span class="author-flibusta-dl">${renderDownloadMenu(book, { compact: true, user })}</span>`
+    ? `<span class="author-flibusta-dl">${renderDownloadMenu(book, { compact: true, user, preferredFormat })}</span>`
     : '';
   const emailBtn = renderListSendMenu(book, user);
   const removeBtn = removeReading
@@ -405,7 +413,8 @@ export function renderAuthorFlibustaList({
   batchSelect = false
 } = {}) {
   const authorParam = authorName ? `?author=${encodeURIComponent(authorName)}` : '';
-  const rowOpts = { user, batchSelect };
+  const preferredFormat = canDownloadInUi(user) && user?.username ? getUserDownloadFormat(user.username) : '';
+  const rowOpts = { user, batchSelect, preferredFormat };
   const groupSelect = (ariaLabel) => (batchSelect
     ? `<label class="author-flibusta-series-batch" title="${escapeHtml(ariaLabel)}"><input type="checkbox" class="author-flibusta-series-cb" aria-label="${escapeHtml(ariaLabel)}"></label>`
     : '');
@@ -447,6 +456,7 @@ export function renderAuthorFlibustaList({
 export function renderBookFlibustaList(books = [], { user = null, batchSelect = false, removeReading = false, removeWant = false } = {}) {
   const uniqueItems = uniqueBooksById(books);
   if (!uniqueItems.length) return '';
+  const preferredFormat = canDownloadInUi(user) && user?.username ? getUserDownloadFormat(user.username) : '';
   const rows = uniqueItems
     .map((book) => renderAuthorFlibustaBookRow(book, {
       user,
@@ -454,7 +464,8 @@ export function renderBookFlibustaList(books = [], { user = null, batchSelect = 
       batchSelect,
       removeReading,
       removeWant,
-      showAuthor: true
+      showAuthor: true,
+      preferredFormat
     }))
     .join('');
   return `<div class="author-flibusta-list catalog-book-list">
@@ -571,7 +582,7 @@ export function renderMiniBookList(title, items = [], emptyText = null) {
     </section>`;
 }
 
-export function renderHomeShelf({ title, href, items, type = 'books', facetBasePath = '', isAuthenticated = false, showBatch = false, batchSelect = false, user = null, readBookIds = null, listView = false, extraActions = '' } = {}) {
+export function renderHomeShelf({ title, href, items, type = 'books', facetBasePath = '', isAuthenticated = false, showBatch = false, batchSelect = false, user = null, readBookIds = null, listView = false, extraActions = '', eagerCount = 0 } = {}) {
   const batchToolbar = showBatch && items.length && canDownloadInUi(user)
     ? renderBatchDownloadToolbar({ adhoc: true }, { user })
     : '';
@@ -580,7 +591,7 @@ export function renderHomeShelf({ title, href, items, type = 'books', facetBaseP
     ? (items.length
       ? (listView
         ? renderBookFlibustaList(items, { user, batchSelect: withCheckboxes })
-        : renderBookGrid(items, { isAuthenticated, batchSelect: withCheckboxes, user, readBookIds }))
+        : renderBookGrid(items, { isAuthenticated, batchSelect: withCheckboxes, user, readBookIds, eagerCount }))
       : renderEmptyState({ title: t('home.shelfEmptyTitle'), text: t('home.shelfEmptyText') }))
     : renderEntityGrid(items, facetBasePath, t('home.entityEmpty'));
   const wrapped = batchToolbar ? `<div class="batch-select-scope">${batchToolbar}${body}</div>` : body;

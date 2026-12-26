@@ -122,6 +122,7 @@ function isSwFresh() {
   const inputs = [
     path.join(publicDir, 'app.js'),
     path.join(publicDir, 'styles.css'),
+    path.join(publicDir, 'decor.js'),
     path.join(publicDir, 'reader.js'),
     path.join(publicDir, 'reader.css'),
     path.join(publicDir, 'reader-shortcuts.js'),
@@ -139,6 +140,8 @@ async function main() {
   const stylesMinCssPath = path.join(publicDir, 'styles.min.css');
   const appJsPath = path.join(publicDir, 'app.js');
   const appMinJsPath = path.join(publicDir, 'app.min.js');
+  const decorJsPath = path.join(publicDir, 'decor.js');
+  const decorMinJsPath = path.join(publicDir, 'decor.min.js');
   const readerJsPath = path.join(publicDir, 'reader.js');
   if (ifStale && !watch) {
     const freshStylePartials = stylesPartials.every((src) => isOutputFresh(src, stylesMinCssPath));
@@ -146,8 +149,9 @@ async function main() {
     const freshReaderPartials = readerPartials.every((src) => isOutputFresh(src, readerJsPath));
     const freshJs = freshClientPartials && isOutputFresh(appJsPath, appMinJsPath);
     const freshCss = freshStylePartials && isOutputFresh(stylesCssPath, stylesMinCssPath);
+    const freshDecor = isOutputFresh(decorJsPath, decorMinJsPath);
     const freshSw = isSwFresh();
-    if (freshJs && freshCss && freshReaderPartials && freshSw) {
+    if (freshJs && freshCss && freshDecor && freshReaderPartials && freshSw) {
       console.log('[assets] up-to-date, skipping rebuild');
       return;
     }
@@ -185,6 +189,12 @@ async function main() {
       outfile: path.join(publicDir, 'styles.min.css'),
       loader: { '.css': 'css' },
       ...common
+    },
+    {
+      entryPoints: [path.join(publicDir, 'decor.js')],
+      outfile: path.join(publicDir, 'decor.min.js'),
+      loader: { '.js': 'js' },
+      ...common
     }
   ];
 
@@ -213,8 +223,13 @@ async function main() {
     return;
   }
 
-  await Promise.all(jobs.map((cfg) => esbuild.build(cfg)));
-  console.log('[assets] built public/app.min.js and public/styles.min.css');
+  await Promise.all(jobs.map(async (cfg) => {
+    const result = await esbuild.build({ ...cfg, write: false });
+    const out = result.outputFiles?.[0];
+    if (!out) throw new Error(`esbuild produced no output for ${cfg.outfile}`);
+    writeFileSync(cfg.outfile, out.contents);
+  }));
+  console.log('[assets] built public/app.min.js, public/styles.min.css and public/decor.min.js');
 
   // Обновляем CACHE_NAME в sw.js хешем от собранного кода: и клиентского JS,
   // и reader.js (последний обслуживается как отдельный файл, не входит в
@@ -234,6 +249,7 @@ async function main() {
   const hashInputs = [
     readFileSync(path.join(publicDir, 'app.min.js'), 'utf8'),
     readFileSync(path.join(publicDir, 'styles.min.css'), 'utf8'),
+    readFileSync(path.join(publicDir, 'decor.min.js'), 'utf8'),
     readFileSync(path.join(publicDir, 'reader.js'), 'utf8'),
     readFileSync(path.join(publicDir, 'reader.css'), 'utf8'),
     readFileSync(path.join(publicDir, 'reader-shortcuts.js'), 'utf8'),

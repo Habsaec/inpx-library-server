@@ -255,7 +255,7 @@ export function renderFacetBooks({ title, items, total, page, pageSize, user, st
       ? renderEmptyState({ kind: 'search', title: t('facet.emptyTitle'), text: t('facet.emptyText'), actionHref: '/', actionLabel: t('facet.toCatalog') })
       : (listView
         ? renderBookFlibustaList(items, { user, batchSelect: showBatch })
-        : renderBookGrid(items, { isAuthenticated: Boolean(user), batchSelect: showBatch, user, readBookIds, seriesContext: facet === 'series' ? facetValue : null }));
+        : renderBookGrid(items, { isAuthenticated: Boolean(user), batchSelect: showBatch, user, readBookIds, seriesContext: facet === 'series' ? facetValue : null, eagerCount: facet === 'series' ? 4 : 6 }));
 
   const countLabelKey = isEntityView ? (view === 'authors' ? 'author' : 'series') : 'book';
   const layoutToggle = isEntityView
@@ -286,7 +286,7 @@ export function renderFacetBooks({ title, items, total, page, pageSize, user, st
       <div class="book-detail-main card-detail-panel">
         <div class="book-detail-cover">
           <div class="cover">
-            <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" src="${apiBookPath(seriesHeroBookId, 'cover-thumb')}" data-cover-src="${apiBookPath(seriesHeroBookId, 'cover-thumb')}" data-full-cover-src="${apiBookPath(seriesHeroBookId, 'cover')}" alt="${escapeHtml(coverAlt(seriesCoverBook || items[0]))}">
+            <img class="cover-image" loading="eager" decoding="async" fetchpriority="high" data-img-loaded-class="is-loaded" src="${apiBookPath(seriesHeroBookId, 'cover-thumb')}" data-cover-src="${apiBookPath(seriesHeroBookId, 'cover-thumb')}" data-full-cover-src="${apiBookPath(seriesHeroBookId, 'cover')}" alt="${escapeHtml(coverAlt(seriesCoverBook || items[0]))}">
           </div>
         </div>
         <div class="book-detail-content">
@@ -616,7 +616,7 @@ export function renderAuthorOutsideSeriesPage({
   const booksBlock = books.length
     ? (listView
       ? renderBookFlibustaList(books, { user, batchSelect: outsideBatch })
-      : renderBookGrid(books, { isAuthenticated: Boolean(user), batchSelect: outsideBatch, user, readBookIds }))
+      : renderBookGrid(books, { isAuthenticated: Boolean(user), batchSelect: outsideBatch, user, readBookIds, eagerCount: 6 }))
     : renderEmptyState({ kind: 'search', title: t('facet.emptyTitle'), text: t('facet.emptyText'), actionHref: `/facet/authors/${encodeURIComponent(facetValue)}`, actionLabel: t('facet.toCatalog') });
   const outsideInner = `
     ${controls}

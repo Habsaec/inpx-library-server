@@ -3,29 +3,27 @@ import { getInProgressBookMap } from '../../inpx.js';
 import { effectiveContentLangs } from '../../user-content-langs.js';
 import { cspNonceAttr } from '../../middleware/security-headers.js';
 import { t, tp, getLocale, clientI18nScriptUrl } from '../../i18n.js';
-import { getUiCustomization, getThemeCssVars, coverFallbackToCssVars, manuscriptToCssVars, hasUiThemeColorsConfigured, usesPanelGlass, hasUiThemeShapeConfigured, hasUiThemeTypographyConfigured, FONT_FAMILY_WEBFONT, DISPLAY_FONT_WEBFONT, COVER_TITLE_FONTS, bundledLogoUrl, bundledFaviconUrl, bundledFaviconAppleUrl, bundledManifestUrl } from '../../services/ui-customization.js';
+import { getUiCustomization, getThemeCssVars, coverFallbackToCssVars, manuscriptToCssVars, FONT_FAMILY_WEBFONT, DISPLAY_FONT_WEBFONT, COVER_TITLE_FONTS, bundledLogoUrl, bundledFaviconUrl, bundledFaviconAppleUrl, bundledManifestUrl } from '../../services/ui-customization.js';
 import { APP_DOWNLOAD_URL, appDownloadQrSvg } from '../../app-download-qr.js';
 import { currentThemeSetPreview } from '../../services/theme-sets.js';
 import { csrfTokenForSession } from '../../services/session.js';
-import { escapeHtml, csrfHiddenField, renderAlert, renderIndexStatus, renderAdminIndexControls, siteTitleForDisplay, canDownloadInUi, canReadInUi, guestSamplesOnly, coverFallbackPair, getPackageVersion, STATIC_ASSET_VERSION, APP_ASSET_FILE, CSS_ASSET_FILE } from './helpers.js';
+import { escapeHtml, csrfHiddenField, renderAlert, renderIndexStatus, renderAdminIndexControls, siteTitleForDisplay, canDownloadInUi, canReadInUi, guestSamplesOnly, coverFallbackPair, getPackageVersion, STATIC_ASSET_VERSION, APP_ASSET_FILE, CSS_ASSET_FILE, DECOR_ASSET_FILE } from './helpers.js';
 import { renderBreadcrumbs, renderSidebarNavigation, renderTopbarSearch, renderChromeAccountTools, renderLangToggle } from './controls.js';
 import { resolveHelpSectionForPath } from '../../help/admin-help-schema.js';
 
 
-export function renderSiteLogoImg(className = 'brand-logo') {
-  const ui = getUiCustomization();
+export function renderSiteLogoImg(className = 'brand-logo', ui = getUiCustomization()) {
   if (ui.showLogo === false) return '';
   const fallback = bundledLogoUrl();
   const src = ui.logoUrl || fallback;
   return `<img src="${escapeHtml(src)}" alt="" class="${className}" data-img-error="fallback" data-fallback-src="${escapeHtml(fallback)}">`;
 }
 
-function renderBrandLogoImg(className = 'brand-logo') {
-  return renderSiteLogoImg(className);
+function renderBrandLogoImg(className = 'brand-logo', ui = getUiCustomization()) {
+  return renderSiteLogoImg(className, ui);
 }
 
-export function renderFaviconLinks() {
-  const ui = getUiCustomization();
+export function renderFaviconLinks(ui = getUiCustomization()) {
   const icon = ui.faviconUrl || bundledFaviconUrl();
   const apple = ui.faviconAppleUrl || bundledFaviconAppleUrl();
   const appTitle = siteTitleForDisplay();
@@ -63,11 +61,10 @@ function renderThemeColorSyncScript() {
  * load/error listeners are active before any <img> renders.
  */
 export function renderInlineDomBootScript() {
-  return `<script${cspNonceAttr()}>!function(){document.addEventListener('error',function(e){var el=e.target;if(!el||el.tagName!=='IMG')return;var m=el.dataset&&el.dataset.imgError;if(!m)return;if(m==='remove'){el.remove();return;}if(m==='hide'){el.style.display='none';return;}if(m==='remove-parent-fallback'){var p=el.parentElement;el.remove();if(p)p.classList.add('is-fallback');return;}if(m==='fallback'||m==='fallback-parent'){if(el.dataset.fallback!=='1'&&el.dataset.fallbackSrc){el.dataset.fallback='1';el.src=el.dataset.fallbackSrc;}else if(m==='fallback-parent'&&el.parentElement){el.parentElement.style.display='none';}else{el.style.display='none';}}},true);document.addEventListener('load',function(e){var el=e.target;if(el&&el.tagName==='IMG'&&el.dataset&&el.dataset.imgLoadedClass){el.classList.add(el.dataset.imgLoadedClass);}},true);document.addEventListener('change',function(e){var el=e.target;if(!el||!el.dataset)return;if(el.dataset.autoSubmit==='1'&&el.form){el.form.submit();return;}if(el.dataset.fileToTextarea&&el.form){var f=el.files&&el.files[0],ta=el.form.elements[el.dataset.fileToTextarea];if(f&&ta)f.text().then(function(s){ta.value=s;});}});document.addEventListener('click',function(e){var back=e.target&&e.target.closest&&e.target.closest('[data-history-back]');if(back){e.preventDefault();if(window.history.length>1){window.history.back();}else{var h=back.getAttribute('href');if(h)window.location.href=h;}return;}var tog=e.target&&e.target.closest&&e.target.closest('[data-toggle-parent-open]');if(tog&&!e.target.closest('input,button,a,label,select,textarea')){var p=tog.parentElement;if(p)p.dataset.open=p.dataset.open==='1'?'':'1';}});}()</script>`;
+  return `<script${cspNonceAttr()}>!function(){function markLoaded(){var imgs=document.querySelectorAll('img[data-img-loaded-class]');for(var i=0;i<imgs.length;i++){var el=imgs[i];if(el.complete&&el.naturalWidth>0)el.classList.add(el.dataset.imgLoadedClass);}}document.addEventListener('error',function(e){var el=e.target;if(!el||el.tagName!=='IMG')return;var m=el.dataset&&el.dataset.imgError;if(!m)return;if(m==='remove'){el.remove();return;}if(m==='hide'){el.style.display='none';return;}if(m==='remove-parent-fallback'){var p=el.parentElement;el.remove();if(p)p.classList.add('is-fallback');return;}if(m==='fallback'||m==='fallback-parent'){if(el.dataset.fallback!=='1'&&el.dataset.fallbackSrc){el.dataset.fallback='1';el.src=el.dataset.fallbackSrc;}else if(m==='fallback-parent'&&el.parentElement){el.parentElement.style.display='none';}else{el.style.display='none';}}},true);document.addEventListener('load',function(e){var el=e.target;if(el&&el.tagName==='IMG'&&el.dataset&&el.dataset.imgLoadedClass){el.classList.add(el.dataset.imgLoadedClass);}},true);if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',markLoaded,{once:true});else markLoaded();document.addEventListener('change',function(e){var el=e.target;if(!el||!el.dataset)return;if(el.dataset.autoSubmit==='1'&&el.form){el.form.submit();return;}if(el.dataset.fileToTextarea&&el.form){var f=el.files&&el.files[0],ta=el.form.elements[el.dataset.fileToTextarea];if(f&&ta)f.text().then(function(s){ta.value=s;});}});document.addEventListener('click',function(e){var back=e.target&&e.target.closest&&e.target.closest('[data-history-back]');if(back){e.preventDefault();if(window.history.length>1){window.history.back();}else{var h=back.getAttribute('href');if(h)window.location.href=h;}return;}var tog=e.target&&e.target.closest&&e.target.closest('[data-toggle-parent-open]');if(tog&&!e.target.closest('input,button,a,label,select,textarea')){var p=tog.parentElement;if(p)p.dataset.open=p.dataset.open==='1'?'':'1';}});}()</script>`;
 }
 
-function renderWebFontLinks() {
-  const ui = getUiCustomization();
+function renderWebFontLinks(ui = getUiCustomization()) {
   const families = [];
   const activeWebfont = FONT_FAMILY_WEBFONT[ui.fontFamily];
   if (activeWebfont) {
@@ -80,28 +77,25 @@ function renderWebFontLinks() {
   if (coverWebfont && !families.includes(coverWebfont)) families.push(coverWebfont);
   const manuscriptWebfont = COVER_TITLE_FONTS[ui.manuscriptFont]?.webfont;
   if (manuscriptWebfont && !families.includes(manuscriptWebfont)) families.push(manuscriptWebfont);
-  return families.map((f) => `<link href="/fonts/${f}.css" rel="stylesheet">`).join('\n  ');
+  return families.map((f) => `<link href="/fonts/${f}.css?v=${STATIC_ASSET_VERSION}" rel="stylesheet">`).join('\n  ');
 }
 
-function renderUiFontFaceStyle() {
-  const ui = getUiCustomization();
+function renderUiFontFaceStyle(ui = getUiCustomization()) {
   if (ui.fontFamily !== 'custom' || !ui.customFontUrl || !ui.customFontFormat) return '';
   const name = String(ui.customFontName || 'Custom Font').replace(/["\\]/g, '').trim().slice(0, 64) || 'Custom Font';
   return `<style>@font-face{font-family:'${name}';src:url('${ui.customFontUrl}') format('${ui.customFontFormat}');font-display:swap;font-weight:400;font-style:normal;}</style>`;
 }
 
-function renderUiCustomizationStyle() {
-  const ui = getUiCustomization();
+function renderUiCustomizationStyle(ui = getUiCustomization()) {
   const vars = [...getThemeCssVars(), ...coverFallbackToCssVars(ui), ...manuscriptToCssVars(ui)];
   if (!vars.length) return '';
   return `<style>:root{${vars.join(';')}}</style>`;
 }
 
-function uiHtmlRootAttrs() {
-  const ui = getUiCustomization();
+function uiHtmlRootAttrs(ui = getUiCustomization()) {
   let attrs = '';
-  if (hasUiThemeColorsConfigured()) attrs += ' data-ui-theme="1"';
-  if (usesPanelGlass()) {
+  if (ui.hasCustomThemeColors) attrs += ' data-ui-theme="1"';
+  if (ui.usesPanelGlass) {
     attrs += ' data-ui-sliders="1"';
   }
   if (ui.hasBackground) attrs += ' data-ui-bg="1"';
@@ -116,9 +110,9 @@ function uiHtmlRootAttrs() {
   /* space-separated, so CSS can test each effect with [data-ui-decor~="…"] */
   if (ui.decor) attrs += ` data-ui-decor="${escapeHtml(String(ui.decor).split(',').join(' '))}"`;
   if (ui.coverDim === false) attrs += ' data-ui-cover-dim="0"';
-  if (hasUiThemeShapeConfigured()) attrs += ' data-ui-shape="1"';
-  if (hasUiThemeTypographyConfigured()) attrs += ' data-ui-typography="1"';
-  const coverPair = coverFallbackPair();
+  if (ui.hasCustomThemeShape) attrs += ' data-ui-shape="1"';
+  if (ui.hasCustomThemeTypography) attrs += ' data-ui-typography="1"';
+  const coverPair = coverFallbackPair(ui);
   attrs += ` data-cover-fallback="${escapeHtml(coverPair.dark)}" data-cover-fallback-light="${escapeHtml(coverPair.light)}"`;
   return attrs;
 }
@@ -219,8 +213,7 @@ function renderBottomNav({ user = null, currentPath = '', isAdmin = false } = {}
     </nav>`;
 }
 
-function renderLoginLogoBlock() {
-  const ui = getUiCustomization();
+function renderLoginLogoBlock(ui = getUiCustomization()) {
   if (ui.showLogo === false || !ui.showLogoOnLogin) return '';
   const fallback = bundledLogoUrl();
   const src = ui.logoUrl || fallback;
@@ -270,9 +263,9 @@ function renderUserSidebar({
   user = null,
   currentPath = '/',
   canAccessAdmin = false,
-  csrfToken = ''
+  csrfToken = '',
+  ui = getUiCustomization()
 }) {
-  const ui = getUiCustomization();
   const qr = ui.showAppDownload === false ? '' : renderAppDownloadWidget();
   const project = ui.showProjectLogo ? `
     <a class="sidebar-app-download-btn" href="https://habsaec.github.io/inpx-library-server/${getLocale() === 'ru' ? 'ru/' : ''}" target="_blank" rel="noopener noreferrer" title="INPX Library Server · ${escapeHtml(t('common.newTab'))}">
@@ -285,7 +278,7 @@ function renderUserSidebar({
       <div class="sidebar-user-scroll">
         <div class="brand">
           <a href="/" class="brand-home-link" title="${escapeHtml(t('nav.home'))}">
-            ${renderBrandLogoImg()}
+            ${renderBrandLogoImg('brand-logo', ui)}
             <span class="brand-title">${escapeHtml(siteTitleForDisplay())}</span>
           </a>
         </div>
@@ -304,7 +297,7 @@ function renderUserSidebar({
     <div class="sidebar-overlay" data-sidebar-overlay></div>`;
 }
 
-function renderAdminSidebar(currentPath = '/admin', { user = null, csrfToken = '' } = {}) {
+function renderAdminSidebar(currentPath = '/admin', { user = null, csrfToken = '', ui = getUiCustomization() } = {}) {
   const ver = getPackageVersion();
   const link = (href, label, exact = false) => {
     const active = exact ? currentPath === href : currentPath === href || currentPath.startsWith(`${href}/`);
@@ -315,7 +308,7 @@ function renderAdminSidebar(currentPath = '/admin', { user = null, csrfToken = '
       <div class="sidebar-admin-scroll">
         <div class="brand">
           <a href="/" class="brand-home-link" title="${escapeHtml(t('nav.library'))}">
-            ${renderBrandLogoImg()}
+            ${renderBrandLogoImg('brand-logo', ui)}
             <span class="brand-title">${escapeHtml(siteTitleForDisplay())}</span>
           </a>
           <p class="admin-sidebar-badge">${escapeHtml(t('admin.badge'))}</p>
@@ -392,7 +385,7 @@ function renderSiteHeaderBanner(ui) {
   const light = ui.headerVariants.light || ui.headerUrl;
   const dark = ui.headerVariants.dark || ui.headerUrl;
   if (light === dark) {
-    const img = `<img src="${escapeHtml(light)}" alt="">`;
+    const img = `<img src="${escapeHtml(light)}" alt="" loading="eager" decoding="async" fetchpriority="high">`;
     /* Bundled banner ships responsive WebP and an optimized PNG fallback; uploaded headers are WebP already. */
     const picture = ui.headerBundledSrcset && light === ui.headerUrl
       ? `<picture><source srcset="${escapeHtml(ui.headerBundledSrcset)}" sizes="(min-width: 1000px) 1240px, 100vw" type="image/webp">${img}</picture>`
@@ -400,7 +393,7 @@ function renderSiteHeaderBanner(ui) {
     return `<div class="site-header-banner" aria-hidden="true">${picture}</div>`;
   }
   const images = [[light, 'light'], [dark, 'dark']].filter(([url]) => url).map(([url, theme]) =>
-    `<img src="${escapeHtml(url)}" data-header-theme="${theme}" alt="" loading="lazy">`).join('');
+    `<img src="${escapeHtml(url)}" data-header-theme="${theme}" alt="" loading="eager" decoding="async" fetchpriority="high">`).join('');
   return `<div class="site-header-banner" aria-hidden="true">${images}</div>`;
 }
 
@@ -412,14 +405,14 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   const htmlLang = getLocale() === 'en' ? 'en' : 'ru';
   const siteDisplay = siteTitleForDisplay();
   const pageUi = getUiCustomization();
-  const topbarLogo = renderBrandLogoImg('topbar-brand-logo');
+  const topbarLogo = renderBrandLogoImg('topbar-brand-logo', pageUi);
   const adminHelpSection = isAdmin ? resolveHelpSectionForPath(currentPath) : null;
   const adminHelpTitle = adminHelpSection ? escapeHtml(t('admin.nav.helpButtonTitle') + ' ' + t('common.newTab')) : '';
   const adminHelpButton = adminHelpSection
     ? `<a class="topbar-help-btn" href="/admin/help?section=${encodeURIComponent(adminHelpSection)}" target="_blank" rel="noopener noreferrer" title="${adminHelpTitle}" aria-label="${adminHelpTitle}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.5a2.7 2.7 0 0 1 5.2 1c0 1.8-2.6 2.2-2.6 3.7"/><circle cx="12" cy="17.2" r="0.8" fill="currentColor" stroke="none"/></svg></a>`
     : '';
   return `<!doctype html>
-<html lang="${htmlLang}"${uiHtmlRootAttrs()}>
+<html lang="${htmlLang}"${uiHtmlRootAttrs(pageUi)}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -427,13 +420,13 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   <title>${title !== siteDisplay ? escapeHtml(siteDisplay) + ' \u2014 ' + escapeHtml(title) : escapeHtml(title)}</title>
   ${renderThemeBootScript()}
   ${renderInlineDomBootScript()}
-  ${renderFaviconLinks()}
+  ${renderFaviconLinks(pageUi)}
   <link rel="manifest" href="${escapeHtml(bundledManifestUrl())}">
   <meta name="theme-color" content="#1a1a2e">
-  ${renderWebFontLinks()}
-  ${renderUiFontFaceStyle()}
+  ${renderWebFontLinks(pageUi)}
+  ${renderUiFontFaceStyle(pageUi)}
   <link rel="stylesheet" href="/${CSS_ASSET_FILE}?v=${STATIC_ASSET_VERSION}">
-  ${renderUiCustomizationStyle()}
+  ${renderUiCustomizationStyle(pageUi)}
   <style>
     .spinner{display:block;width:36px;height:36px;border:4px solid rgba(255,255,255,.15);border-top-color:var(--accent-hover,#a1671b);border-radius:50%;animation:spin .7s linear infinite;}
     html[data-theme="light"] .spinner{border-color:rgba(0,0,0,.12);border-top-color:var(--accent-hover,#a1671b);}
@@ -453,8 +446,8 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   <a class="skip-to-content" href="#main-content">${escapeHtml(t('skipToContent'))}</a>
   <div class="shell${isAdmin ? ' shell--admin' : ''}">
     ${isAdmin
-      ? renderAdminSidebar(currentPath, { user, csrfToken })
-      : renderUserSidebar({ query, field, stats, user, currentPath, canAccessAdmin, csrfToken })}
+      ? renderAdminSidebar(currentPath, { user, csrfToken, ui: pageUi })
+      : renderUserSidebar({ query, field, stats, user, currentPath, canAccessAdmin, csrfToken, ui: pageUi })}
     <div class="main-wrap">
       ${!isAdmin && pageUi.hasHeader ? renderSiteHeaderBanner(pageUi) : ''}
       <header class="topbar ${isAdmin ? 'topbar-admin' : ''}" data-topbar>
@@ -490,7 +483,7 @@ export function pageShell({ title, content, user, query = '', field = 'all', sta
   <button class="scroll-to-top" type="button" data-scroll-top aria-label="${escapeHtml(t('scrollTop'))}">↑</button>
   <script src="/book-ref.js?v=${STATIC_ASSET_VERSION}" defer></script>
   <script src="/${APP_ASSET_FILE}?v=${STATIC_ASSET_VERSION}" defer></script>
-  <script src="/decor.js?v=${STATIC_ASSET_VERSION}" defer></script>
+  ${pageUi.decor || isAdmin ? `<script src="/${DECOR_ASSET_FILE}?v=${STATIC_ASSET_VERSION}" defer></script>` : ''}
   <script${cspNonceAttr()}>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -547,6 +540,7 @@ export function renderLoginScreen({
   const passLabel = passwordLabel || t('login.password');
   const htmlLang = getLocale() === 'en' ? 'en' : 'ru';
   const siteDisplay = siteTitleForDisplay();
+  const pageUi = getUiCustomization();
   const userFieldId = usernameName === 'username' ? 'username' : 'login-field-user';
   const formFields = hideForm ? '' : `<div class="vertical-form">
         ${hideUsernameField ? '' : `<div>
@@ -567,20 +561,20 @@ export function renderLoginScreen({
         <button type="submit" class="button-primary">${escapeHtml(submit)}</button>
       </div>`;
   return `<!doctype html>
-<html lang="${htmlLang}"${uiHtmlRootAttrs()}>
+<html lang="${htmlLang}"${uiHtmlRootAttrs(pageUi)}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>${escapeHtml(siteDisplay)} \u2014 ${escapeHtml(title)}</title>
   ${renderThemeBootScript()}
   ${renderInlineDomBootScript()}
-  ${renderFaviconLinks()}
+  ${renderFaviconLinks(pageUi)}
   <link rel="manifest" href="${escapeHtml(bundledManifestUrl())}">
   <meta name="theme-color" content="#1a1a2e">
-  ${renderWebFontLinks()}
-  ${renderUiFontFaceStyle()}
+  ${renderWebFontLinks(pageUi)}
+  ${renderUiFontFaceStyle(pageUi)}
   <link rel="stylesheet" href="/${CSS_ASSET_FILE}?v=${STATIC_ASSET_VERSION}">
-  ${renderUiCustomizationStyle()}
+  ${renderUiCustomizationStyle(pageUi)}
   <style>
     .spinner{display:block;width:36px;height:36px;border:4px solid rgba(255,255,255,.15);border-top-color:var(--accent-hover,#a1671b);border-radius:50%;animation:spin .7s linear infinite;}
     html[data-theme="light"] .spinner{border-color:rgba(0,0,0,.12);border-top-color:var(--accent-hover,#a1671b);}
@@ -592,7 +586,7 @@ export function renderLoginScreen({
 <body>
   <main class="login-shell">
     <${hideForm ? 'div' : 'form'} class="login-card"${hideForm ? '' : ` method="post" action="${action}"`}>
-      ${renderLoginLogoBlock()}
+      ${renderLoginLogoBlock(pageUi)}
       <div class="brand" style="margin-bottom:20px;">
         <h1>${escapeHtml(title)}</h1>
         <p>${escapeHtml(subtitle)}</p>

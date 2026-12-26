@@ -3,19 +3,34 @@
  */
 // CACHE_NAME carries a content hash of the client bundles: `node scripts/build-assets.js`
 // rewrites this line on every build, so a deploy invalidates the old cache automatically.
-const CACHE_NAME = `inpx-v1-eb0d14a1`;
+const CACHE_NAME = `inpx-v1-1d0f9ffc`;
 const COVER_CACHE_NAME = 'inpx-covers-v1';
 const MAX_COVER_CACHE_ENTRIES = 500;
+const COVER_TRIM_EVERY = 25;
+const COVER_TRIM_INTERVAL_MS = 30_000;
+let coverPutsSinceTrim = 0;
+let lastCoverTrimAt = 0;
+let coverTrimInFlight = null;
 
+// Precache only production bundles and core entry assets on install (no raw + .min duplication
+// and no double locale download). Dev raw bundles, locales, decor, and reader-shared modules are
+// cached lazily on first fetch in RUNTIME_STATIC_ASSETS below.
 const STATIC_ASSETS = [
-  '/styles.css',
-  '/app.js',
+  '/styles.min.css',
+  '/app.min.js',
   '/book-ref.js',
-  '/decor.js',
   '/reader.css',
   '/reader.js',
   '/reader-shortcuts.js',
   '/position-sync.js',
+  '/logo.png',
+  '/favicon.png'
+];
+const RUNTIME_STATIC_ASSETS = [
+  '/styles.css',
+  '/app.js',
+  '/decor.js',
+  '/decor.min.js',
   '/reader-shared/position-revision.js',
   '/reader-shared/reader-position.js',
   '/reader-shared/suppression-counter.js',
@@ -24,14 +39,12 @@ const STATIC_ASSETS = [
   '/reader-shared/fb2-rebucket.js',
   '/i18n/ru.js',
   '/i18n/en.js',
-  '/logo.png',
-  '/favicon.png',
   '/favicon-192.png',
   '/favicon-512.png',
   '/book-fallback.png',
   '/book-fallback-light.png'
 ];
-const OPTIONAL_STATIC_ASSETS = ['/styles.min.css', '/app.min.js'];
+const STATIC_ASSET_SET = new Set([...STATIC_ASSETS, ...RUNTIME_STATIC_ASSETS]);
 
 // `cache: 'reload'` — мимо HTTP-кэша браузера. Старые версии сервера отдавали
 // JS/CSS с `immutable, max-age=365d`; обычный addAll брал оттуда протухший
@@ -39,10 +52,9 @@ const OPTIONAL_STATIC_ASSETS = ['/styles.min.css', '/app.min.js'];
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(async (cache) => {
-        await cache.addAll(STATIC_ASSETS.map((asset) => new Request(asset, { cache: 'reload' })));
-        await Promise.allSettled(OPTIONAL_STATIC_ASSETS.map((asset) => cache.add(new Request(asset, { cache: 'reload' }))));
-      })
+      .then((cache) => Promise.allSettled(
+        STATIC_ASSETS.map((asset) => cache.add(new Request(asset, { cache: 'reload' })))
+      ))
       .then(() => self.skipWaiting())
   );
 });
@@ -66,6 +78,21 @@ async function trimCache(cacheName, maxEntries) {
   }
 }
 
+function maybeTrimCoverCache() {
+  coverPutsSinceTrim += 1;
+  const now = Date.now();
+  if (coverTrimInFlight) return coverTrimInFlight;
+  if (coverPutsSinceTrim < COVER_TRIM_EVERY && (lastCoverTrimAt === 0 || now - lastCoverTrimAt < COVER_TRIM_INTERVAL_MS)) {
+    return Promise.resolve();
+  }
+  coverPutsSinceTrim = 0;
+  lastCoverTrimAt = now;
+  coverTrimInFlight = trimCache(COVER_CACHE_NAME, MAX_COVER_CACHE_ENTRIES).finally(() => {
+    coverTrimInFlight = null;
+  });
+  return coverTrimInFlight;
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
@@ -78,7 +105,7 @@ self.addEventListener('fetch', (event) => {
   // кэш SW — только офлайн-фолбэк. `cache: 'no-cache'` заставляет браузер
   // ревалидировать даже записи HTTP-кэша с устаревшим `immutable`, иначе
   // reader.js?v=new импортировал бы старый position-sync.js и не открывал книгу.
-  if (STATIC_ASSETS.includes(url.pathname) || OPTIONAL_STATIC_ASSETS.includes(url.pathname)) {
+  if (STATIC_ASSET_SET.has(url.pathname)) {
     event.respondWith((async () => {
       try {
         // `?v=` = content hash (app/styles/reader/i18n): the URL changes with the file, so the
@@ -101,9 +128,10 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Book covers only. /custom/ui/cover is the admin placeholder and must stay
-  // network-fresh. Covers are network-first (revalidating the HTTP cache) because
-  // the image can change after a reindex/cover replacement: a cache-first answer
-  // would stick forever, and ignoreSearch would let ?hd=1 alias the normal thumb.
+  // network-fresh. Cover URLs are not versioned on edit/reindex yet (while the
+  // server sets max-age=86400), so keep `cache: 'no-cache'` for safe conditional
+  // ETag/304 revalidation; edited/reindexed covers never stick for 24h, and
+  // ignoreSearch is never used so ?hd=1 stays distinct from the normal thumb.
   if (url.pathname.includes('/cover') && !url.pathname.startsWith('/custom/ui/')) {
     event.respondWith((async () => {
       try {
@@ -113,7 +141,7 @@ self.addEventListener('fetch', (event) => {
           const clone = resp.clone();
           event.waitUntil(caches.open(COVER_CACHE_NAME).then(async (c) => {
             await c.put(event.request, clone);
-            await trimCache(COVER_CACHE_NAME, MAX_COVER_CACHE_ENTRIES);
+            await maybeTrimCoverCache();
           }));
           return resp;
         }

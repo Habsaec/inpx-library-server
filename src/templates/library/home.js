@@ -38,9 +38,10 @@ export function renderHome({ user, stats, indexStatus, history = [], favoriteAut
   const viewToggle = user
     ? renderViewToggle({ isListView: listView, formAction: '/profile/home-view', csrfToken })
     : renderViewToggle({ href: listView ? '/?view=grid' : '/?view=list', isListView: listView });
+  const eagerFor = (id) => (shelfOrder[0] === id ? 6 : 0);
   const recommendationsShelf = isAuthenticated
     ? (recommendations.length
-        ? renderHomeShelf({ title: t('home.shelfRecommended'), href: '/library/recommended', items: recommendations, type: 'books', isAuthenticated, batchSelect: homeBatch, user, readBookIds, listView, extraActions: toggleFor('recommended') })
+        ? renderHomeShelf({ title: t('home.shelfRecommended'), href: '/library/recommended', items: recommendations, type: 'books', isAuthenticated, batchSelect: homeBatch, user, readBookIds, listView, extraActions: toggleFor('recommended'), eagerCount: eagerFor('recommended') })
         : `
     <section class="library-shelf" data-home-recommendations data-home-view="${homeViewAttr}" data-loaded="0">
       <div class="section-title">
@@ -73,9 +74,9 @@ export function renderHome({ user, stats, indexStatus, history = [], favoriteAut
       </div>
       <script type="application/json" data-home-quotes>${welcomeQuotesJson}</script>
     </section>`;
-  const shelfHtml = (shelf, id) => renderHomeShelf({ title: shelf.title, href: escapeHtml(shelf.href), items: shelf.items, type: 'books', isAuthenticated, batchSelect: homeBatch, user, readBookIds, listView, extraActions: toggleFor(id) });
+  const shelfHtml = (shelf, id) => renderHomeShelf({ title: shelf.title, href: escapeHtml(shelf.href), items: shelf.items, type: 'books', isAuthenticated, batchSelect: homeBatch, user, readBookIds, listView, extraActions: toggleFor(id), eagerCount: eagerFor(id) });
   const blocks = {
-    novinki: () => renderHomeShelf({ title: t('home.shelfNew'), href: '/library/recent', items: sections.newest || [], type: 'books', isAuthenticated, batchSelect: homeBatch, user, readBookIds, listView, extraActions: toggleFor('novinki') }),
+    novinki: () => renderHomeShelf({ title: t('home.shelfNew'), href: '/library/recent', items: sections.newest || [], type: 'books', isAuthenticated, batchSelect: homeBatch, user, readBookIds, listView, extraActions: toggleFor('novinki'), eagerCount: eagerFor('novinki') }),
     recommended: () => recommendationsShelf,
     following: () => (isAuthenticated && followingShelf ? shelfHtml(followingShelf, 'following') : ''),
     shelves: () => (isAuthenticated ? homeShelves.map((shelf, i) => shelfHtml(shelf, i === 0 ? 'shelves' : '')).join('') : ''),

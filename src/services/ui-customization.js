@@ -6,6 +6,7 @@ import { getSetting, setSetting } from '../db.js';
 import { getSharp } from './sharp-loader.js';
 import {
   themeSetSetting, themeSetAssetPath, themeSetWritePath, uiSetSetting, runWithBaseAppearance, getThemeSet,
+  currentThemeEditId, isBaseAppearanceContext, currentThemeSetPreview, resolveThemeSetAt,
   THEME_SET_UPLOAD_ASSETS, MAIN_LOOK_ASSET_ID,
 } from './theme-sets.js';
 
@@ -209,12 +210,17 @@ export function bundledHeaderUrl() {
   return bundledAssetUrl('header.png');
 }
 
+let _bundledHeaderSrcset = null;
+
 /** Responsive WebP candidate list for the bundled banner (mobile downloads the 800px copy). */
 export function bundledHeaderSrcset() {
-  return [['header-800.webp', 800], ['header-1600.webp', 1600], ['header.webp', 2400]]
-    .filter(([file]) => fs.existsSync(path.join(config.publicDir, file)))
-    .map(([file, width]) => `${bundledAssetUrl(file)} ${width}w`)
-    .join(', ');
+  if (_bundledHeaderSrcset === null) {
+    _bundledHeaderSrcset = [['header-800.webp', 800], ['header-1600.webp', 1600], ['header.webp', 2400]]
+      .filter(([file]) => fs.existsSync(path.join(config.publicDir, file)))
+      .map(([file, width]) => `${bundledAssetUrl(file)} ${width}w`)
+      .join(', ');
+  }
+  return _bundledHeaderSrcset;
 }
 
 /* Default logo / favicons / manifest are served by express.static with `immutable, max-age=1y`, so their
@@ -390,6 +396,8 @@ export function coverFallbackToCssVars(ui) {
   const useThemeInk = !ui.coverFallbackUrl && !colorSet;
   const darkColor = useThemeInk ? DEFAULT_COVER_TITLE_COLOR : color;
   const lightColor = useThemeInk ? COVER_TITLE_COLOR_ON_LIGHT : color;
+  const fallbackDark = ui.coverFallbackUrl || bundledCoverUrl('dark');
+  const fallbackLight = ui.coverFallbackUrl || bundledCoverUrl('light');
   return [
     `--cover-title-font:${font.stack}`,
     `--cover-title-scale:${size / 100}`,
@@ -398,6 +406,8 @@ export function coverFallbackToCssVars(ui) {
     `--cover-title-color:${darkColor}`,
     `--cover-title-color-light:${lightColor}`,
     `--cover-title-shadow:${shadow}`,
+    `--cover-fallback-img-dark:url("${fallbackDark}")`,
+    `--cover-fallback-img-light:url("${fallbackLight}")`,
   ];
 }
 
@@ -417,9 +427,29 @@ function clampInt(value, min, max, fallback) {
    ~17% of page CPU. Writers call invalidateUiCustomizationCache(); the short TTL covers
    files replaced by hand (or by another cluster worker). */
 const UI_FILE_URL_TTL_MS = 10_000;
+const UI_CUSTOMIZATION_CACHE_TTL_MS = UI_FILE_URL_TTL_MS;
+const UI_CUSTOMIZATION_CACHE_MAX = 32;
 const _uiFileUrlCache = new Map(); // fileName -> { url, at }
+const _uiCustomizationCache = new Map(); // contextKey -> { value, at }
+const _themeCssVarsCache = new Map(); // contextKey -> { value, at }
 /** `?s=` value of a main-look file URL (a theme id is 8 hex chars, so they never collide). */
 let _uiDirReady = false;
+
+function uiCustomizationCacheKey() {
+  if (currentThemeEditId() || isBaseAppearanceContext()) return null;
+  const preview = currentThemeSetPreview();
+  if (preview) return `preview:${preview.id}:${preview.updatedAt || ''}`;
+  const active = resolveThemeSetAt(new Date());
+  return active ? `set:${active.id}:${active.updatedAt || ''}` : 'main';
+}
+
+function setBoundedUiCache(map, key, value, now) {
+  if (map.size >= UI_CUSTOMIZATION_CACHE_MAX && !map.has(key)) {
+    const firstKey = map.keys().next().value;
+    if (firstKey !== undefined) map.delete(firstKey);
+  }
+  map.set(key, { value, at: now });
+}
 
 function fileMtimeUrl(basePath, fileName) {
   const now = Date.now();
@@ -572,8 +602,7 @@ function headerLayoutToCssVars(height, position, size) {
 function hasCustomFontFile() {
   const fileName = customFontFileName();
   if (!fileName) return false;
-  const { full } = themeSetAssetPath(fileName);
-  return Boolean(full) && fs.existsSync(full);
+  return Boolean(fileMtimeUrl('/custom/ui/font', fileName));
 }
 
 /** Совместимость: раньше был in-process кэш, теперь читаем файлы с диска каждый раз. */
@@ -599,6 +628,8 @@ export { decorFromFlags };
 
 export function invalidateUiCustomizationCache() {
   _uiFileUrlCache.clear();
+  _uiCustomizationCache.clear();
+  _themeCssVarsCache.clear();
 }
 
 function readSurfaceOpacity() {
@@ -765,9 +796,7 @@ export function hasUiThemeSlidersConfigured() {
 
 /** Panel glass (opacity/blur) — needed with custom colors, custom panel sliders, or a background image. */
 export function hasUiBackgroundImage() {
-  ensureUiDir();
-  const { full } = themeSetAssetPath('background.webp');
-  return Boolean(full) && fs.existsSync(full);
+  return Boolean(fileMtimeUrl('/custom/ui/background', 'background.webp'));
 }
 
 /* Only a custom surface turns panels into glass: changing just the accent or the text keeps the
@@ -861,6 +890,12 @@ export function resetUiThemeTypography() {
 }
 
 export function getUiCustomization() {
+  const cacheKey = uiCustomizationCacheKey();
+  const now = Date.now();
+  if (cacheKey) {
+    const cached = _uiCustomizationCache.get(cacheKey);
+    if (cached && now - cached.at < UI_CUSTOMIZATION_CACHE_TTL_MS) return cached.value;
+  }
   if (!_uiDirReady) {
     ensureUiDir();
     _uiDirReady = true;
@@ -932,7 +967,8 @@ export function getUiCustomization() {
     accentDarkRaw,
     accentLightRaw,
   );
-  if (hasUiThemeColorsConfigured() && !glassTextLightRaw) {
+  const hasCustomThemeColors = hasUiThemeColorsConfigured();
+  if (hasCustomThemeColors && !glassTextLightRaw) {
     themePair.light = adjustLightTextForGlassOpacity(themePair.light, surfaceOpacity);
   }
   applyGlassPaletteOverrides(themePair.dark, { mutedRaw: glassMutedDarkRaw, linkRaw: glassLinkDarkRaw });
@@ -963,7 +999,20 @@ export function getUiCustomization() {
   const manuscriptInk = readManuscriptInk();
   const manuscriptSize = readManuscriptSize();
   const manuscriptText = readManuscriptText();
-  return {
+  const hasCustomThemeSliders = hasUiThemeSlidersConfigured();
+  const hasCustomThemeShape = hasUiThemeShapeConfigured();
+  const hasCustomThemeTypography = hasUiThemeTypographyConfigured();
+  const hasPanelGlass = hasUiPanelSlidersConfigured() || hasCustomThemeSurface() || Boolean(backgroundUrl);
+  const hasManualRoleOverride = Boolean(
+    glassTextDarkRaw || glassTextLightRaw
+    || glassMutedDarkRaw || glassMutedLightRaw
+    || glassLinkDarkRaw || glassLinkLightRaw
+  );
+  let _activePreset;
+  let _activePresetComputed = false;
+  let _contrastDark;
+  let _contrastLight;
+  const result = {
     blur,
     overlay,
     bgContrast,
@@ -1045,16 +1094,47 @@ export function getUiCustomization() {
     customFontUrl,
     customFontFormat: FONT_EXTENSIONS[customFontExt]?.format || '',
     hasCustomFont: Boolean(customFontUrl),
-    hasCustomThemeColors: hasUiThemeColorsConfigured(),
-    hasCustomThemeSliders: hasUiThemeSlidersConfigured(),
-    hasCustomThemeShape: hasUiThemeShapeConfigured(),
-    hasCustomThemeTypography: hasUiThemeTypographyConfigured(),
+    hasCustomThemeColors,
+    hasCustomThemeSliders,
+    hasCustomThemeShape,
+    hasCustomThemeTypography,
+    usesPanelGlass: hasPanelGlass,
     dynamicThemeFromBg,
     hasExtractedBgPalette: hasExtractedBgPalette(),
-    activePreset: detectActiveThemePreset(),
-    contrastDark: paletteContrast(themePair.dark),
-    contrastLight: paletteContrast(themePair.light),
+    get activePreset() {
+      if (!_activePresetComputed) {
+        _activePresetComputed = true;
+        if (dynamicThemeFromBg) {
+          _activePreset = null;
+        } else if (hasManualRoleOverride) {
+          _activePreset = 'custom';
+        } else {
+          const darkSurf = canonicalSurface(glassColorDarkRaw || LEGACY_SURFACE_DARK, 'dark', LEGACY_SURFACE_DARK);
+          const lightSurf = canonicalSurface(glassColorLightRaw || LEGACY_SURFACE_LIGHT, 'light', LEGACY_SURFACE_LIGHT);
+          const darkAcc = normalizeHexColor(accentDarkRaw, '');
+          const lightAcc = normalizeHexColor(accentLightRaw, '');
+          const match = THEME_PRESETS.find((preset) => (
+            canonicalSurface(preset.dark.surface, 'dark', '') === darkSurf
+            && normalizeHexColor(preset.dark.accent, '') === darkAcc
+            && canonicalSurface(preset.light.surface, 'light', '') === lightSurf
+            && normalizeHexColor(preset.light.accent, '') === lightAcc
+          ));
+          _activePreset = match ? match.id : 'custom';
+        }
+      }
+      return _activePreset;
+    },
+    get contrastDark() {
+      if (_contrastDark === undefined) _contrastDark = paletteContrast(themePair.dark);
+      return _contrastDark;
+    },
+    get contrastLight() {
+      if (_contrastLight === undefined) _contrastLight = paletteContrast(themePair.light);
+      return _contrastLight;
+    },
   };
+  if (cacheKey) setBoundedUiCache(_uiCustomizationCache, cacheKey, result, now);
+  return result;
 }
 
 /** Readable roles of one mode for the admin mini-preview (server is the single source of colors). */
@@ -1070,13 +1150,22 @@ function previewPaletteRoles(palette) {
   };
 }
 
-export function getThemeCssVars() {
-  const ui = getUiCustomization();
-  const colors = hasUiThemeColorsConfigured();
-  const panelGlass = usesPanelGlass();
-  const shape = hasUiThemeShapeConfigured();
-  const typography = hasUiThemeTypographyConfigured();
-  if (!colors && !panelGlass && !ui.hasBackground && !ui.hasHeader && !shape && !typography) return [];
+export function getThemeCssVars(uiOverride = null) {
+  const cacheKey = uiOverride ? null : uiCustomizationCacheKey();
+  const now = Date.now();
+  if (cacheKey) {
+    const cached = _themeCssVarsCache.get(cacheKey);
+    if (cached && now - cached.at < UI_CUSTOMIZATION_CACHE_TTL_MS) return [...cached.value];
+  }
+  const ui = uiOverride || getUiCustomization();
+  const colors = ui.hasCustomThemeColors;
+  const panelGlass = ui.usesPanelGlass;
+  const shape = ui.hasCustomThemeShape;
+  const typography = ui.hasCustomThemeTypography;
+  if (!colors && !panelGlass && !ui.hasBackground && !ui.hasHeader && !shape && !typography) {
+    if (cacheKey) setBoundedUiCache(_themeCssVarsCache, cacheKey, [], now);
+    return [];
+  }
   const vars = [];
   if (colors) {
     vars.push(...themePairToCssVars(ui.themePair));
@@ -1120,7 +1209,8 @@ export function getThemeCssVars() {
   if (ui.fontFamily !== 'inter') {
     vars.push(...fontFamilyToCssVars(ui.fontFamily, ui.customFontName));
   }
-  return vars;
+  if (cacheKey) setBoundedUiCache(_themeCssVarsCache, cacheKey, vars, now);
+  return [...vars];
 }
 
 // ── Live preview (admin appearance) ──

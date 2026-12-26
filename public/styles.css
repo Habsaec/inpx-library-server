@@ -4159,6 +4159,24 @@ html[data-theme="light"] .book-detail-shell.has-cover-tone .book-detail-main {
   overflow: hidden;
 }
 
+.cover-fallback::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--cover-fallback-img-dark, url("/book-fallback.png"));
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+html[data-theme="light"] .cover-fallback::before {
+  background-image: var(--cover-fallback-img-light, url("/book-fallback-light.png"));
+}
+
+html[data-eink="1"] .cover-fallback::before {
+  filter: grayscale(100%) contrast(115%);
+}
+
 .cover-fallback-image,
 .cover-fallback-overlay {
   position: absolute;
