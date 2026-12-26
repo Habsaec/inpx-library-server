@@ -147,7 +147,8 @@ export function createInpxFacetsStore({
   enabledSourcesHaveMixedSidecarFlag,
   languageBookTotal,
   searchCatalog,
-  warmBrowseTotal
+  warmBrowseTotal,
+  warmBrowsePage = null
 }) {
   const facetBooksCache = new Map();
   const facetDedupTotalCache = new Map();
@@ -157,6 +158,25 @@ export function createInpxFacetsStore({
   /** Параллельные запросы к одному ключу ждут один проход БД (см. *Coalesced). */
   const authorGroupedInflight = new Map();
   const facetBooksInflight = new Map();
+
+  warmBrowseTotal?.onUserInvalidate?.((username) => {
+    const suffix = `|r:${username}`;
+    for (const key of [...facetDedupTotalCache.keys()]) {
+      if (key.endsWith(suffix)) facetDedupTotalCache.delete(key);
+    }
+    for (const key of [...facetBooksCache.keys()]) {
+      if (key.endsWith(suffix)) facetBooksCache.delete(key);
+    }
+  });
+
+  function resolveGenreFacetBrowseArgs(value, genreKey) {
+    const v = String(value || '').trim();
+    if (!v) return null;
+    const extraGenres = parseGenreList(genreKey).filter((g) => g !== v);
+    if (extraGenres.length === 0) return { genre: v, genreMode: 'or' };
+    if (extraGenres.length === 1) return { genre: `${v},${extraGenres[0]}`, genreMode: 'and' };
+    return null;
+  }
 
   /* ── Pre-cached prepared statements for getBooksByFacet (finite set: 4 facets × 4 sorts) ── */
   const _facetStmtCache = new Map();
@@ -267,7 +287,8 @@ export function createInpxFacetsStore({
 
   function getBooksByFacetFiltered({
     facet, value, page = 1, pageSize = 24, sort = 'title', order = '', author = '', groupEditions = false,
-    lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null, genre = '', hideReadUser = ''
+    lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null, genre = '', hideReadUser = '',
+    filterKey = ''
   }) {
     const offset = (page - 1) * pageSize;
     const extra = buildFacetExtraWhere({ lang, langs, format, year, minRate, hasSeries, genre, hideReadUser });
@@ -306,7 +327,13 @@ export function createInpxFacetsStore({
 
     const whereParams = [...baseParams, ...extra.params];
     const groupKey = groupEditions ? editionKey('b') : 'b.id';
-    const total = Number(db.prepare(`SELECT COUNT(DISTINCT ${groupKey}) AS count ${fromSql}${extra.sql}`).get(...whereParams).count) || 0;
+    const effectiveFilterKey = filterKey || `${groupEditions ? 'ed:' : ''}${lang}|${Array.isArray(langs) ? langs.join(',') : ''}|${format}|${year}|${minRate}|${hasSeries ?? ''}|${genre}|r:${hideReadUser}`;
+    const totalKey = `${facet}|${value}|${author}|f:${effectiveFilterKey}`;
+    let total = readTimedCache(facetDedupTotalCache, totalKey);
+    if (total == null || !Number.isFinite(Number(total))) {
+      total = Number(db.prepare(`SELECT COUNT(DISTINCT ${groupKey}) AS count ${fromSql}${extra.sql}`).get(...whereParams).count) || 0;
+      writeTimedCache(facetDedupTotalCache, totalKey, total, FACET_DEDUP_TOTAL_TTL_MS, 400);
+    }
     if (total === 0 || offset >= total) {
       return { total, items: [] };
     }
@@ -408,10 +435,26 @@ export function createInpxFacetsStore({
       return out;
     }
 
+    const genreBrowse = facet === 'genres' && !author ? resolveGenreFacetBrowseArgs(value, genreKey) : null;
+    if (genreBrowse) {
+      /* A genre facet IS plain browse with `genre = value` (+ page filters): uses `active_book_ids` projection,
+         `genreDrivenBrowse`, query-worker warming (`warmBrowseTotal` / `warmBrowsePage`), and tail-flip
+         instead of synchronous `getBooksByFacetFiltered` with two TEMP B-TREEs. */
+      const result = searchCatalog({
+        query: '', groupEditions, page, pageSize, sort, order,
+        genre: genreBrowse.genre, genreMode: genreBrowse.genreMode,
+        lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, hideReadUser
+      });
+      const out = { total: result.total, items: result.items };
+      writeTimedCache(facetBooksCache, cacheKey, out, FACET_CACHE_TTL_MS, 120);
+      return out;
+    }
+
     if (extra.active || groupEditions) {
       const result = getBooksByFacetFiltered({
         facet, value, page, pageSize, sort, order, author,
-        lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, genre: genreKey, hideReadUser, groupEditions
+        lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, genre: genreKey, hideReadUser, groupEditions,
+        filterKey
       });
       writeTimedCache(facetBooksCache, cacheKey, result, FACET_CACHE_TTL_MS, 120);
       return result;
@@ -484,8 +527,25 @@ export function createInpxFacetsStore({
     const cacheKey = `${facet}|${v}|${sort}|${order}|${page}|${pageSize}|${author}|f:${filterKey}`;
     const cached = readTimedCache(facetBooksCache, cacheKey);
     if (cached) return cached;
+    const warmPageFn = typeof warmBrowsePage === 'function' ? warmBrowsePage : warmBrowseTotal?.warmPage;
     if (facet === 'languages' && v !== 'unknown' && /^[a-z]{2,8}$/.test(v)) {
-      await warmBrowseTotal({ groupEditions, genre: genreKey, lang: v, langs: langList, format, year, minRate, hasSeries: seriesFlag, hideReadUser });
+      const warmArgs = { groupEditions, genre: genreKey, lang: v, langs: langList, format, year, minRate, hasSeries: seriesFlag, hideReadUser };
+      await warmBrowseTotal(warmArgs);
+      if (warmPageFn && (page - 1) * pageSize >= 2400) {
+        await warmPageFn({ ...warmArgs, sort, order, page, pageSize });
+      }
+    } else if (facet === 'genres' && !author) {
+      const genreBrowse = resolveGenreFacetBrowseArgs(v, genreKey);
+      if (genreBrowse) {
+        const warmArgs = {
+          groupEditions, genre: genreBrowse.genre, genreMode: genreBrowse.genreMode,
+          lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, hideReadUser
+        };
+        await warmBrowseTotal(warmArgs);
+        if (warmPageFn) {
+          await warmPageFn({ ...warmArgs, sort, order, page, pageSize });
+        }
+      }
     }
     let shared = facetBooksInflight.get(cacheKey);
     if (!shared) {

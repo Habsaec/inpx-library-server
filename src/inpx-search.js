@@ -107,6 +107,8 @@ function clearBrowseTotalMemo() {
   _browseTotalInflight.clear();
 }
 
+const _userCacheInvalidationHooks = [];
+
 /** Drop only memo entries whose filter params mention this username (the hide-read filter). */
 function invalidateBrowseTotalMemoForUser(username) {
   const u = String(username || '').trim();
@@ -116,6 +118,9 @@ function invalidateBrowseTotalMemoForUser(username) {
     if (!key.includes(quoted)) continue;
     _browseTotalMemo.delete(key);
     _browseTotalInflight.delete(key);
+  }
+  for (const hook of _userCacheInvalidationHooks) {
+    try { hook(u); } catch { /* ignore */ }
   }
 }
 
@@ -663,9 +668,146 @@ function invalidateBrowseTotalMemoForUser(username) {
     return _stmtFtsRankWindow.all(match, limit, offset);
   }
 
-  function loadActiveBooksByIds(ids) {
+  /** Max bounded `onlyIds` count evaluated in JS without a full-catalog `books_fts MATCH` scan. */
+  const ONLY_IDS_FAST_LIMIT = 200;
+
+  const FTS_COLUMN_PROP_MAP = {
+    title_search: 'titleSearch',
+    authors_search: 'authorsSearch',
+    genres_search: 'genresSearch',
+    series_search: 'seriesSearch',
+    keywords_search: 'keywordsSearch'
+  };
+  const ALL_FTS_PROPS = ['titleSearch', 'authorsSearch', 'genresSearch', 'seriesSearch', 'keywordsSearch'];
+  const FIELD_TO_FTS_PROPS = {
+    all: ALL_FTS_PROPS,
+    title: ['titleSearch'],
+    authors: ['authorsSearch'],
+    series: ['seriesSearch'],
+    genres: ['genresSearch'],
+    keywords: ['keywordsSearch']
+  };
+
+  /**
+   * Mirror SQLite FTS5 default `unicode61` tokenizer (remove_diacritics 1):
+   * lowercase, strip Latin diacritics (keeping Cyrillic й/ё distinct, matching SQLite),
+   * and split on every non-letter / non-digit separator (including `_` and `-`).
+   */
+  function tokenizeUnicode61(text = '') {
+    const raw = String(text || '').toLowerCase();
+    if (!raw) return [];
+    const folded = raw
+      .normalize('NFC')
+      .replace(/[\u00C0-\u024F\u1E00-\u1EFF]/g, (ch) => ch.normalize('NFD').replace(/\p{M}+/gu, ''))
+      .replace(/([a-z])\p{M}+/gu, '$1');
+    return folded.match(/[\p{L}\p{N}]+/gu) || [];
+  }
+
+  function phraseMatchesTokens(colTokens, queryTokens, isPrefix) {
+    const qLen = queryTokens.length;
+    if (!qLen || colTokens.length < qLen) return false;
+    if (qLen === 1) {
+      const q0 = queryTokens[0];
+      if (isPrefix) {
+        for (let i = 0; i < colTokens.length; i += 1) {
+          if (colTokens[i].startsWith(q0)) return true;
+        }
+        return false;
+      }
+      for (let i = 0; i < colTokens.length; i += 1) {
+        if (colTokens[i] === q0) return true;
+      }
+      return false;
+    }
+    const limit = colTokens.length - qLen;
+    const lastIdx = qLen - 1;
+    const lastTok = queryTokens[lastIdx];
+    outer: for (let i = 0; i <= limit; i += 1) {
+      for (let j = 0; j < lastIdx; j += 1) {
+        if (colTokens[i + j] !== queryTokens[j]) continue outer;
+      }
+      const candidateLast = colTokens[i + lastIdx];
+      if (isPrefix ? candidateLast.startsWith(lastTok) : candidateLast === lastTok) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Build an in-memory FTS5 matcher with identical semantics to `buildBooksFtsMatchQuery`.
+   * @returns {{ mode: 'fts', targetProps: string[], groups: { tokens: string[], prefix: boolean }[][], phrase: { tokens: string[], prefix: boolean } | null, needleKey: string } | { mode: 'like' } | null}
+   */
+  function buildJsFtsMatcher(field, query) {
+    const parsed = parseSearchOperator(query);
+    if (parsed.operator === 'empty' || parsed.operator === '~') return null;
+    if (parsed.operator === '*') return { mode: 'like' };
+
+    const needleKey = normalizeLookalikeSortKey(createSortKey(parsed.value || query));
+    const tokens = parsed.operator === '='
+      ? [needleKey].filter(Boolean)
+      : needleKey.split(/\s+/).filter(Boolean);
+    if (!tokens.length) return null;
+
+    const targetProps = FIELD_TO_FTS_PROPS[field];
+    if (!targetProps) return null;
+
+    const groups = [];
+    let phrase = null;
+    if (parsed.operator === '=') {
+      for (const token of tokens) {
+        const safe = escapeFts5Token(token);
+        if (!safe) continue;
+        groups.push([{ tokens: tokenizeUnicode61(safe), prefix: false }]);
+      }
+    } else {
+      const andTokens = tokens.length >= 2 ? filterSearchContentTokens(tokens) : tokens;
+      const expanded = expandSearchTokenVariants(andTokens);
+      for (const variants of expanded) {
+        const group = [];
+        for (const variant of variants) {
+          const safe = escapeFts5Token(variant);
+          if (!safe) continue;
+          group.push({ tokens: tokenizeUnicode61(safe), prefix: true });
+        }
+        if (group.length) groups.push(group);
+      }
+      if (tokens.length >= 2) {
+        const phraseSafe = tokens.map((tok) => escapeFts5Token(tok)).filter(Boolean).join(' ');
+        if (phraseSafe) {
+          phrase = { tokens: tokenizeUnicode61(phraseSafe), prefix: false };
+        }
+      }
+    }
+    if (!groups.length) return null;
+    return { mode: 'fts', targetProps, groups, phrase, needleKey };
+  }
+
+  function matchesJsFts(rowTokens, matcher) {
+    const matchTerm = (term) => {
+      if (!term.tokens.length) return false;
+      for (const prop of matcher.targetProps) {
+        if (phraseMatchesTokens(rowTokens[prop], term.tokens, term.prefix)) return true;
+      }
+      return false;
+    };
+    let allGroupsMatch = true;
+    for (const group of matcher.groups) {
+      if (!group.some(matchTerm)) {
+        allGroupsMatch = false;
+        break;
+      }
+    }
+    if (allGroupsMatch) return true;
+    if (matcher.phrase && matchTerm(matcher.phrase)) return true;
+    return false;
+  }
+
+  function loadActiveBooksByIds(ids, filterParts = [], filterParams = []) {
     const out = [];
     const chunkSize = 400;
+    const extraWhere = filterParts?.length ? ` AND ${filterParts.join(' AND ')}` : '';
+    const extraParams = filterParts?.length ? filterParams : [];
     for (let i = 0; i < ids.length; i += chunkSize) {
       const slice = ids.slice(i, i + chunkSize);
       if (!slice.length) continue;
@@ -673,8 +815,8 @@ function invalidateBrowseTotalMemoForUser(username) {
       out.push(...db.prepare(`
         SELECT ${FTS_BOOK_PAGE_COLUMNS}
         FROM active_books b
-        WHERE b.id IN (${placeholders})
-      `).all(...slice));
+        WHERE b.id IN (${placeholders})${extraWhere}
+      `).all(...slice, ...extraParams));
     }
     return out;
   }
@@ -717,13 +859,20 @@ function invalidateBrowseTotalMemoForUser(username) {
       primary = cmp(text(a.authorSort), text(b.authorSort));
     } else if (sort === 'rating') {
       primary = (Number(b.libRate) || 0) - (Number(a.libRate) || 0);
+    } else if (sort === 'series') {
+      primary = cmp(text(a.seriesSort), text(b.seriesSort));
     } else {
       primary = cmp(text(a.titleSort), text(b.titleSort));
     }
     const natural = (sort === 'recent' || sort === 'rating') ? 'desc' : 'asc';
     if ((order === 'asc' || order === 'desc') && order !== natural && primary) primary = -primary;
     if (primary) return primary;
-    if (sort === 'author' || sort === 'rating' || sort === 'recent') {
+    if (sort === 'series') {
+      const idxCmp = (Number(a.seriesIndex) || 0) - (Number(b.seriesIndex) || 0);
+      if (idxCmp) return idxCmp;
+      const titleCmp = cmp(text(a.titleSort), text(b.titleSort));
+      if (titleCmp) return titleCmp;
+    } else if (sort === 'author' || sort === 'rating' || sort === 'recent') {
       const titleCmp = cmp(text(a.titleSort), text(b.titleSort));
       if (titleCmp) return titleCmp;
     } else {
@@ -737,8 +886,14 @@ function invalidateBrowseTotalMemoForUser(username) {
     const copy = { ...row };
     delete copy.workKey;
     delete copy.titleSearch;
+    delete copy.authorsSearch;
+    delete copy.seriesSearch;
+    delete copy.genresSearch;
+    delete copy.keywordsSearch;
     delete copy.titleSort;
     delete copy.authorSort;
+    delete copy.seriesSort;
+    delete copy.seriesIndex;
     delete copy.bookDate;
     delete copy.importedAt;
     delete copy.ftsRank;
@@ -889,19 +1044,21 @@ function invalidateBrowseTotalMemoForUser(username) {
     if (sort === 'series' || !match) return null;
     /* Author+title stays on SQL: an external-content FTS table does not honor
        `rowid = ? AND MATCH` (a miss still returns some other hit). */
-    if (authorNames?.length || filterParts.length) return null;
+    if (authorNames?.length) return null;
     if (offset + pageSize > FTS_RANK_WINDOW) return null;
 
-    /* Окно в 400 хитов, среди которых много deleted, раньше срывалось в ORDER BY bm25
-       по всем совпадениям. Добираем следующие окна, пока не наберётся страница. */
+    /* Окно в 400 хитов, среди которых много deleted или отфильтрованных (content_langs / hide_read),
+       добираем следующими окнами, пока не наберётся запрошенная страница (уникальных работ при groupEditions). */
     const rankById = new Map();
     const books = [];
     const seen = new Set();
+    const seenWorks = groupEditions ? new Set() : null;
+    const targetCount = offset + pageSize;
     const batch = 400;
     const maxScan = 1600;
     let fetched = 0;
     let exhausted = false;
-    while (fetched < maxScan && books.length < offset + pageSize) {
+    while (fetched < maxScan && (seenWorks ? seenWorks.size : books.length) < targetCount) {
       const ranked = ftsRankWindow(match, batch, fetched);
       exhausted = ranked.length < batch;
       if (!ranked.length) break;
@@ -910,10 +1067,11 @@ function invalidateBrowseTotalMemoForUser(username) {
         rankById.set(row.id, Number(row.ftsRank));
         ids.push(row.id);
       }
-      for (const book of loadActiveBooksByIds(ids)) {
+      for (const book of loadActiveBooksByIds(ids, filterParts, filterParams)) {
         if (seen.has(book.id)) continue;
         seen.add(book.id);
         books.push(book);
+        if (seenWorks) seenWorks.add(book.workKey);
       }
       fetched += ranked.length;
       if (ranked.length < batch) break;
@@ -922,10 +1080,218 @@ function invalidateBrowseTotalMemoForUser(username) {
     hits = mergeExactTitlePins(hits, needleKey, filterParts, filterParams);
     if (!hits.length) return null;
     const page = sliceRankedFtsHits(hits, { groupEditions, needleKey, contentTokens, sort, order, pageSize, offset });
-    /* The ranked FTS window contains deleted/suppressed/disabled-source rows too. If the
-       visible hits end before a full page while more FTS rows remain unscanned, the SQL
-       path must finish the page for ungrouped searches as well as grouped ones. */
-    return !exhausted && page.length < pageSize ? null : page;
+    /* The ranked FTS window contains deleted/suppressed/disabled-source and filtered-out rows too.
+       If the visible hits end before a full page while more FTS rows remain unscanned, the SQL
+       path must finish the page for both grouped and ungrouped searches. */
+    const distinctCount = groupEditions ? new Set(hits.map((row) => row.workKey)).size : hits.length;
+    return !exhausted && (page.length < pageSize || distinctCount < targetCount) ? null : page;
+  }
+
+  function finalizeBoundedOnlyIdsResult(matchedRows, {
+    groupEditions, mode, countCap, needleKey, contentTokens, sort, order, pageSize, offset
+  }) {
+    const decorated = matchedRows.map((row) => ({
+      ...row,
+      titleBoost: titleBoostRank(row.titleSearch, needleKey, contentTokens),
+      ftsRank: 0
+    }));
+    decorated.sort((a, b) => {
+      if (sort === 'series') {
+        const tie = compareSearchTie(a, b, sort, order);
+        if (tie) return tie;
+        if (a.titleBoost !== b.titleBoost) return a.titleBoost - b.titleBoost;
+        return 0;
+      }
+      if (a.titleBoost !== b.titleBoost) return a.titleBoost - b.titleBoost;
+      return compareSearchTie(a, b, sort, order);
+    });
+
+    let total = 0;
+    let items = [];
+    if (groupEditions) {
+      const works = new Map();
+      for (const row of decorated) if (!works.has(row.workKey)) works.set(row.workKey, row);
+      total = works.size;
+      if (pageSize > 0) {
+        items = [...works.values()]
+          .slice(offset, offset + pageSize)
+          .map((row) => mapBookListRow(stripSearchRankFields(row)));
+      }
+    } else {
+      total = decorated.length;
+      if (pageSize > 0) {
+        const deduped = dedupeSearchBookItems(
+          decorated.map((row) => {
+            const item = mapBookListRow(stripSearchRankFields(row));
+            if (row.bookDate) item.bookDate = row.bookDate;
+            return item;
+          })
+        );
+        for (const item of deduped) delete item.bookDate;
+        items = deduped.slice(offset, offset + pageSize);
+      }
+    }
+    attachSeriesListsToBooks(items);
+    const capped = mode === 'capped' && total >= countCap;
+    const outTotal = mode === 'omit' ? items.length : (capped ? Math.min(total, countCap) : total);
+    return capped ? { total: outTotal, items, capped: true } : { total: outTotal, items };
+  }
+
+  /**
+   * Fast PK-bounded search for small `onlyIds` sets (e.g. post-cache `catalogBooks` edition
+   * membership). Avoids full-catalog `books_fts MATCH` scans by loading only `onlyIds` by PK
+   * and evaluating FTS5 / author+title split / `*` contains matching in JS.
+   * Returns `null` to fall back cleanly to the SQL path for unsupported syntax.
+   */
+  function searchBooksBoundedOnlyIds({
+    onlyIds, query, parsedQuery, field, genreFilter, baseExtraFilters,
+    groupEditions, mode, countCap, sort, order, pageSize, offset
+  }) {
+    if (!onlyIds.length) return { total: 0, items: [] };
+    if (parsedQuery.operator === '~') return null;
+
+    const filterParts = [];
+    const filterParams = [];
+    appendBookFilterSql(filterParts, filterParams, genreFilter, baseExtraFilters, { alias: 'b' });
+    const placeholders = onlyIds.map(() => '?').join(',');
+    const extraWhere = filterParts.length ? ` AND ${filterParts.join(' AND ')}` : '';
+    const rows = db.prepare(`
+      SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
+             b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
+             b.title_search AS titleSearch, b.authors_search AS authorsSearch,
+             b.series_search AS seriesSearch, b.genres_search AS genresSearch,
+             b.keywords_search AS keywordsSearch,
+             b.title_sort AS titleSort, b.author_sort AS authorSort,
+             b.series_sort AS seriesSort, b.series_index AS seriesIndex,
+             ${editionKey('b')} AS workKey,
+             b.date AS bookDate, b.imported_at AS importedAt
+      FROM active_books b
+      WHERE b.id IN (${placeholders})${extraWhere}
+    `).all(...onlyIds, ...filterParams);
+    if (!rows.length) return { total: 0, items: [] };
+
+    const rowTokensMap = new Map();
+    const getRowTokens = (row) => {
+      let cached = rowTokensMap.get(row.id);
+      if (!cached) {
+        cached = {
+          titleSearch: tokenizeUnicode61(row.titleSearch),
+          authorsSearch: tokenizeUnicode61(row.authorsSearch),
+          genresSearch: tokenizeUnicode61(row.genresSearch),
+          seriesSearch: tokenizeUnicode61(row.seriesSearch),
+          keywordsSearch: tokenizeUnicode61(row.keywordsSearch)
+        };
+        rowTokensMap.set(row.id, cached);
+      }
+      return cached;
+    };
+
+    const ftsUsable = isBooksFtsUsable();
+
+    /* 1. Author + title split (`field === 'all'`), mirroring lines 1188-1244. */
+    if (field === 'all' && ftsUsable) {
+      const split = resolveAuthorTitleSplit(query);
+      if (split?.authorNames?.length && split.titleQuery) {
+        const titleMatcher = buildJsFtsMatcher('title', split.titleQuery);
+        if (titleMatcher?.mode === 'fts') {
+          const bookPlaceholders = rows.map(() => '?').join(',');
+          const namePlaceholders = split.authorNames.map(() => '?').join(', ');
+          const matchedAuthorBookIds = new Set(
+            db.prepare(`
+              SELECT DISTINCT ba2.book_id AS id
+              FROM book_authors ba2
+              JOIN authors a2 ON a2.id = ba2.author_id
+              WHERE ba2.book_id IN (${bookPlaceholders})
+                AND a2.name IN (${namePlaceholders})
+            `).all(...rows.map((r) => r.id), ...split.authorNames).map((r) => r.id)
+          );
+          if (matchedAuthorBookIds.size > 0) {
+            const splitHits = rows.filter(
+              (row) => matchedAuthorBookIds.has(row.id) && matchesJsFts(getRowTokens(row), titleMatcher)
+            );
+            if (splitHits.length > 0) {
+              const titleNeedle = createSortKey(split.titleQuery);
+              const contentTokens = filterSearchContentTokens(String(titleNeedle || '').split(/\s+/));
+              return finalizeBoundedOnlyIdsResult(splitHits, {
+                groupEditions, mode, countCap, needleKey: titleNeedle, contentTokens, sort, order, pageSize, offset
+              });
+            }
+          }
+        }
+      }
+    }
+
+    /* 2. Normal FTS5 query matching in JS. */
+    const ftsMatcher = buildJsFtsMatcher(field, query);
+    if (ftsMatcher?.mode === 'fts' && ftsUsable) {
+      const ftsHits = rows.filter((row) => matchesJsFts(getRowTokens(row), ftsMatcher));
+      if (ftsHits.length > 0) {
+        const contentTokens = filterSearchContentTokens(String(ftsMatcher.needleKey || '').split(/\s+/));
+        return finalizeBoundedOnlyIdsResult(ftsHits, {
+          groupEditions, mode, countCap, needleKey: ftsMatcher.needleKey, contentTokens, sort, order, pageSize, offset
+        });
+      }
+      if (!BOOKS_FTS_ZERO_MATCH_LIKE_FALLBACK) {
+        return { total: 0, items: [] };
+      }
+    }
+
+    /* 3. LIKE fallback (`*` contains, unusable FTS, or zero-match fallback flag). */
+    const authorMatch = (field === 'all' || field === 'authors') ? buildAuthorWhereForBooks(query) : null;
+    const sqlSearch = buildBookSearchSql(field, query);
+    if (!sqlSearch && !authorMatch) return { total: 0, items: [] };
+    // Let SQLite handle LIKE wildcards (`%`, `_`) cleanly via the existing PK-bounded SQL LIKE path.
+    if (sqlSearch && sqlSearch.tokens.some((tok) => /[%_]/.test(String(tok || '')))) {
+      return null;
+    }
+
+    const matchedIds = new Set();
+    if (sqlSearch) {
+      const isExact = parsedQuery.operator === '=';
+      const isSinglePrefix = parsedQuery.operator === 'prefix' && sqlSearch.tokens.length === 1;
+      const props = sqlSearch.columns.map((c) => FTS_COLUMN_PROP_MAP[c]).filter(Boolean);
+      const needles = sqlSearch.tokens.map((v) => String(v || '').toLowerCase());
+      for (const row of rows) {
+        let ok = true;
+        for (const needle of needles) {
+          let hit = false;
+          for (const prop of props) {
+            const hay = String(row[prop] || '').toLowerCase();
+            if (isExact ? hay === needle : (isSinglePrefix ? hay.startsWith(needle) : hay.includes(needle))) {
+              hit = true;
+              break;
+            }
+          }
+          if (!hit) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) matchedIds.add(row.id);
+      }
+    }
+
+    if (authorMatch) {
+      const remainingIds = rows.filter((row) => !matchedIds.has(row.id)).map((row) => row.id);
+      if (remainingIds.length) {
+        const remPlaceholders = remainingIds.map(() => '?').join(',');
+        const authorSql = authorMatch.where.replace(/active_books\./g, 'b.');
+        const authorRows = db.prepare(`
+          SELECT b.id AS id
+          FROM active_books b
+          WHERE b.id IN (${remPlaceholders}) AND (${authorSql})
+        `).all(...remainingIds, ...authorMatch.params);
+        for (const ar of authorRows) matchedIds.add(ar.id);
+      }
+    }
+
+    const likeHits = rows.filter((row) => matchedIds.has(row.id));
+    if (!likeHits.length) return { total: 0, items: [] };
+    const needleKey = createSortKey(parsedQuery.value || query);
+    const contentTokens = filterSearchContentTokens(String(needleKey || '').split(/\s+/));
+    return finalizeBoundedOnlyIdsResult(likeHits, {
+      groupEditions, mode, countCap, needleKey, contentTokens, sort, order, pageSize, offset
+    });
   }
 
   function queryLegacyFtsPage({
@@ -1030,11 +1396,16 @@ function invalidateBrowseTotalMemoForUser(username) {
     const offset = (page - 1) * pageSize;
     const orderBy = resolveSort(sort, order);
     const genreFilter = buildGenreFilterSql(genre, genreMode);
-    const extraFilters = buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser });
-    if (Array.isArray(onlyIds)) {
+    const baseExtraFilters = buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser });
+    const boundedOnlyIds = Array.isArray(onlyIds)
+      ? [...new Set(onlyIds.map((id) => String(id || '')).filter(Boolean))]
+      : null;
+    const extraFilters = [...baseExtraFilters];
+    if (boundedOnlyIds) {
+      if (!boundedOnlyIds.length) return { total: 0, items: [] };
       extraFilters.push({
         where: 'active_books.id IN (SELECT value FROM json_each(?))',
-        params: [JSON.stringify(onlyIds)]
+        params: [JSON.stringify(boundedOnlyIds)]
       });
     }
     const parsedQuery = parseSearchOperator(query);
@@ -1146,6 +1517,25 @@ function invalidateBrowseTotalMemoForUser(username) {
 
     if (!['all', 'title', 'authors', 'series', 'genres', 'keywords'].includes(field)) {
       return { total: 0, items: [] };
+    }
+
+    if (boundedOnlyIds && boundedOnlyIds.length <= ONLY_IDS_FAST_LIMIT && parsedQuery.operator !== '~') {
+      const fastBounded = searchBooksBoundedOnlyIds({
+        onlyIds: boundedOnlyIds,
+        query,
+        parsedQuery,
+        field,
+        genreFilter,
+        baseExtraFilters,
+        groupEditions,
+        mode,
+        countCap,
+        sort,
+        order,
+        pageSize,
+        offset
+      });
+      if (fastBounded) return fastBounded;
     }
 
     if (parsedQuery.operator === '~') {
@@ -1407,13 +1797,15 @@ function invalidateBrowseTotalMemoForUser(username) {
         rankSQL = authorMatch.authorRankSQL;
         allRankParams.push(...authorMatch.authorRankParams);
       } else {
-        rankSQL = '0';
+        rankSQL = '';
       }
 
       /* Title/author rank first (same priority as FTS titleBoost over bm25). */
-      const rankedOrderBy = sort === 'series'
-        ? `${orderBy}, ${rankSQL} ASC`
-        : `${rankSQL} ASC, ${orderBy}`;
+      const rankedOrderBy = !rankSQL
+        ? orderBy
+        : sort === 'series'
+          ? `${orderBy}, ${rankSQL} ASC`
+          : `${rankSQL} ASC, ${orderBy}`;
       if (groupEditions && pageSize > 0) {
         const items = rankedEditions(`SELECT id, ${editionKey('active_books')} AS workKey
           FROM active_books WHERE ${combinedWhere} ORDER BY ${rankedOrderBy}`,
@@ -2392,6 +2784,11 @@ function invalidateBrowseTotalMemoForUser(username) {
     logSlowSearchSteps('catalog', q, [['main', tMain - tCatalog], ['hints', Date.now() - tMain]]);
     return result;
   }
+
+  warmBrowseTotal.warmPage = warmBrowsePage;
+  warmBrowseTotal.onUserInvalidate = (fn) => {
+    if (typeof fn === 'function') _userCacheInvalidationHooks.push(fn);
+  };
 
   return {
     clearBrowseTotalMemo,

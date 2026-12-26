@@ -44,9 +44,11 @@ test('catalogBooks membership lookup uses only the item query, never an exact to
   }
 
   assert.equal(chosen[0].id, 'query-epub', 'the matching preferred edition is selected');
-  const membershipSql = executed.filter((sql) =>
-    /books_fts\s+MATCH/i.test(sql) && /json_each\(\?\)/i.test(sql) && /id IN \(SELECT value FROM json_each\(\?\)\)/i.test(sql));
-  assert.ok(membershipSql.length > 0, 'the bounded onlyIds membership lookup actually ran');
+  const ftsMatchSql = executed.filter((sql) => /books_fts\s+MATCH/i.test(sql));
+  assert.deepEqual(ftsMatchSql, [], 'bounded onlyIds membership lookup must not run full-catalog books_fts MATCH scans');
+  const pkBoundedSql = executed.filter((sql) =>
+    /FROM active_books b/i.test(sql) && /WHERE b\.id IN \(\?/i.test(sql));
+  assert.ok(pkBoundedSql.length > 0, 'the PK-bounded onlyIds membership lookup actually ran');
   assert.deepEqual(
     executed.filter((sql) => /\bCOUNT\s*\(/i.test(sql) && !/books_fts_docsize/i.test(sql)
       && !/^SELECT COUNT\(\*\) AS c FROM books$/i.test(sql.replace(/\s+/g, ' ').trim())),

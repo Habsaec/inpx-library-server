@@ -45,9 +45,18 @@ export function catalogBooks(req, items, options = {}) {
   const format = getUserDownloadFormat(username).replace(/^(?:k?epub)[23]?$/, 'epub').replace(/^fb2zip$/, 'fb2');
   const { facet, value, cutoff, cutoffStamp } = options;
   const query = String(options.query || '').trim();
-  const textField = ['all', 'title', 'authors', 'series', 'genres', 'keywords'].includes(options.field)
-    ? options.field
-    : 'all';
+  const FIELD_MAP = {
+    all: 'all',
+    books: 'all',
+    title: 'title',
+    authors: 'authors',
+    'book-authors': 'authors',
+    series: 'series',
+    'book-series': 'series',
+    genres: 'genres',
+    keywords: 'keywords'
+  };
+  const textField = FIELD_MAP[options.field] || 'all';
   const filters = buildCatalogExtraFilters({ ...options, langs });
   for (const genre of [buildGenreFilterSql(options.genre, options.genreMode), facet === 'genres' && buildGenreFilterSql(value)]) {
     if (genre) filters.push(genre);
@@ -82,11 +91,15 @@ export function catalogBooks(req, items, options = {}) {
   const candidateIds = [...new Set(rows.filter(row => row.allowed && row.id !== row.original).map(row => row.id))];
   let matchedIds = null;
   if (query && candidateIds.length) {
-    const matched = searchBooks({
-      query, field: textField, page: 1, pageSize: candidateIds.length,
-      sort: 'title', order: '', totalMode: 'omit', allowTypoRetry: false, groupEditions: false, onlyIds: candidateIds
-    });
-    matchedIds = new Set((matched.items || []).map(book => book.id));
+    matchedIds = new Set();
+    for (let i = 0; i < candidateIds.length; i += 200) {
+      const chunk = candidateIds.slice(i, i + 200);
+      const matched = searchBooks({
+        query, field: textField, page: 1, pageSize: chunk.length,
+        sort: 'title', order: '', totalMode: 'omit', allowTypoRetry: false, groupEditions: false, onlyIds: chunk
+      });
+      for (const book of matched.items || []) matchedIds.add(book.id);
+    }
   }
   for (const row of rows) {
     const state = states.get(row.pos) || { count: 0, score: -1 };
