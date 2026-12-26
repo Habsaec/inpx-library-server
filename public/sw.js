@@ -3,13 +3,13 @@
  */
 // CACHE_NAME carries a content hash of the client bundles: `node scripts/build-assets.js`
 // rewrites this line on every build, so a deploy invalidates the old cache automatically.
-const CACHE_NAME = `inpx-v1-c7e93a5a`;
+const CACHE_NAME = `inpx-v1-3695555b`;
 const COVER_CACHE_NAME = 'inpx-covers-v1';
 const MAX_COVER_CACHE_ENTRIES = 500;
 const COVER_TRIM_EVERY = 25;
 const COVER_TRIM_INTERVAL_MS = 30_000;
 let coverPutsSinceTrim = 0;
-let lastCoverTrimAt = 0;
+let lastCoverTrimAt = null;
 let coverTrimInFlight = null;
 
 // Precache only production bundles and core entry assets on install (no raw + .min duplication
@@ -90,7 +90,7 @@ function maybeTrimCoverCache() {
   coverPutsSinceTrim += 1;
   const now = Date.now();
   if (coverTrimInFlight) return coverTrimInFlight;
-  if (coverPutsSinceTrim < COVER_TRIM_EVERY && (lastCoverTrimAt === 0 || now - lastCoverTrimAt < COVER_TRIM_INTERVAL_MS)) {
+  if (coverPutsSinceTrim < COVER_TRIM_EVERY && lastCoverTrimAt !== null && now - lastCoverTrimAt < COVER_TRIM_INTERVAL_MS) {
     return Promise.resolve();
   }
   coverPutsSinceTrim = 0;

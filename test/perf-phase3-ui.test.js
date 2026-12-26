@@ -117,6 +117,7 @@ test('minified admin assets exist, are precompressed, cached at runtime by SW, a
   assert.ok(!rawStylesCss.includes('.admin-help-workspace'), 'admin help CSS moved out of styles.css');
   assert.ok(rawAdminCss.includes('.admin-help-workspace'), 'admin help CSS lives in admin.css');
   assert.ok(!rawStylesCss.includes('.setup-panel'), 'setup wizard CSS moved out of styles.css');
+  assert.match(rawAdminCss, /\.monitor-grid\s*\{[^}]*repeat\(2,[^]*@media \(max-width: 768px\)[^]*\.monitor-grid\s*\{\s*grid-template-columns: 1fr;/);
   assert.ok(rawAdminCss.includes('.setup-panel'), 'setup wizard CSS lives in admin.css');
 
   // Shared user-facing utilities remain in user bundles
@@ -127,6 +128,8 @@ test('minified admin assets exist, are precompressed, cached at runtime by SW, a
   assert.ok(rawAppJs.includes('function attachNotesPage('), 'user notes page stays in app.js');
 
   // Precompression & Service Worker & .gitignore
+  const server = fs.readFileSync(path.join(ROOT, 'src', 'server.js'), 'utf8');
+  assert.match(server, /warmPrecompressedStatic\(config\.publicDir\)/, 'server warms the full default asset list');
   for (const file of ['admin.js', 'admin.min.js', 'admin.css', 'admin.min.css']) {
     assert.ok(DEFAULT_WARM_STATIC_FILES.includes(file), `static-precompress warms ${file}`);
   }

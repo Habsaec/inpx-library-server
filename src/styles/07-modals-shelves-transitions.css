@@ -511,10 +511,6 @@ form[data-shelf-create].is-open input:focus {
 
 /* ?? Admin responsive (tablet) ?? */
 @media (max-width: 768px) {
-  .admin-grid-2col {
-    grid-template-columns: 1fr;
-  }
-
   /* На узком экране — компактные пилюли в две-три колонки вместо столбика из 11 строк */
   .admin-status-bar {
     gap: 6px;
@@ -532,10 +528,6 @@ form[data-shelf-create].is-open input:focus {
 
   .admin-status-bar .admin-sep {
     display: none;
-  }
-
-  .monitor-grid {
-    grid-template-columns: 1fr;
   }
 
   .admin-card {
@@ -1007,25 +999,6 @@ form[data-shelf-create].is-open input:focus {
   /* Utility overrides */
   .admin-compact-btn {
     font-size: .8em;
-  }
-
-  /* Monitor ? compact */
-  .monitor-item {
-    padding: 8px;
-  }
-
-  .monitor-label {
-    font-size: 0.625rem;
-  }
-
-  .monitor-value {
-    font-size: 0.75rem;
-  }
-
-  .monitor-foot {
-    gap: 6px 10px;
-    font-size: 0.75rem;
-    flex-direction: column;
   }
 
   /* Login ? phone */

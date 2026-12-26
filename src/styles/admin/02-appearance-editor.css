@@ -430,18 +430,6 @@ html:not([data-theme="light"]) .ui-contrast-badge.is-low {
   color: var(--text);
 }
 
-.ui-theme-cards-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-}
-
-.ui-theme-cards-head form {
-  margin: 0;
-}
-
 .ui-site-settings-form .admin-card-title {
   display: flex;
   flex-wrap: wrap;

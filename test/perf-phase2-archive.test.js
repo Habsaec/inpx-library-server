@@ -195,6 +195,12 @@ test('readFlibustaCover & readFlibustaIllustration use O(1) ZIP lookup, statSync
 });
 
 test('extractCover handles large base64 payloads, uppercase </BINARY>, mixed-case, and self-closing tags', () => {
+
+  for (const tag of ['Binary', 'BINARY', 'binary']) {
+    const xml = '<description><coverpage><image href="#cover"/></coverpage></description>'
+      + '<' + tag + ' id="cover">YWJj</' + tag + '><binary id="more">eHl6</binary>';
+    assert.deepEqual(extractCover(xml)?.data, Buffer.from('abc'), tag);
+  }
   // Large (~384 KB raw -> ~512 KB base64) payload with whitespace line breaks.
   const largePayload = Buffer.alloc(384 * 1024, 0xab);
   largePayload[0] = 0xff;

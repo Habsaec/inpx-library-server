@@ -698,8 +698,11 @@ function invalidateBrowseTotalMemoForUser(username) {
     const raw = String(text || '').toLowerCase();
     if (!raw) return [];
     const folded = raw
-      .normalize('NFC')
-      .replace(/[\u00C0-\u024F\u1E00-\u1EFF]/g, (ch) => ch.normalize('NFD').replace(/\p{M}+/gu, ''))
+      .replace(/[\u00C0-\u024F\u1E00-\u1EFF]/g, (ch) => {
+        // unicode61 remove_diacritics=1 keeps precomposed Latin letters with multiple marks.
+        const parts = ch.normalize('NFD');
+        return /^[a-z]\p{M}$/u.test(parts) ? parts[0] : ch;
+      })
       .replace(/([a-z])\p{M}+/gu, '$1');
     return folded.match(/[\p{L}\p{N}]+/gu) || [];
   }
@@ -982,6 +985,7 @@ function invalidateBrowseTotalMemoForUser(username) {
 
   function queryFtsBookPage({
     groupEditions = false,
+    pinTitles = false,
     match,
     whereSql,
     whereParams,
@@ -997,7 +1001,7 @@ function invalidateBrowseTotalMemoForUser(username) {
   }) {
     if (!(pageSize > 0)) return [];
     const fast = tryFastFtsBookPage({
-      match, groupEditions,
+      match, groupEditions, pinTitles,
       needleKey,
       contentTokens,
       sort,
@@ -1031,7 +1035,7 @@ function invalidateBrowseTotalMemoForUser(username) {
   }
 
   function tryFastFtsBookPage({
-    match, groupEditions,
+    match, groupEditions, pinTitles,
     needleKey,
     contentTokens,
     sort,
@@ -1078,7 +1082,8 @@ function invalidateBrowseTotalMemoForUser(username) {
       if (ranked.length < batch) break;
     }
     let hits = books.map((row) => ({ ...row, ftsRank: rankById.get(row.id) }));
-    hits = mergeExactTitlePins(hits, needleKey, filterParts, filterParams);
+    // A title alone cannot satisfy an author, series, genre or keyword query.
+    if (pinTitles && !exhausted) hits = mergeExactTitlePins(hits, needleKey, filterParts, filterParams);
     if (!hits.length) return null;
     const page = sliceRankedFtsHits(hits, { groupEditions, needleKey, contentTokens, sort, order, pageSize, offset });
     /* The ranked FTS window contains deleted/suppressed/disabled-source and filtered-out rows too.
@@ -1731,6 +1736,7 @@ function invalidateBrowseTotalMemoForUser(username) {
         /* Exact/phrase/ordered title beat bm25 so multi-word titles land on page 1. */
         const items = queryFtsBookPage({
           groupEditions, match: ftsPlan.match,
+          pinTitles: field === 'all' || field === 'title',
           whereSql,
           whereParams,
           needleKey,

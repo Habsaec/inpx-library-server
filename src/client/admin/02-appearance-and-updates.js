@@ -1294,4 +1294,3 @@ function attachUiAppearanceUpload() {
   showPreviewBar = false;
   schedulePreview({ showBar: false });
 }
-

@@ -471,16 +471,6 @@ const BINARY_CLOSE_RE = /<\/binary\s*>/gi;
 const FB2_DESCRIPTION_PREFIX_MAX_BYTES = 256 * 1024;
 const NON_ASCII_COMPAT_ENCODING_RE = /^(?:utf-?16|utf-?32|ucs-?[24]|iso-?2022|ebcdic|ibm)/i;
 
-function findClosingTagIndex(xml, lowerCloseTag, upperCloseTag, fallbackRe, fromIndex) {
-  let idx = xml.indexOf(lowerCloseTag, fromIndex);
-  if (idx !== -1) return idx;
-  idx = xml.indexOf(upperCloseTag, fromIndex);
-  if (idx !== -1) return idx;
-  fallbackRe.lastIndex = fromIndex;
-  const match = fallbackRe.exec(xml);
-  return match ? match.index : -1;
-}
-
 /**
  * Slice decoded FB2 XML up to and including `</description>` (case-insensitive),
  * falling back to full `xml` when no closing tag is present.
@@ -576,7 +566,8 @@ export function extractCover(xml, descXml = sliceFb2Description(xml)) {
   const contentType = contentTypeMatch ? contentTypeMatch[2] : 'image/jpeg';
 
   const contentStart = binaryTagMatch.index + binaryTagMatch[0].length;
-  const closeIdx = findClosingTagIndex(xml, '</binary>', '</BINARY>', BINARY_CLOSE_RE, contentStart);
+  BINARY_CLOSE_RE.lastIndex = contentStart;
+  const closeIdx = BINARY_CLOSE_RE.exec(xml)?.index ?? -1;
   if (closeIdx === -1) {
     return null;
   }

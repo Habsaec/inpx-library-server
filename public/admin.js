@@ -1085,7 +1085,6 @@ function attachAdminFilters() {
   });
 }
 
-
 function attachUsersImport() {
   const portableForm = document.querySelector('[data-portable-restore]');
   if (portableForm || document.querySelector('[data-portable-store]')) {
@@ -2382,7 +2381,6 @@ function attachUiAppearanceUpload() {
   showPreviewBar = false;
   schedulePreview({ showBar: false });
 }
-
 
 function registrationInviteShareUrl(token, serverUrl) {
   const code = String(token || '').trim();
@@ -4533,7 +4531,6 @@ function attachAdminUserFormAutofillGuard() {
   loadDuplicates(currentPage);
   loadSuppressed(suppPage);
 })();
-
 
 function initSetupWizard() {
   const panel = document.querySelector('.setup-panel');

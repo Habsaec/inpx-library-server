@@ -216,9 +216,9 @@ function renderThemeCardsSection({ sets = [], schedule = {}, active = null, main
     : schedule.mode !== 'off' ? t('admin.ui.sets.onSiteSchedule') : '';
   return `
       <div class="admin-card" id="themes">
-        <div class="ui-theme-cards-head">
+        <div class="admin-card-toolbar">
           <div class="admin-card-title">${escapeHtml(tp('admin.ui.sets.listTitle', { n: sets.length + 1 }))}${renderAdminHelpLink('theme-sets')}</div>
-          <form method="post" action="/admin/settings/ui/sets/create" title="${escapeHtml(t('admin.ui.sets.createHint'))}">
+          <form class="admin-inline-form" method="post" action="/admin/settings/ui/sets/create" title="${escapeHtml(t('admin.ui.sets.createHint'))}">
             ${csrfHiddenField(csrfToken)}
             <button type="submit" class="button button-primary">${escapeHtml(t('admin.ui.sets.create'))}</button>
           </form>

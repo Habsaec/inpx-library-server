@@ -302,7 +302,7 @@ export async function indexMetabib(source, { incremental = true, onProgress = nu
           if (!fullReplace && !existed && !row.deleted) bumpIndexNewBooks();
           diagnostics.importedRows += 1;
         }
-      })();
+      }).immediate();
     };
 
     for await (const rawLine of iterateMetabibLines(filePath)) {

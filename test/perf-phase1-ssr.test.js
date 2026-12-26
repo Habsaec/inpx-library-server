@@ -401,8 +401,8 @@ test('service worker precaches only prod bundles and throttles cover trimCache',
   }
 
   for (let i = 0; i < 10; i += 1) await fetchCover(i);
-  assert.equal(keysCalls, 0, 'first 10 cover puts must not scan CacheStorage keys');
+  assert.equal(keysCalls, 1, 'first write after startup checks the persistent cache once');
 
-  for (let i = 10; i < 25; i += 1) await fetchCover(i);
-  assert.equal(keysCalls, 1, 'trimCache runs once after reaching the 25-put threshold');
+  for (let i = 10; i < 26; i += 1) await fetchCover(i);
+  assert.equal(keysCalls, 2, 'next scan follows 25 more writes');
 });

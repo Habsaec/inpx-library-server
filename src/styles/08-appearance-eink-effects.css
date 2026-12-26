@@ -3000,6 +3000,10 @@ button, [role="button"] {-webkit-touch-callout: none; user-select: none; -webkit
     flex: 1 1 205px;
     gap: 5px;
   }
+  .catalog-page-intro > .browse-filter + .actions {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
   .catalog-page-intro .actions .sort-control {
     display: flex;
     flex: 1 1 105px;

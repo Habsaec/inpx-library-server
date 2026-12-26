@@ -307,6 +307,7 @@ export function createSettingsMetaStore({
 
   function invalidateSettingsCache() {
     _settingCache.clear();
+    notifyCatalogLangsChange();
   }
 
   /** Called after any setting write (in a worker the server schedules a coalesced settings-changed IPC). */

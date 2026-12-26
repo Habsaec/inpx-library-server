@@ -101,6 +101,7 @@ import {
   STATS_CACHE_TTL_MS, HOME_SECTIONS_CACHE_TTL_MS
 } from './constants.js';
 import { clearArchiveReadCaches } from './archives.js';
+import { clearEnabledContentLangCache } from './user-content-langs.js';
 import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, isGuestReadingEnabled, setSetting, invalidateSettingsCache, invalidateReadCache, setSettingsChangedNotifier, getSources, decryptValue, getMeta, setMeta, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
 import { runDbMaintenance, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess, shouldRefreshDbBreakdown } from './services/db-maintenance.js';
 import {
@@ -188,11 +189,7 @@ app.use(precompressedStatic({
   publicDir: config.publicDir,
   cacheControl: (req) => (isContentHashedAsset(req) ? ONE_YEAR_IMMUTABLE : 'no-cache')
 }));
-warmPrecompressedStatic(config.publicDir, [
-  'app.js', 'app.min.js', 'styles.css', 'styles.min.css', 'book-ref.js',
-  'reader.js', 'reader.css', 'lite.css', 'position-sync.js', 'tap-zones.js',
-  'decor.js', 'decor.min.js'
-]);
+warmPrecompressedStatic(config.publicDir);
 app.use(express.static(config.publicDir, {
   maxAge: '365d',
   immutable: true,
@@ -840,6 +837,7 @@ registerNotesRoutes(app, { batchEmailLocks });
 registerFantlabRoutes(app);
 registerLitresRoutes(app);
 function invalidateIndexedCatalog() {
+  clearEnabledContentLangCache();
   markLibraryDedupProjectionStale();
   invalidateReadCache();
   clearWarmSearchBooksPages();

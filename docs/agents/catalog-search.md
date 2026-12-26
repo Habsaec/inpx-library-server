@@ -92,3 +92,5 @@ Plain browse and its worker warmups use the same size-dependent join order descr
 - Fast FTS paging now falls back to the SQL path whenever the visible hits in the 1600-row FTS window are shorter than the requested page, for ungrouped searches too (deleted/suppressed/disabled-source FTS rows can consume the window). Regression: `test/fts-fast-page-partial-visibility.test.js`.
 
 - Single-book suppression and restoration update the raw language total (catalog_lang_counts kind 0, id 0) alongside the author, series and genre counters. Hide zero counts from the language list and use active_books while counts are marked unready. The statistics snapshot counts distinct non-empty languages of undeleted books in enabled or absent sources.
+
+Exact-title pins apply only to title and all-field queries with more FTS hits beyond the fetched window. Bounded edition checks preserve precomposed Latin letters with multiple diacritics (for example Hội) as SQLite unicode61 does with remove_diacritics=1.

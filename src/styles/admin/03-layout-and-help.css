@@ -1818,3 +1818,30 @@ html[data-eink="1"] .admin-help-toc-all.is-active {
   }
 }
 
+/* Keep these overrides after the base admin grids in the same bundle. */
+@media (max-width: 768px) {
+  .admin-grid-2col,
+  .monitor-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .monitor-item {
+    padding: 8px;
+  }
+
+  .monitor-label {
+    font-size: 0.625rem;
+  }
+
+  .monitor-value {
+    font-size: 0.75rem;
+  }
+
+  .monitor-foot {
+    gap: 6px 10px;
+    font-size: 0.75rem;
+    flex-direction: column;
+  }
+}

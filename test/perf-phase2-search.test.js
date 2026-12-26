@@ -706,3 +706,37 @@ test('(c) facet=genres delegates to searchCatalog + worker warming (with recent 
   });
   assert.equal(authorAfterRead.total, 7, 'user invalidation evicts hideReadUser entries from facetDedupTotalCache');
 });
+
+test('filtered searches never pin unrelated titles and bounded IDs preserve unicode61 accents', () => {
+  clearCatalogTables();
+  markLibraryDedupProjectionStale();
+  insertBook({ id: 'a', title: 'Hội An', authors: 'Other', keywords: 'blue moon', series: 'blue moon' });
+  insertBook({ id: 'b', title: 'blue moon', authors: 'Other', keywords: 'irrelevant' });
+  insertBook({ id: 'c', title: 'Hoi An', authors: 'Other' });
+  rebuildFts();
+  for (const field of ['keywords', 'book-series']) {
+    const result = searchCatalog({ field, query: 'blue moon', lang: 'ru', sort: 'title', groupEditions: true, pageSize: 24 });
+    assert.equal(result.total, 1);
+    assert.deepEqual(result.items.map(row => row.id), ['a'], field);
+  }
+  for (const [query, id] of [['hoi', 'c'], ['hội', 'a'], ['"hoi an"', 'c']]) {
+    const opts = { query, field: 'title', allowTypoRetry: false, groupEditions: false, sort: 'title', pageSize: 24 };
+    assert.deepEqual(searchBooks(opts).items.map(row => row.id), [id], query);
+    assert.deepEqual(searchBooks({ ...opts, onlyIds: ['a', 'c'] }).items.map(row => row.id), [id], query);
+  }
+});
+test('keyword search excludes a title-only match even with an incomplete FTS window', () => {
+  clearCatalogTables();
+  markLibraryDedupProjectionStale();
+  db.transaction(() => {
+    for (let i = 0; i < 405; i++) {
+      insertBook({ id: 'hit-' + i, title: 'Volume ' + i, authors: 'Other', keywords: 'silver star' });
+    }
+    insertBook({ id: 'title-only', title: 'silver star', authors: 'Other' });
+  })();
+  rebuildFts();
+  const result = searchCatalog({ field: 'keywords', query: 'silver star', lang: 'ru', sort: 'title', groupEditions: true, pageSize: 24 });
+  assert.equal(result.total, 405);
+  assert.equal(result.items.length, 24);
+  assert.ok(result.items.every(row => row.id.startsWith('hit-')));
+});

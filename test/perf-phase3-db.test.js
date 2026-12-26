@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import {
   initDb,
+  invalidateSettingsCache,
   db,
   ensureSchemaIndexes,
   ensureActiveBooksProjection,
@@ -326,6 +327,12 @@ test('(b) presentRawLangs() reads catalog_lang_counts without scanning books and
     now += 10 * 60_000;
     assert.deepEqual(listEnabledContentLangs(), ['en', 'ru']);
     assert.equal(prepared.mock.calls.length, callsBeforeJump, 'catalog_lang_counts-backed cache must not expire on 60s timer');
+
+
+    db.prepare("INSERT INTO catalog_lang_counts(kind,id,lang,book_count) VALUES(0,0,'fr',1)").run();
+    invalidateSettingsCache();
+    assert.deepEqual(listEnabledContentLangs(), ['en', 'fr', 'ru'], 'peer settings notification refreshes language counts');
+    db.prepare("DELETE FROM catalog_lang_counts WHERE kind=0 AND lang='fr'").run();
 
     // Invalidate via adjustCatalogCountsForBook (removing the only 'en' book) -> 'en' disappears without scanning books
     adjustCatalogCountsForBook('lang-en', -1);
