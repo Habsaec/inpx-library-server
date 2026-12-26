@@ -399,6 +399,8 @@ Prefer:
 
 ## Testing Expectations
 
+Before finalizing or committing server changes, run `npm run check:ecosystem` (runs `npm run lint`, `npm test`, and sibling `../inpx-book-reader` `npm run verify:guards` in one command). For cross-cutting changes (CSS splits, route auth/rate-limits, search/parser rewrites), add a contract test over the whole class (all routes, all selectors, or full parity range — see `test/ecosystem-contracts.test.js`) rather than a single spotted case, and do an independent diff review pass before committing.
+
 Before finalizing changes:
 
 * verify affected routes

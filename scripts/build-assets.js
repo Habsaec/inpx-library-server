@@ -363,10 +363,10 @@ async function main() {
     ...readerSharedInputs
   ].join('\n');
   const swPath = path.join(publicDir, 'sw.js');
-  const hash = createHash('md5').update(hashInputs).digest('hex').slice(0, 8);
+  const hash = createHash('md5').update(normalizeEol(hashInputs, '\n')).digest('hex').slice(0, 8);
   let sw = readFileSync(swPath, 'utf8');
   const cacheNameLine = `const CACHE_NAME = \`inpx-v1-${hash}\`;`;
-  const cacheNamePattern = /^const CACHE_NAME = .*;\s*$/m;
+  const cacheNamePattern = /^const CACHE_NAME = [^\r\n]*;/m;
   if (!cacheNamePattern.test(sw)) {
     console.warn('[assets] WARNING: could not update CACHE_NAME in sw.js — regex did not match');
   } else if (sw.includes(cacheNameLine)) {

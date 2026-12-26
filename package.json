@@ -15,6 +15,7 @@
     "test": "node scripts/run-tests.js",
     "test:coverage": "node scripts/run-tests.js --coverage",
     "lint": "eslint src public",
+    "check:ecosystem": "node scripts/check-ecosystem.js",
     "dev": "node --watch src/server-entry.js",
     "build:assets": "node scripts/build-assets.js",
     "build:assets:watch": "node scripts/build-assets.js --watch",
