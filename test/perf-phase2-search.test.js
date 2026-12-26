@@ -455,11 +455,11 @@ test('(b) tryFastFtsBookPage stays active with content_langs / hide_read filters
   assert.deepEqual(
     executed.filter((sql) => /bm25\(books_fts\)/i.test(sql)),
     [],
-    'fast FTS path must avoid full-match bm25() SQL sort when the filtered window fills the page'
+    'fast FTS path must avoid full-match bm25() SQL sort when all matches fit in memory'
   );
 
   // Selective filter fallback: insert 1650 English rows matching "rarefilter" + 2 French rows after them.
-  // The 1600-row FTS window will not fill the page for langs=['fr'], so it must cleanly fall back to SQL.
+  // The complete set exceeds 400 matches. SQL must still return both French books.
   const bulk = db.prepare(`
     INSERT INTO books (
       id, title, authors, genres, series, series_no, title_sort, author_sort,
@@ -739,4 +739,46 @@ test('keyword search excludes a title-only match even with an incomplete FTS win
   assert.equal(result.total, 405);
   assert.equal(result.items.length, 24);
   assert.ok(result.items.every(row => row.id.startsWith('hit-')));
+});
+
+test('filtered FTS pages return all 500 works once across the 400-hit boundary', () => {
+  clearCatalogTables();
+  markLibraryDedupProjectionStale();
+  db.transaction(() => {
+    for (let i = 500; i > 0; i--) {
+      insertBook({ id: String(i), title: 'Volume ' + String(i).padStart(3, '0'), authors: 'Writer', keywords: 'magic' });
+    }
+  })();
+  rebuildFts();
+  for (const groupEditions of [true, false]) {
+    const ids = [];
+    for (let page = 1; page <= 10; page++) {
+      const result = searchBooks({
+        field: 'keywords', query: 'magic', format: 'fb2', groupEditions,
+        totalMode: 'exact', page, pageSize: 50, sort: 'title'
+      });
+      assert.equal(result.total, 500);
+      ids.push(...result.items.map(book => book.id));
+    }
+    assert.equal(new Set(ids).size, 500, 'unique books across all pages');
+    assert.deepEqual(ids, Array.from({ length: 500 }, (_, i) => String(i + 1)));
+  }
+});
+
+test('catalog retains preferred EPUB for unicode61 stress marks and Greek final sigma', () => {
+  clearCatalogTables();
+  markLibraryDedupProjectionStale();
+  const cases = [['Бу\u0301ква', 'буква'], ['κόσμος', 'κόσμοσ']];
+  for (const [title, query] of cases) {
+    for (const ext of ['fb2', 'epub']) insertBook({ id: query + ext, title, authors: 'Writer', ext });
+  }
+  rebuildFts();
+  for (const [, query] of cases) {
+    const opts = { query, field: 'title', page: 1, pageSize: 10, totalMode: 'exact', allowTypoRetry: false };
+    const rows = searchBooks(opts).items;
+    assert.equal(rows.length, 2);
+    const original = rows.find(book => book.ext === 'fb2');
+    const [book] = catalogBooks({ user: { username: TEST_USER } }, [original], opts);
+    assert.equal(book.id, query + 'epub', query);
+  }
 });

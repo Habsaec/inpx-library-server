@@ -44,7 +44,6 @@ import {
   registerDistinctFormatsProvider
 } from './inpx-filters.js';
 import {
-  textPrefixUpperBound,
   authorColumnPrefixClause,
   buildAuthorWhereFromMatchedNames
 } from './inpx-authors-match.js';
@@ -646,7 +645,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     return list;
   }
 
-  /** FTS5 fast rank window. Deeper pages fall back to a full SQL sort. */
+  /** Only sort complete FTS result sets in memory. */
   const FTS_RANK_WINDOW = 400;
 
   const FTS_BOOK_PAGE_COLUMNS = `
@@ -658,15 +657,14 @@ function invalidateBrowseTotalMemoForUser(username) {
 
   let _stmtFtsRankWindow = null;
 
-  function ftsRankWindow(match, limit, offset = 0) {
+  function ftsRankWindow(match) {
     _stmtFtsRankWindow ??= db.prepare(`
       SELECT id, rank AS ftsRank
       FROM books_fts
       WHERE books_fts MATCH ?
-      ORDER BY rank
-      LIMIT ? OFFSET ?
+      LIMIT ?
     `);
-    return _stmtFtsRankWindow.all(match, limit, offset);
+    return _stmtFtsRankWindow.all(match, FTS_RANK_WINDOW + 1);
   }
 
   /** Max bounded `onlyIds` count evaluated in JS without a full-catalog `books_fts MATCH` scan. */
@@ -703,7 +701,10 @@ function invalidateBrowseTotalMemoForUser(username) {
         const parts = ch.normalize('NFD');
         return /^[a-z]\p{M}$/u.test(parts) ? parts[0] : ch;
       })
-      .replace(/([a-z])\p{M}+/gu, '$1');
+      // unicode61 folds final sigma and ignores these combining marks inside
+      // any token, including Cyrillic stress marks. Other marks can split words.
+      .replace(/ς/g, 'σ')
+      .replace(/([\p{L}\p{N}])[\u0300-\u0304\u0306-\u030c\u030f\u0311\u031b\u0323-\u0328\u032d\u032e\u0330\u0331]+/gu, '$1');
     return folded.match(/[\p{L}\p{N}]+/gu) || [];
   }
 
@@ -931,43 +932,6 @@ function invalidateBrowseTotalMemoForUser(username) {
     return deduped.slice(offset, offset + pageSize);
   }
 
-  function loadExactTitlePins(needleKey, filterParts, filterParams) {
-    const needle = String(needleKey || '');
-    if (!needle.includes(' ')) return [];
-    // LIKE cannot use the binary title_search index. Match the exact key
-    // and its space-delimited continuations with two indexed probes.
-    const prefix = needle + ' ';
-    const parts = ['(b.title_search = ? OR (b.title_search >= ? AND b.title_search < ?))'];
-    const params = [needle, prefix, textPrefixUpperBound(prefix)];
-    if (filterParts?.length) {
-      parts.push(...filterParts);
-      params.push(...filterParams);
-    }
-    return db.prepare(`
-      SELECT ${FTS_BOOK_PAGE_COLUMNS}
-      FROM active_books b
-      WHERE ${parts.join(' AND ')}
-      LIMIT 64
-    `).all(...params);
-  }
-
-  function mergeExactTitlePins(hits, needleKey, filterParts, filterParams) {
-    const pins = loadExactTitlePins(needleKey, filterParts, filterParams);
-    if (!pins.length) return hits;
-    const seen = new Set(hits.map((row) => row.id));
-    const merged = hits.slice();
-    for (const pin of pins) {
-      if (!pin?.id || seen.has(pin.id)) continue;
-      seen.add(pin.id);
-      merged.push({ ...pin, ftsRank: 0 });
-    }
-    return merged;
-  }
-
-  /**
-   * Ranked book page for an FTS MATCH.
-   * Fast path avoids sorting every hit. Returns null to keep the SQL ORDER BY.
-   */
   // Iterate narrow ranked hits, keeping the first matching edition in the chosen order.
   // Stop as soon as the requested page is full; only those books need metadata.
   function rankedEditions(sql, params, offset, pageSize) {
@@ -985,7 +949,6 @@ function invalidateBrowseTotalMemoForUser(username) {
 
   function queryFtsBookPage({
     groupEditions = false,
-    pinTitles = false,
     match,
     whereSql,
     whereParams,
@@ -1001,7 +964,7 @@ function invalidateBrowseTotalMemoForUser(username) {
   }) {
     if (!(pageSize > 0)) return [];
     const fast = tryFastFtsBookPage({
-      match, groupEditions, pinTitles,
+      match, groupEditions,
       needleKey,
       contentTokens,
       sort,
@@ -1035,7 +998,7 @@ function invalidateBrowseTotalMemoForUser(username) {
   }
 
   function tryFastFtsBookPage({
-    match, groupEditions, pinTitles,
+    match, groupEditions,
     needleKey,
     contentTokens,
     sort,
@@ -1050,47 +1013,14 @@ function invalidateBrowseTotalMemoForUser(username) {
     /* Author+title stays on SQL: an external-content FTS table does not honor
        `rowid = ? AND MATCH` (a miss still returns some other hit). */
     if (authorNames?.length) return null;
-    if (offset + pageSize > FTS_RANK_WINDOW) return null;
-
-    /* Окно в 400 хитов, среди которых много deleted или отфильтрованных (content_langs / hide_read),
-       добираем следующими окнами, пока не наберётся запрошенная страница (уникальных работ при groupEditions). */
-    const rankById = new Map();
-    const books = [];
-    const seen = new Set();
-    const seenWorks = groupEditions ? new Set() : null;
-    const targetCount = offset + pageSize;
-    const batch = 400;
-    const maxScan = 1600;
-    let fetched = 0;
-    let exhausted = false;
-    while (fetched < maxScan && (seenWorks ? seenWorks.size : books.length) < targetCount) {
-      const ranked = ftsRankWindow(match, batch, fetched);
-      exhausted = ranked.length < batch;
-      if (!ranked.length) break;
-      const ids = [];
-      for (const row of ranked) {
-        rankById.set(row.id, Number(row.ftsRank));
-        ids.push(row.id);
-      }
-      for (const book of loadActiveBooksByIds(ids, filterParts, filterParams)) {
-        if (seen.has(book.id)) continue;
-        seen.add(book.id);
-        books.push(book);
-        if (seenWorks) seenWorks.add(book.workKey);
-      }
-      fetched += ranked.length;
-      if (ranked.length < batch) break;
-    }
-    let hits = books.map((row) => ({ ...row, ftsRank: rankById.get(row.id) }));
-    // A title alone cannot satisfy an author, series, genre or keyword query.
-    if (pinTitles && !exhausted) hits = mergeExactTitlePins(hits, needleKey, filterParts, filterParams);
-    if (!hits.length) return null;
-    const page = sliceRankedFtsHits(hits, { groupEditions, needleKey, contentTokens, sort, order, pageSize, offset });
-    /* The ranked FTS window contains deleted/suppressed/disabled-source and filtered-out rows too.
-       If the visible hits end before a full page while more FTS rows remain unscanned, the SQL
-       path must finish the page for both grouped and ungrouped searches. */
-    const distinctCount = groupEditions ? new Set(hits.map((row) => row.workKey)).size : hits.length;
-    return !exhausted && (page.length < pageSize || distinctCount < targetCount) ? null : page;
+    // Title boosts and sort keys can move any unseen row ahead of this page.
+    // Probe one extra match so every page uses the same global ordering.
+    const ranked = ftsRankWindow(match);
+    if (ranked.length > FTS_RANK_WINDOW) return null;
+    const rankById = new Map(ranked.map(row => [row.id, Number(row.ftsRank)]));
+    const hits = loadActiveBooksByIds([...rankById.keys()], filterParts, filterParams)
+      .map(row => ({ ...row, ftsRank: rankById.get(row.id) }));
+    return sliceRankedFtsHits(hits, { groupEditions, needleKey, contentTokens, sort, order, pageSize, offset });
   }
 
   function finalizeBoundedOnlyIdsResult(matchedRows, {
@@ -1736,7 +1666,6 @@ function invalidateBrowseTotalMemoForUser(username) {
         /* Exact/phrase/ordered title beat bm25 so multi-word titles land on page 1. */
         const items = queryFtsBookPage({
           groupEditions, match: ftsPlan.match,
-          pinTitles: field === 'all' || field === 'title',
           whereSql,
           whereParams,
           needleKey,
