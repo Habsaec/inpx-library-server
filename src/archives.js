@@ -11,6 +11,7 @@ import { config } from './config.js';
 import { ARCHIVE_MAX_ENTRY_BYTES } from './constants.js';
 import { isServerBusyError } from './services/heavy-task-limiter.js';
 import { parseEnvTimeoutMs, promiseWithTimeout } from './utils/async-timeout.js';
+import { statSyncCached, invalidateFsProbe, clearFsProbeCache } from './utils/fs-probe.js';
 
 export const MAX_ARCHIVE_ENTRY_SIZE = ARCHIVE_MAX_ENTRY_BYTES;
 export const ARCHIVE_ENTRY_TOO_LARGE = 'ARCHIVE_ENTRY_TOO_LARGE';
@@ -18,6 +19,7 @@ export const ARCHIVE_READ_TIMEOUT = 'ARCHIVE_READ_TIMEOUT';
 const ZIP_OPEN_MS = parseEnvTimeoutMs('ARCHIVE_ZIP_OPEN_TIMEOUT_MS', 120_000);
 const ZIP_DIRECTORY_CACHE_TTL_MS = 120_000;
 const ZIP_DIRECTORY_CACHE_MAX = 24;
+const ARCHIVE_FINGERPRINT_STAT_TTL_MS = 3_000;
 const SEVEN_ZIP_LIST_CACHE_TTL_MS = parseEnvTimeoutMs('SEVEN_ZIP_LIST_CACHE_TTL_MS', 120_000);
 const SEVEN_ZIP_LIST_CACHE_MAX = Math.max(
   16,
@@ -171,6 +173,7 @@ export function clearArchiveReadCaches() {
   zipDirectoryInflight.clear();
   sevenZipListCache.clear();
   sevenZipListInflight.clear();
+  clearFsProbeCache();
 }
 
 export function invalidateArchiveReadCache(archivePath) {
@@ -180,6 +183,7 @@ export function invalidateArchiveReadCache(archivePath) {
   zipDirectoryInflight.delete(key);
   sevenZipListCache.delete(key);
   sevenZipListInflight.delete(key);
+  invalidateFsProbe(key);
 }
 
 function normalizeEntryKey(p) {
@@ -219,20 +223,18 @@ function evictZipDirectoryCacheIfNeeded() {
   }
 }
 
-function archiveFileFingerprint(archivePath) {
-  try {
-    const st = fs.statSync(archivePath);
-    return `${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
-  } catch {
-    return '';
-  }
+function archiveFileFingerprint(archivePath, { freshStat = false } = {}) {
+  if (freshStat) invalidateFsProbe(archivePath);
+  const st = statSyncCached(archivePath, ARCHIVE_FINGERPRINT_STAT_TTL_MS);
+  if (!st) return '';
+  return `${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
 }
 
-async function getZipDirectoryCached(archivePath) {
+async function getZipDirectoryCached(archivePath, { freshStat = false } = {}) {
   const key = path.resolve(String(archivePath || ''));
   const now = Date.now();
   const cached = zipDirectoryCache.get(key);
-  const fingerprint = archiveFileFingerprint(archivePath);
+  const fingerprint = archiveFileFingerprint(archivePath, { freshStat });
   if (cached && cached.expiresAt > now && cached.fingerprint === fingerprint) {
     // lightweight LRU bump
     zipDirectoryCache.delete(key);
@@ -288,11 +290,11 @@ function evictSevenZipListCacheIfNeeded() {
  * Один вызов `7z l` на архив: при переборе имён в readFlibustaCover иначе каждый промах
  * заново листит весь .7z (очень медленно на больших covers/*.7z).
  */
-async function getSevenZipEntriesCached(archivePath) {
+async function getSevenZipEntriesCached(archivePath, { freshStat = false } = {}) {
   const key = path.resolve(String(archivePath || ''));
   const now = Date.now();
   const cached = sevenZipListCache.get(key);
-  const fingerprint = archiveFileFingerprint(archivePath);
+  const fingerprint = archiveFileFingerprint(archivePath, { freshStat });
   if (cached && cached.expiresAt > now && cached.fingerprint === fingerprint) {
     sevenZipListCache.delete(key);
     sevenZipListCache.set(key, cached);
@@ -327,15 +329,55 @@ async function getSevenZipEntriesCached(archivePath) {
 /** Список файлов в ZIP или 7z (для индексации папок). */
 export async function listArchiveFiles(archivePath) {
   if (isSevenZipPath(archivePath)) {
-    return getSevenZipEntriesCached(archivePath);
+    return getSevenZipEntriesCached(archivePath, { freshStat: true });
   }
-  const { directory } = await getZipDirectoryCached(archivePath);
+  const { directory } = await getZipDirectoryCached(archivePath, { freshStat: true });
   return directory.files
     .filter((f) => f.type !== 'Directory')
     .map((f) => ({
       path: normalizeEntryKey(f.path),
       uncompressedSize: f.uncompressedSize || 0,
     }));
+}
+
+async function readResolvedZipEntry(archivePath, entry, labelName, maxBytes) {
+  if (entry.uncompressedSize > maxBytes) throw archiveEntryTooLargeError(maxBytes);
+  const uc = Number(entry.uncompressedSize) || 0;
+  const bufMs = Math.min(600_000, 60_000 + Math.floor(uc / 25_000));
+  if (zipEntryNeedsSevenZip(entry)) {
+    return promiseWithTimeout(
+      readSevenZipEntry(archivePath, normalizeEntryKey(entry.path), config.sevenZipPath),
+      bufMs,
+      `7z zip entry ${labelName}`
+    );
+  }
+  return readZipEntryBuffer(entry, {
+    maxBytes,
+    timeoutMs: bufMs,
+    label: `zip entry ${labelName}`,
+  });
+}
+
+/**
+ * Multi-candidate O(1) lookup inside a ZIP archive: resolves the cached ZIP directory ONCE
+ * and checks `entryLookup` across all candidates in order, returning `{ entryName, buffer }`
+ * on the first match or `null` if none exist.
+ */
+export async function readFirstMatchingZipEntry(archivePath, candidates, options = {}) {
+  if (!archivePath || !Array.isArray(candidates) || !candidates.length) return null;
+  if (isSevenZipPath(archivePath)) return null;
+  const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : MAX_ARCHIVE_ENTRY_SIZE;
+  const { directory, entryLookup } = await getZipDirectoryCached(archivePath);
+  for (const candidate of candidates) {
+    const normalized = normalizeEntryKey(candidate);
+    if (!normalized) continue;
+    const directHit = entryLookup.get(normalized.toLowerCase());
+    const entry = directHit || (normalized.includes('/') ? findEntryInZipFiles(directory.files, normalized) : undefined);
+    if (!entry) continue;
+    const buffer = await readResolvedZipEntry(archivePath, entry, normalized, maxBytes);
+    return { entryName: normalizeEntryKey(entry.path), buffer };
+  }
+  return null;
 }
 
 /** The archive holds no entry with that name (a caller may still look for a nested archive). */
@@ -380,27 +422,15 @@ export async function readArchiveEntryBuffer(archivePath, entryPath, options = {
 
   const { directory, entryLookup } = await getZipDirectoryCached(archivePath);
   const directHit = entryLookup.get(normalized.toLowerCase());
-  const entry = directHit || findEntryInZipFiles(directory.files, normalized);
+  // entryLookup already indexes every entry by both full normalized path and basename,
+  // so bare filenames (no '/') that miss entryLookup cannot match in directory.files.
+  const entry = directHit || (normalized.includes('/') ? findEntryInZipFiles(directory.files, normalized) : undefined);
   if (!entry) {
     const error = new Error(`Book file not found in archive: ${normalized}`);
     error.code = ARCHIVE_ENTRY_NOT_FOUND;
     throw error;
   }
-  if (entry.uncompressedSize > maxBytes) throw archiveEntryTooLargeError(maxBytes);
-  const uc = Number(entry.uncompressedSize) || 0;
-  const bufMs = Math.min(600_000, 60_000 + Math.floor(uc / 25_000));
-  if (zipEntryNeedsSevenZip(entry)) {
-    return promiseWithTimeout(
-      readSevenZipEntry(archivePath, normalizeEntryKey(entry.path), config.sevenZipPath),
-      bufMs,
-      `7z zip entry ${normalized}`
-    );
-  }
-  return readZipEntryBuffer(entry, {
-    maxBytes,
-    timeoutMs: bufMs,
-    label: `zip entry ${normalized}`,
-  });
+  return readResolvedZipEntry(archivePath, entry, normalized, maxBytes);
 }
 
 /**

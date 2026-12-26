@@ -20,12 +20,13 @@ import {
   getSourceById,
   getBookRowsForReviewPointerBuild
 } from './db.js';
-import { readArchiveEntryBuffer, listArchiveFiles } from './archives.js';
+import { readArchiveEntryBuffer, readFirstMatchingZipEntry, listArchiveFiles } from './archives.js';
 import { decodeJxlInWorker, getJxlWorkerLimit } from './services/jxl-pool.js';
 import { getSharp } from './services/sharp-loader.js';
 import { acquireSharpSlot, releaseSharpSlot } from './services/cover.js';
 import { parseEnvTimeoutMs } from './utils/async-timeout.js';
-import { readSevenZipEntry } from './seven-zip.js';
+import { statSyncCached, invalidateFsProbe, clearFsProbeCache } from './utils/fs-probe.js';
+import { isSevenZipPath, readSevenZipEntry } from './seven-zip.js';
 import { balanceHtmlFragment, stripFlibustaMediaPlaceholders, unwrapEscapedMarkup } from './html-sanitize.js';
 
 const ANNOTATIONS_REL = path.join('etc', 'annotations.7z');
@@ -295,8 +296,11 @@ function getArchiveBasenameIndex(root) {
   return index;
 }
 
+const SIDECAR_STAT_TTL_MS = 5_000;
+
 /** Сбрасывается при reindex источника (см. resetInpxPreparedStatements / переиндексация). */
 export function invalidateArchiveBasenameIndex(libraryRoot) {
+  clearFsProbeCache();
   if (!libraryRoot) {
     archiveBasenameIndexCache.clear();
     return;
@@ -312,7 +316,7 @@ export function invalidateArchiveBasenameIndex(libraryRoot) {
  * Дополнительно: если ни один прямой вариант не сработал, делаем рекурсивный поиск по basename
  * (архивы могут лежать в подпапке, например `lib.rus.ec/` рядом с .inpx).
  */
-export function resolveLibraryArchiveFile(libraryRoot, archiveName) {
+export function resolveLibraryArchiveFile(libraryRoot, archiveName, { fresh = false } = {}) {
   const root = path.resolve(String(libraryRoot || '').trim());
   const raw = String(archiveName || '').replace(/\\/g, '/').trim();
   if (!raw || raw.includes('..')) return null;
@@ -335,11 +339,8 @@ export function resolveLibraryArchiveFile(libraryRoot, archiveName) {
     seen.add(key);
     const abs = path.normalize(path.join(root, ...rel.split('/')));
     if (!isPathInsideRoot(root, abs)) continue;
-    try {
-      if (fs.existsSync(abs) && fs.statSync(abs).isFile()) return abs;
-    } catch {
-      /* ignore */
-    }
+    if (fresh) invalidateFsProbe(abs);
+    if (statSyncCached(abs, SIDECAR_STAT_TTL_MS)?.isFile()) return abs;
   }
   // Фолбэк: рекурсивный поиск по basename — раскладка вида
   // `<root>/<inpx>` + `<root>/<subdir>/<archive>.zip`.
@@ -347,11 +348,8 @@ export function resolveLibraryArchiveFile(libraryRoot, archiveName) {
     const index = getArchiveBasenameIndex(root);
     const hit = index.get(base.toLowerCase());
     if (hit && isPathInsideRoot(root, hit)) {
-      try {
-        if (fs.existsSync(hit) && fs.statSync(hit).isFile()) return hit;
-      } catch {
-        /* ignore */
-      }
+      if (fresh) invalidateFsProbe(hit);
+      if (statSyncCached(hit, SIDECAR_STAT_TTL_MS)?.isFile()) return hit;
     }
   }
   return null;
@@ -480,6 +478,7 @@ const flibustaLayoutDetectCache = new Map();
 /** Сброс кэша детекта (например после смены путей на диске вне админки). */
 export function clearFlibustaLayoutCache() {
   flibustaLayoutDetectCache.clear();
+  clearFsProbeCache();
 }
 
 export function detectFlibustaSidecarLayout(libraryRoot) {
@@ -634,12 +633,12 @@ export function resolveSidecarArchivePath(libraryRoot, subdir, archiveFileName) 
     }
   }
 
+  const seen = new Set();
   for (const p of candidates) {
-    try {
-      if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
-    } catch {
-      /* ignore */
-    }
+    const low = p.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    if (statSyncCached(p, SIDECAR_STAT_TTL_MS)?.isFile()) return p;
   }
   return null;
 }
@@ -1051,13 +1050,34 @@ export async function readFlibustaCover(libraryRoot, archiveName, libIdOrKeys) {
   const coverArchivePath = resolveSidecarArchivePath(root, 'covers', norm);
   if (coverArchivePath && entriesTry.length) {
     let transient = false;
-    for (const entryName of entriesTry) {
-      try {
-        const buf = await readArchiveEntryBuffer(coverArchivePath, entryName, { listFallback: false });
-        const out = await acceptBuffer(buf);
-        if (out) return out;
-      } catch (err) {
-        if (isTransientSidecarError(err)) transient = true;
+    if (!isSevenZipPath(coverArchivePath)) {
+      let remaining = entriesTry;
+      while (remaining.length) {
+        try {
+          const hit = await readFirstMatchingZipEntry(coverArchivePath, remaining);
+          if (!hit) break;
+          const out = await acceptBuffer(hit.buffer);
+          if (out) return out;
+          const hitLow = hit.entryName.toLowerCase();
+          const hitIdx = remaining.findIndex((c) => {
+            const low = String(c || '').replace(/\\/g, '/').toLowerCase();
+            return hitLow === low || hitLow.endsWith(`/${low}`);
+          });
+          remaining = hitIdx >= 0 ? remaining.slice(hitIdx + 1) : [];
+        } catch (err) {
+          if (isTransientSidecarError(err)) transient = true;
+          break;
+        }
+      }
+    } else {
+      for (const entryName of entriesTry) {
+        try {
+          const buf = await readArchiveEntryBuffer(coverArchivePath, entryName, { listFallback: false });
+          const out = await acceptBuffer(buf);
+          if (out) return out;
+        } catch (err) {
+          if (isTransientSidecarError(err)) transient = true;
+        }
       }
     }
     if (transient) return null;
@@ -1070,14 +1090,14 @@ function normalizeZipPath(p) {
   return String(p || '').replace(/\\/g, '/');
 }
 
-/**
- * Список иллюстраций: пути внутри images/{archive}.zip|.7z вида {libId}/0, {libId}/1, …
- */
-export async function listFlibustaIllustrations(libraryRoot, archiveName, libId) {
+function resolveImagesArchivePath(libraryRoot, archiveName) {
   const root = path.resolve(libraryRoot);
   const norm = resolveLibraryArchiveRelPath(root, archiveName);
-  if (!norm.trim() || norm.includes('..')) return [];
-  const archivePath = resolveSidecarArchivePath(root, 'images', norm);
+  if (!norm.trim() || norm.includes('..')) return null;
+  return resolveSidecarArchivePath(root, 'images', norm);
+}
+
+async function listFlibustaIllustrationsInArchive(archivePath, libId) {
   if (!archivePath) return [];
   const id = String(libId || '').trim();
   if (!id) return [];
@@ -1108,12 +1128,22 @@ export async function listFlibustaIllustrations(libraryRoot, archiveName, libId)
 }
 
 /**
+ * Список иллюстраций: пути внутри images/{archive}.zip|.7z вида {libId}/0, {libId}/1, …
+ */
+export async function listFlibustaIllustrations(libraryRoot, archiveName, libId) {
+  const archivePath = resolveImagesArchivePath(libraryRoot, archiveName);
+  return listFlibustaIllustrationsInArchive(archivePath, libId);
+}
+
+/**
  * Первый непустой список иллюстраций по ключам из {@link coverPrimaryKeysForBook} (как FLibrary: префикс папки = fb2 base / lib id).
  */
 export async function listFlibustaIllustrationsForBook(libraryRoot, book) {
+  const archivePath = resolveImagesArchivePath(libraryRoot, book.archiveName);
+  if (!archivePath) return [];
   const keys = coverPrimaryKeysForBook(book);
   for (const k of keys) {
-    const list = await listFlibustaIllustrations(libraryRoot, book.archiveName, k);
+    const list = await listFlibustaIllustrationsInArchive(archivePath, k);
     if (list.length) return list;
   }
   return [];
@@ -1125,22 +1155,29 @@ export async function listFlibustaIllustrationsForBook(libraryRoot, book) {
 export async function readFlibustaIllustrationForBook(libraryRoot, book, index) {
   const idx = Number(index);
   if (!Number.isFinite(idx)) return null;
+  const archivePath = resolveImagesArchivePath(libraryRoot, book.archiveName);
+  if (!archivePath) return null;
   for (const k of coverPrimaryKeysForBook(book)) {
-    const img = await readFlibustaIllustration(libraryRoot, book.archiveName, k, idx);
-    if (img?.data?.length) return img;
+    const list = await listFlibustaIllustrationsInArchive(archivePath, k);
+    const item = list.find((x) => x.index === idx);
+    if (!item) continue;
+    try {
+      const buf = await readArchiveEntryBuffer(archivePath, item.pathInZip, { listFallback: false });
+      const img = await normalizeSidecarImageBuffer(buf);
+      if (img?.data?.length) return img;
+    } catch {
+      /* try next key */
+    }
   }
   return null;
 }
 
 export async function readFlibustaIllustration(libraryRoot, archiveName, libId, index) {
-  const list = await listFlibustaIllustrations(libraryRoot, archiveName, libId);
+  const archivePath = resolveImagesArchivePath(libraryRoot, archiveName);
+  if (!archivePath) return null;
+  const list = await listFlibustaIllustrationsInArchive(archivePath, libId);
   const item = list.find((x) => x.index === Number(index));
   if (!item) return null;
-  const root = path.resolve(libraryRoot);
-  const norm = resolveLibraryArchiveRelPath(root, archiveName);
-  if (!norm.trim() || norm.includes('..')) return null;
-  const archivePath = resolveSidecarArchivePath(root, 'images', norm);
-  if (!archivePath) return null;
   try {
     const buf = await readArchiveEntryBuffer(archivePath, item.pathInZip, { listFallback: false });
     return await normalizeSidecarImageBuffer(buf);
@@ -1589,6 +1626,7 @@ export async function refreshFlibustaSidecarForSource(
   { rebuildAuxiliary = true, onProgress = null } = {}
 ) {
   clearSidecarCoverCache();
+  clearFsProbeCache();
   _authorPortraitCache.clear();
   _authorBioCache.clear();
   const root = path.resolve(libraryRoot);

@@ -462,8 +462,94 @@ export function patchFb2TitleInfo(fb2Buffer, bookMeta) {
   }
 }
 
-function extractCover(xml) {
-  const coverPageMatch = xml.match(/<coverpage[^>]*>([\s\S]*?)<\/coverpage>/i);
+const DESC_CLOSE_LOWER = '</description>';
+const DESC_CLOSE_UPPER = '</DESCRIPTION>';
+const DESC_CLOSE_RE = /<\/(?:[\w.-]+:)?description\s*>/gi;
+const DESC_CLOSE_LOWER_BUF = Buffer.from(DESC_CLOSE_LOWER, 'ascii');
+const DESC_CLOSE_UPPER_BUF = Buffer.from(DESC_CLOSE_UPPER, 'ascii');
+const BINARY_CLOSE_RE = /<\/binary\s*>/gi;
+const FB2_DESCRIPTION_PREFIX_MAX_BYTES = 256 * 1024;
+const NON_ASCII_COMPAT_ENCODING_RE = /^(?:utf-?16|utf-?32|ucs-?[24]|iso-?2022|ebcdic|ibm)/i;
+
+function findClosingTagIndex(xml, lowerCloseTag, upperCloseTag, fallbackRe, fromIndex) {
+  let idx = xml.indexOf(lowerCloseTag, fromIndex);
+  if (idx !== -1) return idx;
+  idx = xml.indexOf(upperCloseTag, fromIndex);
+  if (idx !== -1) return idx;
+  fallbackRe.lastIndex = fromIndex;
+  const match = fallbackRe.exec(xml);
+  return match ? match.index : -1;
+}
+
+/**
+ * Slice decoded FB2 XML up to and including `</description>` (case-insensitive),
+ * falling back to full `xml` when no closing tag is present.
+ */
+export function sliceFb2Description(xml) {
+  const text = String(xml || '');
+  let idx = text.indexOf(DESC_CLOSE_LOWER);
+  if (idx !== -1) return text.slice(0, idx + DESC_CLOSE_LOWER.length);
+  idx = text.indexOf(DESC_CLOSE_UPPER);
+  if (idx !== -1) return text.slice(0, idx + DESC_CLOSE_UPPER.length);
+  DESC_CLOSE_RE.lastIndex = 0;
+  const match = DESC_CLOSE_RE.exec(text);
+  if (match) return text.slice(0, match.index + match[0].length);
+  return text;
+}
+
+/**
+ * Locate `</description>` in a bounded prefix of a raw FB2 buffer and decode only
+ * that prefix when safe. Returns `null` for UTF-16/UTF-32/non-ASCII-compatible
+ * encodings or when `</description>` is not found in the prefix so the caller can
+ * fall back cleanly to full `decodeFb2BufferToString(rawBuffer)`.
+ */
+export function decodeFb2DescriptionPrefix(rawBuffer, maxPrefixBytes = FB2_DESCRIPTION_PREFIX_MAX_BYTES) {
+  const buf = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer ?? '');
+  if (!buf.length) return '';
+  // Guard explicitly against UTF-16 LE/BE and UTF-32 BOMs.
+  if (buf.length >= 2 && ((buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff))) {
+    return null;
+  }
+  if (buf.length >= 4 && buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0xfe && buf[3] === 0xff) {
+    return null;
+  }
+  const headLen = Math.min(buf.length, 300);
+  const headBuf = buf.subarray(0, headLen);
+  // Any NUL byte in the XML prolog indicates UTF-16/UTF-32 without BOM or non-ASCII-compatible bytes.
+  if (headBuf.includes(0)) return null;
+  const headStr = headBuf.toString('latin1');
+  const declaredMatch = headStr.match(/encoding\s*=\s*["']\s*([^"'\s]+)/i);
+  if (declaredMatch && NON_ASCII_COMPAT_ENCODING_RE.test(declaredMatch[1])) {
+    return null;
+  }
+
+  const windowBuf = buf.length > maxPrefixBytes ? buf.subarray(0, maxPrefixBytes) : buf;
+  let closeIdx = windowBuf.indexOf(DESC_CLOSE_LOWER_BUF);
+  let closeLen = DESC_CLOSE_LOWER_BUF.length;
+  if (closeIdx === -1) {
+    closeIdx = windowBuf.indexOf(DESC_CLOSE_UPPER_BUF);
+    closeLen = DESC_CLOSE_UPPER_BUF.length;
+  }
+  if (closeIdx === -1) {
+    // latin1 maps 1 byte -> 1 code unit, so regex match indices are exact byte offsets
+    // and never trigger mid-character UTF-8 decoding errors.
+    const latin1 = windowBuf.toString('latin1');
+    DESC_CLOSE_RE.lastIndex = 0;
+    const match = DESC_CLOSE_RE.exec(latin1);
+    if (match) {
+      closeIdx = match.index;
+      closeLen = match[0].length;
+    }
+  }
+  if (closeIdx === -1) return null;
+
+  // Slice ends immediately after ASCII '>' (0x3E), guaranteeing a clean character boundary
+  // with no mid-char UTF-8/multi-byte truncation.
+  return decodeFb2BufferToString(buf.subarray(0, closeIdx + closeLen));
+}
+
+export function extractCover(xml, descXml = sliceFb2Description(xml)) {
+  const coverPageMatch = descXml.match(/<coverpage[^>]*>([\s\S]*?)<\/coverpage>/i);
   if (!coverPageMatch) {
     return null;
   }
@@ -482,23 +568,21 @@ function extractCover(xml) {
     `<binary\\b[^>]*\\bid\\s*=\\s*(["'])${escapeRegExp(rawCoverId)}\\1[^>]*>`,
     'i'
   ));
-  if (!binaryTagMatch) {
+  if (!binaryTagMatch || binaryTagMatch[0].endsWith('/>')) {
     return null;
   }
 
   const contentTypeMatch = binaryTagMatch[0].match(/content-type\s*=\s*(['"])([^'"]+)\1/i);
   const contentType = contentTypeMatch ? contentTypeMatch[2] : 'image/jpeg';
 
-  const binaryContentMatch = xml.match(new RegExp(
-    `<binary\\b[^>]*\\bid\\s*=\\s*(["'])${escapeRegExp(rawCoverId)}\\1[^>]*>([\\s\\S]*?)<\\/binary>`,
-    'i'
-  ));
-  if (!binaryContentMatch) {
+  const contentStart = binaryTagMatch.index + binaryTagMatch[0].length;
+  const closeIdx = findClosingTagIndex(xml, '</binary>', '</BINARY>', BINARY_CLOSE_RE, contentStart);
+  if (closeIdx === -1) {
     return null;
   }
 
   try {
-    const data = Buffer.from(binaryContentMatch[2].replace(/\s+/g, ''), 'base64');
+    const data = Buffer.from(xml.slice(contentStart, closeIdx).replace(/\s+/g, ''), 'base64');
     if (!data.length) return null;
     return { contentType, data };
   } catch {
@@ -1075,6 +1159,16 @@ export async function readBookXml(book) {
   return decodeFb2BufferToString(buffer);
 }
 
+async function readBookDescriptionXml(book) {
+  const buffer = await readBookBuffer(book);
+  const declaredExt = String(book?.ext || '').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
+  const sniffed = detectFormatFromBuffer(buffer.subarray(0, 4096), declaredExt);
+  const ext = sniffed === 'fbz' || sniffed === 'fb2' ? sniffed : declaredExt;
+  const fb2Buf = ext === 'fbz' ? await readFbzFb2Buffer(buffer) : buffer;
+  const prefixXml = decodeFb2DescriptionPrefix(fb2Buf);
+  return prefixXml !== null ? prefixXml : decodeFb2BufferToString(fb2Buf);
+}
+
 /**
  * FB2 для выдачи в читалку / скачивание / конвертацию: для Flibusta sidecar вшивает обложку и иллюстрации из ZIP.
  */
@@ -1130,7 +1224,7 @@ function firstYearIn(value) {
  * numbers or a prefix («ISBN 5-...») — the first ISBN-10/13 is kept.
  */
 export function extractPublishInfo(xml) {
-  const text = String(xml || '');
+  const text = sliceFb2Description(xml);
   const publish = xmlSection(text, 'publish-info');
   let year = firstYearIn(decodeXml(xmlSection(publish, 'year')));
   const isbnRaw = decodeXml(xmlSection(publish, 'isbn')).replace(/<[^>]*>/g, ' ');
@@ -1147,9 +1241,10 @@ export function extractPublishInfo(xml) {
 
 async function extractBookDetails(book) {
   const xml = await readBookXml(book);
-  const annotationMatch = xml.match(/<annotation[^>]*>([\s\S]*?)<\/annotation>/i);
-  const titleMatch = xml.match(/<book-title[^>]*>([\s\S]*?)<\/book-title>/i);
-  let cover = extractCover(xml);
+  const descXml = sliceFb2Description(xml);
+  const annotationMatch = descXml.match(/<annotation[^>]*>([\s\S]*?)<\/annotation>/i);
+  const titleMatch = descXml.match(/<book-title[^>]*>([\s\S]*?)<\/book-title>/i);
+  let cover = extractCover(xml, descXml);
   if (!cover) cover = findNearFileCover(book);
 
   let title = titleMatch ? decodeXml(titleMatch[1]) : book.title;
@@ -1159,7 +1254,7 @@ async function extractBookDetails(book) {
 
   const bookExt = String(book?.ext || 'fb2').toLowerCase().replace(/^\./, '').replace(/\.zip$/, '');
   const isFb2 = bookExt === 'fb2' || bookExt === 'fbz';
-  const { publishYear, isbn } = isFb2 ? extractPublishInfo(xml) : { publishYear: null, isbn: '' };
+  const { publishYear, isbn } = isFb2 ? extractPublishInfo(descXml) : { publishYear: null, isbn: '' };
 
   return { title, annotation, cover, publishYear, isbn };
 }
@@ -1340,7 +1435,7 @@ export async function getBookPublishInfo(book) {
   const work = (async () => {
     let info = empty;
     try {
-      const xml = await readBookXml(book);
+      const xml = await readBookDescriptionXml(book);
       info = extractPublishInfo(xml);
     } catch {
       return empty; // unreadable archive: do not mark resolved, a later request retries
@@ -1388,7 +1483,7 @@ function bookFilePresent(book) {
   try {
     if (book.archiveName) {
       const root = book.sourceId ? getSourceRoot(book.sourceId) : getLibraryRoot();
-      return Boolean(resolveLibraryArchiveFile(root, book.archiveName));
+      return Boolean(resolveLibraryArchiveFile(root, book.archiveName, { fresh: true }));
     }
     const root = getSourceRoot(book.sourceId);
     return looseBookPathCandidates(root, book).some((candidate) => fs.existsSync(candidate));
