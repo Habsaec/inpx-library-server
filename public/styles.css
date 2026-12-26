@@ -9950,44 +9950,9 @@ form[data-shelf-create].is-open input:focus {
   outline-offset: 2px;
 }
 
-/* ?? Admin responsive (tablet) ?? */
+/* Shared & login responsive (tablet) */
 @media (max-width: 768px) {
-  /* На узком экране — компактные пилюли в две-три колонки вместо столбика из 11 строк */
-  .admin-status-bar {
-    gap: 6px;
-    padding: 10px 12px;
-  }
-
-  .admin-status-bar .admin-chip {
-    padding: 3px 9px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--surface);
-    font-size: 0.75rem;
-    white-space: normal;
-  }
-
-  .admin-status-bar .admin-sep {
-    display: none;
-  }
-
-  .admin-card {
-    padding: 14px;
-  }
-
-  .admin-card.admin-card-collapsible {
-    padding: 0;
-  }
-
-  .admin-card-collapsible > summary {
-    padding: 14px;
-  }
-
-  .admin-card-collapsible-body {
-    padding: 0 14px 14px;
-  }
-
-  /* Index banner ? stack vertically */
+  /* Index banner — stack vertically */
   .index-banner-row {
     flex-direction: column;
     align-items: stretch;
@@ -9999,221 +9964,7 @@ form[data-shelf-create].is-open input:focus {
     gap: 8px;
   }
 
-  #sources-progress-archive {
-    font-size: 0.75rem;
-  }
-
-  /* Admin user rows ? stack date below name */
-  .admin-user-row-summary {
-    position: relative;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-    padding: 12px;
-    padding-right: 32px;
-  }
-
-  .admin-user-row-summary::after {
-    position: absolute;
-    right: 12px;
-    top: 14px;
-  }
-
-  .admin-user-row-date {
-    margin-left: 0;
-    font-size: 0.6875rem;
-  }
-
-  .admin-user-row-body {
-    padding: 12px;
-  }
-
-  /* Events bar ? stack vertically */
-  .admin-events-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-
-  .admin-events-bar-spacer {
-    display: none;
-  }
-
-  .admin-events-bar .admin-events-presets {
-    flex-wrap: wrap;
-  }
-
-  .admin-events-bar .admin-events-actions {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .admin-events-bar select {
-    width: auto;
-    flex: 1;
-    min-width: 0;
-  }
-
-  .admin-events-bar form[style*="display:contents"] {
-    display: flex !important;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
-  }
-
-  .admin-events-row .admin-event-meta {
-    gap: 4px 10px;
-  }
-
-  /* Generic table card-view mixin */
-  .sources-table thead,
-  .admin-dup-table thead,
-  .admin-lang-table thead,
-  .acg-table thead,
-  .admin-collections-table thead,
-  .admin-backups-table thead {
-    display: none;
-  }
-
-  .sources-table,
-  .sources-table tbody,
-  .sources-table tr,
-  .sources-table td,
-  .admin-dup-table,
-  .admin-dup-table tbody,
-  .admin-dup-table tr,
-  .admin-dup-table td,
-  .admin-lang-table,
-  .admin-lang-table tbody,
-  .admin-lang-table tr,
-  .admin-lang-table td,
-  .acg-table,
-  .acg-table tbody,
-  .acg-table tr,
-  .acg-table td,
-  .admin-collections-table,
-  .admin-collections-table tbody,
-  .admin-collections-table tr,
-  .admin-collections-table td,
-  .admin-backups-table,
-  .admin-backups-table tbody,
-  .admin-backups-table tr,
-  .admin-backups-table td {
-    /* Base .acg-table/.admin-table rules use display:table!important on purpose; the
-       phone card view must win, so repeat !important here. */
-    display: block !important;
-    width: 100%;
-  }
-
-  /* «Изменить источник» на телефоне: JS (app.js attachSourceEdit) прячет строку через
-     inline display:none, но правила выше перебивают её своим !important. Возвращаем
-     inline-скрытие, чтобы «Изменить/Отмена» работали и форма не висела открытой.
-     Два варианта — серверный `display:none` и `display: none` после element.style. */
-  .sources-table tr.source-edit-row[style*="display:none"],
-  .sources-table tr.source-edit-row[style*="display: none"] {
-    display: none !important;
-  }
-
-  .sources-table tr,
-  .admin-dup-table tr,
-  .admin-lang-table tr,
-  .acg-table tr,
-  .admin-collections-table tr,
-  .admin-backups-table tr {
-    padding: 10px 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .sources-table tr:last-child,
-  .admin-dup-table tr:last-child,
-  .admin-lang-table tr:last-child,
-  .acg-table tr:last-child,
-  .admin-collections-table tr:last-child,
-  .admin-backups-table tr:last-child {
-    border-bottom: none;
-  }
-
-  .sources-table td,
-  .admin-dup-table td,
-  .admin-lang-table td,
-  .acg-table td,
-  .admin-collections-table td,
-  .admin-backups-table td {
-    padding: 3px 0;
-    border-bottom: none;
-    text-align: left !important;
-  }
-
-  .sources-table td[data-label]:not([data-label=""])::before,
-  .admin-dup-table td[data-label]:not([data-label=""])::before,
-  .admin-lang-table td[data-label]:not([data-label=""])::before,
-  .acg-table td[data-label]:not([data-label=""])::before,
-  .admin-collections-table td[data-label]:not([data-label=""])::before,
-  .admin-backups-table td[data-label]:not([data-label=""])::before {
-    content: attr(data-label) ": ";
-    font-weight: 600;
-    font-size: .85em;
-    color: var(--muted);
-  }
-
-  /* Duplicates group summary ? stack on tablet */
-  .admin-dup-group-summary {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    padding: 10px 12px;
-  }
-
-  .admin-dup-group-author {
-    margin-left: 0 !important;
-  }
-
-  .admin-dup-table-wrap {
-    padding: 0 10px 10px;
-    overflow-x: visible;
-  }
-
-  .admin-dup-table {
-    font-size: .85em;
-  }
-
-  .admin-dup-table td,
-  .admin-backups-table td,
-  .admin-collections-table td {
-    white-space: normal !important;
-  }
-
-  .admin-backups-table td .admin-inline-row,
-  .admin-collections-table td .admin-inline-row {
-    justify-content: flex-start !important;
-  }
-
-  /* Language table ? checkbox alignment */
-  .admin-lang-table td:first-child {
-    display: inline-block;
-    width: auto;
-  }
-
-  /* Inputs ? prevent tiny fixed-width inputs */
-  .admin-input-sm,
-  .admin-input-xs {
-    width: auto;
-    min-width: 56px;
-    flex: 1 1 auto;
-    max-width: 100px;
-  }
-
-  /* Inline rows ? allow wrapping */
-  .admin-inline-row {
-    gap: 6px;
-  }
-
-  /* Disclosure details (reCaptcha etc.) */
-  .admin-recaptcha-disclosure-summary {
-    padding: 10px 12px;
-  }
-
-  /* Login ? compact on tablet */
+  /* Login — compact on tablet */
   .login-shell {
     padding: 16px;
   }
@@ -10223,38 +9974,9 @@ form[data-shelf-create].is-open input:focus {
   }
 }
 
-/* ?? Admin responsive (phone) ?? */
+/* Shared & login responsive (phone) */
 @media (max-width: 480px) {
-
-  /* Cards ? minimal padding */
-  .admin-card {
-    padding: 12px;
-  }
-
-  .admin-card.admin-card-collapsible {
-    padding: 0;
-  }
-
-  .admin-card-collapsible > summary {
-    padding: 12px;
-  }
-
-  .admin-card-collapsible-body {
-    padding: 0 12px 12px;
-  }
-
-  .admin-card-title {
-    font-size: 0.8125rem;
-    gap: 6px;
-    margin-bottom: 10px;
-  }
-
-  .admin-card-subtitle {
-    font-size: 0.6875rem;
-    margin-bottom: 10px;
-  }
-
-  /* Alerts ? compact */
+  /* Alerts — compact */
   .flash,
   .alert {
     padding: 10px 12px;
@@ -10267,182 +9989,13 @@ form[data-shelf-create].is-open input:focus {
     height: 16px;
   }
 
-  /* Action items ? stack vertically, full-width buttons */
-  .admin-action-item {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    padding: 10px 0;
-  }
-
-  .admin-action-item>.admin-actions-row,
-  .admin-action-item .admin-actions-row {
-    flex-direction: column;
-    min-width: 0;
-    width: 100%;
-  }
-
-  .admin-action-item .admin-actions-row button,
-  .admin-action-item .admin-actions-row .button {
-    width: 100%;
-    text-align: center;
-  }
-
-  /* Status bar ? smaller text */
-  .admin-status-bar {
-    padding: 10px 12px;
-    font-size: 0.75rem;
-    gap: 4px;
-  }
-
-  .admin-status-bar .admin-chip {
+  /* Shared checkbox labels (Profile & Admin) — allow wrap */
+  .admin-checkbox-label,
+  label.admin-checkbox-label {
     font-size: 0.75rem;
   }
 
-  /* Index progress ? compact */
-  #sources-index-progress.alert {
-    padding: 10px 12px;
-  }
-
-  #sources-index-progress .admin-actions-row {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  #sources-index-progress .admin-actions-row button {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  /* User row body ? tighter */
-  .admin-user-row-summary {
-    padding: 10px;
-    padding-right: 28px;
-  }
-
-  .admin-user-row-body {
-    padding: 10px;
-  }
-
-  .admin-user-row-body .admin-action-item {
-    font-size: 0.75rem;
-  }
-
-  .admin-user-row-body .admin-inline-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .admin-user-row-body .admin-inline-row form {
-    width: 100%;
-  }
-
-  .admin-user-row-body .admin-inline-row button {
-    width: 100%;
-    text-align: center;
-  }
-
-  /* Events ? compact */
-  .admin-events-bar .admin-events-presets a {
-    padding: 6px 10px;
-    min-height: 36px;
-  }
-
-  .admin-events-bar select {
-    height: 36px;
-    font-size: 0.875rem;
-  }
-
-  .admin-events-bar .admin-events-actions {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .admin-events-bar .admin-events-actions>* {
-    width: 100%;
-    text-align: center;
-  }
-
-  .admin-events-bar .admin-events-actions button,
-  .admin-events-bar .admin-events-actions .button {
-    width: 100%;
-  }
-
-  .admin-events-clear-form {
-    width: 100%;
-  }
-
-  .admin-events-clear-form button {
-    width: 100%;
-    text-align: center;
-  }
-
-  .admin-events-scroll {
-    max-height: 60vh;
-  }
-
-  .admin-events-row .admin-events-message {
-    display: block;
-    margin-left: 0;
-    margin-top: 4px;
-  }
-
-  .admin-event-category {
-    display: block;
-    margin-left: 0;
-    margin-top: 2px;
-  }
-
-  /* Duplicates ? compact */
-  .admin-dup-group-summary {
-    padding: 10px;
-    font-size: 0.8125rem;
-  }
-
-  .admin-dup-group-title {
-    font-size: 0.8125rem;
-  }
-
-  .admin-dup-table-wrap {
-    padding: 0 8px 8px;
-  }
-
-  .admin-dup-auto-clean {
-    padding: 12px !important;
-  }
-
-  /* Languages table ? touch-friendly checkboxes */
-  .admin-lang-table td:first-child {
-    padding: 6px 0;
-  }
-
-  .admin-lang-table input[type="checkbox"] {
-    width: 20px;
-    height: 20px;
-  }
-
-  /* Divider spacing */
-  .admin-divider {
-    margin: 10px 0;
-  }
-
-  /* Checkbox labels ? allow wrap */
-  .admin-checkbox-label {
-    font-size: 0.75rem;
-  }
-
-  /* Section labels */
-  .admin-section-label {
-    font-size: 0.6875rem;
-  }
-
-  /* Utility overrides */
-  .admin-compact-btn {
-    font-size: .8em;
-  }
-
-  /* Login ? phone */
+  /* Login — phone */
   .login-shell {
     padding: 12px;
   }
@@ -10461,7 +10014,7 @@ form[data-shelf-create].is-open input:focus {
     font-size: max(16px, 1rem);
   }
 
-  /* Empty state ? compact */
+  /* Empty state — compact */
   .empty-state {
     padding: 28px 16px;
   }
@@ -10473,30 +10026,6 @@ form[data-shelf-create].is-open input:focus {
 
   .empty-state strong {
     font-size: 0.875rem;
-  }
-
-  /* Global word-break safety */
-  .admin-card,
-  .admin-action-item-info,
-  .admin-field-hint,
-  .admin-events-message,
-  .admin-event-meta .muted {
-    overflow-wrap: break-word;
-    word-break: break-word;
-  }
-
-  /* Touch target minimums */
-  .admin-actions-row button,
-  .admin-actions-row .button,
-  .admin-inline-row button {
-    min-height: 40px;
-    padding: 8px 14px;
-  }
-
-  /* Update page */
-  .admin-card>div[style*="display:flex"] {
-    flex-direction: column;
-    align-items: stretch !important;
   }
 }
 
@@ -12026,8 +11555,7 @@ html[data-theme="light"] .card-cover-actions .download-menu-trigger:hover {
   .download-menu-popover,
   .batch-fab-inner,
   .sidebar-overlay,
-  .modal-panel,
-  .admin-card {
+  .modal-panel {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -12052,7 +11580,6 @@ html[data-theme="light"] .card-cover-actions .download-menu-trigger:hover {
   .button,
   button,
   .sidenav-links a,
-  .admin-card,
   .search-suggest-dropdown,
   .download-menu-popover,
   .modal-panel,
@@ -12066,8 +11593,7 @@ html[data-theme="light"] .card-cover-actions .download-menu-trigger:hover {
   .bottom-nav,
   .search-suggest-dropdown,
   .download-menu-popover,
-  .modal-panel,
-  .admin-card {
+  .modal-panel {
     background: var(--surface);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;

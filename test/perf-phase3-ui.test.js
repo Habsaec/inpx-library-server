@@ -326,3 +326,152 @@ test('viewport-sized .main-wrap::after backdrop and scaled half-res cover wash b
   assert.match(heroWash, /transform\s*:\s*scale\(2\)/);
   assert.doesNotMatch(heroWash, /blur\(64px\)/);
 });
+
+function parseCssRules(css) {
+  const s = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [];
+  let i = 0;
+  let order = 0;
+  function splitSelectors(header) {
+    const out = [];
+    let depth = 0;
+    let cur = '';
+    for (let k = 0; k < header.length; k++) {
+      const ch = header[k];
+      if (ch === '(' || ch === '[') depth++;
+      else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+      if (ch === ',' && depth === 0) {
+        if (cur.trim()) out.push(cur.trim().replace(/\s+/g, ' '));
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur.trim()) out.push(cur.trim().replace(/\s+/g, ' '));
+    return out;
+  }
+  function walk(media) {
+    while (i < s.length) {
+      while (i < s.length && /\s/.test(s[i])) i++;
+      if (i >= s.length || s[i] === '}') {
+        i++;
+        return;
+      }
+      const start = i;
+      while (i < s.length && s[i] !== '{' && s[i] !== '}' && s[i] !== ';') i++;
+      if (i >= s.length) break;
+      if (s[i] === ';') {
+        i++;
+        continue;
+      }
+      if (s[i] === '}') {
+        i++;
+        return;
+      }
+      const header = s.slice(start, i).trim();
+      i++;
+      if (header.startsWith('@media') || header.startsWith('@supports') || header.startsWith('@layer')) {
+        walk(media ? `${media} && ${header}` : header);
+      } else if (header.startsWith('@')) {
+        let depth = 1;
+        while (i < s.length && depth > 0) {
+          if (s[i] === '{') depth++;
+          else if (s[i] === '}') depth--;
+          i++;
+        }
+      } else {
+        const bodyStart = i;
+        let depth = 1;
+        while (i < s.length && depth > 0) {
+          if (s[i] === '{') depth++;
+          else if (s[i] === '}') depth--;
+          i++;
+        }
+        const body = s.slice(bodyStart, i - 1).trim();
+        for (const selector of splitSelectors(header)) {
+          rules.push({ order: order++, media: media || 'base', selector, body });
+        }
+      }
+    }
+  }
+  walk('');
+  return rules;
+}
+
+test('admin responsive CSS in styles.css is never shadowed by equal-specificity base rules in admin.css', () => {
+  const stylesRules = parseCssRules(readPublic('styles.css'));
+  const adminRules = parseCssRules(readPublic('admin.css'));
+
+  const adminBaseSelectors = new Set(
+    adminRules.filter((r) => r.media === 'base').map((r) => r.selector),
+  );
+
+  // 1. Because layout.js loads admin.min.css AFTER styles.min.css, any @media rule in
+  //    styles.css whose selector also appears as a base rule in admin.css is shadowed.
+  const shadowed = stylesRules
+    .filter((r) => r.media !== 'base' && adminBaseSelectors.has(r.selector))
+    .map((r) => `${r.media} :: ${r.selector}`);
+  assert.deepEqual(
+    shadowed,
+    [],
+    `Found @media rules in public/styles.css shadowed by base rules in public/admin.css:\n${shadowed.join('\n')}`,
+  );
+
+  // 2. Shared user+admin utilities (.admin-checkbox-label, .admin-inline-form) must
+  //    keep their base rules only in styles.css, never duplicated in admin.css.
+  for (const sharedSel of ['.admin-checkbox-label', 'label.admin-checkbox-label', '.admin-inline-form']) {
+    assert.ok(
+      stylesRules.some((r) => r.media === 'base' && r.selector === sharedSel),
+      `expected shared base rule ${sharedSel} in public/styles.css`,
+    );
+    assert.ok(
+      !adminBaseSelectors.has(sharedSel),
+      `shared selector ${sharedSel} must not be duplicated as a base rule in public/admin.css`,
+    );
+  }
+
+  // 3. Moved admin responsive rules must live in public/admin.css AFTER their base rules
+  //    and in exact breakpoint order (<= 768px before <= 480px).
+  const expectedMediaAfterBase = [
+    ['.admin-card', '@media (max-width: 768px)', '@media (max-width: 480px)'],
+    ['.admin-card-collapsible > summary', '@media (max-width: 768px)', '@media (max-width: 480px)'],
+    ['.admin-card-collapsible-body', '@media (max-width: 768px)', '@media (max-width: 480px)'],
+    ['.admin-status-bar', '@media (max-width: 768px)', '@media (max-width: 480px)'],
+    ['.admin-status-bar .admin-chip', '@media (max-width: 768px)', '@media (max-width: 480px)'],
+    ['.admin-user-row-summary', '@media (max-width: 768px)', '@media (max-width: 480px)'],
+    ['.admin-card-title', null, '@media (max-width: 480px)'],
+    ['.admin-card-subtitle', null, '@media (max-width: 480px)'],
+    ['.admin-divider', null, '@media (max-width: 480px)'],
+    ['.admin-section-label', null, '@media (max-width: 480px)'],
+    ['.acg-table', '@media (max-width: 768px)', null],
+  ];
+
+  for (const [selector, tabletMedia, phoneMedia] of expectedMediaAfterBase) {
+    const baseOrders = adminRules
+      .filter((r) => r.media === 'base' && r.selector === selector)
+      .map((r) => r.order);
+    assert.ok(baseOrders.length > 0, `expected base rule for ${selector} in public/admin.css`);
+    const lastBase = Math.max(...baseOrders);
+
+    let tabletOrder = null;
+    if (tabletMedia) {
+      const matches = adminRules
+        .filter((r) => r.media === tabletMedia && r.selector === selector)
+        .map((r) => r.order);
+      assert.ok(matches.length > 0, `expected ${tabletMedia} rule for ${selector} in public/admin.css`);
+      tabletOrder = Math.max(...matches);
+      assert.ok(tabletOrder > lastBase, `${selector} ${tabletMedia} must follow its base rule in public/admin.css`);
+    }
+    if (phoneMedia) {
+      const matches = adminRules
+        .filter((r) => r.media === phoneMedia && r.selector === selector)
+        .map((r) => r.order);
+      assert.ok(matches.length > 0, `expected ${phoneMedia} rule for ${selector} in public/admin.css`);
+      const phoneOrder = Math.max(...matches);
+      assert.ok(phoneOrder > lastBase, `${selector} ${phoneMedia} must follow its base rule in public/admin.css`);
+      if (tabletOrder !== null) {
+        assert.ok(phoneOrder > tabletOrder, `${selector} ${phoneMedia} must follow ${tabletMedia} in public/admin.css`);
+      }
+    }
+  }
+});

@@ -738,7 +738,7 @@ test('profile year-review top lists use h2, not h3', async () => {
 
 test('mobile card-view tables keep inline-hidden rows hidden (sources edit row)', async () => {
   const fs = await import('node:fs');
-  const css = fs.readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../public/admin.css', import.meta.url), 'utf8');
   assert.match(
     css,
     /\.sources-table tr\.source-edit-row\[style\*="display:none"\],\s*\.sources-table tr\.source-edit-row\[style\*="display: none"\]\s*\{\s*display:\s*none !important;/,
