@@ -78,8 +78,26 @@ function cachedDetails(book) {
   return null;
 }
 
+const SILENT_LIMIT_RES = {
+  set() { return this; },
+  status() { return this; },
+  type() { return this; },
+  json() { return this; },
+  send() { return this; }
+};
+
 export function allowBookDetails(req, res, book) {
   return Boolean(req.user?.username || cachedDetails(book)) || allowGuestMedia(req, res);
+}
+
+/**
+ * Consume one guest media token for a best-effort secondary detail read (e.g. series hero
+ * annotation, OPDS book annotation) without writing a 429 onto the real response so the
+ * enclosing page or feed can still render cleanly when the guest budget is exhausted.
+ */
+export function tryConsumeGuestDetailsBudget(req, book) {
+  if (req.user?.username || (book && cachedDetails(book))) return true;
+  return allowGuestMedia(req, SILENT_LIMIT_RES);
 }
 
 async function getDetails(book) {
@@ -405,6 +423,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!book) {
         return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
       }
+      if (!allowGuestMedia(req, res)) return;
       let html = '';
       try {
         html = await readFlibustaBookReviewHtml(book, getSourceRoot(book.sourceId));
@@ -501,7 +520,11 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
     try {
       if (guestSamplesOnly(req.user)) return res.json({ items: [] });
       const book = getBookById(req.params.id);
-      if (!book || !bookFlibustaSidecarEffective(book)) {
+      if (!book) {
+        return res.json({ items: [] });
+      }
+      if (!allowGuestMedia(req, res)) return;
+      if (!bookFlibustaSidecarEffective(book)) {
         return res.json({ items: [] });
       }
       const root = getSourceRoot(book.sourceId);
@@ -528,6 +551,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!Number.isFinite(idx)) {
         return res.status(400).end();
       }
+      if (!allowGuestMedia(req, res)) return;
       if (!bookFlibustaSidecarEffective(book)) {
         return res.status(404).end();
       }
@@ -553,6 +577,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!book) {
         return res.status(404).end();
       }
+      if (!allowGuestMedia(req, res)) return;
       const primaryAuthor = book.authorsList?.[0] || splitAuthorValues(book.authors || '')[0] || '';
       if (!primaryAuthor || !bookFlibustaSidecarEffective(book)) {
         return res.status(404).end();
@@ -583,6 +608,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!name) {
         return res.status(400).end();
       }
+      if (!allowGuestMedia(req, res)) return;
       const resolved = resolveAuthorName(name) || resolveAuthorNameLoose(name);
       if (resolved) name = resolved;
       const sourceId = getAuthorFlibustaSourceId(name);

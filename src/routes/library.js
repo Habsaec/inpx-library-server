@@ -103,7 +103,7 @@ import { formatAuthorLabel, localizeGenreLabel, formatLanguageLabel, getGenreGro
 import { clearCardHtmlCache } from '../templates/shared.js';
 import { getUserHomeLayout, setUserHomeLayout, isHomeSectionVisible, orderShelves, homeShelfKey, reorderShelfGroup } from '../home-layout.js';
 
-import { detailsCache, getDetails, getDetailsFull, clearBookDetailsCache, bookFlibustaSidecarEffective, resolveBestCoverDetails, COVER_RESOLVE_MS, registerBookMediaRoutes } from './library/book-media.js';
+import { detailsCache, getDetails, getDetailsFull, clearBookDetailsCache, bookFlibustaSidecarEffective, resolveBestCoverDetails, COVER_RESOLVE_MS, registerBookMediaRoutes, tryConsumeGuestDetailsBudget } from './library/book-media.js';
 import { registerLibraryPersonalRoutes } from './library/personal.js';
 
 // --- Library routes ---
@@ -349,7 +349,7 @@ export function registerLibraryRoutes(app, deps) {
     // the filtered total is counted on the query worker, not on the event loop
     if (isBookField) {
       await warmBrowseTotal({ groupEditions: true, query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser });
-      if ((page - 1) * pageSize >= 2400) {
+      if ((page - 1) * pageSize >= 2400 || query.trim()) {
         await warmBrowsePage({ groupEditions: true, query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser, sort, order, page, pageSize });
       }
     }
@@ -967,7 +967,9 @@ export function registerLibraryRoutes(app, deps) {
       } else if (seriesInfo?.firstBookId) {
         try {
           const firstBook = getBookById(seriesInfo.firstBookId);
-          if (firstBook) seriesAnnotation = await getDetails(firstBook);
+          if (firstBook && tryConsumeGuestDetailsBudget(req, firstBook)) {
+            seriesAnnotation = await getDetails(firstBook);
+          }
         } catch { /* the hero works without it */ }
       }
       // Reading progress is personal, descriptions are shared.

@@ -462,11 +462,7 @@ export function patchFb2TitleInfo(fb2Buffer, bookMeta) {
   }
 }
 
-const DESC_CLOSE_LOWER = '</description>';
-const DESC_CLOSE_UPPER = '</DESCRIPTION>';
 const DESC_CLOSE_RE = /<\/(?:[\w.-]+:)?description\s*>/gi;
-const DESC_CLOSE_LOWER_BUF = Buffer.from(DESC_CLOSE_LOWER, 'ascii');
-const DESC_CLOSE_UPPER_BUF = Buffer.from(DESC_CLOSE_UPPER, 'ascii');
 const BINARY_CLOSE_RE = /<\/binary\s*>/gi;
 const FB2_DESCRIPTION_PREFIX_MAX_BYTES = 256 * 1024;
 const NON_ASCII_COMPAT_ENCODING_RE = /^(?:utf-?16|utf-?32|ucs-?[24]|iso-?2022|ebcdic|ibm)/i;
@@ -477,10 +473,6 @@ const NON_ASCII_COMPAT_ENCODING_RE = /^(?:utf-?16|utf-?32|ucs-?[24]|iso-?2022|eb
  */
 export function sliceFb2Description(xml) {
   const text = String(xml || '');
-  let idx = text.indexOf(DESC_CLOSE_LOWER);
-  if (idx !== -1) return text.slice(0, idx + DESC_CLOSE_LOWER.length);
-  idx = text.indexOf(DESC_CLOSE_UPPER);
-  if (idx !== -1) return text.slice(0, idx + DESC_CLOSE_UPPER.length);
   DESC_CLOSE_RE.lastIndex = 0;
   const match = DESC_CLOSE_RE.exec(text);
   if (match) return text.slice(0, match.index + match[0].length);
@@ -514,24 +506,14 @@ export function decodeFb2DescriptionPrefix(rawBuffer, maxPrefixBytes = FB2_DESCR
   }
 
   const windowBuf = buf.length > maxPrefixBytes ? buf.subarray(0, maxPrefixBytes) : buf;
-  let closeIdx = windowBuf.indexOf(DESC_CLOSE_LOWER_BUF);
-  let closeLen = DESC_CLOSE_LOWER_BUF.length;
-  if (closeIdx === -1) {
-    closeIdx = windowBuf.indexOf(DESC_CLOSE_UPPER_BUF);
-    closeLen = DESC_CLOSE_UPPER_BUF.length;
-  }
-  if (closeIdx === -1) {
-    // latin1 maps 1 byte -> 1 code unit, so regex match indices are exact byte offsets
-    // and never trigger mid-character UTF-8 decoding errors.
-    const latin1 = windowBuf.toString('latin1');
-    DESC_CLOSE_RE.lastIndex = 0;
-    const match = DESC_CLOSE_RE.exec(latin1);
-    if (match) {
-      closeIdx = match.index;
-      closeLen = match[0].length;
-    }
-  }
-  if (closeIdx === -1) return null;
+  // latin1 maps 1 byte -> 1 code unit, so regex match indices are exact byte offsets
+  // and never trigger mid-character UTF-8 decoding errors.
+  const latin1 = windowBuf.toString('latin1');
+  DESC_CLOSE_RE.lastIndex = 0;
+  const match = DESC_CLOSE_RE.exec(latin1);
+  if (!match) return null;
+  const closeIdx = match.index;
+  const closeLen = match[0].length;
 
   // Slice ends immediately after ASCII '>' (0x3E), guaranteeing a clean character boundary
   // with no mid-char UTF-8/multi-byte truncation.
@@ -1277,7 +1259,7 @@ let _stmtGetCachedDetails;
 let _stmtGetStoredAnnotation;
 let _stmtSaveCachedDetails;
 
-function getCachedBookDetails(bookId) {
+export function getCachedBookDetails(bookId) {
   if (!_stmtGetCachedDetails) {
     _stmtGetCachedDetails = db.prepare(`
       SELECT title, annotation, annotation_is_html AS annotationIsHtml,
@@ -1413,17 +1395,19 @@ export async function getBookPublishInfo(book, { allowRead } = {}) {
   if (cached?.metaResolved) return { publishYear: cached.publishYear, isbn: cached.isbn };
   const pending = publishInfoInFlight.get(book.id);
   if (pending) return pending;
-  if (allowRead && !allowRead()) return null;
   if (isCalibreBook(book)) {
+    if (allowRead && !allowRead()) return null;
     const details = await getOrExtractBookDetails(book, { skipCoverAugment: true });
     return details?.metaResolved ? { publishYear: details.publishYear || null, isbn: details.isbn || '' } : empty;
   }
   if (String(book.ext || 'fb2').toLowerCase() !== 'fb2') {
     // EPUB / PDF / CBZ папки: год и ISBN только из OPF / ComicInfo рядом (сохраняются один раз в кэше деталей).
     if (cached || !looseFolderBookPath(book)) return empty;
+    if (allowRead && !allowRead()) return null;
     const details = await getOrExtractBookDetails(book, { skipCoverAugment: true });
     return details?.metaResolved ? { publishYear: details.publishYear || null, isbn: details.isbn || '' } : empty;
   }
+  if (allowRead && !allowRead()) return null;
   const work = (async () => {
     let info = empty;
     try {

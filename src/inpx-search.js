@@ -119,6 +119,11 @@ function invalidateBrowseTotalMemoForUser(username) {
     _browseTotalMemo.delete(key);
     _browseTotalInflight.delete(key);
   }
+  for (const key of [..._ftsSearchMemo.keys()]) {
+    if (!key.includes(quoted)) continue;
+    _ftsSearchMemo.delete(key);
+    _ftsSearchInflight.delete(key);
+  }
   for (const hook of _userCacheInvalidationHooks) {
     try { hook(u); } catch { /* ignore */ }
   }
@@ -127,6 +132,8 @@ function invalidateBrowseTotalMemoForUser(username) {
   function clearRuntimeCaches() {
     clearBrowseTotalMemo();
     _browsePageMemo.clear();
+    _ftsSearchMemo.clear();
+    _ftsSearchInflight.clear();
     _distinctLangsCache = null;
     _distinctFormatsCache = null;
   }
@@ -1630,6 +1637,28 @@ function invalidateBrowseTotalMemoForUser(username) {
       const whereSql = ['books_fts MATCH ?', ...filterParts].join(' AND ');
       const whereParams = [ftsPlan.match, ...filterParams];
 
+      const ftsWarmKey = (!boundedOnlyIds && mode !== 'omit')
+        ? ftsSearchMemoKey({ groupEditions, mode, sort, order, pageSize, offset, whereSql, whereParams, needleKey })
+        : '';
+      const warmedFts = ftsWarmKey ? getFtsSearchMemo(ftsWarmKey) : null;
+      if (warmedFts) {
+        if (warmedFts.total > 0) {
+          let items;
+          if (groupEditions) {
+            const ids = warmedFts.rows.map((r) => r.id);
+            const books = getBooksByIds(ids);
+            items = ids.map((id) => books.get(id)).filter(Boolean);
+          } else {
+            items = finalizeSearchBookPage(warmedFts.rows.map(mapBookListRow), pageSize);
+          }
+          attachSeriesListsToBooks(items);
+          return warmedFts.capped ? { total: warmedFts.total, items, capped: true } : { total: warmedFts.total, items };
+        }
+        if (!BOOKS_FTS_ZERO_MATCH_LIKE_FALLBACK) {
+          return { total: 0, items: [] };
+        }
+      }
+
       // Peek / count without forcing a full MATCH materialization when possible.
       let ftsHit = true;
       let total = 0;
@@ -2529,6 +2558,20 @@ function invalidateBrowseTotalMemoForUser(username) {
   const BROWSE_PAGE_MEMO_TTL_MS = 2 * 60_000;
   const _browsePageMemo = new Map(); // key -> { rows, at }
   const _browsePageInflight = new Map();
+  const _ftsSearchMemo = new Map(); // key -> { total, capped, rows, at }
+  const _ftsSearchInflight = new Map();
+
+  function ftsSearchMemoKey({ groupEditions, mode, sort, order, pageSize, offset, whereSql, whereParams, needleKey }) {
+    return `${getRuntimeQueryCacheGeneration()}|fts|${groupEditions ? 'ed' : 'raw'}|${mode}|${sort}|${order}|${pageSize}|${offset}|${whereSql}|${JSON.stringify(whereParams)}|${needleKey}`;
+  }
+
+  function getFtsSearchMemo(key) {
+    const hit = _ftsSearchMemo.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.at < BROWSE_PAGE_MEMO_TTL_MS) return hit;
+    _ftsSearchMemo.delete(key);
+    return null;
+  }
 
   function takeBrowsePageMemo(key) {
     const hit = _browsePageMemo.get(key);
@@ -2538,17 +2581,133 @@ function invalidateBrowseTotalMemoForUser(username) {
   }
 
   /**
-   * Reads a plain browse page (no text query) on the query worker, so the next `searchCatalog` of that page takes the rows
-   * from the memo instead of reading them on the event loop. Only worth it for slow pages (genre + narrowing filter);
-   * call `warmBrowseTotal` too. Never throws.
+   * Warms broad FTS queries (> FTS_RANK_WINDOW raw FTS hits) on the query worker so full
+   * SQL ranking + edition dedup stay off the main event loop while preserving exact
+   * cross-page ordering and dedup parity with `rankedEditions`. Never throws.
    */
-  async function warmBrowsePage({
-    query = '', genre = '', genreMode = 'or', letter = '', lang = '', langs = null,
+  async function warmBroadFtsSearchPage({
+    query = '', field = 'all', genre = '', genreMode = 'or', lang = '', langs = null,
     format = '', year = 0, minRate = 0, hasSeries = null, hideReadUser = '',
-    sort = 'title', order = '', page = 1, pageSize = 24, groupEditions = false
+    sort = 'title', order = '', page = 1, pageSize = 24, groupEditions = false, totalMode = 'capped'
   } = {}) {
     try {
-      if (String(prepareSearchQueryInput(query) || '').trim()) return;
+      const prepared = prepareSearchQueryInput(query);
+      if (!prepared.trim() || !(pageSize > 0) || !isBooksFtsUsable()) return;
+      const bookFieldMap = {
+        books: 'all', title: 'title', 'book-authors': 'authors',
+        'book-series': 'series', genres: 'genres', keywords: 'keywords'
+      };
+      const resolvedField = bookFieldMap[field] || field;
+      if (!['all', 'title', 'authors', 'series', 'genres', 'keywords'].includes(resolvedField)) return;
+      const parsedQuery = parseSearchOperator(prepared);
+      if (parsedQuery.operator === '~' || parsedQuery.operator === '*') return;
+      if (resolvedField === 'all' && resolveAuthorTitleSplit(prepared)?.authorNames?.length) return;
+      const ftsPlan = buildBooksFtsMatchQuery(resolvedField, prepared);
+      if (ftsPlan?.mode !== 'fts' || !ftsPlan.match) return;
+      // Small result sets (<= 400 raw hits) are already ranked in memory by tryFastFtsBookPage.
+      if (ftsRankWindow(ftsPlan.match).length <= FTS_RANK_WINDOW) return;
+
+      const mode = ['exact', 'capped'].includes(totalMode) ? totalMode : 'capped';
+      const countCap = 10_001;
+      const offset = (Math.max(1, Math.floor(Number(page) || 1)) - 1) * pageSize;
+      const genreFilter = buildGenreFilterSql(genre, genreMode);
+      const extraFilters = buildCatalogExtraFilters({
+        lang,
+        langs: Array.isArray(langs) ? langs : [],
+        format,
+        year,
+        minRate,
+        hasSeries: parseHasSeries(hasSeries),
+        hideReadUser
+      });
+      const filterParts = [];
+      const filterParams = [];
+      appendBookFilterSql(filterParts, filterParams, genreFilter, extraFilters, { alias: 'b' });
+      const whereSql = ['books_fts MATCH ?', ...filterParts].join(' AND ');
+      const whereParams = [ftsPlan.match, ...filterParams];
+      const needleKey = normalizeLookalikeSortKey(createSortKey(parsedQuery.value || prepared));
+      const key = ftsSearchMemoKey({ groupEditions, mode, sort, order, pageSize, offset, whereSql, whereParams, needleKey });
+      if (getFtsSearchMemo(key)) return;
+
+      let job = _ftsSearchInflight.get(key);
+      if (!job) {
+        const totalSql = groupEditions
+          ? `SELECT COUNT(*) AS count FROM (SELECT DISTINCT ${editionKey('b')} FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql}${mode === 'capped' ? ` LIMIT ${countCap}` : ''})`
+          : mode === 'capped'
+            ? `SELECT COUNT(*) AS count FROM (SELECT 1 FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql} LIMIT ${countCap})`
+            : `SELECT COUNT(*) AS count FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql}`;
+
+        const contentTokens = filterSearchContentTokens(String(needleKey || '').split(/\s+/));
+        const boost = buildTitleBoostExpr('b.title_search', needleKey, contentTokens);
+        const listOrder = resolveBookAliasSort(sort, 'b', order);
+        const ranks = `${boost.sql} ASC, bm25(books_fts) ASC`;
+        const ordering = sort === 'series' ? `${listOrder}, ${ranks}` : `${ranks}, ${listOrder}`;
+        const pageSql = groupEditions
+          ? `WITH ranked AS (
+               SELECT b.id, ${editionKey('b')} AS workKey,
+                      ROW_NUMBER() OVER (ORDER BY ${ordering}) AS pos
+               FROM books_fts
+               JOIN active_books b ON b.id = books_fts.id
+               WHERE ${whereSql}
+             ),
+             deduped AS (
+               SELECT id, MIN(pos) AS first_pos
+               FROM ranked
+               GROUP BY workKey
+             )
+             SELECT id FROM deduped ORDER BY first_pos ASC LIMIT ? OFFSET ?`
+          : `SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
+                    b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted, b.date AS bookDate
+             FROM books_fts
+             JOIN active_books b ON b.id = books_fts.id
+             WHERE ${whereSql}
+             ORDER BY ${ordering}
+             LIMIT ? OFFSET ?`;
+        const pageParams = groupEditions
+          ? [...boost.params, ...whereParams, pageSize, offset]
+          : [...whereParams, ...boost.params, pageSize, offset];
+
+        const gen = getRuntimeQueryCacheGeneration();
+        job = (async () => {
+          const totalRow = await queryAsync(totalSql, whereParams, { mode: 'get', lane: 'interactive' });
+          const total = Number(totalRow?.count) || 0;
+          const capped = mode === 'capped' && total >= countCap;
+          let rows = [];
+          if (total > 0) {
+            const fetched = await queryAsync(pageSql, pageParams, { mode: 'all', lane: 'interactive' });
+            if (!Array.isArray(fetched)) return;
+            rows = fetched;
+          }
+          if (getRuntimeQueryCacheGeneration() !== gen || _ftsSearchInflight.get(key) !== job) return;
+          if (_ftsSearchMemo.size >= 32) _ftsSearchMemo.delete(_ftsSearchMemo.keys().next().value);
+          _ftsSearchMemo.set(key, { total, capped, rows, at: Date.now() });
+        })()
+          .catch(() => {})
+          .finally(() => { if (_ftsSearchInflight.get(key) === job) _ftsSearchInflight.delete(key); });
+        _ftsSearchInflight.set(key, job);
+      }
+      await job;
+    } catch { /* the sync path in searchBooks still works */ }
+  }
+
+  /**
+   * Reads a plain browse page (no text query) or a broad FTS search page (> 400 raw FTS hits)
+   * on the query worker, so the next `searchCatalog` of that page takes the rows from the memo
+   * instead of reading/sorting them on the event loop. Never throws.
+   */
+  async function warmBrowsePage({
+    query = '', field = 'all', genre = '', genreMode = 'or', letter = '', lang = '', langs = null,
+    format = '', year = 0, minRate = 0, hasSeries = null, hideReadUser = '',
+    sort = 'title', order = '', page = 1, pageSize = 24, groupEditions = false, totalMode = 'capped'
+  } = {}) {
+    try {
+      if (String(prepareSearchQueryInput(query) || '').trim()) {
+        await warmBroadFtsSearchPage({
+          query, field, genre, genreMode, lang, langs, format, year, minRate,
+          hasSeries, hideReadUser, sort, order, page, pageSize, groupEditions, totalMode
+        });
+        return;
+      }
       const projectionFresh = isActiveBooksProjectionFresh();
       const browseBooksView = projectionFresh ? 'catalog_active_books' : 'active_books';
       const letterNorm = String(letter || '').trim().toLowerCase();

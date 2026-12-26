@@ -6,7 +6,8 @@ import { t, tp, countLabel } from '../i18n.js';
 import { requireOpdsAuth } from '../middleware/auth.js';
 import { formatGenreLabel, getGenreGroups } from '../genre-map.js';
 import { safePage } from '../utils/safe-int.js';
-import { getOrExtractBookDetails } from '../fb2.js';
+import { getCachedBookDetails, getOrExtractBookDetails } from '../fb2.js';
+import { tryConsumeGuestDetailsBudget } from './library/book-media.js';
 import { attachFlibustaAnnotationsFromShards } from '../flibusta-sidecar.js';
 import {
   listGenres, getBookById,
@@ -676,8 +677,15 @@ export function registerOpdsRoutes(app, deps) {
       return res.status(404).type('text/plain').send(t('book.notFound'));
     }
     try {
-      const details = await getOrExtractBookDetails(book, { skipCoverAugment: true });
-      book.annotation = details?.annotation || '';
+      const cached = getCachedBookDetails(book.id);
+      if (cached?.annotationResolved) {
+        book.annotation = cached.annotation || '';
+      } else if (tryConsumeGuestDetailsBudget(req, book)) {
+        const details = await getOrExtractBookDetails(book, { skipCoverAugment: true });
+        book.annotation = details?.annotation || '';
+      } else {
+        book.annotation = cached?.annotation || '';
+      }
     } catch (err) {
       console.warn('[OPDS] book detail annotation extraction failed for uid=%s: %s', book.id, err?.message || err);
     }

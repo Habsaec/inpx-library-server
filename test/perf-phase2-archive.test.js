@@ -414,3 +414,96 @@ test('getBookPublishInfo & decodeFb2DescriptionPrefix handle UTF-8, CP1251, UTF-
     { publishYear: 2024, isbn: '978-5-00-123456-7' }
   );
 });
+
+test('sliceFb2Description and decodeFb2DescriptionPrefix stop at earliest mixed-case or namespaced </Description>', () => {
+  const mixedXml = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook>
+  <Description>
+    <title-info><book-title>True Mixed</book-title></title-info>
+    <publish-info><year>2015</year></publish-info>
+  </Description>
+  <body><section><p>Decoy body</p><publish-info><year>1999</year></publish-info></description></section></body>
+</FictionBook>`;
+  const sliced = sliceFb2Description(mixedXml);
+  assert.equal(sliced.endsWith('</Description>'), true);
+  assert.equal(sliced.includes('Decoy body'), false);
+
+  const prefixed = decodeFb2DescriptionPrefix(Buffer.from(mixedXml, 'utf8'));
+  assert.ok(prefixed && prefixed.endsWith('</Description>'));
+  assert.equal(prefixed.includes('Decoy body'), false);
+  assert.deepEqual(extractPublishInfo(mixedXml), { publishYear: 2015, isbn: '' });
+
+  const nsXml = '<fb:FictionBook><fb:Description><title-info><book-title>NS</book-title></title-info></fb:Description ><body>decoy</description></body></fb:FictionBook>';
+  assert.equal(sliceFb2Description(nsXml).endsWith('</fb:Description >'), true);
+  assert.equal(sliceFb2Description(nsXml).includes('decoy'), false);
+  const nsPrefixed = decodeFb2DescriptionPrefix(Buffer.from(nsXml, 'utf8'));
+  assert.ok(nsPrefixed && nsPrefixed.endsWith('</fb:Description >'));
+  assert.equal(nsPrefixed.includes('decoy'), false);
+});
+
+test('getBookPublishInfo does not invoke allowRead for zero-I/O archive non-FB2 or cached loose non-FB2 books', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-p2-pubinfo-zeroio-'));
+  const source = addSource({ name: 'Perf P2 ZeroIO', type: 'folder', path: dir, fastScan: true });
+  const ids = [
+    `${source.id}:arch-epub`,
+    `${source.id}:cached-loose-pdf`,
+    `${source.id}:cold-loose-fb2`,
+    `${source.id}:cold-loose-epub`
+  ];
+  t.after(() => {
+    for (const id of ids) {
+      db.prepare('DELETE FROM book_details_cache WHERE book_id = ?').run(id);
+      db.prepare('DELETE FROM books WHERE id = ?').run(id);
+    }
+    db.prepare('DELETE FROM sources WHERE id = ?').run(source.id);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  fs.writeFileSync(path.join(dir, 'cached-loose.pdf'), '%PDF-1.4\n%%EOF', 'utf8');
+  fs.writeFileSync(path.join(dir, 'cold-loose.fb2'), '<FictionBook><description><publish-info><year>2020</year></publish-info></description></FictionBook>', 'utf8');
+  fs.writeFileSync(path.join(dir, 'cold-loose.epub'), 'not-a-zip', 'utf8');
+  // Seed a details cache row with meta_version = 0 (unsettled publish-info) for cached loose non-FB2.
+  db.prepare(`
+    INSERT INTO books (
+      id, title, authors, genres, series, series_no, title_sort, author_sort, series_sort, series_index,
+      title_search, authors_search, series_search, genres_search, keywords_search,
+      file_name, archive_name, size, lib_id, deleted, ext, date, lang, keywords, lib_rate, source_id
+    ) VALUES (?, 'Cached PDF', '', '', '', '', 'cached pdf', '', '', 0,
+      'cached pdf', '', '', '', '', 'cached-loose', '', 16, 'cached-pdf', 0, 'pdf', '2025-01-01', 'en', '', 0, ?)
+  `).run(ids[1], source.id);
+  db.prepare(`
+    INSERT INTO book_details_cache (book_id, title, annotation, annotation_is_html, annotation_resolved, meta_version)
+    VALUES (?, 'Cached PDF', 'ann', 0, 1, 0)
+  `).run(ids[1]);
+
+  let allowCalls = 0;
+  const deny = () => { allowCalls += 1; return false; };
+
+  // 1. Archive non-FB2: zero I/O -> returns empty WITHOUT invoking allowRead.
+  assert.deepEqual(
+    await getBookPublishInfo({ id: ids[0], sourceId: source.id, title: 'Arch EPUB', fileName: 'book.epub', ext: 'epub', archiveName: 'pack.zip' }, { allowRead: deny }),
+    { publishYear: null, isbn: '' }
+  );
+  assert.equal(allowCalls, 0, 'archive non-FB2 must not call allowRead');
+
+  // 2. Cached loose non-FB2: zero I/O -> returns empty WITHOUT invoking allowRead.
+  assert.deepEqual(
+    await getBookPublishInfo({ id: ids[1], sourceId: source.id, title: 'Cached PDF', fileName: 'cached-loose', ext: 'pdf', archiveName: '' }, { allowRead: deny }),
+    { publishYear: null, isbn: '' }
+  );
+  assert.equal(allowCalls, 0, 'cached loose non-FB2 must not call allowRead');
+
+  // 3. Cold loose EPUB (would read OPF/disk): invokes allowRead and returns null when denied.
+  assert.equal(
+    await getBookPublishInfo({ id: ids[3], sourceId: source.id, title: 'Cold EPUB', fileName: 'cold-loose', ext: 'epub', archiveName: '' }, { allowRead: deny }),
+    null
+  );
+  assert.equal(allowCalls, 1, 'cold loose non-FB2 must check allowRead before disk I/O');
+
+  // 4. Cold FB2: invokes allowRead and returns null when denied.
+  assert.equal(
+    await getBookPublishInfo({ id: ids[2], sourceId: source.id, title: 'Cold FB2', fileName: 'cold-loose', ext: 'fb2', archiveName: '' }, { allowRead: deny }),
+    null
+  );
+  assert.equal(allowCalls, 2, 'cold FB2 must check allowRead before reading description XML');
+});

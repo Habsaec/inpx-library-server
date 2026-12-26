@@ -12,6 +12,7 @@ import {
 import {
   searchBooks,
   searchCatalog,
+  warmBrowsePage,
   getBooksByFacet,
   getBooksByFacetCoalesced,
   enrichBookRow,
@@ -781,4 +782,94 @@ test('catalog retains preferred EPUB for unicode61 stress marks and Greek final 
     const [book] = catalogBooks({ user: { username: TEST_USER } }, [original], opts);
     assert.equal(book.id, query + 'epub', query);
   }
+});
+
+test('warmBrowsePage warms broad FTS (>= 401 hits) on query-worker with exact cross-page ordering, dedup, and invalidation', async () => {
+  clearCatalogTables();
+  markLibraryDedupProjectionStale();
+  db.transaction(() => {
+    // 220 works × 2 editions = 440 raw FTS matches (> 400 FTS_RANK_WINDOW)
+    for (let w = 0; w < 220; w++) {
+      const title = w === 0 ? 'galaxy' : (w === 1 ? 'galaxy frontier' : `Volume ${String(w).padStart(3, '0')} galaxy quest`);
+      for (const ext of ['fb2', 'epub']) {
+        insertBook({
+          id: `broad-w${String(w).padStart(3, '0')}-${ext}`,
+          title,
+          authors: `Author${String(w % 15).padStart(2, '0')},Name`,
+          series: w % 3 === 0 ? `Series ${String(w % 10).padStart(2, '0')}` : '',
+          seriesNo: w % 3 === 0 ? String((w % 7) + 1) : '',
+          ext,
+          lang: w % 4 === 0 ? 'en' : 'ru',
+          libRate: w % 6,
+          date: `2025-01-${String((w % 28) + 1).padStart(2, '0')}`
+        });
+      }
+    }
+  })();
+  rebuildFts();
+
+  // Compare warmed query-worker pages against cold sync SQL pages across sorts and pages.
+  for (const sort of ['title', 'rating', 'series', 'recent']) {
+    for (const page of [1, 2, 3]) {
+      markLibraryDedupProjectionStale();
+      const opts = {
+        groupEditions: true,
+        query: 'galaxy',
+        field: 'books',
+        sort,
+        order: '',
+        page,
+        pageSize: 24,
+        lang: 'ru'
+      };
+      const syncRef = searchCatalog(opts);
+      assert.equal(syncRef.total, 165, `sync total (${sort} p${page})`);
+
+      markLibraryDedupProjectionStale();
+      await warmBrowsePage({ ...opts, field: 'all' });
+
+      const mainThreadFtsSql = [];
+      const origPrepare = db.prepare;
+      db.prepare = function spyPrepare(sql) {
+        if (/books_fts\s+MATCH/i.test(String(sql))) mainThreadFtsSql.push(String(sql));
+        return origPrepare.call(db, sql);
+      };
+      let warmedRes;
+      try {
+        warmedRes = searchCatalog(opts);
+      } finally {
+        db.prepare = origPrepare;
+      }
+
+      assert.deepEqual(mainThreadFtsSql, [], `warmed broad FTS (${sort} p${page}) must not run books_fts MATCH on main thread`);
+      assert.equal(warmedRes.total, syncRef.total, `warmed total parity (${sort} p${page})`);
+      assert.deepEqual(
+        warmedRes.items.map((b) => b.id),
+        syncRef.items.map((b) => b.id),
+        `warmed ordering & dedup parity (${sort} p${page})`
+      );
+    }
+  }
+
+  // User-scoped hideReadUser invalidation evicts warmed broad FTS entries for that user.
+  markLibraryDedupProjectionStale();
+  const hideOpts = {
+    groupEditions: true,
+    query: 'galaxy',
+    field: 'books',
+    sort: 'title',
+    page: 1,
+    pageSize: 24,
+    hideReadUser: TEST_USER
+  };
+  await warmBrowsePage({ ...hideOpts, field: 'all' });
+  const beforeRead = searchCatalog(hideOpts);
+  assert.equal(beforeRead.total, 220);
+
+  db.prepare('INSERT OR REPLACE INTO read_books (username, book_id) VALUES (?, ?)').run(TEST_USER, 'broad-w000-fb2');
+  db.prepare('INSERT OR REPLACE INTO read_books (username, book_id) VALUES (?, ?)').run(TEST_USER, 'broad-w000-epub');
+  invalidateBrowseTotalMemoForUser(TEST_USER);
+
+  const afterRead = searchCatalog(hideOpts);
+  assert.equal(afterRead.total, 219, 'invalidateBrowseTotalMemoForUser must evict warmed broad FTS memo');
 });

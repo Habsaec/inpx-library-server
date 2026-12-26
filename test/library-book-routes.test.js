@@ -173,10 +173,22 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   assert.equal((await limited.json()).code, 'RATE_LIMITED');
   assert.equal(limited.headers.get('retry-after'), '1');
   reserve(1);
-  for (const path of ['/book/' + id, '/api/books/' + id + '/publish-info', '/api/books/' + id + '/details', '/api/books/' + id + '/cover', '/api/books/' + id + '/cover-thumb']) {
-    const blocked = await fetch(base + path, { headers });
-    assert.equal(blocked.status, 429, path);
-    assert.match(blocked.headers.get('content-type'), path.startsWith('/api/') ? /application\/json/ : /text\/plain/);
+  for (const reqPath of [
+    '/book/' + id,
+    '/api/books/' + id + '/publish-info',
+    '/api/books/' + id + '/details',
+    '/api/books/' + id + '/cover',
+    '/api/books/' + id + '/cover-thumb',
+    '/api/books/' + id + '/review',
+    '/api/books/' + id + '/illustrations',
+    '/api/books/' + id + '/illustration/0',
+    '/api/books/' + id + '/author-photo',
+    '/api/authors/portrait?name=Tester'
+  ]) {
+    const blocked = await fetch(base + reqPath, { headers });
+    assert.equal(blocked.status, 429, reqPath);
+    assert.ok(Number(blocked.headers.get('retry-after')) >= 1, `${reqPath}: Retry-After`);
+    assert.match(blocked.headers.get('content-type'), reqPath.startsWith('/api/') ? /application\/json/ : /text\/plain/);
   }
   const guestDetails = await fetch(base + '/api/books/' + id + '/details');
   const flags = await guestDetails.json();
@@ -306,6 +318,9 @@ test('book-level library routes work against a real FB2 in a folder source', asy
     const body = await res.text();
     assert.equal(res.status, 200, `${page} -> ${res.status} ${body.slice(0, 300)}`);
     assert.doesNotMatch(body, /Cannot read propert|is not a function|SQLITE_/i, `${page}: leaked internals`);
+    if (page === `/book/${id}`) {
+      assert.match(body, /data-fantlab-can-link="1"/);
+    }
   }
 
   // Details parse the real FB2 (annotation)
