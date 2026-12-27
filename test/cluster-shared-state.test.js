@@ -125,6 +125,76 @@ test('multi-worker shared locks enforce mutual exclusion, owner-scoped delete, r
   assert.equal(workerB.has('alice'), false);
 });
 
+test('multi-worker shared locks fail closed on SQLITE_BUSY / DB errors and recover cleanly', (t) => {
+  const memDb = createMemoryDb();
+  t.after(() => memDb.close());
+
+  let failNextOps = false;
+  const busyError = () => {
+    const err = new Error('database is locked');
+    err.code = 'SQLITE_BUSY';
+    return err;
+  };
+  const wrapDb = (realDb) => ({
+    exec(sql) {
+      if (failNextOps) throw busyError();
+      return realDb.exec(sql);
+    },
+    prepare(sql) {
+      const stmt = realDb.prepare(sql);
+      return {
+        get(...args) {
+          if (failNextOps) throw busyError();
+          return stmt.get(...args);
+        },
+        run(...args) {
+          if (failNextOps) throw busyError();
+          return stmt.run(...args);
+        },
+        all(...args) {
+          if (failNextOps) throw busyError();
+          return stmt.all(...args);
+        }
+      };
+    }
+  });
+
+  const sharedDb = wrapDb(memDb);
+  let clock = 10_000;
+  const now = () => clock;
+
+  const workerA = createSharedLockSet('lock:batch-download', {
+    db: sharedDb, mode: 'cluster', workerId: 'worker-a', ttlMs: 5_000, now
+  });
+  const workerB = createSharedLockSet('lock:batch-download', {
+    db: sharedDb, mode: 'cluster', workerId: 'worker-b', ttlMs: 5_000, now
+  });
+
+  // 1. When SQLite is busy, neither worker can acquire the lock (fail-closed)
+  failNextOps = true;
+  assert.equal(workerA.tryAcquire('alice'), false, 'tryAcquire must fail closed on SQLITE_BUSY');
+  assert.equal(acquireSharedLock(workerB, 'alice'), false, 'second worker must also fail closed on SQLITE_BUSY');
+  assert.equal(workerA.has('alice'), true, 'has() must fail closed when SQLite cannot confirm lock is free');
+
+  // 2. After SQLite recovers, localSet was not polluted so lock is free and acquirable
+  failNextOps = false;
+  assert.equal(workerA.has('alice'), false, 'localSet must not be polluted by failed tryAcquire/has');
+  assert.equal(workerA.tryAcquire('alice'), true, 'workerA acquires lock once SQLite recovers');
+
+  // 3. While workerA holds the lock, SQLITE_BUSY on workerB must still fail closed
+  failNextOps = true;
+  assert.equal(workerB.tryAcquire('alice'), false, 'peer worker must not fail open when SQLite is busy');
+  assert.equal(workerB.has('alice'), true, 'peer has() stays fail-closed on SQLITE_BUSY');
+
+  // 4. delete() on SQLITE_BUSY clears localSet safely without throwing; SQLite lease still protects until expiry
+  assert.equal(workerA.delete('alice'), true);
+  failNextOps = false;
+  assert.equal(workerB.tryAcquire('alice'), false, 'unreleased SQLite lease still blocks peer until TTL expiry');
+  clock += 5_001;
+  assert.equal(workerB.tryAcquire('alice'), true, 'peer acquires lock after lease expires');
+  assert.equal(workerB.delete('alice'), true);
+});
+
 test('acquireSharedLock works uniformly with createSharedLockSet, Set, and Map', (t) => {
   const memDb = createMemoryDb();
   t.after(() => memDb.close());

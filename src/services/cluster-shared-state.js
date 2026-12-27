@@ -173,7 +173,9 @@ export function createSharedLockSet(namespace, {
         const stmts = ensureClusterStateStmts(db);
         return Boolean(stmts.hasLive.get(ns, k, now()));
       } catch {
-        return false;
+        // Fail-closed in cluster mode: if SQLite cannot confirm the lock is free,
+        // treat it as held so callers do not proceed concurrently.
+        return true;
       }
     },
     tryAcquire(key, customTtlMs = ttlMs) {
@@ -190,8 +192,9 @@ export function createSharedLockSet(namespace, {
         }
         return false;
       } catch {
-        localSet.add(k);
-        return true;
+        // Fail-closed in cluster mode: never grant a lock when SQLite cannot
+        // atomically record the lease, and do not pollute localSet.
+        return false;
       }
     },
     add(key, customTtlMs = ttlMs) {
