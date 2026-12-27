@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Worker } from 'node:worker_threads';
@@ -7,52 +6,14 @@ import { normalizeLookupEmail } from './utils/email-address.js';
 import { formatGenreLabel, withGenreNameEn } from './genre-map.js';
 import Database from 'better-sqlite3';
 import { config, parseTelegramApiBase } from './config.js';
-import { appendIndexDiaryLine } from './services/file-log.js';
 import { hashPassword } from './auth.js';
 import { runMigrations } from './services/migrations.js';
 import { resolveIndexImportMode } from './index-import-mode.js';
 import { createSortKey } from './text-normalize.js';
 import { IDLE_MS, sessionStatusFromActivityAt } from '../public/position-sync.js';
-import { queryAsync, setQueryWorkerMmapMb } from './services/query-pool.js';
-import { hasActiveRequests } from './services/perf-metrics.js';
-
-/* scrypt is deliberately slow (~25 ms); the secret is fixed per process, so derive once.
-   Uncached, the Telegram token decrypt on every signed-in book page was ~40% of CPU. */
-let _encKey = null;
-let _encKeySecret = null;
-function deriveEncKey() {
-  if (!_encKey || _encKeySecret !== config.sessionSecret) {
-    _encKeySecret = config.sessionSecret;
-    _encKey = crypto.scryptSync(config.sessionSecret, 'smtp-enc-salt', 32);
-  }
-  return _encKey;
-}
-
-export function encryptValue(plaintext) {
-  if (!plaintext) return '';
-  const key = deriveEncKey();
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return iv.toString('hex') + ':' + tag.toString('hex') + ':' + enc.toString('hex');
-}
-
-export function decryptValue(stored) {
-  if (!stored || !stored.includes(':')) return stored;
-  const parts = stored.split(':');
-  if (parts.length !== 3) return stored;
-  try {
-    const [ivHex, tagHex, encHex] = parts;
-    const key = deriveEncKey();
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
-    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-    return decipher.update(Buffer.from(encHex, 'hex'), undefined, 'utf8') + decipher.final('utf8');
-  } catch {
-    console.warn('[WARN] Failed to decrypt a stored value — session secret may have changed. Re-enter the value in admin panel.');
-    return '';
-  }
-}
+import { setQueryWorkerMmapMb } from './services/query-pool.js';
+import { encryptValue, decryptValue } from './db/crypto.js';
+export { encryptValue, decryptValue };
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 
@@ -113,75 +74,6 @@ db.pragma('temp_store = MEMORY');       // temp tables in RAM
 
 // Force WAL checkpoint on startup to clear stale locks from crashed processes
 try { db.pragma('wal_checkpoint(PASSIVE)'); } catch { /* ignore if locked briefly */ }
-
-const WAL_TRUNCATE_MIN_BYTES = 32 * 1024 * 1024;
-
-function walFileSize() {
-  try {
-    return fs.statSync(`${config.dbPath}-wal`).size;
-  } catch {
-    return 0;
-  }
-}
-
-/**
- * Усечь WAL, если он разросся. busy_timeout короткий: не ждать HTTP-читателей
- * минутами (TRUNCATE/RESTART после удаления источника подвешивали все страницы).
- */
-export function tryIdleWalTruncate() {
-  const size = walFileSize();
-  if (size < WAL_TRUNCATE_MIN_BYTES) {
-    return { ok: true, skipped: true, size };
-  }
-  const prevBusy = db.pragma('busy_timeout', { simple: true });
-  try {
-    db.pragma('busy_timeout = 50');
-    const result = db.pragma('wal_checkpoint(TRUNCATE)');
-    const info = result[0] || {};
-    const newSize = walFileSize();
-    if (info.busy === 0) {
-      console.log(`[db] WAL TRUNCATE ${size} → ${newSize} bytes`);
-    }
-    return { ok: info.busy === 0, size, newSize, info };
-  } catch (err) {
-    return { ok: false, size, error: err.message };
-  } finally {
-    db.pragma(`busy_timeout = ${Number(prevBusy) || 30000}`);
-  }
-}
-
-/**
- * Полный checkpoint+TRUNCATE, пока нет HTTP-читателей (старт процесса).
- * После массового DELETE WAL может быть несколько ГБ; PASSIVE файл не ужимает.
- */
-export function compactWalExclusive() {
-  const size = walFileSize();
-  if (size < WAL_TRUNCATE_MIN_BYTES) {
-    return { skipped: true, size };
-  }
-  console.log(`[db] WAL ${(size / 1e9).toFixed(2)} GB — checkpoint TRUNCATE до запуска HTTP…`);
-  const t0 = Date.now();
-  const prevBusy = db.pragma('busy_timeout', { simple: true });
-  db.pragma('mmap_size = 0');
-  db.pragma('busy_timeout = 600000');
-  try {
-    const result = db.pragma('wal_checkpoint(TRUNCATE)');
-    const info = result[0] || {};
-    const newSize = walFileSize();
-    const ms = Date.now() - t0;
-    console.log(`[db] WAL TRUNCATE ${ms}ms busy=${info.busy ?? '?'} ${size} → ${newSize} bytes`);
-    if (info.busy !== 0) {
-      console.warn('[db] WAL TRUNCATE не завершён (busy). Файл может остаться большим.');
-    }
-    return { ok: info.busy === 0, size, newSize, info, ms };
-  } catch (err) {
-    console.warn('[db] WAL TRUNCATE failed:', err.message);
-    return { ok: false, size, error: err.message, ms: Date.now() - t0 };
-  } finally {
-    db.pragma(`busy_timeout = ${Number(prevBusy) || 30000}`);
-    db.pragma(`mmap_size = ${_mmapSize}`);
-  }
-}
 
 /**
  * PRAGMA quick_check reads the whole DB file. On multi‑GB libraries with a cold
@@ -892,369 +784,56 @@ export const {
   recordUserLogin
 } = _usersStore;
 
-/** Триггеры синхронизации fts5 (content='books') с таблицей books. */
-/*
- * Для fts5 с content='books' токены строятся из значений, переданных в INSERT/'delete'.
- * Вставка без колонок (INSERT INTO books_fts(rowid) VALUES (?)) создаёт строку в docsize,
- * но НЕ индексирует текст — MATCH ничего не находит, поиск молча уходит в LIKE по всей таблице.
- */
-const BOOKS_FTS_COLUMNS = 'id, title_search, authors_search, genres_search, series_search, keywords_search';
-const BOOKS_FTS_NEW_VALUES = 'new.id, new.title_search, new.authors_search, new.genres_search, new.series_search, new.keywords_search';
-const BOOKS_FTS_OLD_VALUES = 'old.id, old.title_search, old.authors_search, old.genres_search, old.series_search, old.keywords_search';
+import { createSchemaIndexesStore } from './db/schema-indexes.js';
 
-const BOOKS_FTS_TRIGGERS_SQL = `
-  CREATE TRIGGER books_ai AFTER INSERT ON books BEGIN
-    INSERT INTO books_fts(rowid, ${BOOKS_FTS_COLUMNS}) VALUES (new.rowid, ${BOOKS_FTS_NEW_VALUES});
-  END;
-  CREATE TRIGGER books_ad AFTER DELETE ON books BEGIN
-    INSERT INTO books_fts(books_fts, rowid, ${BOOKS_FTS_COLUMNS}) VALUES('delete', old.rowid, ${BOOKS_FTS_OLD_VALUES});
-  END;
-  CREATE TRIGGER books_au AFTER UPDATE OF ${BOOKS_FTS_COLUMNS} ON books BEGIN
-    INSERT INTO books_fts(books_fts, rowid, ${BOOKS_FTS_COLUMNS}) VALUES('delete', old.rowid, ${BOOKS_FTS_OLD_VALUES});
-    INSERT INTO books_fts(rowid, ${BOOKS_FTS_COLUMNS}) VALUES (new.rowid, ${BOOKS_FTS_NEW_VALUES});
-  END;
-`;
+const _schemaIndexesStore = createSchemaIndexesStore({
+  db,
+  getMmapSize: () => _mmapSize,
+  resetDbPreparedStatements: () => resetDbPreparedStatements(),
+  notifyViewReset: () => notifyViewReset()
+});
 
-export function ensureBooksFtsTriggers() {
-  // Старые БД содержат триггеры без значений колонок — пересоздаём, а не IF NOT EXISTS.
-  dropBooksFtsTriggers();
-  db.exec(BOOKS_FTS_TRIGGERS_SQL);
-}
+export const {
+  tryIdleWalTruncate,
+  compactWalExclusive,
+  beginExclusiveOperation,
+  endExclusiveOperation,
+  getActiveOperation,
+  beginFastSqliteImport,
+  endFastSqliteImport,
+  dropBulkImportIndexes,
+  ensureBulkImportIndexes,
+  ensureBulkImportIndexesAsync,
+  dropBooksTableIndexes,
+  ensureBooksTableIndexes,
+  analyzeBooksIndexesYielding,
+  booksIndexStatsMissing,
+  runIntegrityCheck,
+  ensureSchemaIndexes,
+  analyzeDatabaseYielding
+} = _schemaIndexesStore;
 
-export function dropBooksFtsTriggers() {
-  db.exec('DROP TRIGGER IF EXISTS books_ai');
-  db.exec('DROP TRIGGER IF EXISTS books_au');
-  db.exec('DROP TRIGGER IF EXISTS books_ad');
-}
+import { createFtsMaintenanceStore } from './db/fts-maintenance.js';
 
-let fastSqliteImportDepth = 0;
-let savedSynchronousLevel = null;
-let savedBusyTimeoutMs = null;
+const _ftsMaintenanceStore = createFtsMaintenanceStore({
+  db,
+  getMeta,
+  setMeta
+});
 
-/* ── Exclusive operation lock: prevents simultaneous indexing + deletion ── */
-let _activeOperation = null; // 'indexing' | 'deleting' | null
-
-export function beginExclusiveOperation(opName) {
-  if (_activeOperation && _activeOperation !== opName) {
-    throw new Error(`Cannot start ${opName}: ${_activeOperation} is already in progress`);
-  }
-  _activeOperation = opName;
-}
-
-export function endExclusiveOperation(opName) {
-  if (_activeOperation === opName) {
-    _activeOperation = null;
-  }
-}
-
-export function getActiveOperation() {
-  return _activeOperation;
-}
-
-/**
- * На время массового импорта: synchronous=OFF (быстрее, при сбое питания возможна порча БД).
- * wal_autocheckpoint по умолчанию 0 (SQLITE_WAL_AUTOCHECKPOINT); иначе коммит, переваливший
- * порог, запускает многсекундный PASSIVE checkpoint на main thread. WAL сдерживает
- * периодический checkpoint в worker и post-index maintenance; env задаёт порог при необходимости.
- * busy_timeout увеличиваем: при конкурирующих читателях (HTTP) не ронять писатель коротким 5 с.
- * Вызывать парно с endFastSqliteImport() из finally; допускается вложенность (refcount).
- */
-export function beginFastSqliteImport() {
-  if (fastSqliteImportDepth === 0) {
-    const cur = db.pragma('synchronous', { simple: true });
-    savedSynchronousLevel = typeof cur === 'number' ? cur : 1;
-    db.pragma('synchronous = NORMAL');
-
-    const bt = db.pragma('busy_timeout', { simple: true });
-    savedBusyTimeoutMs = typeof bt === 'number' ? bt : 5000;
-    db.pragma('busy_timeout = 120000');
-  }
-  fastSqliteImportDepth += 1;
-}
-
-export function endFastSqliteImport() {
-  if (fastSqliteImportDepth <= 0) return;
-  fastSqliteImportDepth -= 1;
-  if (fastSqliteImportDepth === 0) {
-    if (savedSynchronousLevel !== null) {
-      db.pragma(`synchronous = ${savedSynchronousLevel}`);
-      savedSynchronousLevel = null;
-    }
-    if (savedBusyTimeoutMs !== null) {
-      db.pragma(`busy_timeout = ${savedBusyTimeoutMs}`);
-      savedBusyTimeoutMs = null;
-    }
-  }
-}
-
-let _savedBulkImportIndexes = [];
-
-/** Удалить все пользовательские индексы на таблицах массового импорта.
- *  Сохраняет CREATE-выражения для ensureBulkImportIndexes().
- *  Автоматические индексы (sql IS NULL) и внутренние FTS-индексы игнорируются.
- */
-export function dropBulkImportIndexes() {
-  _savedBulkImportIndexes = db.prepare(`
-    SELECT name, sql FROM sqlite_master
-    WHERE type = 'index'
-      AND tbl_name IN ('books', 'book_authors', 'book_genres', 'book_series', 'authors', 'series_catalog', 'genres_catalog')
-      AND sql IS NOT NULL
-      AND name NOT LIKE 'sqlite_%'
-  `).all();
-  for (const idx of _savedBulkImportIndexes) {
-    db.exec(`DROP INDEX IF EXISTS ${idx.name}`);
-  }
-}
-
-/** Восстановить индексы, удалённые dropBulkImportIndexes(). */
-export function ensureBulkImportIndexes() {
-  for (const idx of _savedBulkImportIndexes) {
-    if (idx.sql) {
-      db.exec(idx.sql);
-    }
-  }
-  _savedBulkImportIndexes = [];
-}
-
-/**
- * То же, что ensureBulkImportIndexes, но с уступкой event loop и опциональным прогрессом.
- * После FTS UI иначе «замирает» на минуты, пока синхронно создаются индексы на сотнях тысяч строк.
- */
-export async function ensureBulkImportIndexesAsync(options = {}) {
-  const { onProgress } = options;
-  const pending = _savedBulkImportIndexes.slice();
-  _savedBulkImportIndexes = [];
-  const total = pending.length;
-  if (!total) return;
-
-  console.log(`[index] DB: восстановление ${total} индексов после импорта…`);
-  appendIndexDiaryLine(`БД: восстановление ${total} индексов после импорта…`);
-  const t0 = Date.now();
-  let done = 0;
-
-  for (const idx of pending) {
-    if (!idx.sql) {
-      done += 1;
-      continue;
-    }
-    if (typeof onProgress === 'function') {
-      try {
-        onProgress({ done, total, name: idx.name, phase: 'building' });
-      } catch {
-        /* ignore */
-      }
-    }
-    await new Promise((resolve) => setImmediate(resolve));
-    const tIdx = Date.now();
-    db.exec(idx.sql);
-    done += 1;
-    const idxMs = Date.now() - tIdx;
-    if (idxMs > 3000) {
-      console.log(`[index] DB: индекс ${idx.name} — ${(idxMs / 1000).toFixed(1)} с (${done}/${total})`);
-      appendIndexDiaryLine(`БД: индекс ${idx.name} — ${(idxMs / 1000).toFixed(1)} с (${done}/${total})`);
-    }
-    if (typeof onProgress === 'function') {
-      try {
-        onProgress({ done, total, name: idx.name, phase: 'done' });
-      } catch {
-        /* ignore */
-      }
-    }
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-
-  const sec = ((Date.now() - t0) / 1000).toFixed(1);
-  console.log(`[index] DB: индексы восстановлены за ${sec} с`);
-  appendIndexDiaryLine(`БД: индексы восстановлены за ${sec} с`);
-}
-
-let _savedBooksIndexes = [];
-
-/** Удалить пользовательские индексы только на таблице books.
- *  Оставляет junction-индексы (book_authors и т.д.) — они нужны для FK CASCADE.
- */
-export function dropBooksTableIndexes() {
-  _savedBooksIndexes = db.prepare(`
-    SELECT name, sql FROM sqlite_master
-    WHERE type = 'index' AND tbl_name = 'books'
-      AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
-  `).all();
-  for (const idx of _savedBooksIndexes) {
-    db.exec(`DROP INDEX IF EXISTS ${idx.name}`);
-  }
-}
-
-/** Восстановить индексы таблицы books, удалённые dropBooksTableIndexes(). */
-export async function ensureBooksTableIndexes() {
-  for (const idx of _savedBooksIndexes) {
-    if (idx.sql) {
-      db.exec(idx.sql);
-    }
-    await new Promise((r) => setImmediate(r));
-  }
-  _savedBooksIndexes = [];
-  /* DROP INDEX стирает строки sqlite_stat1; без них планировщик берёт индекс deleted=0
-     и сортирует весь каталог в TEMP B-TREE (~800 мс на страницу вместо 1–8 мс). */
-  await analyzeBooksIndexesYielding();
-}
-
-/**
- * ANALYZE по каждому индексу books отдельно (100–300 мс на 600k строк) с уступкой event loop,
- * затем сброс кэшированных prepared statements — иначе они остаются со старыми планами.
- */
-export async function analyzeBooksIndexesYielding() {
-  const names = db.prepare(`
-    SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'books' ORDER BY name
-  `).all().map((r) => r.name);
-  const t0 = Date.now();
-  for (const name of names) {
-    try {
-      db.exec(`ANALYZE ${sqliteQuoteIdent(name)}`);
-    } catch (err) {
-      console.warn(`[analyze] skip ${name}:`, err.message);
-    }
-    await new Promise((r) => setImmediate(r));
-  }
-  resetDbPreparedStatements();
-  for (const cb of _viewResetCallbacks) cb();
-  console.log(`[analyze] books indexes: ${names.length} in ${Date.now() - t0} ms`);
-}
-
-/** Статистика индексов books отсутствует/неполная (например, после DROP INDEX без ANALYZE). */
-export function booksIndexStatsMissing() {
-  const idx = db.prepare(`SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'index' AND tbl_name = 'books'`).get()?.c ?? 0;
-  let stats = 0;
-  try {
-    stats = db.prepare(`SELECT COUNT(*) AS c FROM sqlite_stat1 WHERE tbl = 'books'`).get()?.c ?? 0;
-  } catch {
-    return true;
-  }
-  return stats < idx;
-}
-
-/**
- * Полная пересборка FTS после массового импорта без триггеров.
- * Одна команда VALUES('rebuild') блокирует event loop на минуты при сотнях тысяч книг;
- * поэтому по умолчанию: delete-all + батчи INSERT с уступкой циклу; при сбое — классический rebuild.
- */
-const FTS_REBUILD_PROGRESS_KEY = 'fts_rebuild_last_rowid';
-
-export async function rebuildBooksFtsFromContent(options = {}) {
-  const lock = await withFtsWriteRetry(() => claimFtsRebuild({ indexing: true }));
-  if (!lock) throw new Error('FTS rebuild already running');
-  try {
-    await lock.run(options);
-  } finally {
-    await lock.releaseAsync();
-  }
-}
-
-// The HTTP connection waits only 50 ms for another SQLite writer. Yield between
-// attempts without dropping ownership or restarting a partially built index.
-async function withFtsWriteRetry(write) {
-  for (let attempt = 0; ; attempt++) {
-    try { return write(); } catch (err) {
-      if (!err?.code?.startsWith('SQLITE_BUSY') || attempt >= 8) throw err;
-      await new Promise(resolve => setTimeout(resolve, Math.min(250, 25 * (attempt + 1))));
-    }
-  }
-}
-
-async function rebuildFtsBatches(options = {}) {
-  const { onProgress } = options;
-  try {
-    // Check for saved progress from a previous interrupted rebuild
-    const savedProgress = db.prepare('SELECT value FROM meta WHERE key = ?').get(FTS_REBUILD_PROGRESS_KEY);
-    let lastRowid = savedProgress ? Number(savedProgress.value) : 0;
-    const resuming = lastRowid > 0;
-
-    await new Promise((resolve) => setImmediate(resolve));
-
-    if (!resuming) {
-      // Fresh rebuild — delete all FTS content first
-      appendIndexDiaryLine('FTS: команда delete-all (может занять до нескольких минут на огромной БД)…');
-      console.log('[index] FTS: delete-all…');
-      const tDel0 = Date.now();
-      await withFtsWriteRetry(() => db.exec(`INSERT INTO books_fts(books_fts) VALUES('delete-all')`));
-      console.log(`[index] FTS: delete-all готово за ${((Date.now() - tDel0) / 1000).toFixed(1)} с`);
-      appendIndexDiaryLine(`FTS: delete-all завершён за ${Date.now() - tDel0} ms`);
-    } else {
-      console.log(`[index] FTS: resuming rebuild from rowid ${lastRowid}`);
-      appendIndexDiaryLine(`FTS: resuming rebuild from rowid ${lastRowid}`);
-    }
-
-    const total = db.prepare('SELECT COUNT(*) AS c FROM books').get()?.c ?? 0;
-    // Адаптивный размер батча: меньше для крупных библиотек, чтобы не блокировать HTTP
-    // Каждая строка токенизируется (слабый CPU NAS: ~1000 строк = секунды блокировки) — батчи небольшие.
-    const BATCH = total > 500_000 ? 300 : 500;
-    const sel = db.prepare(`
-      SELECT rowid FROM books
-      WHERE rowid > ? ORDER BY rowid LIMIT ?
-    `);
-    const ins = db.prepare(`
-      INSERT INTO books_fts(rowid, ${BOOKS_FTS_COLUMNS})
-      SELECT rowid, ${BOOKS_FTS_COLUMNS} FROM books WHERE rowid = ?
-    `);
-    let done = resuming ? db.prepare('SELECT COUNT(*) AS c FROM books WHERE rowid <= ?').get(lastRowid)?.c ?? 0 : 0;
-    let batchNum = 0;
-    const saveProgress = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
-    // FTS5 reads its shadow tables before the first write. Reserve the writer
-    // before those reads so another boot worker cannot invalidate our snapshot.
-    const saveBatch = db.transaction((rows, through) => {
-      for (const r of rows) ins.run(r.rowid);
-      saveProgress.run(FTS_REBUILD_PROGRESS_KEY, String(through));
-    });
-    for (;;) {
-      const rows = sel.all(lastRowid, BATCH);
-      if (!rows.length) break;
-      lastRowid = rows[rows.length - 1].rowid;
-      await withFtsWriteRetry(() => saveBatch.immediate(rows, lastRowid));
-      done += rows.length;
-      batchNum += 1;
-      if (typeof onProgress === 'function') {
-        try {
-          onProgress({ done: Math.min(done, total), total });
-        } catch {
-          /* ignore */
-        }
-      }
-      if (batchNum === 1 || batchNum % 20 === 0 || done >= total) {
-        console.log(`[index] FTS: батч ${batchNum}, в индексе ~${done}/${total} строк`);
-      }
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    // Rebuild complete — remove progress marker
-    await withFtsWriteRetry(() => db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY));
-    console.log(`[index] FTS: поэтапная сборка завершена (${done} документов)`);
-  } catch (err) {
-    // Lock contention is not index corruption. Keep the last committed checkpoint.
-    if (err?.code?.startsWith('SQLITE_BUSY')) throw err;
-    console.warn('[index] FTS: поэтапная пересборка не удалась, одна команда rebuild:', err?.message || err);
-    db.exec(`INSERT INTO books_fts(books_fts) VALUES('rebuild')`);
-    // Clean up progress marker after fallback full rebuild
-    try { db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY); } catch {}
-  }
-}
-
-export function runIntegrityCheck() {
-  try {
-    const result = db.pragma('integrity_check(100)');
-    return { ok: result[0]?.integrity_check === 'ok', details: result };
-  } catch (err) {
-    return { ok: false, error: err.message };
-  }
-}
-
-/** Синхронный полный rebuild — только если нужен явный fallback (тесты, скрипты). */
-export function rebuildBooksFtsFromContentSync() {
-  const lock = claimFtsRebuild({ indexing: true });
-  if (!lock) throw new Error('FTS rebuild already running');
-  try { rebuildFtsSync(); } finally { lock.release(); }
-}
-
-function rebuildFtsSync() {
-  db.exec(`INSERT INTO books_fts(books_fts) VALUES('rebuild')`);
-}
+export const {
+  ensureBooksFtsTriggers,
+  dropBooksFtsTriggers,
+  rebuildBooksFtsFromContent,
+  rebuildBooksFtsFromContentSync,
+  isBootFtsRecoveryPending,
+  getBooksFtsStatus,
+  invalidateBooksFtsHealthCache,
+  isBooksFtsUsable,
+  isFtsRebuildActive,
+  claimFtsRebuild,
+  scheduleBootFtsRecoveryIfNeeded
+} = _ftsMaintenanceStore;
 
 function migrateBookSeriesJunction() {
   const cols = db.prepare(`PRAGMA table_info(book_series)`).all();
@@ -1302,167 +881,28 @@ function ensureLibRateColumn() {
   }
 }
 
-const ACTIVE_BOOKS_PROJECTION_VERSION = 'v1';
+import { createActiveProjectionStore } from './db/active-projection.js';
 
-function readActiveBooksFilters() {
-  const read = db.prepare('SELECT value FROM settings WHERE key = ?');
-  const excluded = read.get('excluded_languages')?.value || '';
-  const excludedGenres = read.get('excluded_genres')?.value || '';
-  const showDeleted = read.get('show_deleted_books')?.value === '1';
-  return {
-    excluded,
-    excludedGenres,
-    showDeleted,
-    langs: excluded.split(',').map((s) => s.trim()).filter(Boolean),
-    genres: excludedGenres.split(',').map((s) => s.trim()).filter(Boolean)
-  };
-}
+const _activeProjectionStore = createActiveProjectionStore({
+  db,
+  getMeta,
+  setMeta,
+  getSetting,
+  resetDbPreparedStatements: () => resetDbPreparedStatements(),
+  refreshCatalogBookCounts: () => refreshCatalogBookCounts()
+});
 
-export function getActiveBooksProjectionFingerprint() {
-  const { excluded, excludedGenres, showDeleted } = readActiveBooksFilters();
-  return `${ACTIVE_BOOKS_PROJECTION_VERSION}\n${excluded}\n${excludedGenres}\n${showDeleted ? '1' : '0'}`;
-}
+export const {
+  getActiveBooksProjectionFingerprint,
+  isActiveBooksProjectionFresh,
+  isBackgroundMaintenanceBusy,
+  ensureActiveBooksProjection,
+  scheduleActiveBooksProjection,
+  onViewRebuild,
+  rebuildActiveBooksView
+} = _activeProjectionStore;
 
-export function isActiveBooksProjectionFresh() {
-  try {
-    const dirty = Number(db.prepare('SELECT dirty FROM active_books_projection_state WHERE id = 1').get()?.dirty ?? 1);
-    return dirty === 0
-      && getMeta('active_books_projection_fp') === getActiveBooksProjectionFingerprint();
-  } catch {
-    return false;
-  }
-}
-
-const ACTIVE_BOOKS_PROJECTION_MAX_PASSES = 3;
-const ACTIVE_BOOKS_PROJECTION_WORKER = new URL('./services/active-books-projection-worker.js', import.meta.url);
-let _activeBooksProjectionPromise = null;
-let _activeBooksProjectionTimer = null;
-let _activeBooksProjectionJob = null;
-
-function projectionBackgroundBusy() {
-  if (hasActiveRequests()) return true;
-  if (getMeta('index_active') !== '1') return false;
-  const heartbeat = Date.parse(getMeta('index_heartbeat') || '');
-  const pid = Number(getMeta('index_pid'));
-  if (!pid || !Number.isFinite(heartbeat) || Date.now() - heartbeat > 10 * 60_000) return false;
-  try { process.kill(pid, 0); return true; } catch { return false; }
-}
-
-/** true, пока идёт HTTP-трафик или фоновая перестройка каталога: тяжёлый dbstat сейчас не нужен. */
-export function isBackgroundMaintenanceBusy() {
-  return Boolean(_activeBooksProjectionJob)
-    || projectionBackgroundBusy()
-    || db.prepare('SELECT dirty FROM active_books_projection_state WHERE id = 1').get()?.dirty === 2;
-}
-
-/**
- * Heavy SQL runs only on the worker's connection. Background jobs wait at chunk
- * boundaries while HTTP requests are active; explicit filter changes may run immediately.
- */
-function buildActiveBooksProjectionPass(job) {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(ACTIVE_BOOKS_PROJECTION_WORKER, {
-      workerData: { dbPath: config.dbPath, fingerprint: getActiveBooksProjectionFingerprint(), filters: readActiveBooksFilters() },
-      execArgv: []
-    });
-    let settled = false;
-    let idleTimer;
-    const finish = (error, result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(idleTimer);
-      clearTimeout(timeout);
-      if (error) reject(error);
-      else resolve(result);
-    };
-    const resumeWhenIdle = () => {
-      if (settled) return;
-      if (job.background && projectionBackgroundBusy()) {
-        idleTimer = setTimeout(resumeWhenIdle, 100);
-        idleTimer.unref?.();
-      } else worker.postMessage({ type: 'continue' });
-    };
-    const timeout = setTimeout(() => {
-      worker.terminate().catch(() => {});
-      finish(new Error('active_books projection worker timed out'));
-    }, 10 * 60_000);
-    timeout.unref?.();
-    worker.on('message', (message) => {
-      if (message?.type === 'checkpoint') resumeWhenIdle();
-      else if (message?.type === 'progress') {
-        console.log(`[db] active_books projection start: generation ${message.generation}, dirty ${message.previousDirty} (worker)`);
-        try { job.onProgress?.(message); }
-        catch (error) { worker.terminate().catch(() => {}); finish(error); }
-      }
-      else if (message?.type === 'done') {
-        console.log(`[db] active_books projection pass: ${message.published ? 'published' : message.superseded ? 'superseded' : 'stale, will retry'} in ${message.elapsedMs} ms (worker, max chunk ${message.maxChunkMs} ms)`);
-        finish(null, message);
-      } else if (message?.type === 'error') finish(new Error(message.message));
-    });
-    worker.on('error', (error) => finish(error));
-    worker.on('exit', (code) => finish(new Error(`active_books projection worker exited with code ${code}`)));
-  });
-}
-
-/**
- * Materialize the expensive language/genre visibility predicate for the plain
- * catalog. The global active_books view stays dynamic for write-heavy code and
- * compatibility; catalog browsing uses this projection only while it is fresh.
- * Single-flight, non-blocking: resolves once the projection is fresh (or after a few raced passes).
- */
-export function ensureActiveBooksProjection({ background = false, onProgress } = {}) {
-  if (_activeBooksProjectionPromise) {
-    // A settings request may join a background rebuild. It must not wait for
-    // itself to finish before the worker can resume.
-    if (!background) _activeBooksProjectionJob.background = false;
-    return _activeBooksProjectionPromise;
-  }
-  if (!_activeBooksProjectionPromise && isActiveBooksProjectionFresh()) return Promise.resolve(true);
-  if (!_activeBooksProjectionPromise) {
-    _activeBooksProjectionJob = { background, onProgress };
-    _activeBooksProjectionPromise = (async () => {
-      try {
-        let rebuilt = false;
-        for (let pass = 0; pass < ACTIVE_BOOKS_PROJECTION_MAX_PASSES && !isActiveBooksProjectionFresh(); pass += 1) {
-          const result = await buildActiveBooksProjectionPass(_activeBooksProjectionJob);
-          rebuilt = result.published || rebuilt;
-          if (result.superseded) break; // another process owns the newer build
-        }
-        if (rebuilt) for (const cb of _viewResetCallbacks) cb();
-        return isActiveBooksProjectionFresh();
-      } finally {
-        _activeBooksProjectionPromise = null;
-        _activeBooksProjectionJob = null;
-      }
-    })();
-  }
-  return _activeBooksProjectionPromise;
-}
-
-/** Debounced background rebuild (boot, after indexing, single-book edits); does nothing when already fresh. */
-export function scheduleActiveBooksProjection(delayMs = 15_000) {
-  if (_activeBooksProjectionTimer || isActiveBooksProjectionFresh()) return;
-  _activeBooksProjectionTimer = setTimeout(() => {
-    _activeBooksProjectionTimer = null;
-    if (projectionBackgroundBusy()) { scheduleActiveBooksProjection(1000); return; }
-    ensureActiveBooksProjection({ background: true })
-      .catch((err) => console.warn('[db] active_books projection rebuild failed:', err.message))
-      .finally(() => { if (!isActiveBooksProjectionFresh()) scheduleActiveBooksProjection(); });
-  }, delayMs);
-  _activeBooksProjectionTimer.unref?.();
-}
-
-/** Trigger-only, indexed single-book maintenance. A racing full build is invalidated. */
-function updateProjectedBookSql(id, oldId = id) {
-  return `
-    DELETE FROM active_book_ids WHERE book_id = ${oldId}
-      AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
-    INSERT OR IGNORE INTO active_book_ids(book_id)
-      SELECT id FROM active_books WHERE id = ${id}
-        AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
-    UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty = 2;
-  `;
-}
+const { installActiveBooksProjectionSchema, notifyViewReset } = _activeProjectionStore;
 
 export function initDb() {
   const newLibrary = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").get();
@@ -1922,102 +1362,7 @@ WHERE rp.progress >= 99
     db.exec(`CREATE VIEW active_books AS SELECT b.* FROM books b LEFT JOIN sources s ON s.id = b.source_id WHERE b.deleted = 0 AND (b.source_id IS NULL OR s.enabled = 1)`);
   }
 
-  // The live flag alone cannot distinguish consecutive edits while counts are stale.
-  const invalidateLangCountsSql = `
-    UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1';
-    UPDATE meta SET value = value + 1 WHERE key = 'catalog_lang_revision';
-  `;
-  db.exec(`
-    INSERT OR IGNORE INTO meta(key, value) VALUES('catalog_lang_revision', '0');
-    CREATE TABLE IF NOT EXISTS active_book_ids (
-      book_id TEXT PRIMARY KEY
-    ) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS active_books_projection_state (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      dirty INTEGER NOT NULL DEFAULT 1,
-      generation INTEGER NOT NULL DEFAULT 0
-    );
-    INSERT OR IGNORE INTO active_books_projection_state(id, dirty) VALUES(1, 1);
-    /* Триггеры пересоздаются на каждом старте: в них смысл dirty (0 свежо / 1 устарело / 2 строится). */
-    DROP TRIGGER IF EXISTS active_books_projection_books_insert;
-    DROP TRIGGER IF EXISTS active_books_projection_books_update;
-    DROP TRIGGER IF EXISTS active_books_projection_books_delete;
-    DROP TRIGGER IF EXISTS active_books_projection_sources_change;
-    DROP TRIGGER IF EXISTS active_books_projection_genres_insert;
-    DROP TRIGGER IF EXISTS active_books_projection_genres_delete;
-    DROP TRIGGER IF EXISTS active_books_projection_genres_update;
-    DROP TRIGGER IF EXISTS active_books_projection_genre_name;
-    DROP TRIGGER IF EXISTS active_books_projection_suppressed_insert;
-    DROP TRIGGER IF EXISTS active_books_projection_suppressed_delete;
-    DROP TRIGGER IF EXISTS active_books_projection_suppressed_update;
-    CREATE VIEW IF NOT EXISTS catalog_active_books AS
-      SELECT b.* FROM books b JOIN active_book_ids visible ON visible.book_id = b.id;
-
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_books_insert
-      AFTER INSERT ON books BEGIN
-        ${updateProjectedBookSql('NEW.id')}
-        ${invalidateLangCountsSql}
-      END;
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_books_update
-      AFTER UPDATE OF id, deleted, lang, source_id, rowid ON books
-      WHEN OLD.id IS NOT NEW.id OR OLD.deleted IS NOT NEW.deleted
-        OR OLD.lang IS NOT NEW.lang OR OLD.source_id IS NOT NEW.source_id
-        OR OLD.rowid IS NOT NEW.rowid BEGIN
-        ${updateProjectedBookSql('NEW.id', 'OLD.id')}
-        ${invalidateLangCountsSql}
-      END;
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_books_delete
-      AFTER DELETE ON books BEGIN
-        DELETE FROM active_book_ids WHERE book_id = OLD.id
-          AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty = 2;
-        ${invalidateLangCountsSql}
-      END;
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_sources_change
-      AFTER UPDATE OF enabled ON sources WHEN OLD.enabled IS NOT NEW.enabled BEGIN
-        ${invalidateLangCountsSql}
-        DELETE FROM active_book_ids WHERE book_id IN (SELECT id FROM books WHERE source_id = NEW.id)
-          AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
-        INSERT OR IGNORE INTO active_book_ids(book_id)
-          SELECT id FROM active_books WHERE source_id = NEW.id
-            AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty = 2;
-      END;
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_genres_insert
-      AFTER INSERT ON book_genres BEGIN
-        ${updateProjectedBookSql('NEW.book_id')}
-      END;
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_genres_delete
-      AFTER DELETE ON book_genres BEGIN
-        ${updateProjectedBookSql('OLD.book_id')}
-      END;
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_genres_update
-      AFTER UPDATE OF book_id, genre_id ON book_genres
-      WHEN OLD.book_id IS NOT NEW.book_id OR OLD.genre_id IS NOT NEW.genre_id BEGIN
-        ${updateProjectedBookSql('OLD.book_id')}
-        ${updateProjectedBookSql('NEW.book_id')}
-      END;
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_genre_name
-      AFTER UPDATE OF name ON genres_catalog WHEN OLD.name IS NOT NEW.name BEGIN
-        UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
-      END;
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_suppressed_insert
-      AFTER INSERT ON suppressed_books BEGIN
-        ${updateProjectedBookSql('NEW.book_id')}
-      END;
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_suppressed_delete
-      AFTER DELETE ON suppressed_books BEGIN
-        ${updateProjectedBookSql('OLD.book_id')}
-      END;
-    CREATE TRIGGER IF NOT EXISTS active_books_projection_suppressed_update
-      AFTER UPDATE OF book_id ON suppressed_books WHEN OLD.book_id IS NOT NEW.book_id BEGIN
-        ${updateProjectedBookSql('OLD.book_id')}
-        ${updateProjectedBookSql('NEW.book_id')}
-      END;
-  `);
-  if (!db.pragma('table_info(active_books_projection_state)').some((column) => column.name === 'generation')) {
-    db.exec('ALTER TABLE active_books_projection_state ADD COLUMN generation INTEGER NOT NULL DEFAULT 0');
-  }
+  installActiveBooksProjectionSchema();
   scheduleActiveBooksProjection(2000); // chunked in the background; browse uses the dynamic view until then
 
   db.transaction(() => {
@@ -2185,448 +1530,6 @@ function ensureCatalogNameTokens() {
   scheduleCatalogNameTokenBackfill();
 }
 
-/** @returns {boolean} */
-export function isBootFtsRecoveryPending() {
-  return db.prepare(`SELECT value FROM meta WHERE key = 'books_fts_dirty'`).get()?.value === '1';
-}
-
-const FTS_HEALTH_TTL_MS = 60_000;
-let _ftsHealthCache = { at: 0, status: null };
-let _ftsRebuildScheduled = false;
-let ftsRecoveryRetry = null;
-
-function countBooksFtsDocs() {
-  try {
-    return Number(db.prepare('SELECT COUNT(*) AS c FROM books_fts_docsize').get()?.c) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-/**
- * false — в docsize есть строки, но инвертированный индекс пуст (сборка без значений колонок):
- * MATCH ничего не находит, а счётчик строк выглядит «здоровым».
- */
-function booksFtsHasTokens() {
-  try {
-    return Boolean(db.prepare('SELECT 1 FROM books_fts_idx LIMIT 1').get());
-  } catch {
-    return true;
-  }
-}
-
-/** До этого размера восстановление FTS — один синхронный rebuild; больше — поэтапно, без блокировки HTTP. */
-const FTS_SYNC_REBUILD_MAX_BOOKS = 50_000;
-
-/**
- * FTS health for admin / search hot path.
- * status: ok | dirty | rebuilding | desynced | empty
- * @param {{ force?: boolean, recover?: boolean }} [opts]
- */
-function buildFtsSnapshot(booksCount, ftsDocCount) {
-  const dirty = getMeta('books_fts_dirty') === '1';
-  const rebuildProgress = getMeta(FTS_REBUILD_PROGRESS_KEY);
-  let status = 'ok';
-  if (dirty && rebuildProgress) status = 'rebuilding';
-  else if (dirty) status = 'dirty';
-  else if (booksCount === 0) status = 'empty';
-  else if (ftsDocCount === 0 || ftsDocCount < Math.floor(booksCount * 0.5) || !booksFtsHasTokens()) status = 'desynced';
-  return {
-    status,
-    dirty,
-    booksCount,
-    ftsDocCount,
-    rebuilding: status === 'rebuilding' || Boolean(rebuildProgress)
-  };
-}
-
-/** Above this many book rows the two COUNT(*) of the health check are full scans worth keeping off the event loop. */
-const FTS_HEALTH_ASYNC_MIN_ROWID = 100_000;
-let _ftsHealthRefreshing = false;
-let _ftsHealthAsyncOff = false;
-
-/** Recount on the query worker; an unhealthy result drops the cache so the next caller takes the sync (recovering) path. */
-function refreshFtsHealthAsync() {
-  if (_ftsHealthRefreshing) return;
-  _ftsHealthRefreshing = true;
-  Promise.all([
-    queryAsync('SELECT COUNT(*) AS c FROM books', [], { mode: 'get', lane: 'heavy' }),
-    queryAsync('SELECT COUNT(*) AS c FROM books_fts_docsize', [], { mode: 'get', lane: 'heavy' })
-  ]).then(([books, docs]) => {
-    const snapshot = buildFtsSnapshot(Number(books?.c) || 0, Number(docs?.c) || 0);
-    _ftsHealthCache = snapshot.status === 'ok' || snapshot.status === 'empty'
-      ? { at: Date.now(), status: snapshot }
-      : { at: 0, status: null };
-  }).catch(() => {
-    // no worker: back to the exact check on the main connection
-    _ftsHealthAsyncOff = true;
-    _ftsHealthCache = { at: 0, status: null };
-  }).finally(() => {
-    _ftsHealthRefreshing = false;
-  });
-}
-
-export function getBooksFtsStatus({ force = false, recover = false } = {}) {
-  const now = Date.now();
-  if (_ftsHealthCache.status && _ftsHealthCache.status.dirty !== isBootFtsRecoveryPending()) {
-    invalidateBooksFtsHealthCache();
-  }
-  if (!force && _ftsHealthCache.status && now - _ftsHealthCache.at < FTS_HEALTH_TTL_MS) {
-    return { ..._ftsHealthCache.status };
-  }
-  /* A healthy snapshot that expired is served as is while the counts are redone on the query worker: on a large
-     catalog they are two full scans (9 s on a cold disk at the first request after boot, ~10 ms warm every minute). */
-  if (!force && _ftsHealthCache.status
-    && (_ftsHealthCache.status.status === 'ok' || _ftsHealthCache.status.status === 'empty')
-    && getMeta('books_fts_dirty') !== '1') {
-    refreshFtsHealthAsync();
-    return { ..._ftsHealthCache.status };
-  }
-  /* First call after boot on a large catalog: cheap probes only (both tables have rows, the index has tokens, not
-     dirty) → «ok» with the row-id range as a provisional count; the exact counts follow from the worker. */
-  if (!force && !_ftsHealthAsyncOff && !_ftsHealthCache.status && getMeta('books_fts_dirty') !== '1') {
-    try {
-      const maxRowid = Number(db.prepare('SELECT MAX(rowid) AS m FROM books').get()?.m) || 0;
-      if (maxRowid >= FTS_HEALTH_ASYNC_MIN_ROWID
-        && db.prepare('SELECT 1 FROM books_fts_docsize LIMIT 1').get()
-        && booksFtsHasTokens()) {
-        const maxDoc = Number(db.prepare('SELECT MAX(id) AS m FROM books_fts_docsize').get()?.m) || 0;
-        const provisional = { status: 'ok', dirty: false, booksCount: maxRowid, ftsDocCount: maxDoc, rebuilding: false };
-        _ftsHealthCache = { at: 0, status: provisional };
-        refreshFtsHealthAsync();
-        return { ...provisional };
-      }
-    } catch { /* fall through to the exact check */ }
-  }
-
-  const booksCount = Number(db.prepare('SELECT COUNT(*) AS c FROM books').get()?.c) || 0;
-  const ftsDocCount = countBooksFtsDocs();
-  const snapshot = buildFtsSnapshot(booksCount, ftsDocCount);
-  const { status } = snapshot;
-  _ftsHealthCache = { at: now, status: snapshot };
-
-  if (recover && !_ftsRebuildScheduled) {
-    if (status === 'desynced') {
-      console.warn(
-        `[fts] index desynced (books=${booksCount}, fts_docs=${ftsDocCount}) — marking dirty and scheduling rebuild`
-      );
-      setMeta('books_fts_dirty', '1');
-      import('./services/system-events.js').then((m) => {
-        m.logSystemEvent('warn', 'database', 'FTS index desynced — recovery scheduled', {
-          booksCount,
-          ftsDocCount
-        });
-      }).catch(() => {});
-      invalidateBooksFtsHealthCache();
-      scheduleBootFtsRecoveryIfNeeded();
-      return getBooksFtsStatus({ force: true, recover: false });
-    }
-    if (status === 'dirty') {
-      /* Search hot path: do not wait for next boot — rebuild in background. */
-      scheduleBootFtsRecoveryIfNeeded();
-    }
-  }
-
-  return { ...snapshot };
-}
-
-export function invalidateBooksFtsHealthCache() {
-  _ftsHealthCache = { at: 0, status: null };
-}
-
-/** True when search may use books_fts MATCH (not dirty/desynced/rebuilding). */
-export function isBooksFtsUsable() {
-  if (isBootFtsRecoveryPending()) {
-    if (!isFtsRebuildActive()) scheduleBootFtsRecoveryIfNeeded();
-    return false;
-  }
-  const snap = getBooksFtsStatus({ recover: true });
-  return snap.status === 'ok' || snap.status === 'empty';
-}
-
-// Workers share one progress marker. Hold the SQLite write lock only for the claim.
-const ftsProcess = process.pid + ':' + crypto.randomUUID() + ':';
-
-function livePid(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
-}
-
-export function isFtsRebuildActive() {
-  const owner = getMeta('fts_rebuild_owner');
-  if (!owner) return false;
-  const pid = Number(owner.split(':')[0]);
-  return pid === process.pid ? owner.startsWith(ftsProcess) : livePid(pid);
-}
-
-export function claimFtsRebuild({ recovery = false, indexing = false } = {}) {
-  const ftsOwner = ftsProcess + crypto.randomUUID();
-  const claimed = db.transaction(() => {
-    if (recovery && !isBootFtsRecoveryPending()) return false;
-    if (isFtsRebuildActive()) return false;
-    if (getMeta('index_active') === '1') {
-      const pid = Number(getMeta('index_pid'));
-      const heartbeat = Date.parse(getMeta('index_heartbeat'));
-      const previousRun = pid === process.pid && heartbeat < Date.now() - process.uptime() * 1000 - 1000;
-      if (!(indexing && pid === process.pid) && !previousRun && livePid(pid)) return false;
-    }
-    if (!recovery && !indexing) setMeta('books_fts_dirty', '1');
-    setMeta('fts_rebuild_owner', ftsOwner);
-    return true;
-  }).immediate();
-  if (!claimed) return null;
-  return {
-    run: rebuildFtsBatches,
-    finish: () => withFtsWriteRetry(db.transaction(() => {
-      ensureBooksFtsTriggers();
-      setMeta('books_fts_dirty', '0');
-      db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY);
-    }).immediate),
-    release: () => db.prepare("DELETE FROM meta WHERE key = 'fts_rebuild_owner' AND value = ?").run(ftsOwner),
-    async releaseAsync() {
-      try { await withFtsWriteRetry(this.release); } catch (err) {
-        if (!err?.code?.startsWith('SQLITE_BUSY')) throw err;
-        // A delayed cleanup can only delete this exact claim, never a successor.
-        setTimeout(() => this.releaseAsync().catch(error => console.error('[fts] release:', error.message)), 1000).unref();
-      }
-    }
-  };
-}
-
-function retryFtsRecovery() {
-  if (ftsRecoveryRetry) return;
-  ftsRecoveryRetry = setTimeout(() => {
-    ftsRecoveryRetry = null;
-    scheduleBootFtsRecoveryIfNeeded();
-  }, 5000).unref();
-}
-
-export function scheduleBootFtsRecoveryIfNeeded() {
-  if (_ftsRebuildScheduled || ftsRecoveryRetry || !isBootFtsRecoveryPending()) return;
-  _ftsRebuildScheduled = true;
-  setImmediate(async () => {
-    let lock;
-    try {
-      lock = await withFtsWriteRetry(() => claimFtsRebuild({ recovery: true }));
-      if (!lock) {
-        if (isBootFtsRecoveryPending()) retryFtsRecovery();
-        return;
-      }
-      console.warn('[boot] FTS index marked dirty — rebuilding in background…');
-      import('./services/system-events.js').then((m) => {
-        m.logSystemEvent('info', 'database', 'FTS boot recovery started');
-      }).catch(() => {});
-      const t0 = Date.now();
-      const booksCount = Number(db.prepare('SELECT COUNT(*) AS c FROM books').get()?.c) || 0;
-      if (booksCount > FTS_SYNC_REBUILD_MAX_BOOKS) await lock.run();
-      else await withFtsWriteRetry(rebuildFtsSync);
-      await lock.finish();
-      invalidateBooksFtsHealthCache();
-      const seconds = Math.round((Date.now() - t0) / 1000);
-      console.log(`[boot] FTS index rebuilt in background (${seconds} s)`);
-      import('./services/system-events.js').then((m) => {
-        m.logSystemEvent('info', 'database', 'FTS boot recovery completed', { seconds });
-      }).catch(() => {});
-      import('./search-enhance.js').then((m) => {
-        try { m.warmupSearchFts(); } catch { /* ignore */ }
-      }).catch(() => {});
-    } catch (err) {
-      if (err?.code?.startsWith('SQLITE_BUSY')) retryFtsRecovery();
-      console.error('[boot] FTS background rebuild failed:', err.message);
-      import('./services/system-events.js').then((m) => {
-        m.logSystemEvent('error', 'database', 'FTS boot recovery failed', { error: err.message });
-      }).catch(() => {});
-    } finally {
-      _ftsRebuildScheduled = false;
-      if (lock) await lock.releaseAsync();
-      invalidateBooksFtsHealthCache();
-    }
-  });
-}
-
-/**
- * Создаёт индексы схемы по одному с уступкой event loop — предотвращает
- * многосекундную блокировку HTTP-сервера при старте на большой БД.
- */
-export function ensureSchemaIndexes({ sync = false } = {}) {
-  const indexes = [
-    'CREATE INDEX IF NOT EXISTS idx_book_authors_author_id ON book_authors(author_id)',
-    'CREATE INDEX IF NOT EXISTS idx_book_authors_book_id ON book_authors(book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_book_genres_genre_id ON book_genres(genre_id)',
-    'CREATE INDEX IF NOT EXISTS idx_book_genres_book_id ON book_genres(book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_book_series_series_id ON book_series(series_id)',
-    'CREATE INDEX IF NOT EXISTS idx_book_series_book_id ON book_series(book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_books_title_sort ON books(title_sort)',
-    'CREATE INDEX IF NOT EXISTS idx_books_title_author_sort ON books(title_sort, author_sort) WHERE deleted = 0',
-    'CREATE INDEX IF NOT EXISTS idx_books_author_sort ON books(author_sort)',
-    'CREATE INDEX IF NOT EXISTS idx_books_series_sort_series_index ON books(series_sort, series_index)',
-    'CREATE INDEX IF NOT EXISTS idx_books_imported_at ON books(imported_at DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_books_date_imported_at ON books(date DESC, imported_at DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_books_title_search ON books(title_search)',
-    'CREATE INDEX IF NOT EXISTS idx_books_authors_search ON books(authors_search)',
-    'CREATE INDEX IF NOT EXISTS idx_books_series_search ON books(series_search)',
-    'CREATE INDEX IF NOT EXISTS idx_books_genres_search ON books(genres_search)',
-    'CREATE INDEX IF NOT EXISTS idx_books_keywords_search ON books(keywords_search)',
-    'CREATE INDEX IF NOT EXISTS idx_authors_sort_name ON authors(sort_name)',
-    'CREATE INDEX IF NOT EXISTS idx_authors_search_name ON authors(search_name)',
-    'CREATE INDEX IF NOT EXISTS idx_series_catalog_sort_name ON series_catalog(sort_name)',
-    'CREATE INDEX IF NOT EXISTS idx_series_catalog_search_name ON series_catalog(search_name)',
-    'CREATE INDEX IF NOT EXISTS idx_genres_catalog_sort_name ON genres_catalog(sort_name)',
-    'CREATE INDEX IF NOT EXISTS idx_genres_catalog_search_name ON genres_catalog(search_name)',
-    'CREATE INDEX IF NOT EXISTS idx_reading_history_username_opened ON reading_history(username, last_opened_at DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_system_events_created_at ON system_events(created_at DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_books_source_id ON books(source_id)',
-    'CREATE INDEX IF NOT EXISTS idx_books_lib_id ON books(lib_id) WHERE deleted = 0 AND lib_id IS NOT NULL AND TRIM(lib_id) != \'\'' ,
-    'CREATE INDEX IF NOT EXISTS idx_books_deleted ON books(deleted)',
-    'CREATE INDEX IF NOT EXISTS idx_books_deleted_source ON books(deleted, source_id)',
-    'CREATE INDEX IF NOT EXISTS idx_books_lang ON books(lang)',
-    'CREATE INDEX IF NOT EXISTS idx_books_ext ON books(ext)',
-    "CREATE INDEX IF NOT EXISTS idx_books_lang_norm ON books(COALESCE(NULLIF(lang, ''), 'unknown'))",
-    'CREATE INDEX IF NOT EXISTS idx_books_series_index_title ON books(series_index, title_sort, id DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_bookmarks_username ON bookmarks(username)',
-    'CREATE INDEX IF NOT EXISTS idx_bookmarks_book_id ON bookmarks(book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_bookmarks_username_book_id ON bookmarks(username, book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_reading_history_book_id ON reading_history(book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_reading_history_book_user_open ON reading_history(book_id, username, last_opened_at DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_reading_history_username_book ON reading_history(username, book_id, last_opened_at DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_reader_bookmarks_username ON reader_bookmarks(username)',
-    'CREATE INDEX IF NOT EXISTS idx_shelf_books_book_id ON shelf_books(book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_shelf_books_shelf_id ON shelf_books(shelf_id)',
-    'CREATE INDEX IF NOT EXISTS idx_read_books_username ON read_books(username, book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_favorite_authors_username ON favorite_authors(username)',
-    'CREATE INDEX IF NOT EXISTS idx_favorite_series_username ON favorite_series(username)',
-    'CREATE INDEX IF NOT EXISTS idx_shelves_username ON shelves(username)',
-    'CREATE INDEX IF NOT EXISTS idx_sources_enabled ON sources(enabled)',
-    'CREATE INDEX IF NOT EXISTS idx_dedup_projection_sort_date ON library_dedup_projection(sort_date DESC, book_id DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_dedup_projection_title ON library_dedup_projection(title_sort ASC, book_id DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_dedup_projection_author_title ON library_dedup_projection(author_sort ASC, title_sort ASC, book_id DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_dedup_projection_series ON library_dedup_projection(series_sort ASC, series_index ASC, title_sort ASC, book_id DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_books_deleted_deleted0 ON books(deleted) WHERE deleted = 0',
-    'CREATE INDEX IF NOT EXISTS idx_books_deleted_lang ON books(deleted, lang) WHERE deleted = 0',
-    'CREATE INDEX IF NOT EXISTS idx_books_deleted_ext ON books(deleted, ext) WHERE deleted = 0',
-    'CREATE INDEX IF NOT EXISTS idx_book_details_cache_book_id ON book_details_cache(book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_authors_book_count ON authors(book_count DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_authors_pref_alias_cnt ON authors(alias_book_count DESC, sort_name ASC) WHERE is_preferred = 1 AND alias_book_count > 0',
-    'CREATE INDEX IF NOT EXISTS idx_authors_pref_sort_name ON authors(sort_name ASC) WHERE is_preferred = 1 AND alias_book_count > 0',
-    'CREATE INDEX IF NOT EXISTS idx_series_catalog_book_count ON series_catalog(book_count DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_genres_catalog_book_count ON genres_catalog(book_count DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_book_ratings_book ON book_ratings(book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_book_ratings_user_book ON book_ratings(username, book_id)',
-    // Expression indexes для facet-запросов
-    "CREATE INDEX IF NOT EXISTS idx_books_recent_sort ON books(COALESCE(NULLIF(date, ''), imported_at) DESC, imported_at DESC, id DESC)",
-    // Новинки: MAX/диапазон/сортировка по SUBSTR(date,1,10) — без индекса это три полных скана по ~850 мс
-    'CREATE INDEX IF NOT EXISTS idx_books_date10 ON books(SUBSTR(date, 1, 10))',
-    // Новинки и «Новое у любимых»: MAX/диапазон/сортировка по SUBSTR(created_at,1,19) DESC, id DESC
-    'CREATE INDEX IF NOT EXISTS idx_books_created_at19 ON books(SUBSTR(created_at, 1, 19) DESC, id DESC) WHERE deleted = 0',
-    // show_deleted_books=1 replaces `deleted=0` with `deleted=0 OR NOT EXISTS(suppressed)`, which
-    // cannot use the partial index above; the full ordering index keeps the 200-work home walk
-    // from sorting the whole catalog in a TEMP B-TREE on every boot/5-min warm-up.
-    'CREATE INDEX IF NOT EXISTS idx_books_created_at19_all ON books(SUBSTR(created_at, 1, 19) DESC, id DESC)',
-    // Каталог по названию (сортировка по умолчанию): точное совпадение с ORDER BY resolveSort('title'),
-    // иначе каждая страница листания = сортировка всех книг в TEMP B-TREE
-    'CREATE INDEX IF NOT EXISTS idx_books_title_nocase_id ON books(title_sort ASC, title COLLATE NOCASE ASC, id DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_books_author_title_id ON books(author_sort ASC, title_sort ASC, id DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_books_series_full ON books(series_sort ASC, series_index ASC, title_sort ASC, id DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_books_rating ON books(lib_rate DESC, title_sort ASC, id DESC)',
-    // Критические индексы для facet-запросов
-    'CREATE INDEX IF NOT EXISTS idx_authors_name ON authors(name)',
-    'CREATE INDEX IF NOT EXISTS idx_series_catalog_name ON series_catalog(name)',
-    'CREATE INDEX IF NOT EXISTS idx_genres_catalog_name ON genres_catalog(name)',
-    'CREATE INDEX IF NOT EXISTS idx_flibusta_author_shard_key ON flibusta_author_shard(author_key COLLATE NOCASE)',
-  ];
-
-  let i = 0;
-  let created = 0;
-  const indexCountBefore = () =>
-    db.prepare(`SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'index'`).get()?.c ?? 0;
-  let beforeCount = indexCountBefore();
-
-  const createOne = () => {
-    try {
-      db.exec(indexes[i]);
-      const afterCount = indexCountBefore();
-      if (afterCount > beforeCount) {
-        created += afterCount - beforeCount;
-        beforeCount = afterCount;
-      }
-    } catch (err) {
-      console.warn('[boot] skip index:', err.message);
-    }
-    i += 1;
-  };
-
-  if (sync) {
-    while (i < indexes.length) createOne();
-    return Promise.resolve();
-  }
-
-  // CREATE INDEX IF NOT EXISTS is cheap when present; ANALYZE on a multi‑GB DB is not.
-  // Only ANALYZE when this boot actually added indexes.
-  const finishIndexSetup = (createdCount) => {
-    if (createdCount > 0) {
-      console.log(`[boot] Создано индексов: ${createdCount} — запускаем ANALYZE в фоне…`);
-      return analyzeDatabaseInMaintenanceWorker()
-        .then(() => console.log('[boot] ANALYZE завершён после создания индексов.'))
-        .catch((err) => console.warn('[boot] ANALYZE после индексов не удался:', err.message));
-    } else if (booksIndexStatsMissing()) {
-      console.log('[boot] Нет статистики индексов books — ANALYZE по индексам в фоне…');
-      return analyzeDatabaseInMaintenanceWorker()
-        .catch((err) => console.warn('[boot] ANALYZE индексов books не удался:', err.message));
-    }
-    return Promise.resolve();
-  };
-
-  // CREATE INDEX itself is one blocking statement (13.5 s on a 664k-row books table in the
-  // runtime log): yielding only between statements does not help. Ask the maintenance worker
-  // (own connection) to create the missing indexes; fall back to the inline loop only on error.
-  const runInlineIndexCreation = () => new Promise((resolve) => {
-    i = 0;
-    created = 0;
-    beforeCount = indexCountBefore();
-    const step = () => {
-      if (i >= indexes.length) {
-        resolve(created);
-        return;
-      }
-      createOne();
-      setImmediate(step);
-    };
-    setImmediate(step);
-  });
-  return import('./services/db-maintenance.js')
-    .then(({ runDbMaintenance }) => runDbMaintenance({ type: 'createIndexes', statements: indexes }))
-    .then((result) => {
-      if (result?.errors?.length) {
-        console.warn('[boot] индексы: часть не создана в worker:',
-          result.errors.slice(0, 3).map((item) => item.error).join('; '));
-      }
-      return finishIndexSetup(Number(result?.created) || 0);
-    })
-    .catch((err) => {
-      console.warn('[boot] создание индексов в worker не удалось, выполняем в процессе:', err.message);
-      return runInlineIndexCreation()
-        .then(finishIndexSetup)
-        .catch((fallbackErr) => console.warn('[boot] индексы в процессе не удались:', fallbackErr.message));
-    });
-}
-
-/*
- * ANALYZE после создания индексов на большой БД — это десятки секунд блокировки:
- * analyzeDatabaseYielding уступает цикл только между таблицами, а одна таблица books
- * молотит 20–60 с и держит writer-lock SQLite. Поэтому запускаем тот же ANALYZE в
- * db-maintenance worker (как post-index maintenance), а в процесс возвращаемся только
- * если worker недоступен.
- */
-async function analyzeDatabaseInMaintenanceWorker() {
-  try {
-    const { runDbMaintenance } = await import('./services/db-maintenance.js');
-    await runDbMaintenance('analyze');
-  } catch (err) {
-    console.warn('[boot] ANALYZE в worker не удался, выполняем в процессе:', err.message);
-    await analyzeDatabaseYielding();
-  }
-}
-
 // --- Sources CRUD ---
 import {
   createSourcesStore,
@@ -2728,13 +1631,6 @@ export const {
 /* Settings, DB memory, and distinct catalog facets moved to src/db/settings-meta.js. */
 
 /* ── Prepared statement reset (called after active_books VIEW rebuild) ── */
-const _viewResetCallbacks = [];
-
-/**
- * Register a callback to be called when the active_books VIEW is rebuilt.
- * Used by other modules (e.g. inpx.js) to reset their cached prepared statements.
- */
-export function onViewRebuild(cb) { _viewResetCallbacks.push(cb); }
 
 /**
  * Reset all cached prepared statements in db.js.
@@ -2750,58 +1646,6 @@ export function resetDbPreparedStatements() {
   _userPrefsStatsStore.resetStatements();
   _shelvesStore.resetStatements();
   _maintRatingsStore.resetStatements();
-}
-
-/**
- * Пересоздание VIEW active_books с учётом исключённых языков/жанров и
- * настройки show_deleted_books (INPX DEL=1). Вызывается при изменении фильтров.
- */
-export async function rebuildActiveBooksView() {
-  db.prepare('UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1').run();
-  const excluded = getSetting('excluded_languages');
-  const langs = excluded
-    ? excluded.split(',').map(s => s.trim()).filter(Boolean)
-    : [];
-
-  const excludedGenres = getSetting('excluded_genres');
-  const genres = excludedGenres
-    ? excludedGenres.split(',').map(s => s.trim()).filter(Boolean)
-    : [];
-
-  const showDeleted = getSetting('show_deleted_books') === '1';
-
-  // Populate excluded_filters table with current settings (safe parameterized inserts)
-  db.exec('DELETE FROM excluded_filters');
-  const insertFilter = db.prepare('INSERT OR IGNORE INTO excluded_filters (type, value) VALUES (?, ?)');
-  const populateFilters = db.transaction(() => {
-    for (const lang of langs) insertFilter.run('lang', lang);
-    for (const genre of genres) insertFilter.run('genre', genre);
-  });
-  populateFilters();
-
-  // Build VIEW referencing the config table — no string interpolation in DDL
-  /* Пустой язык не прячем: скан по файлам часто не заполняет lang, и «только RU»
-     иначе выкидывает всю выдачу (автор/серии пропадают при живых счётчиках). */
-  const langFilter = langs.length > 0
-    ? ` AND (b.lang IS NULL OR TRIM(b.lang) = '' OR b.lang NOT IN (SELECT value FROM excluded_filters WHERE type = 'lang'))`
-    : '';
-  const genreFilter = genres.length > 0
-    ? ` AND (NOT EXISTS (SELECT 1 FROM book_genres bg WHERE bg.book_id = b.id) OR EXISTS (SELECT 1 FROM book_genres bg JOIN genres_catalog gc ON gc.id = bg.genre_id WHERE bg.book_id = b.id AND gc.name NOT IN (SELECT value FROM excluded_filters WHERE type = 'genre')))`
-    : '';
-  /* По умолчанию скрываем deleted=1. При show_deleted_books=1 показываем INPX-удалённые,
-     но не soft-delete дубликатов (они в suppressed_books). */
-  const deletedFilter = showDeleted
-    ? ` AND (b.deleted = 0 OR NOT EXISTS (SELECT 1 FROM suppressed_books sp WHERE sp.book_id = b.id))`
-    : ` AND b.deleted = 0`;
-
-  db.exec('DROP VIEW IF EXISTS active_books');
-  db.exec(`CREATE VIEW active_books AS SELECT b.* FROM books b LEFT JOIN sources s ON s.id = b.source_id WHERE (b.source_id IS NULL OR s.enabled = 1)${deletedFilter}${langFilter}${genreFilter}`);
-  resetDbPreparedStatements();
-  for (const cb of _viewResetCallbacks) cb();
-  await ensureActiveBooksProjection();
-  setMeta('authors_alias_counts_ready', '0');
-  await refreshCatalogBookCounts();
-  setMeta('active_books_filter_fp', `v2\n${excluded || ''}\n${excludedGenres || ''}\n${showDeleted ? '1' : '0'}`);
 }
 
 /**
@@ -3283,44 +2127,6 @@ export const {
   promoteUserToAdmin,
   resolveOrProvisionOidcUser
 } = _oidcStore;
-
-function sqliteQuoteIdent(name) {
-  return `"${String(name).replace(/"/g, '""')}"`;
-}
-
-/**
- * ANALYZE по каждой таблице с уступкой event loop между таблицами — меньше «замираний» HTTP на огромной БД,
- * чем один монолитный `ANALYZE` без аргументов.
- */
-export function analyzeDatabaseYielding() {
-  const rows = db
-    .prepare(
-      `
-    SELECT name FROM sqlite_master
-    WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'sqlite_stat%'
-    ORDER BY name
-  `
-    )
-    .all();
-
-  return new Promise((resolve) => {
-    let i = 0;
-    function step() {
-      if (i >= rows.length) {
-        resolve();
-        return;
-      }
-      const name = rows[i++].name;
-      try {
-        db.exec(`ANALYZE ${sqliteQuoteIdent(name)}`);
-      } catch (err) {
-        console.warn(`[analyze] skip ${name}:`, err.message);
-      }
-      setImmediate(step);
-    }
-    setImmediate(step);
-  });
-}
 
 import { createMaintenanceAndRatingsStore, getSuppressedBookSubquery } from './db/maintenance-and-ratings.js';
 export { getSuppressedBookSubquery };
