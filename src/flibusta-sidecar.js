@@ -24,6 +24,7 @@ import { readArchiveEntryBuffer, readFirstMatchingZipEntry, listArchiveFiles } f
 import { decodeJxlInWorker, getJxlWorkerLimit } from './services/jxl-pool.js';
 import { getSharp } from './services/sharp-loader.js';
 import { acquireSharpSlot, releaseSharpSlot } from './services/cover.js';
+import { cacheRegistry, resolveClusterCacheBudget } from './services/cache-registry.js';
 import { parseEnvTimeoutMs } from './utils/async-timeout.js';
 import { statSyncCached, invalidateFsProbe, clearFsProbeCache } from './utils/fs-probe.js';
 import { isSevenZipPath, readSevenZipEntry } from './seven-zip.js';
@@ -31,14 +32,14 @@ import { balanceHtmlFragment, stripFlibustaMediaPlaceholders, unwrapEscapedMarku
 
 const ANNOTATIONS_REL = path.join('etc', 'annotations.7z');
 const AUTHOR_EXTRAS_TTL_MS = 300_000; // 5 минут: портрет/био из sidecar-архивов не меняются часто.
-const AUTHOR_EXTRAS_CACHE_MAX_ENTRIES = Math.max(
-  1,
-  Number.parseInt(String(process.env.FLIBUSTA_AUTHOR_EXTRAS_CACHE_MAX_ENTRIES || ''), 10) || 800
-);
-const AUTHOR_EXTRAS_CACHE_MAX_BYTES = Math.max(
-  1024,
-  Number.parseInt(String(process.env.FLIBUSTA_AUTHOR_EXTRAS_CACHE_MAX_BYTES || ''), 10) || 64 * 1024 * 1024
-);
+const AUTHOR_EXTRAS_CACHE_MAX_ENTRIES = resolveClusterCacheBudget('FLIBUSTA_AUTHOR_EXTRAS_CACHE_MAX_ENTRIES', 800, {
+  envMin: 1,
+  scaledMin: 100
+});
+const AUTHOR_EXTRAS_CACHE_MAX_BYTES = resolveClusterCacheBudget('FLIBUSTA_AUTHOR_EXTRAS_CACHE_MAX_BYTES', 64 * 1024 * 1024, {
+  envMin: 1024,
+  scaledMin: 8 * 1024 * 1024
+});
 
 /**
  * Ограниченный TTL/LRU-кэш результатов по авторам (портреты и биографии).
@@ -98,7 +99,12 @@ const _authorBioCache = createAuthorExtrasCache({
 
 /** Диагностика размеров кэшей портретов/биографий (для тестов и health-отладки). */
 export function getFlibustaAuthorExtrasCacheStats() {
-  return { portrait: _authorPortraitCache.stats(), bio: _authorBioCache.stats() };
+  return {
+    portrait: _authorPortraitCache.stats(),
+    bio: _authorBioCache.stats(),
+    maxEntries: AUTHOR_EXTRAS_CACHE_MAX_ENTRIES,
+    maxBytes: AUTHOR_EXTRAS_CACHE_MAX_BYTES
+  };
 }
 /** Как FLibrary: `GetAdditionalFolder()` + `/reviews` (см. AuthorReviewModel.cpp); у типичной выкладки Флибусты additional = `etc`. */
 const REVIEWS_DIR = path.join('etc', 'reviews');
@@ -106,18 +112,54 @@ const AUTHORS_DIR = path.join('etc', 'authors');
 const AUTHOR_PICTURES_DIR = path.join('etc', 'authors', 'pictures');
 const SIDECAR_COVER_CACHE_TTL_MS = parseEnvTimeoutMs('SIDECAR_COVER_CACHE_TTL_MS', 15 * 60_000);
 const SIDECAR_COVER_NEGATIVE_TTL_MS = parseEnvTimeoutMs('SIDECAR_COVER_NEGATIVE_TTL_MS', 2 * 60_000);
-const SIDECAR_COVER_CACHE_MAX_ENTRIES = Math.max(
-  32,
-  Number.parseInt(String(process.env.SIDECAR_COVER_CACHE_MAX_ENTRIES || ''), 10) || 2000
-);
-const SIDECAR_COVER_CACHE_MAX_BYTES = Math.max(
-  8 * 1024 * 1024,
-  Number.parseInt(String(process.env.SIDECAR_COVER_CACHE_MAX_BYTES || ''), 10) || 256 * 1024 * 1024
-);
+const SIDECAR_COVER_CACHE_MAX_ENTRIES = resolveClusterCacheBudget('SIDECAR_COVER_CACHE_MAX_ENTRIES', 2000, {
+  envMin: 32,
+  scaledMin: 128
+});
+const SIDECAR_COVER_CACHE_MAX_BYTES = resolveClusterCacheBudget('SIDECAR_COVER_CACHE_MAX_BYTES', 256 * 1024 * 1024, {
+  envMin: 8 * 1024 * 1024,
+  scaledMin: 16 * 1024 * 1024
+});
 const sidecarCoverCache = new Map();
 const sidecarCoverNegativeCache = new Map();
 const SIDECAR_COVER_NEGATIVE_MAX = 400;
 let sidecarCoverCacheBytes = 0;
+
+cacheRegistry.register('flibustaAuthorExtras', {
+  tags: ['catalog', 'covers'],
+  clear: () => {
+    _authorPortraitCache.clear();
+    _authorBioCache.clear();
+  },
+  stats: () => {
+    const portrait = _authorPortraitCache.stats();
+    const bio = _authorBioCache.stats();
+    return {
+      entries: portrait.entries + bio.entries,
+      bytes: portrait.bytes + bio.bytes,
+      maxEntries: AUTHOR_EXTRAS_CACHE_MAX_ENTRIES * 2,
+      maxBytes: AUTHOR_EXTRAS_CACHE_MAX_BYTES * 2,
+      portrait,
+      bio
+    };
+  }
+});
+
+cacheRegistry.register('flibustaSidecarCover', {
+  tags: ['catalog', 'covers'],
+  clear: () => {
+    sidecarCoverCache.clear();
+    sidecarCoverNegativeCache.clear();
+    sidecarCoverCacheBytes = 0;
+  },
+  stats: () => ({
+    entries: sidecarCoverCache.size,
+    bytes: sidecarCoverCacheBytes,
+    maxEntries: SIDECAR_COVER_CACHE_MAX_ENTRIES,
+    maxBytes: SIDECAR_COVER_CACHE_MAX_BYTES,
+    negativeEntries: sidecarCoverNegativeCache.size
+  })
+});
 let _coverCacheHits = 0;
 let _coverCacheMisses = 0;
 const require = createRequire(import.meta.url);

@@ -2,6 +2,7 @@ import { formatAuthorLabel, localizeGenreLabel, formatLanguageLabel, parseGenreC
 import { config } from '../../config.js';
 import { bookPagePath, readPagePath, apiBookPath } from '../../utils/book-ref.js';
 import { attachCoverTones } from '../../services/cover-tones.js';
+import { cacheRegistry, resolveClusterCacheBudget } from '../../services/cache-registry.js';
 import { t, tp, getLocale, countLabel, formatLocaleInt, formatLocaleDateShort } from '../../i18n.js';
 import { formatSingleAuthorName } from '../../inpx.js';
 import { getUserDownloadFormat } from '../../db.js';
@@ -20,7 +21,7 @@ export function renderCardCover(book, { readBookIds = null, downloadHtml = '', u
 
 /* ── Card HTML fragment cache (M7) ── */
 const _cardHtmlCache = new Map();
-const CARD_CACHE_MAX = 3000;
+const CARD_CACHE_MAX = resolveClusterCacheBudget('CARD_CACHE_MAX', 3000, { envMin: 1, scaledMin: 300 });
 const CARD_CACHE_TTL = 600_000; // 10 minutes
 
 function _cardCacheKey(book, flags) {
@@ -44,6 +45,12 @@ function setCachedCardHtml(key, html) {
 
 /** Clear all cached card HTML fragments. Call when book metadata is edited. */
 export function clearCardHtmlCache() { _cardHtmlCache.clear(); }
+
+cacheRegistry.register('cardHtmlCache', {
+  tags: ['catalog', 'covers', 'settings'],
+  clear: clearCardHtmlCache,
+  stats: () => ({ entries: _cardHtmlCache.size, maxEntries: CARD_CACHE_MAX })
+});
 
 /** «Убрать» из «Читаю» (/library/continue): дата и счётчик открытий нужны для «Отменить». */
 function renderReadingRemoveButton(book, className) {

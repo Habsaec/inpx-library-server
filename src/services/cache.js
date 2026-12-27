@@ -2,6 +2,7 @@
  * In-memory page data cache with TTL and LRU-like eviction.
  */
 import { PAGE_CACHE_MAX, PAGE_CACHE_TTL_MS } from '../constants.js';
+import { cacheRegistry } from './cache-registry.js';
 import { invalidateRecommendationsCache } from './recommendations.js';
 import { invalidateFollowingBadge, invalidateBrowseTotalMemoForUser } from '../inpx.js';
 import { invalidateRecentTotalsForUser } from '../inpx-library-views.js';
@@ -204,3 +205,10 @@ export function invalidateUserPageCaches(username) {
   invalidateRecommendationsCache(username);
   invalidateFollowingBadge(username);
 }
+
+cacheRegistry.register('pageDataCache', {
+  tags: ['catalog', 'covers', 'settings', 'user'],
+  clear: clearPageDataCache,
+  invalidateUser: invalidateUserPageCaches,
+  stats: () => ({ entries: pageDataCache.size, maxEntries: PAGE_CACHE_MAX })
+});

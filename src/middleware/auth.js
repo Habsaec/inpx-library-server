@@ -9,6 +9,7 @@ import { onMetaChange } from '../db/settings-meta.js';
 import { onUserMutation } from '../db/users.js';
 import { verifyPassword } from '../auth.js';
 import { parseSession, csrfTokenForSession, verifyCsrfToken } from '../services/session.js';
+import { cacheRegistry } from '../services/cache-registry.js';
 import { trackUser } from '../services/online-tracker.js';
 import { isRateLimited, registerFailedLogin } from '../services/rate-limiter.js';
 import { logSystemEvent } from '../services/system-events.js';
@@ -260,6 +261,27 @@ export function clearSessionUserCache() {
   sessionUserCache.clear();
   deviceBearerCache.clear();
 }
+
+cacheRegistry.register('sessionUserCache', {
+  tags: ['auth'],
+  clear: () => sessionUserCache.clear(),
+  invalidateUser: (username) => {
+    const key = String(username || '').trim();
+    if (key) sessionUserCache.delete(key);
+  },
+  stats: () => ({
+    entries: sessionUserCache.size,
+    maxEntries: SESSION_USER_CACHE_MAX,
+    ttlMs: SESSION_USER_CACHE_TTL_MS
+  })
+});
+
+cacheRegistry.register('deviceBearerCache', {
+  tags: ['auth'],
+  clear: clearDeviceBearerCache,
+  invalidateUser: invalidateDeviceBearerCacheForUser,
+  stats: getDeviceBearerCacheStats
+});
 
 export function invalidateDeviceMetaKey(key) {
   if (key.startsWith('device_token_hash:')) {

@@ -46,8 +46,23 @@ if (numWorkers > 1 && cluster.isPrimary) {
     cluster.setupPrimary({ windowsHide: true });
   }
   let leaderWorker = null;
+  const CLUSTER_BROADCAST_IPC_TYPES = new Set([
+    'appearance-changed',
+    'catalog-indexed',
+    'settings-changed',
+    'portable-restore',
+    'cover-tools-installed',
+    'cover-cache-invalidated',
+    'user-read-changed',
+    'auth-invalidated',
+    'cache-invalidate'
+  ]);
   const forkClusterWorker = (isLeader) => {
-    const worker = cluster.fork({ ...process.env, INPX_CLUSTER_LEADER: isLeader ? '1' : '0' });
+    const worker = cluster.fork({
+      ...process.env,
+      INPX_CLUSTER_LEADER: isLeader ? '1' : '0',
+      INPX_CLUSTER_WORKERS: String(numWorkers)
+    });
     if (isLeader) leaderWorker = worker;
     return worker;
   };
@@ -91,16 +106,7 @@ if (numWorkers > 1 && cluster.isPrimary) {
     } else if (msg?.type === 'collections-rematch') {
       const w1 = leaderWorker && leaderWorker.isConnected() ? leaderWorker : null;
       if (w1 && w1.id !== worker.id) w1.send({ type: 'collections-rematch', immediate: Boolean(msg.immediate) }, () => {});
-    } else if (
-      msg?.type === 'appearance-changed'
-      || msg?.type === 'catalog-indexed'
-      || msg?.type === 'settings-changed'
-      || msg?.type === 'portable-restore'
-      || msg?.type === 'cover-tools-installed'
-      || msg?.type === 'cover-cache-invalidated'
-      || msg?.type === 'user-read-changed'
-      || msg?.type === 'auth-invalidated'
-    ) {
+    } else if (CLUSTER_BROADCAST_IPC_TYPES.has(msg?.type)) {
       for (const other of Object.values(cluster.workers || {})) {
         if (other.id !== worker.id && other.isConnected()) other.send(msg, () => {});
       }

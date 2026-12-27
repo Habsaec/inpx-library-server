@@ -13,7 +13,7 @@ import {
 import { reloadRuntimeSettingsFromDb } from './services/runtime-settings.js';
 import { isServerBusyError } from './services/heavy-task-limiter.js';
 import { isBookFileMissingError } from './fb2.js';
-import { STATIC_ASSET_VERSION, clearCardHtmlCache } from './templates/shared.js';
+import { STATIC_ASSET_VERSION } from './templates/shared.js';
 import { getClientI18nScript } from './i18n.js';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -25,7 +25,7 @@ import { runWithLocale, t, setDefaultLocale } from './i18n.js';
 import { ApiErrorCode, apiFail } from './api-errors.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerBrowseApiRoutes } from './routes/browse-api.js';
-import { attachCoverTonesToBody, clearCoverToneMemoryState } from './services/cover-tones.js';
+import { attachCoverTonesToBody } from './services/cover-tones.js';
 import { registerProfileApiRoutes } from './routes/profile-api.js';
 import { registerOpdsRoutes } from './routes/opds.js';
 import { registerOpdsV2Routes } from './routes/opds-v2.js';
@@ -49,10 +49,10 @@ import { setFb2WebpMode } from './fb2-webp-images.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerLiveLogsRoutes } from './routes/live-logs.js';
 import { registerLibraryRoutes, detailsCache, getDetailsFull, bookFlibustaSidecarEffective } from './routes/library.js';
-import { clearCoverThumbMemoryCache, resetCoverThumbDiskDirState } from './services/cover.js';
 import { registerLiteRoutes } from './routes/lite.js';
 // --- Extracted modules ---
 import { securityHeaders } from './middleware/security-headers.js';
+import { registerExtendedTimeouts } from './middleware/extended-timeout.js';
 import { browseLimiter } from './middleware/rate-limiter-browse.js';
 import { bookRefUrlRewrite } from './middleware/book-ref-rewrite.js';
 import { sendClientRequestError } from './middleware/request-errors.js';
@@ -60,7 +60,7 @@ import { drainAsyncStdout } from './utils/async-stdout.js';
 import { drainAsyncLogs } from './utils/async-log-append.js';
 import {
   attachSessionUser, csrfGuard,
-  requireAdminWeb, clearSessionUserCache, invalidateSessionUserCache, invalidateDeviceMetaKey
+  requireAdminWeb, invalidateSessionUserCache, invalidateDeviceMetaKey
 } from './middleware/auth.js';
 
 import {
@@ -70,6 +70,7 @@ import {
 import { getOnlineUserCount, pruneOfflineUsers } from './services/online-tracker.js';
 import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests } from './services/perf-metrics.js';
 import { getCachedPageData, clearPageDataCache, invalidateUserPageCaches } from './services/cache.js';
+import { cacheRegistry } from './services/cache-registry.js';
 import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset, bundledAssetUrl } from './services/ui-customization.js';
 import { versionManifestIcons } from './services/pwa-manifest.js';
 import { logSystemEvent } from './services/system-events.js';
@@ -218,6 +219,10 @@ app.use(express.static(config.publicDir, {
     }
   }
 }));
+
+// Route-level extended timeouts for long-running streaming/download/batch/OPDS routes.
+// Mounted before security/parsers/auth and route registration so Express runs them before handlers.
+registerExtendedTimeouts(app);
 
 app.use(securityHeaders);
 const serverStartedAt = new Date();
@@ -845,22 +850,12 @@ function invalidateIndexedCatalog() {
   markLibraryDedupProjectionStale();
   invalidateReadCache();
   clearWarmSearchBooksPages();
-  clearPageDataCache();
-  clearCardHtmlCache();
-  clearCoverThumbMemoryCache();
-  clearCoverToneMemoryState();
-  resetCoverThumbDiskDirState();
   clearKosyncXmlCache();
-  detailsCache.clear();
+  cacheRegistry.invalidateByTag('catalog');
 }
 
 function invalidateCoverDependentCaches() {
-  detailsCache.clear();
-  clearPageDataCache();
-  clearCardHtmlCache();
-  clearCoverThumbMemoryCache();
-  clearCoverToneMemoryState();
-  resetCoverThumbDiskDirState();
+  cacheRegistry.invalidateByTag('covers');
 }
 
 function broadcastWorkerMessage(type) {
@@ -910,6 +905,14 @@ if (cluster.isWorker) {
       scheduleCollectionsMatch({ immediate: Boolean(message.immediate) });
       return;
     }
+    if (message?.type === 'cache-invalidate') {
+      if (message.username) {
+        cacheRegistry.invalidateUser(message.username, { tags: message.tags });
+      } else if (message.tags) {
+        cacheRegistry.invalidateByTags(message.tags);
+      }
+      return;
+    }
     if (message?.type === 'cover-tools-installed' || message?.type === 'cover-cache-invalidated') {
       return invalidateCoverDependentCaches();
     }
@@ -925,10 +928,7 @@ if (cluster.isWorker) {
       clearArchiveReadCaches();
       clearWarmSearchBooksPages();
       restartScanScheduler();
-      clearPageDataCache();
-      clearCardHtmlCache();
-      clearCoverThumbMemoryCache();
-      resetCoverThumbDiskDirState();
+      cacheRegistry.invalidateByTag('settings');
       return;
     }
     if (message?.type === 'portable-restore') {
@@ -940,7 +940,7 @@ if (cluster.isWorker) {
       setAllowAnonymousDownload(getSetting('allow_anonymous_download') === '1');
       setDefaultLocale(getSetting('default_locale'));
       invalidateUiCustomizationCache();
-      clearSessionUserCache();
+      cacheRegistry.invalidateByTag('auth');
       invalidateReadCache();
       invalidateAllRecommendations();
       invalidateIndexedCatalog();
@@ -1144,19 +1144,6 @@ async function bootstrap() {
   if (typeof httpServer.maxRequestsPerSocket !== 'undefined') {
     httpServer.maxRequestsPerSocket = 200;
   }
-
-  // --- Route-level extended timeouts for streaming/download routes ---
-  function extendedTimeout(ms) {
-    return (req, res, next) => {
-      req.setTimeout(ms);
-      res.setTimeout(ms);
-      next();
-    };
-  }
-  app.use('/api/book/download', extendedTimeout(300_000));  // 5 min for downloads
-  app.use('/download', extendedTimeout(300_000));
-  app.use('/api/batch', extendedTimeout(300_000));
-  app.use('/opds', extendedTimeout(120_000));  // 2 min for OPDS
 
   setTimeout(async () => {
     /* New schema indexes/ANALYZE run in the worker with a write lock; startup writers

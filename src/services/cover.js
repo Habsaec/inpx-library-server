@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import { getSetting } from '../db.js';
 import { getSharp } from './sharp-loader.js';
 import { deleteCoverTones } from './cover-tones.js';
+import { cacheRegistry, resolveClusterCacheBudget } from './cache-registry.js';
 
 // --- Sharp concurrency limiter ---
 
@@ -66,14 +67,14 @@ export function getCoverQuality() {
 const COVER_THUMB_CACHE_TTL_MS = 30 * 60_000;
 const COVER_THUMB_DISK_TTL_MS = config.coverThumbDiskTtlDays * 24 * 60 * 60_000;
 const COVER_THUMB_DISK_DIR = path.join(config.dataDir, 'cover-thumb-cache');
-const COVER_THUMB_CACHE_MAX_ENTRIES = Math.max(
-  1,
-  Number.parseInt(String(process.env.COVER_THUMB_CACHE_MAX_ENTRIES || ''), 10) || 4000
-);
-const COVER_THUMB_CACHE_MAX_BYTES = Math.max(
-  1024,
-  Number.parseInt(String(process.env.COVER_THUMB_CACHE_MAX_BYTES || ''), 10) || 64 * 1024 * 1024
-);
+const COVER_THUMB_CACHE_MAX_ENTRIES = resolveClusterCacheBudget('COVER_THUMB_CACHE_MAX_ENTRIES', 4000, {
+  envMin: 1,
+  scaledMin: 256
+});
+const COVER_THUMB_CACHE_MAX_BYTES = resolveClusterCacheBudget('COVER_THUMB_CACHE_MAX_BYTES', 64 * 1024 * 1024, {
+  envMin: 1024,
+  scaledMin: 8 * 1024 * 1024
+});
 const coverThumbCache = new Map();
 let coverThumbCacheBytes = 0;
 let coverThumbDiskReady = false;
@@ -550,3 +551,12 @@ export function resetCoverThumbDiskDirState() {
   _createdThumbDirs.clear();
   coverThumbDiskReady = false;
 }
+
+cacheRegistry.register('coverThumbCache', {
+  tags: ['catalog', 'covers', 'settings'],
+  clear: () => {
+    clearCoverThumbMemoryCache();
+    resetCoverThumbDiskDirState();
+  },
+  stats: getCoverThumbMemoryCacheStats
+});

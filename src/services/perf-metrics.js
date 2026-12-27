@@ -1,6 +1,7 @@
 /**
  * Lightweight in-memory runtime performance metrics.
  */
+import { cacheRegistry } from './cache-registry.js';
 
 const ROUTE_SAMPLE_LIMIT = 120;
 const MAX_ROUTES = 220;
@@ -134,6 +135,7 @@ export function getPerfSnapshot() {
     routeCount: routeStats.size,
     lastEventLoopLagMs,
     eventLoopLagP95Ms: quantile(eventLoopLagSamples, 0.95),
-    hottestRoutes: routes.slice(0, 15)
+    hottestRoutes: routes.slice(0, 15),
+    caches: cacheRegistry.getStats()
   };
 }

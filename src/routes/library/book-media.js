@@ -30,6 +30,7 @@ import { t } from '../../i18n.js';
 import { ApiErrorCode, apiFail } from '../../api-errors.js';
 import { requireReaderAccess, requireBrowseAuth, requireBrowseOrOpds } from '../../middleware/auth.js';
 import { invalidateUserPageCaches } from '../../services/cache.js';
+import { cacheRegistry } from '../../services/cache-registry.js';
 import { apiBookPath, bookPagePath } from '../../utils/book-ref.js';
 import { DETAILS_CACHE_MAX } from '../../constants.js';
 import { getBookById, getBooksByIds, getBookDuplicateCandidates, getAuthorFlibustaSourceId, getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook, normalizeBookId, recordReadingHistory, resolveAuthorName, splitAuthorValues } from '../../inpx.js';
@@ -53,6 +54,12 @@ setCoverToneSource({
 });
 
 const detailsCache = new Map();
+
+cacheRegistry.register('detailsCache', {
+  tags: ['catalog', 'covers'],
+  clear: () => detailsCache.clear(),
+  stats: () => ({ entries: detailsCache.size, maxEntries: DETAILS_CACHE_MAX })
+});
 
 /** /api/books/:id/content for files that are not FB2 / EPUB. */
 const CONTENT_MIME_BY_EXT = {

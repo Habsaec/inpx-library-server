@@ -3,6 +3,8 @@
  * Extracted to avoid magic values and duplication.
  */
 
+import { resolveClusterCacheBudget } from './services/cache-registry.js';
+
 /**
  * Dummy scrypt hash for timing-safe comparison when user is not found.
  * Format: scrypt$<salt 32 hex = 16 bytes>$<derived key 128 hex = 64 bytes>
@@ -13,8 +15,8 @@ export const DUMMY_PASSWORD_HASH =
   'scrypt$' + '0'.repeat(32) + '$' + '0'.repeat(128);
 
 // --- Caching ---
-export const DETAILS_CACHE_MAX = 1000;
-export const PAGE_CACHE_MAX = 600;
+export const DETAILS_CACHE_MAX = resolveClusterCacheBudget('DETAILS_CACHE_MAX', 1000, { envMin: 1, scaledMin: 128 });
+export const PAGE_CACHE_MAX = resolveClusterCacheBudget('PAGE_CACHE_MAX', 600, { envMin: 1, scaledMin: 100 });
 export const PAGE_CACHE_TTL_MS = 1000 * 60 * 15;       // 5 min → 15 min: увеличить время кэширования
 export const STATS_CACHE_TTL_MS = 1000 * 60 * 10;      // 10 min
 export const HOME_SECTIONS_CACHE_TTL_MS = 1000 * 60 * 30; // 30 min

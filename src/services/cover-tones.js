@@ -13,6 +13,7 @@
  */
 import { db } from '../db.js';
 import { getSharp } from './sharp-loader.js';
+import { cacheRegistry } from './cache-registry.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS cover_tones (
@@ -193,6 +194,12 @@ export function clearCoverToneMemoryState() {
   _missing.clear();
   _queue.clear();
 }
+
+cacheRegistry.register('coverTones', {
+  tags: ['catalog', 'covers'],
+  clear: clearCoverToneMemoryState,
+  stats: () => ({ entries: _known.size + _missing.size, known: _known.size, missing: _missing.size })
+});
 
 const hex2 = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
 
