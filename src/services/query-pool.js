@@ -17,6 +17,11 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 const TWO_LANE_MIN_RAM_BYTES = 4 * 1024 ** 3; // 4 GiB
 const MAX_WORKER_MMAP_MB = 512;
 
+export const QUERY_LANES = Object.freeze({
+  INTERACTIVE: 'interactive',
+  HEAVY: 'heavy'
+});
+
 const HEAVY_SQL_RE = /\bWITH\s+pairs\s+AS\s+MATERIALIZED\b|\b(?:FROM|JOIN)\s+book_genres\b[\s\S]*\bGROUP\s+BY\b|\bCOUNT\s*\(\s*\*\s*\)\s+AS\s+c\s+FROM\s+books(?:_fts_docsize)?\b|\b(?:FROM|JOIN)\s+active_books\b[\s\S]*\b(?:GROUP\s+BY|JOIN\s+book_(?:authors|series|genres))\b/i;
 
 const workers = new Map(); // laneKey ('interactive' | 'heavy') -> Worker
@@ -24,6 +29,7 @@ let seq = 0;
 const pending = new Map();
 let disabled = false;
 let _configuredMmapMb = null;
+const dispatchedByLane = { interactive: 0, heavy: 0 };
 
 /** Forward admin `db_mmap_mb` updates (takes effect on next worker start on >= 4 GiB hosts). */
 export function setQueryWorkerMmapMb(mmapMb) {
@@ -64,7 +70,8 @@ export function getQueryPoolStats() {
   return {
     ...resolveQueryPoolConfig(),
     activeLanes: [...workers.keys()],
-    pendingCount: pending.size
+    pendingCount: pending.size,
+    dispatchedByLane: { ...dispatchedByLane }
   };
 }
 
@@ -155,6 +162,7 @@ export function queryAsync(sql, params = [], { mode = 'all', timeoutMs = DEFAULT
       }
     }, timeoutMs);
     pending.set(id, { resolve, reject, timer, worker: w });
+    dispatchedByLane[requestedLane] += 1;
     try {
       w.postMessage({ id, sql, params, mode });
     } catch (error) {
@@ -170,6 +178,8 @@ export function queryAsync(sql, params = [], { mode = 'all', timeoutMs = DEFAULT
 
 export function stopQueryWorker() {
   disabled = false;
+  dispatchedByLane.interactive = 0;
+  dispatchedByLane.heavy = 0;
   const active = [...workers.values()];
   workers.clear();
   for (const w of active) {

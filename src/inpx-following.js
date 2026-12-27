@@ -166,7 +166,11 @@ export function createInpxFollowingStore({
         const generation = _followingWindowGeneration;
         const q = followingWindowSql();
         const params = [window.cutoffStamp];
-        const job = Promise.all([queryAsync(q.books, params), queryAsync(q.authors, params), queryAsync(q.series, params)])
+        const job = Promise.all([
+          queryAsync(q.books, params, { lane: 'heavy' }),
+          queryAsync(q.authors, params, { lane: 'heavy' }),
+          queryAsync(q.series, params, { lane: 'heavy' })
+        ])
           .then(([b, a, s2]) => {
             if (generation === _followingWindowGeneration) buildFollowingWindow(window.cutoffStamp, b, a, s2);
           })

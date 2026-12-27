@@ -645,6 +645,187 @@ function invalidateBrowseTotalMemoForUser(username) {
     return { sql: `CASE ${parts.join(' ')} ELSE 0 END`, params };
   }
 
+  function isShortPrefixQuery(parsedQuery, needleKey, field) {
+    if (!parsedQuery || parsedQuery.operator !== 'prefix') return false;
+    if (!needleKey || needleKey.length < 1 || needleKey.length > 2) return false;
+    if (/\s/.test(needleKey)) return false;
+    return field === 'all' || field === 'title' || field === 'authors' || field === 'series';
+  }
+
+  /**
+   * Build indexed prefix-range SQL for 1–2 character queries (`title_sort`,
+   * `authors.sort_name`/`books.author_sort`, `series_catalog.sort_name`/`books.series_sort`)
+   * instead of ranking hundreds of thousands of FTS5 hits.
+   */
+  function buildShortPrefixSearchPlan({
+    field, needleKey, genreFilter, extraFilters,
+    groupEditions, mode, countCap, sort, order, pageSize, offset
+  }) {
+    const filterParts = [];
+    const filterParams = [];
+    appendBookFilterSql(filterParts, filterParams, genreFilter, extraFilters, { alias: 'b' });
+
+    const cteBranches = [];
+    const cteParams = [];
+    let fromSql = 'candidates c JOIN active_books b ON b.id = c.id';
+    let whereParts = [...filterParts];
+    let whereParams = [...filterParams];
+
+    if (field === 'title') {
+      const titleClause = authorColumnPrefixClause('b.title_sort', needleKey);
+      fromSql = 'active_books b';
+      whereParts = [`(${titleClause.sql})`, ...filterParts];
+      whereParams = [...titleClause.params, ...filterParams];
+    } else {
+      if (field === 'all') {
+        const titleClause = authorColumnPrefixClause('b.title_sort', needleKey);
+        cteBranches.push(`SELECT b.id AS id FROM books b WHERE ${titleClause.sql}`);
+        cteParams.push(...titleClause.params);
+      }
+      if (field === 'all' || field === 'authors') {
+        const authorCatClause = authorColumnPrefixClause('a.sort_name', needleKey);
+        const authorBookClause = authorColumnPrefixClause('b.author_sort', needleKey);
+        cteBranches.push(
+          `SELECT ba.book_id AS id FROM authors a JOIN book_authors ba ON ba.author_id = a.id WHERE ${authorCatClause.sql}`
+        );
+        cteParams.push(...authorCatClause.params);
+        cteBranches.push(`SELECT b.id AS id FROM books b WHERE ${authorBookClause.sql}`);
+        cteParams.push(...authorBookClause.params);
+      }
+      if (field === 'all' || field === 'series') {
+        const seriesCatClause = authorColumnPrefixClause('sc.sort_name', needleKey);
+        const seriesBookClause = authorColumnPrefixClause('b.series_sort', needleKey);
+        cteBranches.push(
+          `SELECT bs.book_id AS id FROM series_catalog sc JOIN book_series bs ON bs.series_id = sc.id WHERE ${seriesCatClause.sql}`
+        );
+        cteParams.push(...seriesCatClause.params);
+        cteBranches.push(`SELECT b.id AS id FROM books b WHERE ${seriesBookClause.sql}`);
+        cteParams.push(...seriesBookClause.params);
+      }
+    }
+
+    const whereClause = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
+    const cteSql = cteBranches.length ? `WITH candidates(id) AS (${cteBranches.join(' UNION ')})` : '';
+    const cteGroupedPrefix = cteBranches.length
+      ? `WITH candidates(id) AS (${cteBranches.join(' UNION ')}),`
+      : 'WITH';
+
+    const totalSql = groupEditions
+      ? `${cteSql}
+         SELECT COUNT(*) AS count FROM (
+           SELECT DISTINCT ${editionKey('b')}
+           FROM ${fromSql}
+           ${whereClause}
+           ${mode === 'capped' ? `LIMIT ${countCap}` : ''}
+         )`
+      : mode === 'capped'
+        ? `${cteSql}
+           SELECT COUNT(*) AS count FROM (
+             SELECT 1
+             FROM ${fromSql}
+             ${whereClause}
+             LIMIT ${countCap}
+           )`
+        : `${cteSql}
+           SELECT COUNT(*) AS count
+           FROM ${fromSql}
+           ${whereClause}`;
+    const totalParams = [...cteParams, ...whereParams];
+
+    const listOrder = resolveBookAliasSort(sort, 'b', order);
+    const rankParams = [];
+    let ordering = listOrder;
+    if (field === 'all' || field === 'title') {
+      const titleRankClause = authorColumnPrefixClause('b.title_sort', needleKey);
+      const rankSql = `CASE WHEN b.title_sort = ? THEN 0 WHEN b.title_sort LIKE ? THEN 1 WHEN ${titleRankClause.sql} THEN 2 ELSE 3 END`;
+      rankParams.push(needleKey, `${needleKey} %`, ...titleRankClause.params);
+      ordering = sort === 'series' ? `${listOrder}, ${rankSql} ASC` : `${rankSql} ASC, ${listOrder}`;
+    }
+
+    const pageSql = groupEditions
+      ? `${cteGroupedPrefix}
+         ranked AS (
+           SELECT b.id, ${editionKey('b')} AS workKey,
+                  ROW_NUMBER() OVER (ORDER BY ${ordering}) AS pos
+           FROM ${fromSql}
+           ${whereClause}
+         ),
+         deduped AS (
+           SELECT id, MIN(pos) AS first_pos
+           FROM ranked
+           GROUP BY workKey
+         )
+         SELECT id FROM deduped ORDER BY first_pos ASC LIMIT ? OFFSET ?`
+      : `${cteSql}
+         SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
+                b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted, b.date AS bookDate
+         FROM ${fromSql}
+         ${whereClause}
+         ORDER BY ${ordering}
+         LIMIT ? OFFSET ?`;
+
+    const pageParams = groupEditions
+      ? [...cteParams, ...rankParams, ...whereParams, pageSize, offset]
+      : [...cteParams, ...whereParams, ...rankParams, pageSize, offset];
+
+    return { totalSql, totalParams, pageSql, pageParams };
+  }
+
+  function hydrateDirectPageRows(rows, { groupEditions, pageSize }) {
+    let items;
+    if (groupEditions) {
+      const ids = (rows || []).map((r) => r.id);
+      const books = getBooksByIds(ids);
+      items = ids.map((id) => books.get(id)).filter(Boolean);
+    } else {
+      items = finalizeSearchBookPage((rows || []).map(mapBookListRow), pageSize);
+    }
+    attachSeriesListsToBooks(items);
+    return items;
+  }
+
+  function buildFtsDirectSql({
+    whereSql, whereParams, needleKey, groupEditions, mode, countCap, sort, order, pageSize, offset
+  }) {
+    const totalSql = groupEditions
+      ? `SELECT COUNT(*) AS count FROM (SELECT DISTINCT ${editionKey('b')} FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql}${mode === 'capped' ? ` LIMIT ${countCap}` : ''})`
+      : mode === 'capped'
+        ? `SELECT COUNT(*) AS count FROM (SELECT 1 FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql} LIMIT ${countCap})`
+        : `SELECT COUNT(*) AS count FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql}`;
+
+    const contentTokens = filterSearchContentTokens(String(needleKey || '').split(/\s+/));
+    const boost = buildTitleBoostExpr('b.title_search', needleKey, contentTokens);
+    const listOrder = resolveBookAliasSort(sort, 'b', order);
+    const ranks = `${boost.sql} ASC, bm25(books_fts) ASC`;
+    const ordering = sort === 'series' ? `${listOrder}, ${ranks}` : `${ranks}, ${listOrder}`;
+    const pageSql = groupEditions
+      ? `WITH ranked AS (
+           SELECT b.id, ${editionKey('b')} AS workKey,
+                  ROW_NUMBER() OVER (ORDER BY ${ordering}) AS pos
+           FROM books_fts
+           JOIN active_books b ON b.id = books_fts.id
+           WHERE ${whereSql}
+         ),
+         deduped AS (
+           SELECT id, MIN(pos) AS first_pos
+           FROM ranked
+           GROUP BY workKey
+         )
+         SELECT id FROM deduped ORDER BY first_pos ASC LIMIT ? OFFSET ?`
+      : `SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
+                b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted, b.date AS bookDate
+         FROM books_fts
+         JOIN active_books b ON b.id = books_fts.id
+         WHERE ${whereSql}
+         ORDER BY ${ordering}
+         LIMIT ? OFFSET ?`;
+    const pageParams = groupEditions
+      ? [...boost.params, ...whereParams, pageSize, offset]
+      : [...whereParams, ...boost.params, pageSize, offset];
+
+    return { totalSql, totalParams: whereParams, pageSql, pageParams };
+  }
+
   function finalizeSearchBookPage(items, pageSize) {
     const list = dedupeSearchBookItems(items || []);
     for (const item of list) delete item.bookDate;
@@ -1562,6 +1743,37 @@ function invalidateBrowseTotalMemoForUser(username) {
       }
       attachSeriesListsToBooks(items);
       return { total: items.length, items: items.slice(offset, offset + pageSize) };
+    }
+
+    /* ── 1–2 char prefix search: indexed range predicates instead of full-catalog FTS rank ── */
+    const shortNeedleKey = normalizeLookalikeSortKey(createSortKey(parsedQuery.value || query));
+    if (!boundedOnlyIds && isShortPrefixQuery(parsedQuery, shortNeedleKey, field)) {
+      const plan = buildShortPrefixSearchPlan({
+        field,
+        needleKey: shortNeedleKey,
+        genreFilter,
+        extraFilters,
+        groupEditions,
+        mode,
+        countCap,
+        sort,
+        order,
+        pageSize,
+        offset
+      });
+      let total = 0;
+      let capped = false;
+      if (mode !== 'omit') {
+        total = Number(db.prepare(plan.totalSql).get(...plan.totalParams)?.count) || 0;
+        capped = mode === 'capped' && total >= countCap;
+        if (total === 0) return { total: 0, items: [] };
+      }
+      const rows = pageSize > 0 && (mode === 'omit' || offset < total)
+        ? db.prepare(plan.pageSql).all(...plan.pageParams)
+        : [];
+      const items = hydrateDirectPageRows(rows, { groupEditions, pageSize });
+      const outTotal = mode === 'omit' ? items.length : total;
+      return capped ? { total: outTotal, items, capped: true } : { total: outTotal, items };
     }
 
     /* ── Author + title split: "Садовников Пешком над облаками" ── */
@@ -2631,45 +2843,13 @@ function invalidateBrowseTotalMemoForUser(username) {
 
       let job = _ftsSearchInflight.get(key);
       if (!job) {
-        const totalSql = groupEditions
-          ? `SELECT COUNT(*) AS count FROM (SELECT DISTINCT ${editionKey('b')} FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql}${mode === 'capped' ? ` LIMIT ${countCap}` : ''})`
-          : mode === 'capped'
-            ? `SELECT COUNT(*) AS count FROM (SELECT 1 FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql} LIMIT ${countCap})`
-            : `SELECT COUNT(*) AS count FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql}`;
-
-        const contentTokens = filterSearchContentTokens(String(needleKey || '').split(/\s+/));
-        const boost = buildTitleBoostExpr('b.title_search', needleKey, contentTokens);
-        const listOrder = resolveBookAliasSort(sort, 'b', order);
-        const ranks = `${boost.sql} ASC, bm25(books_fts) ASC`;
-        const ordering = sort === 'series' ? `${listOrder}, ${ranks}` : `${ranks}, ${listOrder}`;
-        const pageSql = groupEditions
-          ? `WITH ranked AS (
-               SELECT b.id, ${editionKey('b')} AS workKey,
-                      ROW_NUMBER() OVER (ORDER BY ${ordering}) AS pos
-               FROM books_fts
-               JOIN active_books b ON b.id = books_fts.id
-               WHERE ${whereSql}
-             ),
-             deduped AS (
-               SELECT id, MIN(pos) AS first_pos
-               FROM ranked
-               GROUP BY workKey
-             )
-             SELECT id FROM deduped ORDER BY first_pos ASC LIMIT ? OFFSET ?`
-          : `SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
-                    b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted, b.date AS bookDate
-             FROM books_fts
-             JOIN active_books b ON b.id = books_fts.id
-             WHERE ${whereSql}
-             ORDER BY ${ordering}
-             LIMIT ? OFFSET ?`;
-        const pageParams = groupEditions
-          ? [...boost.params, ...whereParams, pageSize, offset]
-          : [...whereParams, ...boost.params, pageSize, offset];
+        const { totalSql, totalParams, pageSql, pageParams } = buildFtsDirectSql({
+          whereSql, whereParams, needleKey, groupEditions, mode, countCap, sort, order, pageSize, offset
+        });
 
         const gen = getRuntimeQueryCacheGeneration();
         job = (async () => {
-          const totalRow = await queryAsync(totalSql, whereParams, { mode: 'get', lane: 'interactive' });
+          const totalRow = await queryAsync(totalSql, totalParams, { mode: 'get', lane: 'interactive' });
           const total = Number(totalRow?.count) || 0;
           const capped = mode === 'capped' && total >= countCap;
           let rows = [];
@@ -2928,6 +3108,442 @@ function invalidateBrowseTotalMemoForUser(username) {
     return result;
   }
 
+  /**
+   * Direct async counterpart of `searchBooks`: awaits `queryAsync` directly and returns
+   * `{ total, items, capped? }` without relying on the two-step `warmBrowsePage` → `_browsePageMemo`
+   * handoff (so a cache eviction between await and sync read can never drop a heavy query
+   * onto the main event loop).
+   */
+  async function searchBooksAsync(args = {}) {
+    const {
+      query: rawQuery = '', page = 1, pageSize = 24, field = 'all', sort = 'title', order = '',
+      genre = '', letter = '', lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null,
+      hideReadUser = '',
+      genreMode = 'or',
+      totalMode = 'exact', groupEditions = false,
+      onlyIds = null
+    } = args;
+
+    const query = prepareSearchQueryInput(rawQuery);
+    const offset = (page - 1) * pageSize;
+    const genreFilter = buildGenreFilterSql(genre, genreMode);
+    const baseExtraFilters = buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser });
+    const boundedOnlyIds = Array.isArray(onlyIds)
+      ? [...new Set(onlyIds.map((id) => String(id || '')).filter(Boolean))]
+      : null;
+    const extraFilters = [...baseExtraFilters];
+    if (boundedOnlyIds) {
+      if (!boundedOnlyIds.length) return { total: 0, items: [] };
+      extraFilters.push({
+        where: 'active_books.id IN (SELECT value FROM json_each(?))',
+        params: [JSON.stringify(boundedOnlyIds)]
+      });
+    }
+    const parsedQuery = parseSearchOperator(query);
+    const letterNorm = String(letter || '').trim().toLowerCase();
+    const countCap = 10_001;
+    const mode = ['exact', 'capped', 'omit'].includes(totalMode) ? totalMode : 'exact';
+
+    /* ── 1. Plain catalog browse (no text query) ── */
+    if (!query.trim()) {
+      const projectionFresh = isActiveBooksProjectionFresh();
+      const browseBooksView = projectionFresh ? 'catalog_active_books' : 'active_books';
+      const browseFrom = browseSource(projectionFresh);
+      const { whereSql, params: gfParams } = browseWhere(genreFilter, letterNorm, extraFilters);
+      const listOrderBy = browseListOrderBy(sort, order);
+      const tBrowse = Date.now();
+      const memoKey = mode === 'exact'
+        ? `${groupEditions ? 'ed:' : ''}${browseBooksView}|${whereSql}|${JSON.stringify(gfParams)}`
+        : '';
+      const memoHit = memoKey ? _browseTotalMemo.get(memoKey) : null;
+      const driven = genreFilter ? genreDrivenBrowse(genre, genreMode, projectionFresh, letterNorm, extraFilters, offset) : null;
+      const pageFrom = driven ? driven.from : browseFrom;
+      const pageWhere = driven ? driven.whereSql : whereSql;
+      const pageParams = driven ? driven.params : gfParams;
+      const drivenCount = genreFilter
+        ? genreDrivenBrowse(genre, genreMode, projectionFresh, letterNorm, extraFilters, GENRE_DRIVEN_DEEP_OFFSET)
+        : null;
+      const countFrom = drivenCount ? drivenCount.from : browseFrom;
+      const countWhere = drivenCount ? drivenCount.whereSql : whereSql;
+      const countQuery = browseCountQuery(
+        groupEditions, projectionFresh, browseFrom, whereSql, gfParams, drivenCount
+      );
+      const { sql: countSql, params: countParams } = countQuery;
+      const countLane = (!groupEditions && !whereSql && projectionFresh) ? 'interactive' : 'heavy';
+      const memoStale = Boolean(memoHit) && (Date.now() - memoHit.at) >= PAGE_CACHE_TTL_MS;
+
+      let total = 0;
+      if (mode === 'omit') {
+        total = 0;
+      } else if (memoHit) {
+        total = memoHit.total;
+        if (memoStale && !_browseTotalInflight.has(memoKey)) {
+          const gen = getRuntimeQueryCacheGeneration();
+          const job = queryAsync(countSql, countParams, { mode: 'get', lane: countLane })
+            .then((row) => {
+              countQuery.recordRow?.(row);
+              if (getRuntimeQueryCacheGeneration() === gen && _browseTotalInflight.get(memoKey) === job) {
+                _browseTotalMemo.set(memoKey, { total: Number(row?.count) || 0, at: Date.now() });
+              }
+            })
+            .catch(() => {})
+            .finally(() => { if (_browseTotalInflight.get(memoKey) === job) _browseTotalInflight.delete(memoKey); });
+          _browseTotalInflight.set(memoKey, job);
+        }
+      } else if (mode === 'capped') {
+        const sampleSql = `SELECT COUNT(*) AS count FROM (SELECT 1 FROM ${countFrom} LEFT JOIN sources s ON s.id = b.source_id ${countWhere} LIMIT ?)`;
+        const sampleParams = [...(drivenCount ? drivenCount.params : gfParams), countCap];
+        const row = await queryAsync(sampleSql, sampleParams, {
+          mode: 'get',
+          lane: countLane,
+          fallback: () => db.prepare(sampleSql).get(...sampleParams)
+        });
+        total = Number(row?.count) || 0;
+      } else {
+        let job = _browseTotalInflight.get(memoKey);
+        if (!job) {
+          const gen = getRuntimeQueryCacheGeneration();
+          job = queryAsync(countSql, countParams, {
+            mode: 'get',
+            lane: countLane,
+            fallback: () => db.prepare(countSql).get(...countParams)
+          })
+            .then((row) => {
+              countQuery.recordRow?.(row);
+              const n = Number(row?.count) || 0;
+              if (getRuntimeQueryCacheGeneration() === gen && _browseTotalInflight.get(memoKey) === job) {
+                if (_browseTotalMemo.size >= 64) _browseTotalMemo.delete(_browseTotalMemo.keys().next().value);
+                _browseTotalMemo.set(memoKey, { total: n, at: Date.now() });
+              }
+              return n;
+            })
+            .finally(() => { if (_browseTotalInflight.get(memoKey) === job) _browseTotalInflight.delete(memoKey); });
+          _browseTotalInflight.set(memoKey, job);
+        }
+        total = await job;
+      }
+
+      const tBrowseItems = Date.now();
+      const canFlip = mode === 'exact' && !memoStale && total >= 0;
+      const flip = resolveTailFlip(offset, pageSize, total, canFlip);
+      let items;
+      if (flip.empty || !(pageSize > 0)) {
+        items = [];
+      } else {
+        const pageQuery = browsePageQuery({
+          pageFrom,
+          listOrderBy: flip.reversed ? reverseOrderSql(listOrderBy) : listOrderBy,
+          lang, langs,
+          pageSize: flip.limit,
+          offset: flip.offset,
+          pageWhere: groupEditions ? `${pageWhere} ${pageWhere ? 'AND' : 'WHERE'} ${editionLeader(projectionFresh, whereSql)}` : pageWhere,
+          pageParams: groupEditions ? [...pageParams, ...gfParams] : pageParams
+        });
+        const memoRows = takeBrowsePageMemo(pageQuery.key);
+        const rawRows = memoRows || await queryAsync(pageQuery.sql, pageQuery.params, {
+          mode: 'all',
+          lane: 'interactive',
+          fallback: () => db.prepare(pageQuery.sql).all(...pageQuery.params)
+        });
+        items = (flip.reversed ? rawRows.slice().reverse() : rawRows).map(mapBookListRow);
+        attachSeriesListsToBooks(items);
+      }
+      const tBrowseEnd = Date.now();
+      if (tBrowseEnd - tBrowse >= SLOW_SEARCH_LOG_MS) {
+        logSlowSearchSteps('browse-async', `${browseBooksView}${memoHit ? ' memo' : ''} sort=${sort} offset=${offset}${groupEditions ? ' ed' : ''}${flip.reversed ? ' rev' : ''}${whereSql ? ' ' + whereSql.replace(/\s+/g, ' ').slice(0, 120) : ''}`,
+          [['total', tBrowseItems - tBrowse], ['items', tBrowseEnd - tBrowseItems]]);
+      }
+      return { total: mode === 'omit' ? items.length : total, items };
+    }
+
+    if (!['all', 'title', 'authors', 'series', 'genres', 'keywords'].includes(field)) {
+      return { total: 0, items: [] };
+    }
+
+    if (boundedOnlyIds && boundedOnlyIds.length <= ONLY_IDS_FAST_LIMIT && parsedQuery.operator !== '~') {
+      const fastBounded = searchBooksBoundedOnlyIds({
+        onlyIds: boundedOnlyIds,
+        query,
+        parsedQuery,
+        field,
+        genreFilter,
+        baseExtraFilters,
+        groupEditions,
+        mode,
+        countCap,
+        sort,
+        order,
+        pageSize,
+        offset
+      });
+      if (fastBounded) return fastBounded;
+    }
+
+    if (parsedQuery.operator === '~') {
+      return searchBooks(args);
+    }
+
+    /* ── 2. 1–2 char prefix search: indexed range predicates on the heavy worker lane ── */
+    const shortNeedleKey = normalizeLookalikeSortKey(createSortKey(parsedQuery.value || query));
+    if (!boundedOnlyIds && isShortPrefixQuery(parsedQuery, shortNeedleKey, field)) {
+      const plan = buildShortPrefixSearchPlan({
+        field,
+        needleKey: shortNeedleKey,
+        genreFilter,
+        extraFilters,
+        groupEditions,
+        mode,
+        countCap,
+        sort,
+        order,
+        pageSize,
+        offset
+      });
+      let total = 0;
+      let capped = false;
+      if (mode !== 'omit') {
+        const totalRow = await queryAsync(plan.totalSql, plan.totalParams, {
+          mode: 'get',
+          lane: 'heavy',
+          fallback: () => db.prepare(plan.totalSql).get(...plan.totalParams)
+        });
+        total = Number(totalRow?.count) || 0;
+        capped = mode === 'capped' && total >= countCap;
+        if (total === 0) return { total: 0, items: [] };
+      }
+      const rows = pageSize > 0 && (mode === 'omit' || offset < total)
+        ? await queryAsync(plan.pageSql, plan.pageParams, {
+            mode: 'all',
+            lane: 'heavy',
+            fallback: () => db.prepare(plan.pageSql).all(...plan.pageParams)
+          })
+        : [];
+      const items = hydrateDirectPageRows(rows, { groupEditions, pageSize });
+      const outTotal = mode === 'omit' ? items.length : total;
+      return capped ? { total: outTotal, items, capped: true } : { total: outTotal, items };
+    }
+
+    /* ── 3. Author + title split: "Садовников Пешком над облаками" ── */
+    if (field === 'all' && isBooksFtsUsable()) {
+      const split = resolveAuthorTitleSplit(query);
+      if (split?.authorNames?.length && split.titleQuery) {
+        const titlePlan = buildBooksFtsMatchQuery('title', split.titleQuery);
+        const authorWhere = buildAuthorWhereFromMatchedNames(split.authorNames);
+        if (titlePlan?.mode === 'fts' && titlePlan.match && authorWhere) {
+          const filterParts = [];
+          const filterParams = [];
+          appendBookFilterSql(filterParts, filterParams, genreFilter, extraFilters, { alias: 'b' });
+          const authorSql = authorWhere.where.replace(/active_books\./g, 'b.');
+          const whereSql = ['books_fts MATCH ?', `(${authorSql})`, ...filterParts].join(' AND ');
+          const whereParams = [titlePlan.match, ...authorWhere.params, ...filterParams];
+          const titleNeedle = createSortKey(split.titleQuery);
+          const plan = buildFtsDirectSql({
+            whereSql, whereParams, needleKey: titleNeedle,
+            groupEditions, mode, countCap, sort, order, pageSize, offset
+          });
+          let total = 0;
+          let capped = false;
+          let ftsHit = false;
+          if (mode === 'omit') {
+            const peekSql = `SELECT 1 FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql} LIMIT 1`;
+            ftsHit = Boolean(await queryAsync(peekSql, whereParams, {
+              mode: 'get',
+              lane: 'interactive',
+              fallback: () => db.prepare(peekSql).get(...whereParams)
+            }));
+          } else {
+            const totalRow = await queryAsync(plan.totalSql, plan.totalParams, {
+              mode: 'get',
+              lane: 'interactive',
+              fallback: () => db.prepare(plan.totalSql).get(...plan.totalParams)
+            });
+            total = Number(totalRow?.count) || 0;
+            capped = mode === 'capped' && total >= countCap;
+            ftsHit = total > 0;
+          }
+          if (ftsHit) {
+            const rows = pageSize > 0 && (mode === 'omit' || offset < total)
+              ? await queryAsync(plan.pageSql, plan.pageParams, {
+                  mode: 'all',
+                  lane: 'interactive',
+                  fallback: () => db.prepare(plan.pageSql).all(...plan.pageParams)
+                })
+              : [];
+            const items = hydrateDirectPageRows(rows, { groupEditions, pageSize });
+            const outTotal = mode === 'omit' ? items.length : total;
+            return capped ? { total: outTotal, items, capped: true } : { total: outTotal, items };
+          }
+        }
+      }
+    }
+
+    /* ── 4. Direct async FTS5 MATCH + bm25 on the query worker ── */
+    const ftsPlan = buildBooksFtsMatchQuery(field, query);
+    const useFts = Boolean(ftsPlan?.mode === 'fts' && ftsPlan.match && isBooksFtsUsable());
+    if (useFts) {
+      const needleKey = normalizeLookalikeSortKey(createSortKey(parsedQuery.value || query));
+      const filterParts = [];
+      const filterParams = [];
+      appendBookFilterSql(filterParts, filterParams, genreFilter, extraFilters, { alias: 'b' });
+      const whereSql = ['books_fts MATCH ?', ...filterParts].join(' AND ');
+      const whereParams = [ftsPlan.match, ...filterParams];
+      const ftsLane = needleKey.length <= 2 ? 'heavy' : 'interactive';
+      const plan = buildFtsDirectSql({
+        whereSql, whereParams, needleKey,
+        groupEditions, mode, countCap, sort, order, pageSize, offset
+      });
+
+      let total = 0;
+      let capped = false;
+      let ftsHit = false;
+      if (mode === 'omit') {
+        const peekSql = `SELECT 1 FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql} LIMIT 1`;
+        ftsHit = Boolean(await queryAsync(peekSql, whereParams, {
+          mode: 'get',
+          lane: ftsLane,
+          fallback: () => db.prepare(peekSql).get(...whereParams)
+        }));
+      } else {
+        const totalRow = await queryAsync(plan.totalSql, plan.totalParams, {
+          mode: 'get',
+          lane: ftsLane,
+          fallback: () => db.prepare(plan.totalSql).get(...plan.totalParams)
+        });
+        total = Number(totalRow?.count) || 0;
+        capped = mode === 'capped' && total >= countCap;
+        ftsHit = total > 0;
+      }
+
+      if (ftsHit) {
+        const rows = pageSize > 0 && (mode === 'omit' || offset < total)
+          ? await queryAsync(plan.pageSql, plan.pageParams, {
+              mode: 'all',
+              lane: ftsLane,
+              fallback: () => db.prepare(plan.pageSql).all(...plan.pageParams)
+            })
+          : [];
+        const items = hydrateDirectPageRows(rows, { groupEditions, pageSize });
+        const outTotal = mode === 'omit' ? items.length : total;
+        return capped ? { total: outTotal, items, capped: true } : { total: outTotal, items };
+      }
+
+      if (!BOOKS_FTS_ZERO_MATCH_LIKE_FALLBACK) {
+        return { total: 0, items: [] };
+      }
+    }
+
+    /* ── 5. LIKE fallback (`*`, dirty/unusable FTS, or legacy flag) ── */
+    return searchBooks(args);
+  }
+
+  /**
+   * Direct async counterpart of `searchCatalog` using `searchBooksAsync` for book fields.
+   */
+  async function searchCatalogAsync({
+    query = '', page = 1, pageSize = 24, field = 'books', sort = 'title', order = '',
+    genre = '', letter = '', lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null,
+    genreMode = 'or',
+    nameOnly = false, groupEditions = false,
+    totalMode = '',
+    hideReadUser = ''
+  }) {
+    const bookFields = new Set(['books', 'title', 'book-authors', 'book-series', 'genres', 'keywords']);
+    const normalizedField = ['books', 'authors', 'series', 'title', 'book-authors', 'book-series', 'genres', 'keywords'].includes(field) ? field : 'books';
+    const seriesFlag = parseHasSeries(hasSeries);
+    const tCatalog = Date.now();
+    let result;
+    if (normalizedField === 'authors') {
+      const entityLangs = Array.isArray(langs) && langs.length ? langs : (lang ? [String(lang).trim()] : langs);
+      result = { ...listAuthors({ page, pageSize, query, sort: sort === 'name' ? 'name' : 'count', order, letter, langs: entityLangs }), field: normalizedField };
+    } else if (normalizedField === 'series') {
+      const entityLangs = Array.isArray(langs) && langs.length ? langs : (lang ? [String(lang).trim()] : langs);
+      result = { ...listSeries({ page, pageSize, query, sort: sort === 'name' ? 'name' : 'count', order, letter, nameOnly, langs: entityLangs }), field: normalizedField };
+    } else {
+      const bookFieldMap = {
+        books: 'all',
+        title: 'title',
+        'book-authors': 'authors',
+        'book-series': 'series',
+        genres: 'genres',
+        keywords: 'keywords'
+      };
+      const bookTotalMode = ['exact', 'capped', 'omit'].includes(totalMode)
+        ? totalMode
+        : (String(query || '').trim() ? 'capped' : 'exact');
+      const bookField = bookFields.has(normalizedField) ? bookFieldMap[normalizedField] : 'all';
+      const langList = Array.isArray(langs) ? langs : [];
+      const warmed = (!groupEditions && !langList.length && !String(lang || '').trim() && !hideReadUser && normalizedField === 'books' && bookField === 'all'
+        && (!order || order === 'asc') && bookTotalMode !== 'exact')
+        ? takeWarmSearchBooksPage(query, {
+          sort, page, pageSize, genre, letter, lang, format, year, minRate, hasSeries: seriesFlag
+        })
+        : null;
+      const bookArgs = {
+        query,
+        page,
+        pageSize,
+        field: bookField,
+        sort,
+        order,
+        genre,
+        genreMode,
+        letter,
+        lang,
+        langs: langList,
+        format,
+        year,
+        minRate,
+        hasSeries: seriesFlag,
+        hideReadUser,
+        totalMode: bookTotalMode,
+        groupEditions,
+        allowTypoRetry: false
+      };
+      result = {
+        ...(warmed || await searchBooksAsync(bookArgs)),
+        field: normalizedField
+      };
+      if (
+        SEARCH_SYNC_EMPTY_RECOVERY
+        && !warmed
+        && result.total === 0
+        && String(query || '').trim()
+      ) {
+        const corrected = tryTypoCorrectedSearchBooks({ ...bookArgs, allowTypoRetry: true });
+        if (corrected) result = { ...corrected, field: normalizedField };
+      }
+    }
+
+    const q = String(query || '').trim();
+    const tMain = Date.now();
+    const hintField = normalizedField === 'authors' || normalizedField === 'series' ? normalizedField : 'books';
+    if (q && result.total === 0) {
+      result.searchHints = hintField === 'books' && !SEARCH_SYNC_EMPTY_RECOVERY
+        ? {
+            alternateModes: [],
+            didYouMean: findDidYouMeanSuggestions(q, 3),
+            tip: null,
+            deferred: true
+          }
+        : buildSearchRecoveryHints({ query: q, field: hintField, langs });
+    } else if (
+      q
+      && hintField === 'books'
+      && isWeakBookSearchResult({ total: result.total, items: result.items, query: q })
+    ) {
+      result.searchHints = {
+        alternateModes: [],
+        didYouMean: findDidYouMeanSuggestions(q, 1),
+        tip: null,
+        weak: true
+      };
+    }
+
+    if (groupEditions && bookFields.has(normalizedField)) attachEditionCounts(result.items);
+    logSlowSearchSteps('catalog-async', q, [['main', tMain - tCatalog], ['hints', Date.now() - tMain]]);
+    return result;
+  }
+
   warmBrowseTotal.warmPage = warmBrowsePage;
   warmBrowseTotal.onUserInvalidate = (fn) => {
     if (typeof fn === 'function') _userCacheInvalidationHooks.push(fn);
@@ -2945,6 +3561,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     getDistinctLanguages,
     getDistinctFormats,
     searchBooks,
+    searchBooksAsync,
     rebuildTitleTokenDictionary,
     findDidYouMeanSuggestions,
     listSearchGenresAsync,
@@ -2955,6 +3572,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     registerBrowsePrewarmHook,
     prewarmBrowseTotals,
     warmBrowseTotal,
-    searchCatalog
+    searchCatalog,
+    searchCatalogAsync
   };
 }

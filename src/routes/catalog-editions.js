@@ -28,7 +28,7 @@ export async function countSuggestedWorks(suggestions, langs) {
     const counts = await queryAsync(`SELECT c.name, COUNT(DISTINCT ${editionKey('b')}) AS n
       FROM ${join} JOIN active_books b ON b.id=link.book_id
       WHERE c.name IN (SELECT value FROM json_each(?))${where} GROUP BY c.name`,
-        [JSON.stringify(rows.map(r => r.name)), ...(language?.params || [])], { fallback: () => [] });
+        [JSON.stringify(rows.map(r => r.name)), ...(language?.params || [])], { lane: 'interactive', fallback: () => [] });
     const totals = new Map(counts.map(row => [row.name, row.n]));
     for (const row of rows) row.bookCount = totals.get(row.name) ?? row.bookCount;
   }

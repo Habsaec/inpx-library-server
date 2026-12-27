@@ -133,7 +133,7 @@ export function createInpxOpdsStore({
         let rows = _opdsTitleRowsMemo.get(key)?.rows;
         if (!rows || Date.now() - _opdsTitleRowsMemo.get(key).at >= OPDS_QUERY_MEMO_TTL_MS) {
           const { sql, params } = opdsTitleRowsSql(prefixKey, depth, genre);
-          rows = await queryAsync(sql, params);
+          rows = await queryAsync(sql, params, { lane: 'heavy' });
           if (cacheVersion !== _opdsCacheVersion) return;
           if (_opdsTitleRowsMemo.size >= 400) _opdsTitleRowsMemo.delete(_opdsTitleRowsMemo.keys().next().value);
           _opdsTitleRowsMemo.set(key, { rows, at: Date.now() });
@@ -356,7 +356,7 @@ export function createInpxOpdsStore({
       for (let step = 0; step < 6; step += 1) {
         const query = opdsFacetGenreRowsSql(facet, prefixKey, depth, genre);
         if (!query) return;
-        const rows = await queryAsync(query.sql, query.params);
+        const rows = await queryAsync(query.sql, query.params, { lane: 'heavy' });
         if (cacheVersion !== _opdsCacheVersion) return;
         let totalCount = 0;
         for (const r of rows) totalCount += r.cnt;
@@ -364,7 +364,7 @@ export function createInpxOpdsStore({
         if (totalCount <= 50) {
           const facetQuery = opdsSearchFacetSql(facet, prefixKey, genre);
           if (!facetQuery) return;
-          const detailRows = await queryAsync(facetQuery.sql, facetQuery.params);
+          const detailRows = await queryAsync(facetQuery.sql, facetQuery.params, { lane: 'interactive' });
           if (cacheVersion !== _opdsCacheVersion) return;
           items = mapOpdsSearchFacetRows(facet, detailRows, genre);
         } else if (prefixKey && rows.length < 10 && depth < 6) {
@@ -471,7 +471,7 @@ export function createInpxOpdsStore({
       }
     }
     const whereSql = where.join(' AND ');
-    const run = (sql, p) => queryAsync(sql, p, { fallback: () => db.prepare(sql).all(...p) });
+    const run = (sql, p) => queryAsync(sql, p, { lane: 'interactive', fallback: () => db.prepare(sql).all(...p) });
 
     let groups = [];
     let total = 0;
@@ -725,7 +725,7 @@ function countSeriesBooksOpds(seriesName, genre = '') {
         FROM book_genres bg
         JOIN genres_catalog gc ON gc.id = bg.genre_id
         JOIN active_books b ON b.id = bg.book_id
-      ) WHERE g IS NOT NULL GROUP BY g`, codes, { timeoutMs: 120000 }), 30 * 60_000);
+      ) WHERE g IS NOT NULL GROUP BY g`, codes, { timeoutMs: 120000, lane: 'heavy' }), 30 * 60_000);
     const out = new Map();
     for (const r of rows || []) {
       const name = names[Number(r.g)];

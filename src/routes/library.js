@@ -6,7 +6,7 @@ import { t, tp, getLocale } from '../i18n.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { requireApiAuth, requireBrowseAuth, requireBrowseOrOpds, requireWebAuth, requireAdminWeb } from '../middleware/auth.js';
 import { renderWithCspNoncePlaceholder, injectCspNonce } from '../middleware/security-headers.js';
-import { getCachedPageData, getStaleOrSchedule, getStaleOrScheduleAsync, clearPageDataCache, invalidateUserPageCaches } from '../services/cache.js';
+import { getCachedPageData, getCachedPageDataAsync, getStaleOrSchedule, getStaleOrScheduleAsync, clearPageDataCache, invalidateUserPageCaches } from '../services/cache.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { getRecommendedLibraryView, getHomeRecommendations, buildSimilarBooks, listRecommendedSectionGenres } from '../services/recommendations.js';
@@ -69,9 +69,7 @@ import {
   resolveAuthorName,
   resolveSeriesCatalogName,
   recordReadingHistory,
-  searchCatalog,
-  warmBrowseTotal,
-  warmBrowsePage,
+  searchCatalogAsync,
   getAlphaIndex,
   ALPHA_INDEX_MAX_DEPTH,
   listEntitiesByGenreAsync,
@@ -346,18 +344,11 @@ export function registerLibraryRoutes(app, deps) {
     const langFilter = resolveContentLangFilter(username, lang);
     const hideReadUser = resolveHideReadUser(req);
     const cacheKey = `catalog:v5:${field}:${sort}:${order}:${genre}:${genreMode}:${letter}:${lang}:${contentLangCacheKey(contentLangs)}:${format}:${year}:${minRate}:${hasSeries}:${query}:p${page}:r:${hideReadUser}`;
-    // the filtered total is counted on the query worker, not on the event loop
-    if (isBookField) {
-      await warmBrowseTotal({ groupEditions: true, query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser });
-      if ((page - 1) * pageSize >= 2400 || query.trim()) {
-        await warmBrowsePage({ groupEditions: true, query, genre, genreMode, letter, lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser, sort, order, page, pageSize });
-      }
-    }
-    const cachedCatalog = getCachedPageData(cacheKey, () => searchCatalog({
+    const cachedCatalog = await getCachedPageDataAsync(cacheKey, () => searchCatalogAsync({
       groupEditions: true,
       query, field, page, pageSize, sort, order, genre, genreMode, letter,
       lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
-    }));
+    }), PAGE_CACHE_TTL_MS);
     const result = isBookField ? { ...cachedCatalog, items: catalogBooks(req, cachedCatalog.items, { ...langFilter, genre, genreMode, format, year, minRate, hasSeries, hideReadUser, query, field }) } : cachedCatalog;
     const allLangs = listEnabledContentLangs();
     const langs = contentLangs.length

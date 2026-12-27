@@ -217,7 +217,7 @@ export function createInpxCatalogMaintenanceStore({
       const surnamesOf = (seriesId) => {
         let job = surnamesMemo.get(seriesId);
         if (!job) {
-          job = queryAsync(surnamesSql, [seriesId], { fallback: () => surnamesStmt.all(seriesId) })
+          job = queryAsync(surnamesSql, [seriesId], { lane: 'heavy', fallback: () => surnamesStmt.all(seriesId) })
             .then((rows) => rows.map((r) => seriesCatalogKey(r.surname)));
           surnamesMemo.set(seriesId, job);
         }

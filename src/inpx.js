@@ -2402,6 +2402,7 @@ export const {
   getDistinctLanguages,
   getDistinctFormats,
   searchBooks,
+  searchBooksAsync,
   rebuildTitleTokenDictionary,
   findDidYouMeanSuggestions,
   listSearchGenresAsync,
@@ -2413,6 +2414,7 @@ export const {
   prewarmBrowseTotals,
   warmBrowseTotal,
   searchCatalog,
+  searchCatalogAsync,
   invalidateBrowseTotalMemoForUser
 } = _searchStore;
 
@@ -2709,6 +2711,7 @@ const _facetsStore = createInpxFacetsStore({
   enabledSourcesHaveMixedSidecarFlag,
   languageBookTotal,
   searchCatalog,
+  searchCatalogAsync,
   warmBrowseTotal
 });
 
@@ -2716,6 +2719,7 @@ const { facetEntityBookCount } = _facetsStore;
 export const {
   getBooksByFacetLight,
   getBooksByFacet,
+  getFacetPageAsync,
   getBooksByFacetCoalesced,
   getAuthorBooksGrouped,
   getAuthorBooksGroupedCoalesced,
