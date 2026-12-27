@@ -366,8 +366,10 @@ export function createUsersStore({
     const passwordRelaxed = isStrictPassword(normalizedPassword) ? 0 : 1;
     const passwordHash = hashPassword(normalizedPassword);
     const result = db.prepare(
-      'UPDATE users SET password_hash = ?, has_local_password = 1, password_relaxed = ?, session_gen = COALESCE(session_gen, 0) + 1 WHERE username = ?'
-    ).run(passwordHash, passwordRelaxed, username);
+      `UPDATE users SET password_hash = ?, has_local_password = 1, password_relaxed = ?, session_gen = COALESCE(session_gen, 0) + 1
+       WHERE username = ? AND (role <> 'admin' OR ? = 0)`
+    ).run(passwordHash, passwordRelaxed, username, passwordRelaxed);
+    if (!result.changes && passwordRelaxed) validatePassword(normalizedPassword, { relaxed: false });
     if (result.changes === 0) throw new Error('Пользователь не найден');
     db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(username);
     notifyUserMutation(username);
@@ -593,7 +595,6 @@ export function createUsersStore({
     }
 
     const normalizedPassword = String(password || '');
-    const promotingToAdmin = existing.role !== 'admin' && normalizedRole === 'admin';
     if (normalizedPassword) {
       validatePassword(normalizedPassword, { relaxed: useRelaxedPasswordForRole(normalizedRole) });
       const passwordRelaxed = isStrictPassword(normalizedPassword) ? 0 : 1;
@@ -604,17 +605,14 @@ export function createUsersStore({
       `).run(hashPassword(normalizedPassword), normalizedRole, passwordRelaxed, normalizedUsername);
       db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(normalizedUsername);
     } else {
-      const hasRelaxedOrUnverifiedPassword =
-        existing.passwordRelaxed === 1
-        || (existing.passwordRelaxed == null && Number(existing.hasLocalPassword ?? 1) !== 0 && getSetting('relaxed_user_passwords') === '1');
-      if (promotingToAdmin && hasRelaxedOrUnverifiedPassword) {
+      const result = db.prepare(`
+        UPDATE users SET role = ?
+        WHERE username = ?
+          AND (? <> 'admin' OR role = 'admin' OR has_local_password = 0 OR password_relaxed = 0)
+      `).run(normalizedRole, normalizedUsername, normalizedRole);
+      if (normalizedRole === 'admin' && !result.changes) {
         throw new Error('Для назначения администратором необходимо задать надёжный пароль');
       }
-      db.prepare(`
-        UPDATE users
-        SET role = ?
-        WHERE username = ?
-      `).run(normalizedRole, normalizedUsername);
     }
 
     notifyUserMutation(normalizedUsername);

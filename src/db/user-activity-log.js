@@ -10,6 +10,7 @@ export const USER_ACTIVITY_MAX_PER_USER = 500;
 export const USER_ACTIVITY_PAGE_SIZE = 50;
 
 export function createUserActivityStore({ db, registerQueue = true } = {}) {
+  let _stmtAccount = null;
   let _stmtInsert = null;
   let _stmtPrune = null;
   let _stmtBookTitle = null;
@@ -21,7 +22,7 @@ export function createUserActivityStore({ db, registerQueue = true } = {}) {
     _stmtInsert ??= db.prepare(`
       INSERT INTO user_activity_log (username, action, book_id, book_title, details)
       SELECT ?, ?, ?, ?, ?
-      WHERE EXISTS (SELECT 1 FROM users WHERE username = ?)
+      WHERE EXISTS (SELECT 1 FROM users WHERE username = ? AND activity_id = ?)
     `);
     _stmtPrune ??= db.prepare(`
       DELETE FROM user_activity_log
@@ -41,7 +42,7 @@ export function createUserActivityStore({ db, registerQueue = true } = {}) {
           _stmtBookTitle ??= db.prepare('SELECT title FROM books WHERE id = ?');
           bookTitle = String(_stmtBookTitle.get(row.book)?.title || '').slice(0, 500);
         }
-        const inserted = _stmtInsert.run(row.user, row.kind, row.book || null, bookTitle, row.detailsText, row.user).changes > 0;
+        const inserted = _stmtInsert.run(row.user, row.kind, row.book || null, bookTitle, row.detailsText, row.user, row.activityId).changes > 0;
         if (inserted) touchedUsers.add(row.user);
       }
       for (const user of touchedUsers) {
@@ -79,7 +80,16 @@ export function createUserActivityStore({ db, registerQueue = true } = {}) {
       }
       detailsText = String(detailsText).slice(0, 1000);
     }
-    queue.enqueue({ user, kind, book, bookTitle, detailsText });
+    let activityId;
+    try {
+      _stmtAccount ??= db.prepare('SELECT activity_id FROM users WHERE username = ?');
+      activityId = _stmtAccount.get(user)?.activity_id;
+    } catch (error) {
+      if (!error.code?.startsWith('SQLITE_BUSY')) throw error;
+      return false;
+    }
+    if (!activityId) return false;
+    queue.enqueue({ user, activityId, kind, book, bookTitle, detailsText });
     if (process.env.INPX_TEST_RUN === '1' && !_forceAsync && !db.inTransaction) {
       queue.flushSync();
     }
@@ -125,6 +135,7 @@ export function createUserActivityStore({ db, registerQueue = true } = {}) {
   }
 
   function resetStatements() {
+    _stmtAccount = null;
     _stmtInsert = null;
     _stmtPrune = null;
     _stmtBookTitle = null;

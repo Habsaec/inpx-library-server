@@ -25,13 +25,13 @@ export function isShortPrefixQuery(parsedQuery, needleKey, field) {
  * ranking instead of expensive `bm25(books_fts)` scoring, and runs on the `heavy` worker
  * lane in `searchBooksAsync`.
  * Falls back to indexed `title_sort`/`authors.sort_name`/`series_catalog.sort_name` range
- * predicates when FTS5 is dirty or unavailable.
+ * predicates plus bounded word-prefix candidates when FTS5 is dirty or unavailable.
  */
 export function buildShortPrefixSearchPlan({
   field, needleKey, genreFilter, extraFilters,
   groupEditions, mode, countCap, sort, order, pageSize, offset,
   resolveBookAliasSort,
-  useFts = true
+  useFts = true, extraIds = []
 }) {
   const filterParts = [];
   const filterParams = [];
@@ -50,13 +50,12 @@ export function buildShortPrefixSearchPlan({
     fromSql = 'books_fts JOIN active_books b ON b.id = books_fts.id';
     whereParts = ['books_fts MATCH ?', ...filterParts];
     whereParams = [ftsMatch, ...filterParams];
-  } else if (field === 'title') {
-    const titleClause = authorColumnPrefixClause('b.title_sort', needleKey);
-    fromSql = 'active_books b';
-    whereParts = [`(${titleClause.sql})`, ...filterParts];
-    whereParams = [...titleClause.params, ...filterParams];
   } else {
-    if (field === 'all') {
+    if (extraIds.length) {
+      cteBranches.push('SELECT value AS id FROM json_each(?)');
+      cteParams.push(JSON.stringify(extraIds));
+    }
+    if (field === 'all' || field === 'title') {
       const titleClause = authorColumnPrefixClause('b.title_sort', needleKey);
       cteBranches.push(`SELECT b.id AS id FROM books b WHERE ${titleClause.sql}`);
       cteParams.push(...titleClause.params);

@@ -201,7 +201,11 @@ export function createOidcStore({
     const user = getUserByUsername(username);
     if (!user) return null;
     if (user.role === 'admin') return user;
-    db.prepare(`UPDATE users SET role = 'admin' WHERE username = ?`).run(username);
+    // A linked local login must meet the same password policy as manual promotion.
+    db.prepare(`
+      UPDATE users SET role = 'admin'
+      WHERE username = ? AND (has_local_password = 0 OR password_relaxed = 0)
+    `).run(username);
     resetUserStmt?.();
     return getUserByUsername(username);
   }

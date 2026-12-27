@@ -557,3 +557,41 @@ test('1-2 character search matches non-leading words in title, author first name
   });
   assert.ok(threeCharMir.items.some((b) => b.title === 'Война и мир'), '"мир" (3 chars) must continue to find «Война и мир»');
 });
+
+test('short word prefixes survive an FTS rebuild in sync and async search', async () => {
+  const { claimFtsRebuild } = await import('../src/db.js');
+  const lock = claimFtsRebuild();
+  assert.ok(lock);
+  invalidateBooksFtsHealthCache();
+  try {
+    assert.equal(isBooksFtsUsable(), false);
+    for (const [field, query, title] of [
+      ['all', 'ми', 'Война и мир'], ['title', 'мир', 'Война и мир'], ['title', 'об', 'Пешком над облаками'],
+      ['authors', 'ле', 'Война и мир'], ['series', 'ми', 'Тайна леса']
+    ]) {
+      const opts = { field, query, groupEditions: true };
+      const result = await searchBooksAsync(opts);
+      assert.equal(result.items[0]?.title, title, field);
+      const subset = searchBooks({ ...opts, onlyIds: result.items.map(b => b.id) });
+      assert.equal(subset.items[0]?.title, title, field);
+      assert.deepEqual(searchBooks(opts).items.map(b => b.id), result.items.map(b => b.id));
+    }
+    assert.equal(searchBooks({ field: 'title', query: 'ир' }).total, 0);
+    const previous = process.env.SEARCH_LIKE_SCAN_BUDGET_MS;
+    try {
+      process.env.SEARCH_LIKE_SCAN_BUDGET_MS = '0';
+      for (const search of [searchBooks, searchBooksAsync]) {
+        const limited = await search({ field: 'title', query: 'во' });
+        assert.equal(limited.partial, true);
+        assert.ok(limited.items.some(book => book.title === 'Война и мир'));
+      }
+    } finally {
+      if (previous == null) delete process.env.SEARCH_LIKE_SCAN_BUDGET_MS;
+      else process.env.SEARCH_LIKE_SCAN_BUDGET_MS = previous;
+    }
+  } finally {
+    await lock.finish();
+    lock.release();
+    invalidateBooksFtsHealthCache();
+  }
+});

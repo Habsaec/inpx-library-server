@@ -168,9 +168,9 @@ test('promoting a relaxed-password user to admin requires a new strict password'
       () => updateUser({ username: USER_B, role: 'admin' }),
       /Для назначения администратором необходимо задать надёжный пароль/
     );
-    // When relaxed_user_passwords=0, legacy user promotion remains allowed.
+    // Turning the setting off does not verify a legacy password.
     setSetting('relaxed_user_passwords', '0');
-    assert.equal(updateUser({ username: USER_B, role: 'admin' }).role, 'admin');
+    assert.throws(() => updateUser({ username: USER_B, role: 'admin' }), /надёжный пароль/);
   } finally {
     cleanup();
   }
@@ -257,4 +257,20 @@ test('POST /admin/settings/password-policy toggles relaxed_user_passwords and re
     await new Promise((resolve) => server.close(resolve));
     cleanup();
   }
+});
+
+test('linked OIDC admin claim waits for a verified strict local password', async () => {
+  const { linkOauthUser, resolveOrProvisionOidcUser } = await import('../src/db.js');
+  cleanup();
+  try {
+    setSetting('relaxed_user_passwords', '1');
+    createUser({ username: USER_A, password: 'abcd' });
+    linkOauthUser({ provider: 'oidc', providerUserId: 'fixture', username: USER_A });
+    const login = () => resolveOrProvisionOidcUser(
+      { sub: 'fixture', groups: ['admins'] }, { adminClaim: 'groups', adminValue: 'admins' }
+    );
+    assert.equal(login().role, 'user');
+    updateUser({ username: USER_A, role: 'user', password: 'StrongPass1' });
+    assert.equal(login().role, 'admin');
+  } finally { cleanup(); }
 });

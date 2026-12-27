@@ -225,6 +225,18 @@ function ensureUsersSchema() {
     db.exec(`ALTER TABLE users ADD COLUMN password_relaxed INTEGER DEFAULT NULL`);
   }
 
+  if (!columns.some(column => column.name === 'activity_id')) {
+    db.exec('ALTER TABLE users ADD COLUMN activity_id TEXT');
+  }
+  // An account keeps its journal across password changes, never across recreation.
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS users_activity_id AFTER INSERT ON users
+    BEGIN
+      UPDATE users SET activity_id = lower(hex(randomblob(16))) WHERE username = NEW.username;
+    END;
+    UPDATE users SET activity_id = lower(hex(randomblob(16))) WHERE activity_id IS NULL;
+  `);
+
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
     ON users(email)

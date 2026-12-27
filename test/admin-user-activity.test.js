@@ -328,3 +328,31 @@ test('one Basic device token request records one Android login', async t => {
   assert.equal(response.status, 200);
   assert.deepEqual(getUserActivityLog('admin').items.filter(e => e.action === 'login').map(e => e.details.method), ['device']);
 });
+
+test('queued and retried activity cannot follow a reused username across connections', async () => {
+  initDb();
+  const { createUserActivityStore } = await import('../src/db/user-activity-log.js');
+  const peer = new Database(db.name, { timeout: 5 });
+  const store = createUserActivityStore({ db: peer, registerQueue: false });
+  store.setAsyncMode(true);
+  const username = 'activity_peer';
+  const create = () => createUser({ username, password: 'StatsLogin1!' });
+  try {
+    create();
+    for (const retry of [false, true]) {
+      store.recordUserActivity(username, 'download', { title: 'old' });
+      let pending;
+      if (retry) {
+        db.exec('BEGIN IMMEDIATE');
+        try { pending = store.flushUserActivityLog(); } finally { db.exec('ROLLBACK'); }
+      }
+      deleteUser(username);
+      create();
+      await (pending ?? store.flushUserActivityLog());
+      assert.equal(getUserActivityLog(username).total, 0);
+    }
+    store.recordUserActivity(username, 'login');
+    await store.flushUserActivityLog();
+    assert.equal(getUserActivityLog(username).total, 1);
+  } finally { store.disposeQueue(); peer.close(); deleteUser(username); }
+});

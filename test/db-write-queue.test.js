@@ -235,7 +235,7 @@ test('createBatchedWriteQueue dropWhere removes matching pending entries without
 test('user-activity-log batches async writes, prunes per user, guards deleted users, and flushes on read', async () => {
   const mem = new Database(':memory:');
   mem.exec(`
-    CREATE TABLE users (username TEXT PRIMARY KEY);
+    CREATE TABLE users (username TEXT PRIMARY KEY, activity_id TEXT DEFAULT 'fixture');
     CREATE TABLE books (id TEXT PRIMARY KEY, title TEXT);
     CREATE TABLE user_activity_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

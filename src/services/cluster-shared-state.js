@@ -164,6 +164,7 @@ export function createSharedLockSet(namespace, {
     return api;
   }
 
+  const renewals = new Map();
   const api = {
     isShared: true,
     has(key) {
@@ -188,6 +189,9 @@ export function createSharedLockSet(namespace, {
         const info = stmts.tryAcquire.run(ns, k, workerId, ts, ts + leaseMs);
         if (info.changes > 0) {
           localSet.add(k);
+          const timer = setInterval(() => api.renew(k, leaseMs), Math.max(1, Math.floor(leaseMs / 3)));
+          timer.unref();
+          renewals.set(k, timer);
           return true;
         }
         return false;
@@ -198,20 +202,13 @@ export function createSharedLockSet(namespace, {
       }
     },
     add(key, customTtlMs = ttlMs) {
-      const k = String(key);
-      localSet.add(k);
-      const ts = now();
-      const leaseMs = Math.max(1, Number(customTtlMs) || ttlMs);
-      try {
-        const stmts = ensureClusterStateStmts(db);
-        stmts.upsert.run(ns, k, workerId, '', ts, ts + leaseMs);
-      } catch {
-        // localSet still enforces single-worker lock
-      }
+      api.tryAcquire(key, customTtlMs);
       return api;
     },
     delete(key) {
       const k = String(key);
+      clearInterval(renewals.get(k));
+      renewals.delete(k);
       const hadLocal = localSet.delete(k);
       try {
         const stmts = ensureClusterStateStmts(db);
@@ -242,6 +239,8 @@ export function createSharedLockSet(namespace, {
       }
     },
     clear() {
+      for (const timer of renewals.values()) clearInterval(timer);
+      renewals.clear();
       localSet.clear();
       try {
         const stmts = ensureClusterStateStmts(db);

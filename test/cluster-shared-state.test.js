@@ -433,3 +433,21 @@ test('cluster-ipc message handler dispatches all IPC message types and installCl
   detach();
   assert.equal(emitter.listenerCount('message'), 0);
 });
+
+test('active cluster locks renew until released', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1000 });
+  const db = createMemoryDb();
+  const lock = workerId => createSharedLockSet('lock:long', {
+    db, workerId, mode: 'cluster', ttlMs: 300, now: () => Date.now()
+  });
+  const a = lock('a'), b = lock('b');
+  try {
+    assert.ok(a.tryAcquire('zip'));
+    for (let i = 0; i < 9; i++) t.mock.timers.tick(100);
+    assert.equal(b.tryAcquire('zip'), false);
+    a.delete('zip');
+    assert.ok(b.tryAcquire('zip'));
+    b.clear();
+    assert.ok(a.tryAcquire('zip'));
+  } finally { a.clear(); b.clear(); db.close(); }
+});

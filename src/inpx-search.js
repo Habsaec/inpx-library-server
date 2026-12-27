@@ -216,12 +216,12 @@ function invalidateBrowseTotalMemoForUser(username) {
     });
   }
 
-  function buildBookSearchSql(field, query) {
+  function buildBookSearchSql(field, query, { includeAuthors = false } = {}) {
     const parsed = parseSearchOperator(query);
     if (parsed.operator === 'empty' || parsed.operator === '~') {
       return null;
     }
-    if (field === 'authors' && findAuthorNamesForBookSearch(parsed.value || query).length) {
+    if (!includeAuthors && field === 'authors' && findAuthorNamesForBookSearch(parsed.value || query).length) {
       return null;
     }
 
@@ -271,14 +271,12 @@ function invalidateBrowseTotalMemoForUser(username) {
         return { sql: `COALESCE(${column}, '') LIKE ?`, param: `%${value}%` };
       }
 
-      /*
-       * Default = prefix for a single token (index-friendly, matches OPDS help).
-       * Multi-token queries must use contains: prefix-per-token cannot match
-       * mid-title words ("Пешком над облаками" → "над%" never hits title_search),
-       * and that breaks the FTS-empty → LIKE fallback path.
-       */
-      const param = tokens.length === 1 ? `${value}%` : `%${value}%`;
-      return { sql: `COALESCE(${column}, '') LIKE ?`, param };
+      // Match the start of any word, including names and hyphenated titles.
+      if (tokens.length === 1) {
+        const pattern = '% ' + value.replace(/[!%_]/g, ch => '!' + ch) + '%';
+        return { sql: `(' ' || replace(${column}, '-', ' ')) LIKE ? ESCAPE '!'`, param: pattern };
+      }
+      return { sql: `COALESCE(${column}, '') LIKE ?`, param: `%${value}%` };
     };
 
     const tokenClauses = [];
@@ -343,11 +341,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     let partial = false;
     if (ids.size < cap && sqlSearch) {
       const maxRowid = Number(db.prepare('SELECT MAX(rowid) AS m FROM books').get()?.m) || 0;
-      const scan = db.prepare(`
-        SELECT id FROM books
-        WHERE rowid > ? AND rowid <= ? AND (${sqlSearch.where})
-        LIMIT ?
-      `);
+      const scan = db.prepare(likeScanSql(sqlSearch));
       const deadline = Date.now() + searchLikeScanBudgetMs();
       for (let from = 0; from < maxRowid; from += SEARCH_LIKE_SCAN_CHUNK) {
         if (Date.now() >= deadline) {
@@ -360,6 +354,36 @@ function invalidateBrowseTotalMemoForUser(username) {
     }
 
     return { ids: [...ids], capped: ids.size >= cap, partial };
+  }
+
+  function likeScanSql(sqlSearch) {
+    return `SELECT id FROM books WHERE rowid > ? AND rowid <= ? AND (${sqlSearch.where}) LIMIT ?`;
+  }
+
+  // Keep the indexed leading matches even if the supplemental scan runs out of time.
+  function shortPrefixFallback(field, needle, asyncScan = false) {
+    if (isBooksFtsUsable()) return null;
+    const sqlSearch = buildBookSearchSql(field, needle, { includeAuthors: true });
+    if (!sqlSearch) return { ids: [] };
+    return asyncScan ? scanShortPrefixesAsync(sqlSearch) : collectLikeFallbackBookIds({ sqlSearch });
+  }
+
+  async function scanShortPrefixesAsync(sqlSearch) {
+    const ids = [];
+    const cap = 10_001;
+    const maxRowid = Number(db.prepare('SELECT MAX(rowid) AS m FROM books').get()?.m) || 0;
+    const sql = likeScanSql(sqlSearch);
+    const deadline = Date.now() + searchLikeScanBudgetMs();
+    for (let from = 0; from < maxRowid; from += SEARCH_LIKE_SCAN_CHUNK) {
+      if (Date.now() >= deadline) return { ids, partial: true };
+      const params = [from, from + SEARCH_LIKE_SCAN_CHUNK, ...sqlSearch.params, cap - ids.length];
+      const rows = await queryAsync(sql, params, {
+        mode: 'all', lane: 'heavy', fallback: () => db.prepare(sql).all(...params)
+      });
+      for (const row of rows) ids.push(row.id);
+      if (ids.length >= cap) return { ids, partial: true };
+    }
+    return { ids };
   }
 
   /* Catalog SQL filter builders live in src/inpx-filters.js */
@@ -866,7 +890,7 @@ function invalidateBrowseTotalMemoForUser(username) {
           let hit = false;
           for (const prop of props) {
             const hay = String(row[prop] || '').toLowerCase();
-            if (isExact ? hay === needle : (isSinglePrefix ? hay.startsWith(needle) : hay.includes(needle))) {
+            if (isExact ? hay === needle : (isSinglePrefix ? (' ' + hay.replaceAll('-', ' ')).includes(' ' + needle) : hay.includes(needle))) {
               hit = true;
               break;
             }
@@ -1231,6 +1255,8 @@ function invalidateBrowseTotalMemoForUser(username) {
     /* ── 1–2 char prefix search: FTS5 token-prefix MATCH without bm25 (range fallback if FTS dirty) ── */
     const shortNeedleKey = normalizeLookalikeSortKey(createSortKey(parsedQuery.value || query));
     if (!boundedOnlyIds && isShortPrefixQuery(parsedQuery, shortNeedleKey, field)) {
+      const fallback = shortPrefixFallback(field, shortNeedleKey);
+      const partial = fallback?.partial || fallback?.capped ? { partial: true } : {};
       const plan = buildShortPrefixSearchPlan({
         field,
         needleKey: shortNeedleKey,
@@ -1244,21 +1270,21 @@ function invalidateBrowseTotalMemoForUser(username) {
         pageSize,
         offset,
         resolveBookAliasSort,
-        useFts: isBooksFtsUsable()
+        useFts: !fallback, extraIds: fallback?.ids
       });
       let total = 0;
       let capped = false;
       if (mode !== 'omit') {
         total = Number(db.prepare(plan.totalSql).get(...plan.totalParams)?.count) || 0;
         capped = mode === 'capped' && total >= countCap;
-        if (total === 0) return { total: 0, items: [] };
+        if (total === 0) return { total: 0, items: [], ...partial };
       }
       const rows = pageSize > 0 && (mode === 'omit' || offset < total)
         ? db.prepare(plan.pageSql).all(...plan.pageParams)
         : [];
       const items = hydrateDirectPageRows(rows, { groupEditions, pageSize });
       const outTotal = mode === 'omit' ? items.length : total;
-      return capped ? { total: outTotal, items, capped: true } : { total: outTotal, items };
+      return { total: outTotal, items, ...(capped ? { capped: true } : {}), ...partial };
     }
 
     /* ── Author + title split: "Садовников Пешком над облаками" ── */
@@ -2489,6 +2515,8 @@ function invalidateBrowseTotalMemoForUser(username) {
     /* ── 2. 1–2 char prefix search: FTS5 token-prefix MATCH on the heavy worker lane ── */
     const shortNeedleKey = normalizeLookalikeSortKey(createSortKey(parsedQuery.value || query));
     if (!boundedOnlyIds && isShortPrefixQuery(parsedQuery, shortNeedleKey, field)) {
+      const fallback = await shortPrefixFallback(field, shortNeedleKey, true);
+      const partial = fallback?.partial || fallback?.capped ? { partial: true } : {};
       const plan = buildShortPrefixSearchPlan({
         field,
         needleKey: shortNeedleKey,
@@ -2502,7 +2530,7 @@ function invalidateBrowseTotalMemoForUser(username) {
         pageSize,
         offset,
         resolveBookAliasSort,
-        useFts: isBooksFtsUsable()
+        useFts: !fallback, extraIds: fallback?.ids
       });
       let total = 0;
       let capped = false;
@@ -2514,7 +2542,7 @@ function invalidateBrowseTotalMemoForUser(username) {
         });
         total = Number(totalRow?.count) || 0;
         capped = mode === 'capped' && total >= countCap;
-        if (total === 0) return { total: 0, items: [] };
+        if (total === 0) return { total: 0, items: [], ...partial };
       }
       const rows = pageSize > 0 && (mode === 'omit' || offset < total)
         ? await queryAsync(plan.pageSql, plan.pageParams, {
@@ -2525,7 +2553,7 @@ function invalidateBrowseTotalMemoForUser(username) {
         : [];
       const items = hydrateDirectPageRows(rows, { groupEditions, pageSize });
       const outTotal = mode === 'omit' ? items.length : total;
-      return capped ? { total: outTotal, items, capped: true } : { total: outTotal, items };
+      return { total: outTotal, items, ...(capped ? { capped: true } : {}), ...partial };
     }
 
     /* ── 3. Author + title split: "Садовников Пешком над облаками" ── */
