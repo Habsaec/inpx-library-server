@@ -316,14 +316,15 @@ test('getFacetPageAsync executes off the main thread and matches getBooksByFacet
   assert.equal(asyncAuthor.items[0].editionCount, 2);
 });
 
-test('1-2 character search avoids books_fts, routes to heavy lane, and preserves ordering, grouping, and filters', async () => {
-  // Spy on main-thread db.prepare to confirm books_fts is never touched for 1-2 char prefix queries
+test('1-2 character search uses FTS5 token-prefix matching on heavy lane and preserves ordering, grouping, and filters', async () => {
+  // Spy on main-thread db.prepare to confirm searchBooksAsync never touches books_fts on the event loop
   const origPrepare = db.prepare.bind(db);
   const preparedSql = [];
   db.prepare = (sql, ...rest) => {
     preparedSql.push(String(sql));
     return origPrepare(sql, ...rest);
   };
+  let allVo;
   try {
     const beforeHeavy = getQueryPoolStats().dispatchedByLane.heavy;
     const weTitle = await searchBooksAsync({
@@ -358,7 +359,7 @@ test('1-2 character search avoids books_fts, routes to heavy lane, and preserves
     assert.equal(oneChar.items[0].id, 'as-i-exact');
 
     // 2-char across title + series (`field: 'all'`), with hideReadUser filter
-    const allVo = await searchBooksAsync({
+    allVo = await searchBooksAsync({
       query: 'во',
       field: 'all',
       page: 1,
@@ -382,7 +383,7 @@ test('1-2 character search avoids books_fts, routes to heavy lane, and preserves
     assert.equal(allVoHideRead.total, 2, 'hideReadUser excludes read book Вокруг света');
     assert.ok(!allVoHideRead.items.some((b) => b.id === 'as-around'));
 
-    // 2-char author field
+    // 2-char author field (leading surname)
     const authorTo = await searchBooksAsync({
       query: 'то',
       field: 'authors',
@@ -393,7 +394,7 @@ test('1-2 character search avoids books_fts, routes to heavy lane, and preserves
     assert.equal(authorTo.total, 1);
     assert.equal(authorTo.items[0].title, 'Война и мир');
 
-    // 2-char series field
+    // 2-char series field (leading word)
     const seriesVo = await searchBooksAsync({
       query: 'во',
       field: 'series',
@@ -426,29 +427,29 @@ test('1-2 character search avoids books_fts, routes to heavy lane, and preserves
     });
     assert.equal(ruIt.total, 0);
 
-    // Sync searchBooks parity for 1-2 char queries
-    const syncVo = searchBooks({
-      query: 'во',
-      field: 'all',
-      page: 1,
-      pageSize: 24,
-      sort: 'title',
-      groupEditions: true
-    });
-    assert.equal(syncVo.total, allVo.total);
-    assert.deepEqual(
-      syncVo.items.map((b) => b.id),
-      allVo.items.map((b) => b.id)
-    );
-
     assert.equal(
       preparedSql.some((s) => /\bbooks_fts\b/i.test(s)),
       false,
-      '1-2 char prefix searches must never touch books_fts on the main thread'
+      '1-2 char searchBooksAsync must run books_fts on the heavy worker lane, never on the main thread'
     );
   } finally {
     db.prepare = origPrepare;
   }
+
+  // Sync searchBooks parity for 1-2 char queries
+  const syncVo = searchBooks({
+    query: 'во',
+    field: 'all',
+    page: 1,
+    pageSize: 24,
+    sort: 'title',
+    groupEditions: true
+  });
+  assert.equal(syncVo.total, allVo.total);
+  assert.deepEqual(
+    syncVo.items.map((b) => b.id),
+    allVo.items.map((b) => b.id)
+  );
 
   // Wildcard `*` and regex `~` with 2 chars keep their existing semantics
   const wildcard = await searchBooksAsync({ query: '*мы', field: 'title', groupEditions: true });
@@ -456,4 +457,103 @@ test('1-2 character search avoids books_fts, routes to heavy lane, and preserves
   const regex = await searchBooksAsync({ query: '~^мы$', field: 'title', groupEditions: true });
   assert.equal(regex.total, 1);
   assert.equal(regex.items[0].title, 'Мы');
+});
+
+test('1-2 character search matches non-leading words in title, author first name, and series', async () => {
+  const beforeHeavy = getQueryPoolStats().dispatchedByLane.heavy;
+
+  // 1. "ми" (all) finds «Война и мир» (mid-title word «мир») and ranks it before series/genre-only matches
+  const allMi = await searchBooksAsync({
+    query: 'ми',
+    field: 'all',
+    page: 1,
+    pageSize: 24,
+    sort: 'title',
+    groupEditions: true
+  });
+  assert.ok(allMi.items.some((b) => b.title === 'Война и мир'), '"ми" (all) must find «Война и мир»');
+  assert.equal(allMi.items[0].title, 'Война и мир', 'mid-title word match must rank ahead of series/genre-only matches');
+
+  const syncAllMi = searchBooks({
+    query: 'ми',
+    field: 'all',
+    page: 1,
+    pageSize: 24,
+    sort: 'title',
+    groupEditions: true
+  });
+  assert.equal(syncAllMi.total, allMi.total);
+  assert.deepEqual(syncAllMi.items.map((b) => b.id), allMi.items.map((b) => b.id));
+
+  // 2. "ле" (authors) finds «Толстой,Лев» / «Лев Толстой» (author first name)
+  const authorLe = await searchBooksAsync({
+    query: 'ле',
+    field: 'authors',
+    page: 1,
+    pageSize: 24,
+    sort: 'title',
+    groupEditions: true
+  });
+  assert.equal(authorLe.total, 1);
+  assert.equal(authorLe.items[0].title, 'Война и мир');
+
+  const syncAuthorLe = searchBooks({
+    query: 'ле',
+    field: 'authors',
+    page: 1,
+    pageSize: 24,
+    sort: 'title',
+    groupEditions: true
+  });
+  assert.equal(syncAuthorLe.total, 1);
+  assert.equal(syncAuthorLe.items[0].title, 'Война и мир');
+
+  // 3. "об" (all) finds «Пешком над облаками» (mid-title word «облаками»)
+  const allOb = await searchBooksAsync({
+    query: 'об',
+    field: 'all',
+    page: 1,
+    pageSize: 24,
+    sort: 'title',
+    groupEditions: true
+  });
+  assert.ok(allOb.items.some((b) => b.title === 'Пешком над облаками'), '"об" (all) must find «Пешком над облаками»');
+  assert.equal(allOb.items[0].title, 'Пешком над облаками');
+
+  // 4. Mid-word / second-word in series name matches on 2 chars ("ми" in «Волшебный мир», "кл" in «Русская классика»)
+  const seriesMi = await searchBooksAsync({
+    query: 'ми',
+    field: 'series',
+    page: 1,
+    pageSize: 24,
+    sort: 'title',
+    groupEditions: true
+  });
+  assert.equal(seriesMi.total, 1);
+  assert.equal(seriesMi.items[0].id, 'as-series-only');
+
+  const seriesKl = await searchBooksAsync({
+    query: 'кл',
+    field: 'series',
+    page: 1,
+    pageSize: 24,
+    sort: 'title',
+    groupEditions: true
+  });
+  assert.equal(seriesKl.total, 1);
+  assert.equal(seriesKl.items[0].title, 'Война и мир');
+
+  const afterHeavy = getQueryPoolStats().dispatchedByLane.heavy;
+  assert.ok(afterHeavy >= beforeHeavy + 10, 'all 1-2 char async searches must route through the heavy worker lane');
+
+  // 5. "мир" (3 chars) continues to find «Война и мир»
+  const threeCharMir = await searchBooksAsync({
+    query: 'мир',
+    field: 'all',
+    page: 1,
+    pageSize: 24,
+    sort: 'title',
+    groupEditions: true
+  });
+  assert.ok(threeCharMir.items.some((b) => b.title === 'Война и мир'), '"мир" (3 chars) must continue to find «Война и мир»');
 });

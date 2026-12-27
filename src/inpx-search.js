@@ -1228,7 +1228,7 @@ function invalidateBrowseTotalMemoForUser(username) {
       return { total: items.length, items: items.slice(offset, offset + pageSize) };
     }
 
-    /* ── 1–2 char prefix search: indexed range predicates instead of full-catalog FTS rank ── */
+    /* ── 1–2 char prefix search: FTS5 token-prefix MATCH without bm25 (range fallback if FTS dirty) ── */
     const shortNeedleKey = normalizeLookalikeSortKey(createSortKey(parsedQuery.value || query));
     if (!boundedOnlyIds && isShortPrefixQuery(parsedQuery, shortNeedleKey, field)) {
       const plan = buildShortPrefixSearchPlan({
@@ -1243,7 +1243,8 @@ function invalidateBrowseTotalMemoForUser(username) {
         order,
         pageSize,
         offset,
-        resolveBookAliasSort
+        resolveBookAliasSort,
+        useFts: isBooksFtsUsable()
       });
       let total = 0;
       let capped = false;
@@ -2485,7 +2486,7 @@ function invalidateBrowseTotalMemoForUser(username) {
       return searchBooks(args);
     }
 
-    /* ── 2. 1–2 char prefix search: indexed range predicates on the heavy worker lane ── */
+    /* ── 2. 1–2 char prefix search: FTS5 token-prefix MATCH on the heavy worker lane ── */
     const shortNeedleKey = normalizeLookalikeSortKey(createSortKey(parsedQuery.value || query));
     if (!boundedOnlyIds && isShortPrefixQuery(parsedQuery, shortNeedleKey, field)) {
       const plan = buildShortPrefixSearchPlan({
@@ -2500,7 +2501,8 @@ function invalidateBrowseTotalMemoForUser(username) {
         order,
         pageSize,
         offset,
-        resolveBookAliasSort
+        resolveBookAliasSort,
+        useFts: isBooksFtsUsable()
       });
       let total = 0;
       let capped = false;

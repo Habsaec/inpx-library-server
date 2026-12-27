@@ -1,6 +1,14 @@
 import { editionKey } from './editions.js';
 import { authorColumnPrefixClause } from './inpx-authors-match.js';
 import { appendBookFilterSql } from './inpx-search-filters.js';
+import { escapeFts5Token } from './inpx-search-fts.js';
+
+const SHORT_FTS_COLUMN_MAP = {
+  all: '',
+  title: 'title_search',
+  authors: 'authors_search',
+  series: 'series_search'
+};
 
 export function isShortPrefixQuery(parsedQuery, needleKey, field) {
   if (!parsedQuery || parsedQuery.operator !== 'prefix') return false;
@@ -10,14 +18,20 @@ export function isShortPrefixQuery(parsedQuery, needleKey, field) {
 }
 
 /**
- * Build indexed prefix-range SQL for 1–2 character queries (`title_sort`,
- * `authors.sort_name`/`books.author_sort`, `series_catalog.sort_name`/`books.series_sort`)
- * instead of ranking hundreds of thousands of FTS5 hits.
+ * Build SQL for 1–2 character prefix queries.
+ * When FTS5 is usable (`useFts = true`), matches word/token prefixes across `books_fts`
+ * (finding mid-title words like «мир» in «Война и мир», author first names like «Лев»
+ * in «Толстой Лев», and non-leading words in series names) with lightweight title-first
+ * ranking instead of expensive `bm25(books_fts)` scoring, and runs on the `heavy` worker
+ * lane in `searchBooksAsync`.
+ * Falls back to indexed `title_sort`/`authors.sort_name`/`series_catalog.sort_name` range
+ * predicates when FTS5 is dirty or unavailable.
  */
 export function buildShortPrefixSearchPlan({
   field, needleKey, genreFilter, extraFilters,
   groupEditions, mode, countCap, sort, order, pageSize, offset,
-  resolveBookAliasSort
+  resolveBookAliasSort,
+  useFts = true
 }) {
   const filterParts = [];
   const filterParams = [];
@@ -29,7 +43,14 @@ export function buildShortPrefixSearchPlan({
   let whereParts = [...filterParts];
   let whereParams = [...filterParams];
 
-  if (field === 'title') {
+  const safeToken = useFts ? escapeFts5Token(needleKey) : '';
+  if (useFts && safeToken && field in SHORT_FTS_COLUMN_MAP) {
+    const col = SHORT_FTS_COLUMN_MAP[field];
+    const ftsMatch = col ? `${col}:"${safeToken}"*` : `"${safeToken}"*`;
+    fromSql = 'books_fts JOIN active_books b ON b.id = books_fts.id';
+    whereParts = ['books_fts MATCH ?', ...filterParts];
+    whereParams = [ftsMatch, ...filterParams];
+  } else if (field === 'title') {
     const titleClause = authorColumnPrefixClause('b.title_sort', needleKey);
     fromSql = 'active_books b';
     whereParts = [`(${titleClause.sql})`, ...filterParts];
@@ -95,8 +116,8 @@ export function buildShortPrefixSearchPlan({
   let ordering = listOrder;
   if (field === 'all' || field === 'title') {
     const titleRankClause = authorColumnPrefixClause('b.title_sort', needleKey);
-    const rankSql = `CASE WHEN b.title_sort = ? THEN 0 WHEN b.title_sort LIKE ? THEN 1 WHEN ${titleRankClause.sql} THEN 2 ELSE 3 END`;
-    rankParams.push(needleKey, `${needleKey} %`, ...titleRankClause.params);
+    const rankSql = `CASE WHEN b.title_sort = ? THEN 0 WHEN b.title_sort LIKE ? THEN 1 WHEN ${titleRankClause.sql} THEN 2 WHEN (' ' || COALESCE(b.title_sort, '')) LIKE ? THEN 3 ELSE 4 END`;
+    rankParams.push(needleKey, `${needleKey} %`, ...titleRankClause.params, `% ${needleKey}%`);
     ordering = sort === 'series' ? `${listOrder}, ${rankSql} ASC` : `${rankSql} ASC, ${listOrder}`;
   }
 
