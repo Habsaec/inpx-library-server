@@ -20,7 +20,7 @@ import { bookRefUrlRewrite } from '../src/middleware/book-ref-rewrite.js';
 import { encodeBookRef } from '../src/utils/book-ref.js';
 import { registerBookMediaRoutes } from '../src/routes/library/book-media.js';
 import {
-  coverThumbCacheKey, setCachedCoverThumb, getCachedCoverThumb,
+  cacheGeneratedCoverThumb, computeBufferEtag, coverThumbCacheKey, setCachedCoverThumb, getCachedCoverThumb,
   setDiskCachedCoverThumb, getDiskCachedCoverThumb,
   clearCoverThumbMemoryCache, clearCoverThumbDiskCache, invalidateCoverThumbCaches
 } from '../src/services/cover.js';
@@ -213,7 +213,7 @@ test('cover-thumb supports precomputed ETag/304, disk 304 without readFile, and 
   });
   assert.equal(res.status, 304, 'memory cache hit short-circuits matching If-None-Match to 304');
 
-  // 2. Disk cache hit returns stat-derived weak ETag and 304 WITHOUT calling fs.promises.readFile()
+  // 2. Disk cache hit returns content-based weak ETag and 304 WITHOUT calling fs.promises.readFile()
   clearCoverThumbMemoryCache();
   setDiskCachedCoverThumb(key, 'image/webp', fakeThumb);
   for (let i = 0; i < 100; i += 1) {
@@ -224,24 +224,34 @@ test('cover-thumb supports precomputed ETag/304, disk 304 without readFile, and 
   res = await fetch(`${srv.baseUrl}/api/books/${cachedBookId}/cover-thumb?hd=0`);
   assert.equal(res.status, 200);
   const diskEtag = res.headers.get('etag') || '';
-  assert.match(diskEtag, /^W\/"\d+-\d+"$/, 'disk hit emits stat-derived weak ETag');
+  assert.equal(diskEtag, computeBufferEtag(fakeThumb), 'disk hit emits content-based weak ETag');
   await res.arrayBuffer();
 
   clearCoverThumbMemoryCache();
-  const origReadFile = fs.promises.readFile;
+  const origOpen = fs.promises.open;
   let diskReadCalls = 0;
-  fs.promises.readFile = (...args) => {
-    diskReadCalls += 1;
-    return origReadFile.apply(fs.promises, args);
-  };
+  let footerBytes = 0;
+  const opened = t.mock.method(fs.promises, 'open', async (...args) => {
+    const file = await origOpen(...args);
+    const read = file.read.bind(file);
+    const readFile = file.readFile.bind(file);
+    file.readFile = (...params) => { diskReadCalls++; return readFile(...params); };
+    file.read = async (...params) => {
+      const result = await read(...params);
+      footerBytes += result.bytesRead;
+      return result;
+    };
+    return file;
+  });
   try {
     res = await fetch(`${srv.baseUrl}/api/books/${cachedBookId}/cover-thumb`, {
       headers: { 'if-none-match': diskEtag }
     });
-    assert.equal(res.status, 304, 'disk cache hit returns 304 on matching stat-derived ETag');
-    assert.equal(diskReadCalls, 0, 'disk 304 must not read file bytes from disk');
+    assert.equal(res.status, 304, 'disk cache hit returns 304 on matching content-based ETag');
+    assert.equal(diskReadCalls, 0, 'disk 304 must not read the full thumbnail');
+    assert.equal(footerBytes, 24);
   } finally {
-    fs.promises.readFile = origReadFile;
+    opened.mock.restore();
   }
 
   // 3. Cold cover-thumb coalescing: concurrent requests share one Sharp generation pass
@@ -633,4 +643,41 @@ test('server.js mounts public static routes before auth/parsers/CSRF/rate-limit 
   assert.ok(idxSecurity < idxCookie && idxCookie < idxAuth && idxAuth < idxPreview);
   assert.ok(idxPreview < idxCsrf && idxCsrf < idxLimiter);
   assert.ok(idxPreview < idxCustomUi, '/custom/ui/:asset stays after themeSetPreviewMiddleware');
+});
+
+test('equal-size thumbnail replacement never validates different bytes', async () => {
+  const key = coverThumbCacheKey('same-size');
+  const first = await cacheGeneratedCoverThumb(key, 'image/webp', Buffer.from('old'), false);
+  const bytes = Buffer.from('new');
+  const next = await cacheGeneratedCoverThumb(key, 'image/webp', bytes, false);
+  const hit = await getDiskCachedCoverThumb(key, { ifNoneMatch: first });
+  assert.deepEqual(hit.data, bytes);
+  assert.equal(hit.etag, next);
+  assert.equal(next, computeBufferEtag(bytes));
+});
+
+test('concurrent thumbnail publications keep validators paired with their own bytes', async () => {
+  const key = coverThumbCacheKey('competing-writes');
+  const buffers = [Buffer.alloc(50000, 1), Buffer.alloc(9000, 2)];
+  const tags = await Promise.all(buffers.map(data => cacheGeneratedCoverThumb(key, 'image/webp', data, false)));
+  assert.deepEqual(tags, buffers.map(computeBufferEtag));
+  const disk = await getDiskCachedCoverThumb(key);
+  const memory = getCachedCoverThumb(key);
+  assert.equal(disk.etag, memory.etag);
+  assert.ok(disk.data.equals(memory.data));
+  assert.ok(disk.data.equals(buffers[1]));
+});
+
+test('legacy raw disk thumbnail keeps its bytes and receives a content ETag', async () => {
+  const { config } = await import('../src/config.js');
+  const key = coverThumbCacheKey('legacy-raw');
+  const hash = crypto.createHash('sha1').update(key).digest('hex');
+  const dir = path.join(config.dataDir, 'cover-thumb-cache', hash.slice(0, 2));
+  fs.mkdirSync(dir, { recursive: true });
+  const bytes = Buffer.alloc(80, 77);
+  fs.writeFileSync(path.join(dir, hash + '.webp'), bytes);
+  const hit = await getDiskCachedCoverThumb(key, { ifNoneMatch: 'W/"80-1234"' });
+  assert.deepEqual(hit.data, bytes);
+  assert.equal(hit.etag, computeBufferEtag(bytes));
+  assert.ok((await getDiskCachedCoverThumb(key, { ifNoneMatch: hit.etag })).notModified);
 });

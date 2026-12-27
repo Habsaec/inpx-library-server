@@ -95,4 +95,4 @@ Plain browse and its worker warmups use the same size-dependent join order descr
 
 Title boosts only rank rows matching the requested field. Bounded edition checks follow unicode61 for combining stress marks inside Cyrillic words and Greek final sigma, and preserve precomposed Latin letters with multiple diacritics such as Hội.
 
-Read-state changes invalidate completed and pending per-user totals, pages and FTS results. Only the current job can publish results or remove its pending entry. Book inserts, projection-relevant updates and deletes clear catalog_lang_counts_live. Check that flag before reusing counts-backed languages. The fallback list retains its 60 s TTL.
+Read-state changes invalidate completed and pending per-user totals, pages and FTS results. Only the current job can publish results or remove its pending entry. Book inserts, projection-relevant updates, deletes and source enablement changes clear catalog_lang_counts_live and increment catalog_lang_revision. Check the live flag before reusing counts-backed languages. The active_books fallback caches languages for up to 60 seconds only while the revision stays unchanged.

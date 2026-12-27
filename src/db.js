@@ -1922,7 +1922,13 @@ WHERE rp.progress >= 99
     db.exec(`CREATE VIEW active_books AS SELECT b.* FROM books b LEFT JOIN sources s ON s.id = b.source_id WHERE b.deleted = 0 AND (b.source_id IS NULL OR s.enabled = 1)`);
   }
 
+  // The live flag alone cannot distinguish consecutive edits while counts are stale.
+  const invalidateLangCountsSql = `
+    UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1';
+    UPDATE meta SET value = value + 1 WHERE key = 'catalog_lang_revision';
+  `;
   db.exec(`
+    INSERT OR IGNORE INTO meta(key, value) VALUES('catalog_lang_revision', '0');
     CREATE TABLE IF NOT EXISTS active_book_ids (
       book_id TEXT PRIMARY KEY
     ) WITHOUT ROWID;
@@ -1950,7 +1956,7 @@ WHERE rp.progress >= 99
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_insert
       AFTER INSERT ON books BEGIN
         ${updateProjectedBookSql('NEW.id')}
-        UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1';
+        ${invalidateLangCountsSql}
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_update
       AFTER UPDATE OF id, deleted, lang, source_id, rowid ON books
@@ -1958,17 +1964,18 @@ WHERE rp.progress >= 99
         OR OLD.lang IS NOT NEW.lang OR OLD.source_id IS NOT NEW.source_id
         OR OLD.rowid IS NOT NEW.rowid BEGIN
         ${updateProjectedBookSql('NEW.id', 'OLD.id')}
-        UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1';
+        ${invalidateLangCountsSql}
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_books_delete
       AFTER DELETE ON books BEGIN
         DELETE FROM active_book_ids WHERE book_id = OLD.id
           AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
         UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty = 2;
-        UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1';
+        ${invalidateLangCountsSql}
       END;
     CREATE TRIGGER IF NOT EXISTS active_books_projection_sources_change
       AFTER UPDATE OF enabled ON sources WHEN OLD.enabled IS NOT NEW.enabled BEGIN
+        ${invalidateLangCountsSql}
         DELETE FROM active_book_ids WHERE book_id IN (SELECT id FROM books WHERE source_id = NEW.id)
           AND (SELECT dirty FROM active_books_projection_state WHERE id = 1) = 0;
         INSERT OR IGNORE INTO active_book_ids(book_id)

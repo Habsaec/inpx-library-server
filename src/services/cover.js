@@ -160,14 +160,28 @@ export function clearCoverThumbMemoryCache() {
   coverThumbCacheBytes = 0;
 }
 
-export function computeBufferEtag(data) {
-  if (!data?.length) return '';
-  const hash = crypto.createHash('sha1').update(data).digest('base64url').slice(0, 16);
-  return `W/"${data.length.toString(16)}-${hash}"`;
+function bufferHash(data) {
+  return crypto.createHash('sha1').update(data).digest('base64url').slice(0, 16);
 }
 
-export function diskCoverThumbEtag(stat) {
-  return `W/"${stat.size}-${Math.trunc(stat.mtimeMs)}"`;
+function thumbEtag(size, hash) {
+  return 'W/"' + size.toString(16) + '-' + hash + '"';
+}
+
+export function computeBufferEtag(data) {
+  return data?.length ? thumbEtag(data.length, bufferHash(data)) : '';
+}
+
+// A fixed-size footer keeps legacy raw image files readable. Conditional requests
+// need only this footer, even on a cold process with an empty memory cache.
+const THUMB_MAGIC = Buffer.from('INPXtag1');
+const THUMB_FOOTER_BYTES = THUMB_MAGIC.length + 16;
+
+function thumbFooterEtag(footer, size) {
+  if (size <= THUMB_FOOTER_BYTES || !footer.subarray(0, THUMB_MAGIC.length).equals(THUMB_MAGIC)) return '';
+  const hash = footer.toString('latin1', THUMB_MAGIC.length);
+  if (!/^[a-zA-Z0-9_-]{16}$/.test(hash)) return '';
+  return thumbEtag(size - THUMB_FOOTER_BYTES, hash);
 }
 
 export function matchesIfNoneMatch(headerValue, etag) {
@@ -236,28 +250,36 @@ export async function getDiskCachedCoverThumb(bookId, { ifNoneMatch = '' } = {})
   if (!key) return null;
   const version = _coverThumbInvalidationVersion;
   if (isCoverThumbInvalidationPending(key)) return null;
+  let file;
   try {
-    ensureCoverThumbDiskDir();
-    const diskPath = coverThumbDiskPath(key);
-    const stat = await fs.promises.stat(diskPath);
-    if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return null;
-    if (Date.now() - stat.mtimeMs > COVER_THUMB_DISK_TTL_MS) {
-      void fs.promises.unlink(diskPath).catch(() => {});
-      return null;
+    // Keep stat, validator and image on one snapshot across atomic replacements.
+    file = await fs.promises.open(coverThumbDiskPath(key), 'r');
+    const stat = await file.stat();
+    const stale = () => version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key);
+    if (stale() || Date.now() - stat.mtimeMs > COVER_THUMB_DISK_TTL_MS) return null;
+    if (ifNoneMatch && stat.size > THUMB_FOOTER_BYTES) {
+      const footer = Buffer.alloc(THUMB_FOOTER_BYTES);
+      const { bytesRead } = await file.read(footer, 0, footer.length, stat.size - footer.length);
+      if (stale()) return null;
+      const etag = bytesRead === footer.length && thumbFooterEtag(footer, stat.size);
+      if (etag && matchesIfNoneMatch(ifNoneMatch, etag)) return { notModified: true, etag };
     }
-    const etag = diskCoverThumbEtag(stat);
-    if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, etag)) {
-      return { notModified: true, etag };
-    }
-    const data = await fs.promises.readFile(diskPath);
-    if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return null;
-    return data?.length ? { contentType: detectImageMimeFromBuffer(data) || 'image/webp', data, etag } : null;
+    const raw = await file.readFile();
+    if (stale() || !raw.length) return null;
+    const tag = thumbFooterEtag(raw.subarray(-THUMB_FOOTER_BYTES), raw.length);
+    const data = tag ? raw.subarray(0, -THUMB_FOOTER_BYTES) : raw;
+    const etag = tag || computeBufferEtag(data);
+    if (matchesIfNoneMatch(ifNoneMatch, etag)) return { notModified: true, etag };
+    return { contentType: detectImageMimeFromBuffer(data) || 'image/webp', data, etag };
   } catch {
     return null;
+  } finally {
+    await file?.close().catch(() => {});
   }
 }
 
 const _createdThumbDirs = new Set();
+const thumbWrites = new Map();
 
 export async function cacheGeneratedCoverThumb(key, contentType, data, hd) {
   const version = _coverThumbInvalidationVersion;
@@ -276,18 +298,36 @@ export async function setDiskCachedCoverThumb(bookId, contentType, data) {
     return;
   }
   const version = _coverThumbInvalidationVersion;
-  try {
+  const hash = bufferHash(data);
+  const previous = thumbWrites.get(key);
+  const job = (async () => {
+    if (previous) await previous;
     const diskPath = coverThumbDiskPath(key);
     const dir = path.dirname(diskPath);
-    if (!_createdThumbDirs.has(dir)) {
-      await fs.promises.mkdir(dir, { recursive: true });
-      if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) return;
-      _createdThumbDirs.add(dir);
+    const temp = diskPath + '.' + crypto.randomUUID() + '.tmp';
+    try {
+      if (!_createdThumbDirs.has(dir)) {
+        await fs.promises.mkdir(dir, { recursive: true });
+        if (version !== _coverThumbInvalidationVersion) return;
+        _createdThumbDirs.add(dir);
+      }
+      const footer = Buffer.concat([THUMB_MAGIC, Buffer.from(hash, 'ascii')]);
+      await fs.promises.writeFile(temp, [data, footer], { flag: 'wx' });
+      if (version !== _coverThumbInvalidationVersion || isCoverThumbInvalidationPending(key)) {
+        await fs.promises.unlink(temp);
+        return;
+      }
+      await fs.promises.rename(temp, diskPath);
+    } catch {
+      await fs.promises.unlink(temp).catch(() => {});
     }
-    await fs.promises.writeFile(diskPath, data);
-    return diskCoverThumbEtag(await fs.promises.stat(diskPath));
-  } catch {
-    /* ignore */
+  })();
+  thumbWrites.set(key, job);
+  try {
+    await job;
+    return thumbEtag(data.length, hash);
+  } finally {
+    if (thumbWrites.get(key) === job) thumbWrites.delete(key);
   }
 }
 
@@ -368,10 +408,16 @@ export function invalidateCoverThumbCaches(bookId) {
 
 const ASYNC_UNLINK_CHUNK_SIZE = 64;
 
+async function removeDiskThumb(key) {
+  const write = thumbWrites.get(key);
+  if (write) await write;
+  await fs.promises.unlink(coverThumbDiskPath(key)).catch(() => {});
+}
+
 async function unlinkCoverThumbKeysAsync(keys) {
   for (let i = 0; i < keys.length; i += ASYNC_UNLINK_CHUNK_SIZE) {
     const chunk = keys.slice(i, i + ASYNC_UNLINK_CHUNK_SIZE);
-    await Promise.all(chunk.map((key) => fs.promises.unlink(coverThumbDiskPath(key)).catch(() => {})));
+    await Promise.all(chunk.map(removeDiskThumb));
     if (i + ASYNC_UNLINK_CHUNK_SIZE < keys.length) {
       await new Promise((resolve) => setImmediate(resolve));
     }
@@ -476,7 +522,7 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
         ensureCoverThumbDiskDir();
         diskDirReady = true;
       }
-      removals.push(fs.promises.unlink(coverThumbDiskPath(k)).catch(() => {}));
+      removals.push(removeDiskThumb(k));
     } catch {
       /* ignore */
     }

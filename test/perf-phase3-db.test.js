@@ -630,3 +630,24 @@ test('direct book mutations invalidate warmed language counts', async () => {
     assert.deepEqual(listEnabledContentLangs(), next);
   }
 });
+
+test('fallback languages follow active books after soft deletion and repeated direct changes', async () => {
+  clearAllCatalogData();
+  insertBookRow({ id: 'keep-lang', lang: 'ru' });
+  insertBookRow({ id: 'drop-lang', lang: 'ru' });
+  insertBookRow({ id: 'offline-lang', lang: 'fr' });
+  const { softDeleteBook } = await import('../src/inpx.js');
+  const off = db.prepare("INSERT INTO sources(name,type,path,enabled) VALUES('offline','folder','/offline',0)").run();
+  db.prepare("UPDATE books SET source_id=? WHERE id='offline-lang'").run(off.lastInsertRowid);
+  await ensureActiveBooksProjection();
+  await refreshCatalogBookCounts();
+  assert.deepEqual(listEnabledContentLangs(), ['ru']);
+  assert.equal(softDeleteBook('drop-lang'), 1);
+  assert.deepEqual(listEnabledContentLangs(), ['ru']);
+  for (const lang of ['en', 'de']) {
+    db.prepare("UPDATE books SET lang=? WHERE id='keep-lang'").run(lang);
+    assert.deepEqual(listEnabledContentLangs(), [lang]);
+  }
+  db.prepare('UPDATE sources SET enabled=1 WHERE id=?').run(off.lastInsertRowid);
+  assert.deepEqual(listEnabledContentLangs(), ['de', 'fr']);
+});

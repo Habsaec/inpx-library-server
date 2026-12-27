@@ -109,6 +109,7 @@ let _stmtPresentLangsFromBooks = null;
 let _presentLangsCache = null;
 let _presentLangsCacheFromCounts = false;
 let _presentLangsCacheAt = 0;
+let _fallbackLangRevision = null;
 const PRESENT_LANGS_FALLBACK_TTL_MS = 60_000;
 
 function canReadPresentLangsFromCounts() {
@@ -123,22 +124,14 @@ function canReadPresentLangsFromCounts() {
  * Raw `books.lang` values: INPX may spell one language as `ru`, `RU` and `Ru`.
  * Reads active catalog raw languages from `catalog_lang_counts` (kind = 0) when ready
  * and invalidated on catalog/settings changes instead of scanning `books` every 60 s.
- * Pass `{ includeExcluded: true }` if a caller explicitly needs excluded raw languages.
  */
-function presentRawLangs({ includeExcluded = false } = {}) {
-  if (includeExcluded) {
-    _stmtPresentLangsFromBooks ??= db.prepare(`
-      SELECT lang AS code
-      FROM books
-      WHERE deleted = 0 AND lang != ''
-      GROUP BY lang
-    `);
-    return _stmtPresentLangsFromBooks.all().map((row) => String(row.code || ''));
-  }
+function presentRawLangs() {
   const now = Date.now();
   if (_presentLangsCache && (_presentLangsCacheFromCounts
     ? getMeta('catalog_lang_counts_live') !== '0'
-    : now - _presentLangsCacheAt < PRESENT_LANGS_FALLBACK_TTL_MS)) {
+    : now - _presentLangsCacheAt < PRESENT_LANGS_FALLBACK_TTL_MS
+      && getMeta('catalog_lang_revision') === _fallbackLangRevision
+      && !canReadPresentLangsFromCounts())) {
     return _presentLangsCache;
   }
   if (canReadPresentLangsFromCounts()) {
@@ -162,10 +155,11 @@ function presentRawLangs({ includeExcluded = false } = {}) {
       return _presentLangsCache;
     }
   }
+  _fallbackLangRevision = getMeta('catalog_lang_revision');
   _stmtPresentLangsFromBooks ??= db.prepare(`
     SELECT lang AS code
-    FROM books
-    WHERE deleted = 0 AND lang != ''
+    FROM active_books
+    WHERE lang != ''
     GROUP BY lang
   `);
   _presentLangsCache = _stmtPresentLangsFromBooks.all().map((row) => String(row.code || ''));
