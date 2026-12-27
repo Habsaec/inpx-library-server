@@ -245,6 +245,24 @@ export function createBatchedWriteQueue(
     return count;
   }
 
+  function dropWhere(predicate) {
+    if (typeof predicate !== 'function' || buffer.length === 0) return 0;
+    let removed = 0;
+    let writeIdx = 0;
+    for (let i = 0; i < buffer.length; i++) {
+      if (predicate(buffer[i])) {
+        removed += 1;
+      } else {
+        buffer[writeIdx++] = buffer[i];
+      }
+    }
+    buffer.length = writeIdx;
+    if (buffer.length === 0) {
+      clearScheduledTimers();
+    }
+    return removed;
+  }
+
   function stats() {
     return {
       name,
@@ -270,6 +288,7 @@ export function createBatchedWriteQueue(
     flushSync,
     drain,
     clear,
+    dropWhere,
     stats,
     dispose,
   };

@@ -221,6 +221,10 @@ function ensureUsersSchema() {
     db.exec(`ALTER TABLE users ADD COLUMN last_login_at TEXT DEFAULT NULL`);
   }
 
+  if (!columns.some((column) => column.name === 'password_relaxed')) {
+    db.exec(`ALTER TABLE users ADD COLUMN password_relaxed INTEGER DEFAULT NULL`);
+  }
+
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
     ON users(email)
@@ -724,7 +728,13 @@ import { createUserActivityStore, USER_ACTIVITY_PAGE_SIZE } from './db/user-acti
 export { USER_ACTIVITY_PAGE_SIZE };
 
 const _userActivityStore = createUserActivityStore({ db });
-export const { recordUserActivity, getUserActivityLog } = _userActivityStore;
+export const {
+  recordUserActivity,
+  getUserActivityLog,
+  discardUserActivityLog,
+  flushUserActivityLog,
+  setAsyncMode: setUserActivityAsyncMode
+} = _userActivityStore;
 
 import {
   createUsersStore,
@@ -743,7 +753,8 @@ const _usersStore = createUsersStore({
   getUserByEmail: (...args) => getUserByEmail(...args),
   getEreaderEmail: (...args) => getEreaderEmail(...args),
   getSmtpSettings: (...args) => getSmtpSettings(...args),
-  recordUserActivity: (...args) => recordUserActivity(...args)
+  recordUserActivity: (...args) => recordUserActivity(...args),
+  discardUserActivityLog: (...args) => discardUserActivityLog(...args)
 });
 
 export const {

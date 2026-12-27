@@ -184,8 +184,8 @@ export function createOidcStore({
     const passwordHash = hashPassword(randomSecret);
     const normalizedRole = role === 'admin' ? 'admin' : 'user';
     db.prepare(`
-      INSERT INTO users(username, password_hash, role, email, has_local_password, session_gen)
-      VALUES(?, ?, ?, ?, 0, ?)
+      INSERT INTO users(username, password_hash, role, email, has_local_password, password_relaxed, session_gen)
+      VALUES(?, ?, ?, ?, 0, 0, ?)
     `).run(username, passwordHash, normalizedRole, normalizedEmail || '', crypto.randomInt(1, 0x7fffffff));
     linkOauthUser({
       provider: OIDC_PROVIDER,

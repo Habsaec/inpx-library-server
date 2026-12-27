@@ -965,6 +965,7 @@ export const en = {
   'validation.passwordLower': 'Password must contain at least one lowercase letter',
   'validation.passwordUpper': 'Password must contain at least one uppercase letter',
   'validation.passwordDigit': 'Password must contain at least one digit',
+  'validation.adminPromotePasswordRequired': 'A strong password is required to promote this user to administrator (at least 8 characters, lowercase and uppercase Latin letters, and a digit)',
   'validation.userNotFound': 'User not found',
   'common.notFound': 'Not found',
   'errors.internal': 'Internal server error',

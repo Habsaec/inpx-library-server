@@ -6,8 +6,10 @@ import cookieParser from 'cookie-parser';
 
 import {
   initDb,
+  db,
   getSetting,
   setSetting,
+  getUserByUsername,
   createUser,
   upsertUser,
   updateUser,
@@ -99,11 +101,79 @@ test('admin accounts always enforce strict password rules even when relaxed_user
   }
 });
 
-test('known error translation handles relaxed min-length error in ru and en', () => {
+test('known error translation handles relaxed min-length and admin promotion errors in ru and en', () => {
   const ruMsg = runWithLocaleLang('ru', () => translateKnownErrorMessage('Пароль должен быть не менее 4 символов'));
   const enMsg = runWithLocaleLang('en', () => translateKnownErrorMessage('Пароль должен быть не менее 4 символов'));
   assert.equal(ruMsg, 'Пароль должен быть не менее 4 символов');
   assert.equal(enMsg, 'Password must be at least 4 characters');
+
+  const ruPromote = runWithLocaleLang('ru', () => translateKnownErrorMessage('Для назначения администратором необходимо задать надёжный пароль'));
+  const enPromote = runWithLocaleLang('en', () => translateKnownErrorMessage('Для назначения администратором необходимо задать надёжный пароль'));
+  assert.match(ruPromote, /администратором.*надёжный пароль/i);
+  assert.match(enPromote, /strong password.*administrator/i);
+});
+
+test('promoting a relaxed-password user to admin requires a new strict password', () => {
+  cleanup();
+  try {
+    setSetting('relaxed_user_passwords', '1');
+
+    // 1. User created with a relaxed 4-char password -> marked password_relaxed = 1.
+    const weakUser = createUser({ username: USER_A, password: 'pass' });
+    assert.equal(weakUser.passwordRelaxed, 1);
+
+    // Promoting without a new password MUST fail while relaxed policy is on.
+    assert.throws(
+      () => updateUser({ username: USER_A, role: 'admin' }),
+      /Для назначения администратором необходимо задать надёжный пароль/
+    );
+    assert.equal(getUserByUsername(USER_A).role, 'user');
+
+    // Even after disabling relaxed_user_passwords, the stored password is still weak -> MUST fail.
+    setSetting('relaxed_user_passwords', '0');
+    assert.throws(
+      () => updateUser({ username: USER_A, role: 'admin' }),
+      /Для назначения администратором необходимо задать надёжный пароль/
+    );
+    assert.equal(getUserByUsername(USER_A).role, 'user');
+
+    // Promoting with another weak password MUST fail strict validation.
+    setSetting('relaxed_user_passwords', '1');
+    assert.throws(
+      () => updateUser({ username: USER_A, password: 'abcd', role: 'admin' }),
+      /не менее 8 символов/
+    );
+    assert.equal(getUserByUsername(USER_A).role, 'user');
+
+    // Promoting with a strict 8+ password MUST succeed and clear password_relaxed.
+    const promoted = updateUser({ username: USER_A, password: 'AdminPass1', role: 'admin' });
+    assert.equal(promoted.role, 'admin');
+    assert.equal(promoted.passwordRelaxed, 0);
+
+    // Editing an existing admin without changing role or password MUST succeed.
+    const editedAdmin = updateUser({ username: USER_A, role: 'admin' });
+    assert.equal(editedAdmin.role, 'admin');
+
+    // 2. Regular user who already has a strict password -> password_relaxed = 0 -> promotion without password succeeds.
+    const strictUser = createUser({ username: USER_B, password: 'UserPass1' });
+    assert.equal(strictUser.passwordRelaxed, 0);
+    const promotedStrict = updateUser({ username: USER_B, role: 'admin' });
+    assert.equal(promotedStrict.role, 'admin');
+
+    // 3. Legacy user (password_relaxed IS NULL) created before the column existed.
+    db.prepare('UPDATE users SET role = ?, password_relaxed = NULL WHERE username = ?').run('user', USER_B);
+    assert.equal(getUserByUsername(USER_B).passwordRelaxed, null);
+    // While relaxed_user_passwords=1, unverified legacy password cannot be promoted without a new password.
+    assert.throws(
+      () => updateUser({ username: USER_B, role: 'admin' }),
+      /Для назначения администратором необходимо задать надёжный пароль/
+    );
+    // When relaxed_user_passwords=0, legacy user promotion remains allowed.
+    setSetting('relaxed_user_passwords', '0');
+    assert.equal(updateUser({ username: USER_B, role: 'admin' }).role, 'admin');
+  } finally {
+    cleanup();
+  }
 });
 
 test('POST /admin/settings/password-policy toggles relaxed_user_passwords and renders on /admin/users', async () => {
@@ -160,6 +230,20 @@ test('POST /admin/settings/password-policy toggles relaxed_user_passwords and re
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /\/admin\/settings\/password-policy/);
+
+    // Promoting a relaxed-password user via POST /admin/users/update without a new password is rejected with a password field error.
+    createUser({ username: USER_A, password: 'pass' });
+    const resPromoteFail = await fetch(`${base}/admin/users/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ accountUsername: USER_A, role: 'admin' }).toString(),
+      redirect: 'manual'
+    });
+    assert.equal(resPromoteFail.status, 302);
+    const failLoc = resPromoteFail.headers.get('location') || '';
+    assert.match(failLoc, new RegExp(`field=newPassword__${USER_A}`));
+    assert.match(failLoc, /fieldError=/);
+    assert.equal(getUserByUsername(USER_A).role, 'user');
 
     const resDisable = await fetch(`${base}/admin/settings/password-policy`, {
       method: 'POST',

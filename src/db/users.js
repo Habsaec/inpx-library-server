@@ -55,6 +55,15 @@ function validatePassword(password, { relaxed = false } = {}) {
   }
 }
 
+function isStrictPassword(password) {
+  try {
+    validatePassword(password, { relaxed: false });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A fresh account must not accept a session cookie issued for an older user with the same name. */
 function newSessionGeneration() {
   return crypto.randomInt(1, 0x7fffffff);
@@ -69,7 +78,8 @@ export function createUsersStore({
   getUserByEmail,
   getEreaderEmail,
   getSmtpSettings,
-  recordUserActivity = () => false
+  recordUserActivity = () => false,
+  discardUserActivityLog = () => 0
 }) {
   let _stmtGetUser = null;
   let _stmtGetUserByTelegramId = null;
@@ -100,6 +110,7 @@ export function createUsersStore({
              COALESCE(ereader_email_allowed, 1) AS ereaderEmailAllowed,
              COALESCE(email, '') AS email,
              COALESCE(has_local_password, 1) AS hasLocalPassword,
+             password_relaxed AS passwordRelaxed,
              last_login_at AS lastLoginAt
       FROM users
       WHERE username = ?
@@ -352,10 +363,11 @@ export function createUsersStore({
     if (!existing) throw new Error('Пользователь не найден');
     const normalizedPassword = String(newPassword || '');
     validatePassword(normalizedPassword, { relaxed: useRelaxedPasswordForRole(existing.role) });
+    const passwordRelaxed = isStrictPassword(normalizedPassword) ? 0 : 1;
     const passwordHash = hashPassword(normalizedPassword);
     const result = db.prepare(
-      'UPDATE users SET password_hash = ?, has_local_password = 1, session_gen = COALESCE(session_gen, 0) + 1 WHERE username = ?'
-    ).run(passwordHash, username);
+      'UPDATE users SET password_hash = ?, has_local_password = 1, password_relaxed = ?, session_gen = COALESCE(session_gen, 0) + 1 WHERE username = ?'
+    ).run(passwordHash, passwordRelaxed, username);
     if (result.changes === 0) throw new Error('Пользователь не найден');
     db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(username);
     notifyUserMutation(username);
@@ -550,16 +562,18 @@ export function createUsersStore({
 
     const normalizedPassword = String(password || '');
     validatePassword(normalizedPassword, { relaxed: useRelaxedPasswordForRole(normalizedRole) });
+    const passwordRelaxed = isStrictPassword(normalizedPassword) ? 0 : 1;
     const passwordHash = hashPassword(normalizedPassword);
   db.prepare(`
-    INSERT INTO users(username, password_hash, role, session_gen)
-    VALUES(?, ?, ?, ?)
+    INSERT INTO users(username, password_hash, role, session_gen, password_relaxed)
+    VALUES(?, ?, ?, ?, ?)
     ON CONFLICT(username) DO UPDATE SET
       password_hash = excluded.password_hash,
       role = excluded.role,
       has_local_password = 1,
+      password_relaxed = excluded.password_relaxed,
       session_gen = COALESCE(users.session_gen, 0) + 1
-  `).run(normalizedUsername, passwordHash, normalizedRole, newSessionGeneration());
+  `).run(normalizedUsername, passwordHash, normalizedRole, newSessionGeneration(), passwordRelaxed);
   db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(normalizedUsername);
   notifyUserMutation(normalizedUsername);
 
@@ -578,15 +592,24 @@ export function createUsersStore({
       throw new Error('Cannot remove the last admin');
     }
 
-    if (String(password || '')) {
-      validatePassword(password, { relaxed: useRelaxedPasswordForRole(normalizedRole) });
+    const normalizedPassword = String(password || '');
+    const promotingToAdmin = existing.role !== 'admin' && normalizedRole === 'admin';
+    if (normalizedPassword) {
+      validatePassword(normalizedPassword, { relaxed: useRelaxedPasswordForRole(normalizedRole) });
+      const passwordRelaxed = isStrictPassword(normalizedPassword) ? 0 : 1;
       db.prepare(`
         UPDATE users
-        SET password_hash = ?, role = ?, has_local_password = 1, session_gen = COALESCE(session_gen, 0) + 1
+        SET password_hash = ?, role = ?, has_local_password = 1, password_relaxed = ?, session_gen = COALESCE(session_gen, 0) + 1
         WHERE username = ?
-      `).run(hashPassword(password), normalizedRole, normalizedUsername);
+      `).run(hashPassword(normalizedPassword), normalizedRole, passwordRelaxed, normalizedUsername);
       db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(normalizedUsername);
     } else {
+      const hasRelaxedOrUnverifiedPassword =
+        existing.passwordRelaxed === 1
+        || (existing.passwordRelaxed == null && Number(existing.hasLocalPassword ?? 1) !== 0 && getSetting('relaxed_user_passwords') === '1');
+      if (promotingToAdmin && hasRelaxedOrUnverifiedPassword) {
+        throw new Error('Для назначения администратором необходимо задать надёжный пароль');
+      }
       db.prepare(`
         UPDATE users
         SET role = ?
@@ -610,6 +633,7 @@ export function createUsersStore({
         throw new Error('Cannot delete the last admin');
       }
 
+      discardUserActivityLog(normalizedUsername);
       db.prepare(`DELETE FROM reader_bookmarks WHERE username = ?`).run(normalizedUsername);
       db.prepare(`DELETE FROM reading_positions WHERE username = ?`).run(normalizedUsername);
       db.prepare(`DELETE FROM bookmarks WHERE username = ?`).run(normalizedUsername);
@@ -673,11 +697,12 @@ export function createUsersStore({
     }
     const normalizedPassword = String(password || '');
     validatePassword(normalizedPassword, { relaxed: useRelaxedPasswordForRole('user') });
+    const passwordRelaxed = isStrictPassword(normalizedPassword) ? 0 : 1;
     const existing = getUserByUsername(normalizedUsername);
     if (existing) throw new Error('Пользователь с таким логином уже существует');
     const passwordHash = hashPassword(normalizedPassword);
-    db.prepare('INSERT INTO users(username, password_hash, role, session_gen) VALUES(?, ?, ?, ?)')
-      .run(normalizedUsername, passwordHash, 'user', newSessionGeneration());
+    db.prepare('INSERT INTO users(username, password_hash, role, session_gen, password_relaxed) VALUES(?, ?, ?, ?, ?)')
+      .run(normalizedUsername, passwordHash, 'user', newSessionGeneration(), passwordRelaxed);
     return getUserByUsername(normalizedUsername);
   }
 

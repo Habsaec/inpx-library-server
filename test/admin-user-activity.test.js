@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 import {
   initDb, db, createUser, getUserByUsername, listUsers,
   recordUserLogin, getAdminUserActivity, getUserActivityLog, recordUserActivity,
+  flushUserActivityLog, setUserActivityAsyncMode,
   recordUserDownload, deleteUser, upsertReadingHistoryEntry
 } from '../src/db.js';
 import {
@@ -221,6 +222,39 @@ test('activity journal is capped per user and removed with the account', () => {
   assert.equal(bounded.items[0].bookId, null);
   deleteUser(username);
   assert.equal(getUserActivityLog(username).total, 0);
+});
+
+test('deleted user queued activity is not resurrected after flush and account recreation', async () => {
+  initDb();
+  const alice = 'activity_resurrect_alice';
+  const bob = 'activity_resurrect_bob';
+  try { deleteUser(alice); } catch { /* ignore */ }
+  try { deleteUser(bob); } catch { /* ignore */ }
+
+  createUser({ username: alice, password: 'AlicePass1!' });
+  createUser({ username: bob, password: 'BobPass1!' });
+
+  setUserActivityAsyncMode(true);
+  try {
+    // Queue activity for both users without flushing yet.
+    recordUserActivity(alice, 'open_book', { title: 'Alice Secret Book' });
+    recordUserActivity(bob, 'open_book', { title: 'Bob Book' });
+
+    // Delete alice before the batch flushes, then recreate alice before/around flush.
+    deleteUser(alice);
+    createUser({ username: alice, password: 'AliceNew1!' });
+
+    await flushUserActivityLog();
+
+    assert.equal(getUserActivityLog(alice).total, 0, 'recreated user must not inherit queued activity from deleted user');
+    const bobLog = getUserActivityLog(bob);
+    assert.equal(bobLog.total, 1, 'other users queued activity must still flush');
+    assert.equal(bobLog.items[0].bookTitle, 'Bob Book');
+  } finally {
+    setUserActivityAsyncMode(false);
+    try { deleteUser(alice); } catch { /* ignore */ }
+    try { deleteUser(bob); } catch { /* ignore */ }
+  }
 });
 
 test('migration v11 seeds last_login_at from retained successful sign-in events', () => {

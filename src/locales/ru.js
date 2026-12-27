@@ -968,6 +968,7 @@ export const ru = {
   'validation.passwordLower': 'Пароль должен содержать хотя бы одну строчную букву',
   'validation.passwordUpper': 'Пароль должен содержать хотя бы одну заглавную букву',
   'validation.passwordDigit': 'Пароль должен содержать хотя бы одну цифру',
+  'validation.adminPromotePasswordRequired': 'Для назначения администратором необходимо задать надёжный пароль (не менее 8 символов, строчные и заглавные латинские буквы, цифра)',
   'validation.userNotFound': 'Пользователь не найден',
   'common.notFound': 'Не найдено',
   'errors.internal': 'Внутренняя ошибка сервера',

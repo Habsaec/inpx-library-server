@@ -161,6 +161,7 @@ const KNOWN_ERROR_TO_KEY = {
   'Пароль должен содержать хотя бы одну строчную букву': 'validation.passwordLower',
   'Пароль должен содержать хотя бы одну заглавную букву': 'validation.passwordUpper',
   'Пароль должен содержать хотя бы одну цифру': 'validation.passwordDigit',
+  'Для назначения администратором необходимо задать надёжный пароль': 'validation.adminPromotePasswordRequired',
   'Пользователь не найден': 'validation.userNotFound',
   'Username is required': 'validation.usernameRequired',
   'User not found': 'validation.userNotFound',

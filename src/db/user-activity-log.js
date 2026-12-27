@@ -20,7 +20,8 @@ export function createUserActivityStore({ db, registerQueue = true } = {}) {
   function flushBatch(batch) {
     _stmtInsert ??= db.prepare(`
       INSERT INTO user_activity_log (username, action, book_id, book_title, details)
-      VALUES (?, ?, ?, ?, ?)
+      SELECT ?, ?, ?, ?, ?
+      WHERE EXISTS (SELECT 1 FROM users WHERE username = ?)
     `);
     _stmtPrune ??= db.prepare(`
       DELETE FROM user_activity_log
@@ -40,7 +41,7 @@ export function createUserActivityStore({ db, registerQueue = true } = {}) {
           _stmtBookTitle ??= db.prepare('SELECT title FROM books WHERE id = ?');
           bookTitle = String(_stmtBookTitle.get(row.book)?.title || '').slice(0, 500);
         }
-        const inserted = _stmtInsert.run(row.user, row.kind, row.book || null, bookTitle, row.detailsText).changes > 0;
+        const inserted = _stmtInsert.run(row.user, row.kind, row.book || null, bookTitle, row.detailsText, row.user).changes > 0;
         if (inserted) touchedUsers.add(row.user);
       }
       for (const user of touchedUsers) {
@@ -131,6 +132,12 @@ export function createUserActivityStore({ db, registerQueue = true } = {}) {
     _stmtList = null;
   }
 
+  function discardUserActivityLog(username) {
+    const name = String(username ?? '').trim();
+    if (!name) return 0;
+    return queue.dropWhere((row) => row.user === name);
+  }
+
   function flushUserActivityLog() {
     return queue.flush();
   }
@@ -142,6 +149,7 @@ export function createUserActivityStore({ db, registerQueue = true } = {}) {
   return {
     recordUserActivity,
     getUserActivityLog,
+    discardUserActivityLog,
     resetStatements,
     flushUserActivityLog,
     setAsyncMode,

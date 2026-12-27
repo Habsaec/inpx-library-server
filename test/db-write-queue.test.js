@@ -200,9 +200,42 @@ test('system-events batches async writes and drains cleanly while preserving API
   }
 });
 
-test('user-activity-log batches async writes, prunes per user, and flushes on read', async () => {
+test('createBatchedWriteQueue dropWhere removes matching pending entries without affecting others', async () => {
+  const written = [];
+  const queue = createBatchedWriteQueue((batch) => {
+    written.push(...batch);
+  }, {
+    name: 'test-drop-where',
+    batchSize: 50,
+    flushIntervalMs: 60_000,
+    maxBuffer: 100,
+    register: false,
+  });
+
+  try {
+    queue.enqueue({ user: 'alice', id: 1 });
+    queue.enqueue({ user: 'bob', id: 2 });
+    queue.enqueue({ user: 'alice', id: 3 });
+    queue.enqueue({ user: 'carol', id: 4 });
+
+    const removed = queue.dropWhere((item) => item.user === 'alice');
+    assert.equal(removed, 2);
+    assert.equal(queue.stats().buffered, 2);
+
+    await queue.flush();
+    assert.deepEqual(written, [
+      { user: 'bob', id: 2 },
+      { user: 'carol', id: 4 },
+    ]);
+  } finally {
+    queue.dispose();
+  }
+});
+
+test('user-activity-log batches async writes, prunes per user, guards deleted users, and flushes on read', async () => {
   const mem = new Database(':memory:');
   mem.exec(`
+    CREATE TABLE users (username TEXT PRIMARY KEY);
     CREATE TABLE books (id TEXT PRIMARY KEY, title TEXT);
     CREATE TABLE user_activity_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -215,6 +248,8 @@ test('user-activity-log batches async writes, prunes per user, and flushes on re
     );
     CREATE INDEX idx_user_activity_log_username_id ON user_activity_log(username, id DESC);
   `);
+  mem.prepare('INSERT INTO users (username) VALUES (?)').run('alice');
+  mem.prepare('INSERT INTO users (username) VALUES (?)').run('bob');
   mem.prepare('INSERT INTO books (id, title) VALUES (?, ?)').run('b1', 'Test Book');
   const store = createUserActivityStore({ db: mem, registerQueue: false });
   store.setAsyncMode(true);
@@ -234,6 +269,15 @@ test('user-activity-log batches async writes, prunes per user, and flushes on re
     await store.flushUserActivityLog();
     const bobCount = mem.prepare("SELECT COUNT(*) AS n FROM user_activity_log WHERE username = 'bob'").get().n;
     assert.equal(bobCount, 1);
+
+    // SQL guard: even if an activity event is flushed for a deleted user (e.g. another cluster worker),
+    // WHERE EXISTS (SELECT 1 FROM users WHERE username = ?) prevents inserting orphan rows.
+    store.recordUserActivity('alice', 'download_book', { bookId: 'b1' });
+    mem.prepare("DELETE FROM users WHERE username = 'alice'").run();
+    mem.prepare("DELETE FROM user_activity_log WHERE username = 'alice'").run();
+    await store.flushUserActivityLog();
+    const aliceAfterDelete = mem.prepare("SELECT COUNT(*) AS n FROM user_activity_log WHERE username = 'alice'").get().n;
+    assert.equal(aliceAfterDelete, 0);
   } finally {
     store.disposeQueue();
     mem.close();
