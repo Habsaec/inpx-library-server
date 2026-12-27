@@ -19,6 +19,7 @@ import {
 import { resolvePublicBaseUrl } from '../services/password-reset.js';
 import { mintDeviceToken, revokeDeviceToken } from '../services/device-tokens.js';
 import { isPairingRedeemRateLimited, registerPairingRedeemAttempt } from '../services/rate-limiter.js';
+import { acquireSharedLock } from '../services/cluster-shared-state.js';
 import QRCode from 'qrcode';
 import {
   getBookById, getBooksByIds, getReadingHistory, getBookmarks, getFavoriteAuthors, getFavoriteSeries,
@@ -725,10 +726,9 @@ export function registerUserApiRoutes(app, deps) {
       }
 
       const lockKey = req.user.username;
-      if (batchEmailLocks.has(lockKey)) {
+      if (!acquireSharedLock(batchEmailLocks, lockKey)) {
         return apiFail(res, 429, ApiErrorCode.SEND_IN_PROGRESS, t('api.send.inProgress'));
       }
-      batchEmailLocks.add(lockKey);
 
       let mailSpoolDir = null;
       try {
@@ -882,11 +882,10 @@ export function registerUserApiRoutes(app, deps) {
         return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
       }
       const lockKey = req.user.username;
-      if (batchEmailLocks.has(lockKey)) {
+      if (!acquireSharedLock(batchEmailLocks, lockKey)) {
         return apiFail(res, 429, ApiErrorCode.SEND_IN_PROGRESS, t('api.send.inProgress'));
       }
       const format = String(req.body?.format || 'epub2');
-      batchEmailLocks.add(lockKey);
       try {
         const download = await resolveDownload(book, format, { filenameStyle: EMAIL_FILENAME_STYLE });
         // Send to Kindle accepts EPUB, PDF, DOCX, TXT, RTF only (Amazon bounces the rest by e-mail).
@@ -987,10 +986,9 @@ export function registerUserApiRoutes(app, deps) {
       }
 
       const lockKey = `tg:${req.user.username}`;
-      if (batchEmailLocks.has(lockKey)) {
+      if (!acquireSharedLock(batchEmailLocks, lockKey)) {
         return apiFail(res, 429, ApiErrorCode.SEND_IN_PROGRESS, t('api.send.inProgress'));
       }
-      batchEmailLocks.add(lockKey);
       try {
         const { sendBookCardToChat } = await import('../services/telegram-bot.js');
         let sent = 0;
@@ -1041,10 +1039,9 @@ export function registerUserApiRoutes(app, deps) {
         return apiFail(res, 400, ApiErrorCode.TELEGRAM_NOT_LINKED, t('telegram.notLinked'), { linkUrl: '/profile#settings' });
       }
       const lockKey = `tg:${req.user.username}`;
-      if (batchEmailLocks.has(lockKey)) {
+      if (!acquireSharedLock(batchEmailLocks, lockKey)) {
         return apiFail(res, 429, ApiErrorCode.SEND_IN_PROGRESS, t('api.send.inProgress'));
       }
-      batchEmailLocks.add(lockKey);
       try {
         const { sendBookCardToChat } = await import('../services/telegram-bot.js');
         await sendBookCardToChat(fullUser.telegramId, book.id, fullUser.username);

@@ -11,6 +11,7 @@ import { createSmtpTransport, formatSmtpErrorMeta } from '../services/email.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { parseNotesFilter, buildNotesExport, getExportBranding, NOTES_EXPORT_FORMATS } from '../services/reader-notes.js';
 import { runWriteWithRetry } from '../services/db-write-queue.js';
+import { acquireSharedLock } from '../services/cluster-shared-state.js';
 
 const EXPORT_MAX_NOTES = 5000;
 
@@ -83,10 +84,9 @@ export function registerNotesRoutes(app, { batchEmailLocks }) {
       if (!items.length) {
         return apiFail(res, 404, ApiErrorCode.VALIDATION, t('notes.export.empty'));
       }
-      if (batchEmailLocks.has(username)) {
+      if (!acquireSharedLock(batchEmailLocks, username)) {
         return apiFail(res, 429, ApiErrorCode.SEND_IN_PROGRESS, t('api.send.inProgress'));
       }
-      batchEmailLocks.add(username);
       try {
         const branding = await getExportBranding();
         const file = buildNotesExport(items, { format, group: filter.group, branding });

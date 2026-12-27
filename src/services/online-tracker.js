@@ -1,25 +1,20 @@
 /**
  * Tracks online users with a sliding time window.
+ * Single-process mode stays purely in memory (zero SQLite overhead);
+ * multi-worker cluster mode shares active-user leases via cluster-shared-state.
  */
-import { ONLINE_THRESHOLD_MS } from '../constants.js';
+import { createSharedOnlineTracker } from './cluster-shared-state.js';
 
-const onlineUsers = new Map();
+const tracker = createSharedOnlineTracker();
 
 export function trackUser(username) {
-  onlineUsers.set(username, Date.now());
+  tracker.trackUser(username);
 }
 
 export function getOnlineUserCount() {
-  const now = Date.now();
-  for (const [u, t] of onlineUsers) {
-    if (now - t > ONLINE_THRESHOLD_MS) onlineUsers.delete(u);
-  }
-  return onlineUsers.size;
+  return tracker.getOnlineUserCount();
 }
 
 export function pruneOfflineUsers() {
-  const now = Date.now();
-  for (const [u, t] of onlineUsers) {
-    if (now - t > ONLINE_THRESHOLD_MS) onlineUsers.delete(u);
-  }
+  tracker.pruneOfflineUsers();
 }

@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import cluster from 'node:cluster';
 import { spawn } from 'node:child_process';
 import {
   precompressedStatic,
@@ -68,6 +67,16 @@ import {
   getClientKey, pruneExpiredEntries as pruneLoginAttempts
 } from './services/rate-limiter.js';
 import { getOnlineUserCount, pruneOfflineUsers } from './services/online-tracker.js';
+import {
+  createSharedLockSet,
+  createSharedOperationsState,
+  releaseSharedOperationsState
+} from './services/cluster-shared-state.js';
+import {
+  broadcastWorkerMessage,
+  createSettingsBroadcastScheduler,
+  installClusterIpcListener
+} from './services/cluster-ipc.js';
 import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests } from './services/perf-metrics.js';
 import { getCachedPageData, clearPageDataCache, invalidateUserPageCaches } from './services/cache.js';
 import { cacheRegistry } from './services/cache-registry.js';
@@ -232,7 +241,7 @@ let lastIndexProgressLog = 0;
 /** Редкие system-events о ходе индексации (для Live logs / «События»), без спама каждые 12 с. */
 let lastKeyIndexProgressEvent = 0;
 
-const operationsState = {
+const operationsState = createSharedOperationsState({
   reindexRunning: false,
   repairRunning: false,
   ftsRebuildRunning: false,
@@ -246,7 +255,8 @@ const operationsState = {
   lastSourceDeleteRequestedAt: null,
   lastRestartRequestedAt: null,
   lastStopRequestedAt: null
-};
+});
+const batchEmailLocks = createSharedLockSet('lock:batch-email', { ttlMs: 5 * 60 * 1000 });
 
 startEventLoopStallDetector({ getIndexStatus, recentSlowRequests });
 
@@ -256,6 +266,8 @@ export function gracefulExit(code = 0) {
   // Cancel pending maintenance timers to avoid DB ops after close
   cancelPostIndexMaintenance();
   stopTelegramBot();
+  releaseSharedOperationsState(operationsState);
+  batchEmailLocks.clear();
   const server = app.get('httpServer');
   const closeDb = () => {
     stopDbMaintenance();
@@ -843,7 +855,6 @@ registerLibraryRoutes(app, {
 
 registerLiteRoutes(app, { getCachedStats });
 
-const batchEmailLocks = new Set();
 registerReaderRoutes(app);
 registerUserApiRoutes(app, { batchEmailLocks });
 registerSmartShelfRoutes(app);
@@ -864,102 +875,36 @@ function invalidateCoverDependentCaches() {
   cacheRegistry.invalidateByTag('covers');
 }
 
-function broadcastWorkerMessage(type) {
-  if (cluster.isWorker && process.connected) process.send({ type }, () => {});
-}
-
-let _settingsBroadcastScheduled = false;
-function scheduleSettingsChangedBroadcast() {
-  if (!cluster.isWorker || !process.connected || _settingsBroadcastScheduled) return;
-  _settingsBroadcastScheduled = true;
-  setImmediate(() => {
-    _settingsBroadcastScheduled = false;
-    broadcastWorkerMessage('settings-changed');
-  });
-}
+const scheduleSettingsChangedBroadcast = createSettingsBroadcastScheduler();
 /* Every setSetting() (including SMTP/OIDC/password-reset/telegram helpers) ends up here;
    coalesce the writes of one tick into one settings-changed message to the peer workers. */
 setSettingsChangedNotifier(scheduleSettingsChangedBroadcast);
 
-if (cluster.isWorker) {
-  process.on('message', (message) => {
-    if (message?.type === 'shutdown') {
-      handleShutdownSignal(message.signal || 'SIGTERM');
-      return;
-    }
-    if (message?.type === 'auth-invalidated') {
-      if (message.username) invalidateSessionUserCache(message.username);
-      if (typeof message.key === 'string') invalidateDeviceMetaKey(message.key);
-      return;
-    }
-    if (message?.type === 'user-read-changed') {
-      const username = String(message.username || '').trim();
-      if (username) {
-        invalidateReadCache(username);
-        invalidateUserPageCaches(username);
-        invalidateRecommendationsCache(username);
-      }
-      return;
-    }
-    if (message?.type === 'catalog-indexed') {
-      invalidateIndexedCatalog();
-      /* A follower's index pass also changes book ids; the leader must rematch collections. */
-      scheduleCollectionsMatch();
-      return;
-    }
-    if (message?.type === 'collections-rematch') {
-      scheduleCollectionsMatch({ immediate: Boolean(message.immediate) });
-      return;
-    }
-    if (message?.type === 'cache-invalidate') {
-      if (message.username) {
-        cacheRegistry.invalidateUser(message.username, { tags: message.tags });
-      } else if (message.tags) {
-        cacheRegistry.invalidateByTags(message.tags);
-      }
-      return;
-    }
-    if (message?.type === 'cover-tools-installed' || message?.type === 'cover-cache-invalidated') {
-      return invalidateCoverDependentCaches();
-    }
-    if (message?.type === 'settings-changed') {
-      invalidateSettingsCache();
-      /* Process-global delivery settings do not call getSetting() per request, so a peer
-         must reload them from the just-changed DB values before handling the next download. */
-      reloadRuntimeSettingsFromDb();
-      setAllowAnonymousDownload(getSetting('allow_anonymous_download') === '1');
-      invalidateAllRecommendations();
-      invalidateReadCache();
-      markLibraryDedupProjectionStale();
-      clearArchiveReadCaches();
-      clearWarmSearchBooksPages();
-      restartScanScheduler();
-      cacheRegistry.invalidateByTag('settings');
-      return;
-    }
-    if (message?.type === 'portable-restore') {
-      /* The restoring worker rebuilt the shared view/projection and wrote settings; peers must
-         reload process globals and drop username/read/paging caches too (not just getSetting). */
-      invalidateSettingsCache();
-      reloadRuntimeSettingsFromDb();
-      setSiteName(getSetting('site_name'));
-      setAllowAnonymousDownload(getSetting('allow_anonymous_download') === '1');
-      setDefaultLocale(getSetting('default_locale'));
-      invalidateUiCustomizationCache();
-      cacheRegistry.invalidateByTag('auth');
-      invalidateReadCache();
-      invalidateAllRecommendations();
-      invalidateIndexedCatalog();
-      restartScanScheduler();
-      return;
-    }
-    if (message?.type === 'appearance-changed') {
-      invalidateSettingsCache();
-      invalidateUiCustomizationCache();
-      clearPageDataCache();
-    }
-  });
-}
+installClusterIpcListener({
+  handleShutdownSignal,
+  invalidateSessionUserCache,
+  invalidateDeviceMetaKey,
+  invalidateReadCache,
+  invalidateUserPageCaches,
+  invalidateRecommendationsCache,
+  invalidateIndexedCatalog,
+  invalidateCoverDependentCaches,
+  scheduleCollectionsMatch,
+  cacheRegistry,
+  invalidateSettingsCache,
+  reloadRuntimeSettingsFromDb,
+  getSetting,
+  setSiteName,
+  setAllowAnonymousDownload,
+  setDefaultLocale,
+  invalidateAllRecommendations,
+  markLibraryDedupProjectionStale,
+  clearArchiveReadCaches,
+  clearWarmSearchBooksPages,
+  restartScanScheduler,
+  invalidateUiCustomizationCache,
+  clearPageDataCache
+});
 registerAdminRoutes(app, {
   operationsState,
   getOperationsSnapshot,
@@ -1059,7 +1004,7 @@ async function bootstrap() {
     // A small folder can finish between two status polls. Drop pages read
     // during the scan immediately, independently of deferred maintenance.
     invalidateIndexedCatalog();
-    if (cluster.isWorker && process.connected) process.send({ type: 'catalog-indexed' }, () => {});
+    broadcastWorkerMessage('catalog-indexed');
     scheduleCollectionsMatch();
     setTimeout(() => { prewarmBrowseTotals().catch(() => {}); }, 30_000).unref?.();
     setTimeout(() => {

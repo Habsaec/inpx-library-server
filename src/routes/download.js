@@ -23,8 +23,9 @@ import {
   kosyncFormatFromFileName
 } from '../kosync.js';
 import { streamShelfInpxExport, shelfInpxExportHeaders } from '../shelf-inpx-export.js';
+import { createSharedLockSet } from '../services/cluster-shared-state.js';
 
-const batchDownloadLocks = new Set();
+const batchDownloadLocks = createSharedLockSet('lock:batch-download', { ttlMs: 10 * 60 * 1000 });
 
 export function normalizeBatchIdsParam(raw) {
   if (raw === undefined || raw === null) return null;
@@ -201,7 +202,9 @@ async function streamBatchZipArchive(req, res, next, { bookIds, archiveName, for
     })) {
       return res.status(400).send(t('api.download.formatDisabled'));
     }
-    batchDownloadLocks.add(lockKey);
+    if (!batchDownloadLocks.tryAcquire(lockKey)) {
+      return res.status(429).send(t('api.batch.downloadInProgress'));
+    }
 
     const perBookZip = parsePerBookZip(req);
     const usedNames = new Map();
