@@ -10,6 +10,7 @@ import {
 import { createSmtpTransport, formatSmtpErrorMeta } from '../services/email.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { parseNotesFilter, buildNotesExport, getExportBranding, NOTES_EXPORT_FORMATS } from '../services/reader-notes.js';
+import { runWriteWithRetry } from '../services/db-write-queue.js';
 
 const EXPORT_MAX_NOTES = 5000;
 
@@ -130,14 +131,16 @@ export function registerNotesRoutes(app, { batchEmailLocks }) {
     }
     const username = req.user.username;
     if (body.action === 'delete') {
-      return res.json({ ok: true, deleted: deleteReaderAnnotationsBulk(username, ids) });
+      const deleted = await runWriteWithRetry(() => deleteReaderAnnotationsBulk(username, ids));
+      return res.json({ ok: true, deleted });
     }
     if (body.action === 'color') {
       const color = String(body.color || '');
       if (!READER_ANNOTATION_COLORS.includes(color)) {
         return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.annotation.invalidColor'));
       }
-      return res.json({ ok: true, updated: setReaderAnnotationsColorBulk(username, ids, color) });
+      const updated = await runWriteWithRetry(() => setReaderAnnotationsColorBulk(username, ids, color));
+      return res.json({ ok: true, updated });
     }
     return apiFail(res, 400, ApiErrorCode.VALIDATION, t('notes.bulk.badAction'));
   }));

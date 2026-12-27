@@ -74,6 +74,7 @@ import { cacheRegistry } from './services/cache-registry.js';
 import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset, bundledAssetUrl } from './services/ui-customization.js';
 import { versionManifestIcons } from './services/pwa-manifest.js';
 import { logSystemEvent } from './services/system-events.js';
+import { drainDbWriteQueue } from './services/db-write-queue.js';
 
 import { mirrorIndexingLogsToDataFile } from './services/file-log.js';
 import { installRuntimeLogCapture } from './services/runtime-logs.js';
@@ -269,11 +270,16 @@ export function gracefulExit(code = 0) {
   const finish = () => {
     if (closing) return;
     closing = true;
-    closeDb();
-    Promise.all([drainAsyncStdout(), drainAsyncLogs()]).then(() => {
-      clearTimeout(deadline);
-      process.exit(code);
-    });
+    const queueTimeoutMs = Math.min(3000, Math.max(500, Math.floor(SHUTDOWN_TIMEOUT_MS / 2)));
+    drainDbWriteQueue(queueTimeoutMs)
+      .catch(() => {})
+      .finally(() => {
+        closeDb();
+        Promise.all([drainAsyncStdout(), drainAsyncLogs()]).then(() => {
+          clearTimeout(deadline);
+          process.exit(code);
+        });
+      });
   };
   if (server) server.close(finish);
   else finish();

@@ -11,6 +11,7 @@ import { dictionaryQuery, lookupDictionary } from '../services/reader-dictionary
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { t } from '../i18n.js';
 import { asyncHandler } from '../utils/async-handler.js';
+import { runWriteWithRetry } from '../services/db-write-queue.js';
 import { safePage } from '../utils/safe-int.js';
 import {
   getReadingPosition, migrateReadingPositionToV4, setReadingPositionCas, setReadingPositionIdleSteal,
@@ -83,9 +84,9 @@ export function registerReaderRoutes(app) {
     let pos = getReadingPosition(username, bookId);
     if (pos && pos.positionVersion < 4) {
       const ext = String(getBookById(bookId)?.ext || '').replace(/^\./, '').toLowerCase();
-      pos = migrateReadingPositionToV4(username, bookId, {
+      pos = await runWriteWithRetry(() => migrateReadingPositionToV4(username, bookId, {
         reset: ext === 'fb2' || ext === 'fbz',
-      });
+      }));
     }
     res.json(pos || {
       position: '',
@@ -240,15 +241,15 @@ export function registerReaderRoutes(app) {
       textSectionLength: textSectionLengthValue,
       sessionId,
     };
-    let saved = setReadingPositionCas(
+    let saved = await runWriteWithRetry(() => setReadingPositionCas(
       username, bookId, normalizedBaseRevision, posStr, progressNum, fractionNum, fb2HrefStr, anchors,
-    );
+    ));
     if (!saved) {
       const current = getReadingPosition(username, bookId);
       if (shouldIdleSteal(current, sessionId)) {
-        saved = setReadingPositionIdleSteal(
+        saved = await runWriteWithRetry(() => setReadingPositionIdleSteal(
           username, bookId, current.sessionId, posStr, progressNum, fractionNum, fb2HrefStr, anchors,
-        );
+        ));
       }
     }
     if (!saved) {
@@ -261,17 +262,19 @@ export function registerReaderRoutes(app) {
       );
     }
     // Last save of a closing reader (web pagehide): write and give up the hold in one request.
-    if (releaseSession === true && sessionId) releaseReadingPositionSession(username, bookId, sessionId);
+    if (releaseSession === true && sessionId) {
+      await runWriteWithRetry(() => releaseReadingPositionSession(username, bookId, sessionId));
+    }
     // Auto-mark as read when progress reaches 99%+
     let markedRead = false;
     let unmarkedRead = false;
     if (progressNum >= 99 && !isBookRead(username, bookId)) {
-      addReadBooksIfMissing(username, [bookId]);
+      await runWriteWithRetry(() => addReadBooksIfMissing(username, [bookId]));
       markedRead = true;
     } else if (progressNum < 95 && isBookRead(username, bookId)) {
       // Starting the book again makes it an active read. Keep a small
       // hysteresis below the 99% completion threshold to avoid page-end jitter.
-      unmarkedRead = removeReadBookIfPresent(username, bookId);
+      unmarkedRead = await runWriteWithRetry(() => removeReadBookIfPresent(username, bookId));
     }
     if (markedRead || unmarkedRead) {
       invalidateUserPageCaches(username);
@@ -298,7 +301,9 @@ export function registerReaderRoutes(app) {
     if (!sessionId || sessionId.length > 128) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, 'sessionId required');
     }
-    const released = releaseReadingPositionSession(req.user.username, canonicalReaderBookId(req.params.id), sessionId);
+    const released = await runWriteWithRetry(() => releaseReadingPositionSession(
+      req.user.username, canonicalReaderBookId(req.params.id), sessionId,
+    ));
     res.json({ ok: true, released });
   }));
 
@@ -312,7 +317,7 @@ export function registerReaderRoutes(app) {
     if (!readerBookKnown(bookId)) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    addReadBooksIfMissing(req.user.username, [bookId]);
+    await runWriteWithRetry(() => addReadBooksIfMissing(req.user.username, [bookId]));
     invalidateUserPageCaches(req.user.username);
     res.json({ ok: true, marked: true });
   }));
@@ -346,7 +351,7 @@ export function registerReaderRoutes(app) {
     if (!readerBookKnown(bookId)) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    const id = addReaderBookmark(req.user.username, bookId, position, title);
+    const id = await runWriteWithRetry(() => addReaderBookmark(req.user.username, bookId, position, title));
     res.json({ ok: true, id: Number(id) });
   }));
 
@@ -355,7 +360,7 @@ export function registerReaderRoutes(app) {
     if (!Number.isInteger(bmId) || bmId < 1) {
       return apiFail(res, 400, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
-    if (!deleteReaderBookmark(bmId, req.user.username, canonicalReaderBookId(req.params.id))) {
+    if (!await runWriteWithRetry(() => deleteReaderBookmark(bmId, req.user.username, canonicalReaderBookId(req.params.id)))) {
       return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
     res.json({ ok: true });
@@ -370,7 +375,7 @@ export function registerReaderRoutes(app) {
     if (title.length > 500) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.bookmark.titleTooLong'));
     }
-    if (!updateReaderBookmarkTitle(bmId, req.user.username, title, canonicalReaderBookId(req.params.id))) {
+    if (!await runWriteWithRetry(() => updateReaderBookmarkTitle(bmId, req.user.username, title, canonicalReaderBookId(req.params.id)))) {
       return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
     res.json({ ok: true });
@@ -382,7 +387,7 @@ export function registerReaderRoutes(app) {
     if (!Number.isInteger(bmId) || bmId < 1) {
       return apiFail(res, 400, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
-    if (!deleteReaderBookmark(bmId, req.user.username)) {
+    if (!await runWriteWithRetry(() => deleteReaderBookmark(bmId, req.user.username))) {
       return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
     res.json({ ok: true });
@@ -424,7 +429,7 @@ export function registerReaderRoutes(app) {
     if (!readerBookKnown(bookId)) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    const id = addReaderAnnotation(req.user.username, bookId, cfi, text, note, color);
+    const id = await runWriteWithRetry(() => addReaderAnnotation(req.user.username, bookId, cfi, text, note, color));
     res.json({ ok: true, id: Number(id) });
   }));
 
@@ -448,7 +453,7 @@ export function registerReaderRoutes(app) {
       }
       patch.color = color;
     }
-    if (!updateReaderAnnotation(aid, req.user.username, patch, canonicalReaderBookId(req.params.id))) {
+    if (!await runWriteWithRetry(() => updateReaderAnnotation(aid, req.user.username, patch, canonicalReaderBookId(req.params.id)))) {
       return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
     res.json({ ok: true });
@@ -459,7 +464,7 @@ export function registerReaderRoutes(app) {
     if (!Number.isInteger(aid) || aid < 1) {
       return apiFail(res, 400, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
-    if (!deleteReaderAnnotation(aid, req.user.username, canonicalReaderBookId(req.params.id))) {
+    if (!await runWriteWithRetry(() => deleteReaderAnnotation(aid, req.user.username, canonicalReaderBookId(req.params.id)))) {
       return apiFail(res, 404, ApiErrorCode.BOOKMARK_INVALID_ID, t('api.bookmark.invalidId'));
     }
     res.json({ ok: true });
@@ -482,7 +487,7 @@ export function registerReaderRoutes(app) {
     const openCount = openCountRaw === undefined
       ? undefined
       : (Number.isFinite(Number(openCountRaw)) ? Math.max(1, Math.floor(Number(openCountRaw))) : 1);
-    upsertReadingHistoryEntry(req.user.username, bookId, lastOpenedAt, openCount);
+    await runWriteWithRetry(() => upsertReadingHistoryEntry(req.user.username, bookId, lastOpenedAt, openCount));
     invalidateUserPageCaches(req.user.username);
     res.json({ ok: true });
   }));
@@ -492,7 +497,7 @@ export function registerReaderRoutes(app) {
     if (!bookId) {
       return apiFail(res, 400, ApiErrorCode.BOOK_INVALID_ID, t('api.book.invalidId'));
     }
-    const deleted = deleteReadingHistoryEntry(req.user.username, bookId);
+    const deleted = await runWriteWithRetry(() => deleteReadingHistoryEntry(req.user.username, bookId));
     if (!deleted) {
       return apiFail(res, 404, ApiErrorCode.NOT_FOUND, t('app.removeReadingFail'));
     }
@@ -526,7 +531,7 @@ export function registerReaderRoutes(app) {
     if (rawSec < 1 || rawSec > MAX_READING_TIME_BATCH_SEC) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.validation.invalid'));
     }
-    const addedSeconds = recordReadingTime(req.user.username, bookId, rawSec, readingDay(req));
+    const addedSeconds = await runWriteWithRetry(() => recordReadingTime(req.user.username, bookId, rawSec, readingDay(req)));
     res.json({ ok: true, addedSeconds });
   }));
 

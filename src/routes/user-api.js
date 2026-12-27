@@ -46,6 +46,7 @@ import { normalizeBatchIdsParam, normalizeAdhocBookRequestIds, resolveAdhocBookI
 import { decodeBookRef } from '../utils/book-ref.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { attachCoverTones } from '../services/cover-tones.js';
+import { isSqliteBusyError, runWriteWithRetry } from '../services/db-write-queue.js';
 
 const LOCAL_READER_BOOK_ID = /^local:[a-f0-9]{64}$/;
 
@@ -157,7 +158,7 @@ export function registerUserApiRoutes(app, deps) {
   });
 
   /* Registered before /api/bookmarks/:id so «batch» is not taken for a book id. */
-  app.post('/api/bookmarks/batch', requireApiAuth, (req, res) => {
+  app.post('/api/bookmarks/batch', requireApiAuth, asyncHandler(async (req, res) => {
     const raw = req.body?.ids;
     const ids = Array.isArray(raw) ? raw.map((x) => String(x).trim()).filter(Boolean) : [];
     const unique = [...new Set(ids.map((id) => getBookById(id)?.id || id))];
@@ -167,57 +168,57 @@ export function registerUserApiRoutes(app, deps) {
     if (unique.length > BATCH_DOWNLOAD_MAX) {
       return apiFail(res, 400, ApiErrorCode.BATCH_MAX_BOOKS, tp('api.batch.maxBooks', { max: BATCH_DOWNLOAD_MAX }));
     }
-    const result = addBookmarksIfMissing(req.user.username, unique);
+    const result = await runWriteWithRetry(() => addBookmarksIfMissing(req.user.username, unique));
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json(result);
-  });
+  }));
 
-  app.post('/api/bookmarks/:id', requireApiAuth, (req, res) => {
+  app.post('/api/bookmarks/:id', requireApiAuth, asyncHandler(async (req, res) => {
     const book = getBookById(req.params.id);
     if (!book) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    const bookmarked = toggleBookmark(req.user.username, book.id);
+    const bookmarked = await runWriteWithRetry(() => toggleBookmark(req.user.username, book.id));
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ bookmarked });
-  });
+  }));
 
   /* ── «Хочу прочитать» ─────────────────────────────────────────────── */
 
   /* Series «Хочу прочитать» toggle: { name } → { want, added, removed } (web series page + Android).
      Registered before /api/want/:id so «series» is not taken for a book id. */
-  app.post('/api/want/series', requireApiAuth, (req, res) => {
+  app.post('/api/want/series', requireApiAuth, asyncHandler(async (req, res) => {
     const name = String(req.body?.name || '').trim();
     if (!name) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.error.unknown'));
     }
     const username = req.user.username;
-    const result = toggleSeriesWantToRead(username, name, { langs: effectiveContentLangs(username) });
+    const result = await runWriteWithRetry(() => toggleSeriesWantToRead(username, name, { langs: effectiveContentLangs(username) }));
     invalidateUserPageCaches(username);
     res.json(result);
-  });
+  }));
 
-  app.post('/api/want/:id', requireApiAuth, (req, res) => {
+  app.post('/api/want/:id', requireApiAuth, asyncHandler(async (req, res) => {
     const book = getBookById(req.params.id);
     if (!book) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    const want = toggleWantToRead(req.user.username, book.id);
+    const want = await runWriteWithRetry(() => toggleWantToRead(req.user.username, book.id));
     invalidateUserPageCaches(req.user.username);
     res.json({ want });
-  });
+  }));
 
-  app.delete('/api/want/:id', requireApiAuth, (req, res) => {
+  app.delete('/api/want/:id', requireApiAuth, asyncHandler(async (req, res) => {
     const book = getBookById(req.params.id);
     if (!book) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    removeWantToRead(req.user.username, book.id);
+    await runWriteWithRetry(() => removeWantToRead(req.user.username, book.id));
     invalidateUserPageCaches(req.user.username);
     res.json({ want: false });
-  });
+  }));
 
   /* Personal book rating 1–5 («Мои оценки»): GET → { rating } (0 = none), POST { rating }, DELETE clears. */
   app.get('/api/rating/:id', requireApiAuth, (req, res) => {
@@ -228,7 +229,7 @@ export function registerUserApiRoutes(app, deps) {
     res.json({ rating: getBookRating(req.user.username, book.id) });
   });
 
-  app.post('/api/rating/:id', requireApiAuth, (req, res) => {
+  app.post('/api/rating/:id', requireApiAuth, asyncHandler(async (req, res) => {
     const book = getBookById(req.params.id);
     if (!book) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
@@ -237,22 +238,22 @@ export function registerUserApiRoutes(app, deps) {
     if (!(rating >= 1 && rating <= 5)) {
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.error.unknown'));
     }
-    setBookRating(req.user.username, book.id, rating);
+    await runWriteWithRetry(() => setBookRating(req.user.username, book.id, rating));
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ rating });
-  });
+  }));
 
-  app.delete('/api/rating/:id', requireApiAuth, (req, res) => {
+  app.delete('/api/rating/:id', requireApiAuth, asyncHandler(async (req, res) => {
     const book = getBookById(req.params.id);
     if (!book) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    removeBookRating(req.user.username, book.id);
+    await runWriteWithRetry(() => removeBookRating(req.user.username, book.id));
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ rating: 0 });
-  });
+  }));
 
   /* Series progress for the Android series screen (web renders the same block server-side):
      { total, read, next: { id, title, seriesNo } | null }; editions count once, profile languages apply. */
@@ -283,7 +284,7 @@ export function registerUserApiRoutes(app, deps) {
   });
 
   /* «Отметить прочитанным до тома N»: { name, upTo } → { added, progress } (web series page + Android). */
-  app.post('/api/series-read-up-to', requireApiAuth, (req, res) => {
+  app.post('/api/series-read-up-to', requireApiAuth, asyncHandler(async (req, res) => {
     const name = String(req.body?.name || '').trim();
     const upTo = Number(req.body?.upTo);
     if (!name || !Number.isFinite(upTo) || upTo < 0) {
@@ -291,13 +292,13 @@ export function registerUserApiRoutes(app, deps) {
     }
     const username = req.user.username;
     const langs = effectiveContentLangs(username);
-    const { added } = markSeriesReadUpTo(username, name, upTo, { langs });
+    const { added } = await runWriteWithRetry(() => markSeriesReadUpTo(username, name, upTo, { langs }));
     if (added > 0) {
       invalidateUserPageCaches(username);
       invalidateRecommendationsCache(username);
     }
     res.json({ added, progress: getSeriesReadingProgress(username, name, { langs }) });
-  });
+  }));
 
   /* Goodreads / LiveLib CSV → «Прочитано», «Хочу прочитать», «Мои оценки». Body: { csv } (≤ 2 MB). */
   const readingImportLocks = new Set();
@@ -352,20 +353,20 @@ export function registerUserApiRoutes(app, deps) {
     res.json(review);
   });
 
-  app.post('/api/reading-goal', requireApiAuth, (req, res) => {
+  app.post('/api/reading-goal', requireApiAuth, asyncHandler(async (req, res) => {
     const year = Number(req.body?.year) || new Date().getFullYear();
     try {
-      setReadingGoal(req.user.username, year, req.body?.goal);
+      await runWriteWithRetry(() => setReadingGoal(req.user.username, year, req.body?.goal));
     } catch (error) {
-      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
+      if (isSqliteBusyError(error)) throw error;
       return apiFail(res, 400, ApiErrorCode.VALIDATION, t('api.error.unknown'));
     }
     res.json(getUserReadingStats(req.user.username));
-  });
+  }));
 
   /* ── Read books ──────────────────────────────────────────────────── */
 
-  app.post('/api/read/batch', requireApiAuth, (req, res) => {
+  app.post('/api/read/batch', requireApiAuth, asyncHandler(async (req, res) => {
     const body = req.body || {};
     const facet = String(body.facet || '').trim();
     const value = String(body.value ?? '').trim();
@@ -374,7 +375,7 @@ export function registerUserApiRoutes(app, deps) {
       const langFilter = resolveContentLangFilter(req.user.username, String(body.lang || ''));
       const scopedLangs = langFilter.lang ? [langFilter.lang] : langFilter.langs;
       if (isSeriesFullyRead(req.user.username, value, scopedLangs)) {
-        const result = removeReadBooksForSeries(req.user.username, value, { langs: scopedLangs });
+        const result = await runWriteWithRetry(() => removeReadBooksForSeries(req.user.username, value, { langs: scopedLangs }));
         invalidateUserPageCaches(req.user.username);
         invalidateRecommendationsCache(req.user.username);
         return res.json({ ...result, action: 'removed' });
@@ -383,7 +384,7 @@ export function registerUserApiRoutes(app, deps) {
       if (!ids.length) {
         return apiFail(res, 400, ApiErrorCode.BATCH_NO_BOOKS, t('api.batch.noBooks'));
       }
-      const result = addReadBooksIfMissing(req.user.username, ids);
+      const result = await runWriteWithRetry(() => addReadBooksIfMissing(req.user.username, ids));
       invalidateUserPageCaches(req.user.username);
       invalidateRecommendationsCache(req.user.username);
       return res.json({ ...result, action: 'added' });
@@ -397,39 +398,39 @@ export function registerUserApiRoutes(app, deps) {
     if (unique.length > BATCH_DOWNLOAD_MAX) {
       return apiFail(res, 400, ApiErrorCode.BATCH_MAX_BOOKS, tp('api.batch.maxBooks', { max: BATCH_DOWNLOAD_MAX }));
     }
-    const result = addReadBooksIfMissing(req.user.username, unique);
+    const result = await runWriteWithRetry(() => addReadBooksIfMissing(req.user.username, unique));
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ ...result, action: 'added' });
-  });
+  }));
 
-  app.post('/api/read/:id', requireApiAuth, (req, res) => {
+  app.post('/api/read/:id', requireApiAuth, asyncHandler(async (req, res) => {
     const book = getBookById(req.params.id);
     const bookId = book ? book.id : String(req.params.id || '');
     if (!book && !LOCAL_READER_BOOK_ID.test(bookId)) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    const read = toggleReadBook(req.user.username, bookId);
+    const read = await runWriteWithRetry(() => toggleReadBook(req.user.username, bookId));
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ read });
-  });
+  }));
 
-  app.delete('/api/read/:id', requireApiAuth, (req, res) => {
+  app.delete('/api/read/:id', requireApiAuth, asyncHandler(async (req, res) => {
     const book = getBookById(req.params.id);
     const bookId = book ? book.id : String(req.params.id || '');
     if (!book && !LOCAL_READER_BOOK_ID.test(bookId)) {
       return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
     }
-    removeReadBookIfPresent(req.user.username, bookId);
+    await runWriteWithRetry(() => removeReadBookIfPresent(req.user.username, bookId));
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ read: false });
-  });
+  }));
 
   /* ── Shelves ────────────────────────────────────────────────────── */
 
-  app.post('/api/shelves/batch-add-books', requireApiAuth, (req, res) => {
+  app.post('/api/shelves/batch-add-books', requireApiAuth, asyncHandler(async (req, res) => {
     const body = req.body || {};
     const shelfRaw = Array.isArray(body.shelfIds) ? body.shelfIds : [];
     const bookRaw = Array.isArray(body.bookIds) ? body.bookIds : [];
@@ -457,58 +458,60 @@ export function registerUserApiRoutes(app, deps) {
     );
     let added = 0;
     const addBatch = db.transaction((shelfId, ids) => {
+      let count = 0;
       for (const bookId of ids) {
         // INSERT OR IGNORE идемпотентен; .changes отличает «добавили» от «уже было».
-        added += addBookToShelf(shelfId, bookId);
+        count += addBookToShelf(shelfId, bookId);
       }
+      return count;
     });
     for (const shelfId of shelfIds) {
       const shelf = getShelfById(shelfId, req.user.username);
       if (!shelf) continue;
       const ids = bookIds.filter((id) => validIds.has(id));
-      if (ids.length) addBatch(shelf.id, ids);
+      if (ids.length) added += await runWriteWithRetry(() => addBatch(shelf.id, ids));
     }
     res.json({ ok: true, added });
-  });
+  }));
 
-  app.post('/api/favorites/authors', requireApiAuth, (req, res) => {
+  app.post('/api/favorites/authors', requireApiAuth, asyncHandler(async (req, res) => {
     const name = String(req.body.name || '');
-    const favorite = toggleFavoriteAuthor(req.user.username, name);
+    const favorite = await runWriteWithRetry(() => toggleFavoriteAuthor(req.user.username, name));
     if (favorite === null) {
       return apiFail(res, 404, ApiErrorCode.FACET_AUTHOR_NOT_FOUND, t('api.facet.authorNotFound'));
     }
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ favorite });
-  });
+  }));
 
   /* «Не рекомендовать» автора: his books leave the recommendations (web + Android). */
   app.get('/api/recommendations/excluded-authors', requireApiAuth, (req, res) => {
     res.json({ items: getNotRecommendedAuthors(req.user.username) });
   });
 
-  app.post('/api/recommendations/excluded-authors', requireApiAuth, (req, res) => {
+  app.post('/api/recommendations/excluded-authors', requireApiAuth, asyncHandler(async (req, res) => {
     const name = String(req.body?.name || '');
     const on = typeof req.body?.on === 'boolean' ? req.body.on : undefined;
-    const excluded = setNotRecommendedAuthor(req.user.username, name, on);
+    const excluded = await runWriteWithRetry(() => setNotRecommendedAuthor(req.user.username, name, on));
     if (excluded === null) {
       return apiFail(res, 404, ApiErrorCode.FACET_AUTHOR_NOT_FOUND, t('api.facet.authorNotFound'));
     }
     invalidateRecommendationsCache(req.user.username);
     invalidateUserPageCaches(req.user.username);
     res.json({ excluded });
-  });
+  }));
 
-  app.post('/api/favorites/series', requireApiAuth, (req, res) => {
+  app.post('/api/favorites/series', requireApiAuth, asyncHandler(async (req, res) => {
     const name = String(req.body.name || '');
-    const favorite = toggleFavoriteSeries(req.user.username, name);
+    const favorite = await runWriteWithRetry(() => toggleFavoriteSeries(req.user.username, name));
     if (favorite === null) {
       return apiFail(res, 404, ApiErrorCode.FACET_SERIES_NOT_FOUND, t('api.facet.seriesNotFound'));
     }
     invalidateUserPageCaches(req.user.username);
     invalidateRecommendationsCache(req.user.username);
     res.json({ favorite });
-  });
+  }));
 
   app.get('/api/shelves', requireApiAuth, (req, res) => {
     // In the user's order (drag in the shelves list, homeLayout.shelfOrder) — same as the web /shelves.
@@ -521,53 +524,53 @@ export function registerUserApiRoutes(app, deps) {
     res.json(getSharedShelves(req.user.username));
   });
 
-  app.post('/api/shelves', requireApiAuth, (req, res) => {
+  app.post('/api/shelves', requireApiAuth, asyncHandler(async (req, res) => {
     if (validateShelfPayload(res, req.body.name, req.body.description)) return;
     try {
-      const id = createShelf(req.user.username, req.body.name, req.body.description);
+      const id = await runWriteWithRetry(() => createShelf(req.user.username, req.body.name, req.body.description));
       res.json({ ok: true, id });
     } catch (error) {
-      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
+      if (isSqliteBusyError(error)) throw error;
       return apiFail(res, 400, ApiErrorCode.VALIDATION, translateKnownErrorMessage(error.message));
     }
-  });
+  }));
 
-  app.put('/api/shelves/:id', requireApiAuth, (req, res) => {
+  app.put('/api/shelves/:id', requireApiAuth, asyncHandler(async (req, res) => {
     const shelf = getShelfById(Number(req.params.id), req.user.username);
     if (!shelf) return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
     if (validateShelfPayload(res, req.body.name, req.body.description)) return;
     try {
-      updateShelf(shelf.id, req.user.username, req.body.name, req.body.description);
+      await runWriteWithRetry(() => updateShelf(shelf.id, req.user.username, req.body.name, req.body.description));
       res.json({ ok: true });
     } catch (error) {
-      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
+      if (isSqliteBusyError(error)) throw error;
       return apiFail(res, 400, ApiErrorCode.VALIDATION, translateKnownErrorMessage(error.message));
     }
-  });
+  }));
 
-  app.delete('/api/shelves/:id', requireApiAuth, (req, res) => {
-    const deleted = deleteShelf(Number(req.params.id), req.user.username);
+  app.delete('/api/shelves/:id', requireApiAuth, asyncHandler(async (req, res) => {
+    const deleted = await runWriteWithRetry(() => deleteShelf(Number(req.params.id), req.user.username));
     if (!deleted) return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
     res.json({ ok: true });
-  });
+  }));
 
   /* Pin to the home page (same column as the web form POST /shelves/:id/home): { on } → { ok, onHome }. */
-  app.post('/api/shelves/:id/home', requireApiAuth, (req, res) => {
+  app.post('/api/shelves/:id/home', requireApiAuth, asyncHandler(async (req, res) => {
     const on = [true, 1, '1', 'true'].includes(req.body?.on);
-    if (!setShelfOnHome(Number(req.params.id), req.user.username, on)) {
+    if (!await runWriteWithRetry(() => setShelfOnHome(Number(req.params.id), req.user.username, on))) {
       return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
     }
     res.json({ ok: true, onHome: on ? 1 : 0 });
-  });
+  }));
 
   /* Share shelf with all server users (read-only for others): { on } → { ok, isShared }. */
-  app.post('/api/shelves/:id/shared', requireApiAuth, (req, res) => {
+  app.post('/api/shelves/:id/shared', requireApiAuth, asyncHandler(async (req, res) => {
     const on = [true, 1, '1', 'true'].includes(req.body?.on);
-    if (!setShelfShared(Number(req.params.id), req.user.username, on)) {
+    if (!await runWriteWithRetry(() => setShelfShared(Number(req.params.id), req.user.username, on))) {
       return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
     }
     res.json({ ok: true, isShared: on ? 1 : 0 });
-  });
+  }));
 
   app.get('/api/shelves/:id/books', requireApiAuth, (req, res) => {
     const shelf = getVisibleShelfById(Number(req.params.id), req.user.username);
@@ -575,30 +578,30 @@ export function registerUserApiRoutes(app, deps) {
     res.json(getVisibleShelfBooks(shelf.id, req.user.username));
   });
 
-  app.post('/api/shelves/:id/books', requireApiAuth, (req, res) => {
+  app.post('/api/shelves/:id/books', requireApiAuth, asyncHandler(async (req, res) => {
     const shelf = getShelfById(Number(req.params.id), req.user.username);
     if (!shelf) return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
     const book = getBookById(String(req.body.bookId || ''));
     if (!book) return apiFail(res, 404, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
-    addBookToShelf(shelf.id, book.id);
+    await runWriteWithRetry(() => addBookToShelf(shelf.id, book.id));
     res.json({ ok: true });
-  });
+  }));
 
-  app.delete('/api/shelves/:id/books/b64/:ref', requireApiAuth, (req, res) => {
+  app.delete('/api/shelves/:id/books/b64/:ref', requireApiAuth, asyncHandler(async (req, res) => {
     const shelf = getShelfById(Number(req.params.id), req.user.username);
     if (!shelf) return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
     const bookId = decodeBookRef(String(req.params.ref || ''));
     if (!bookId) return apiFail(res, 400, ApiErrorCode.BOOK_NOT_FOUND, t('book.notFound'));
-    removeBookFromShelf(shelf.id, bookId);
+    await runWriteWithRetry(() => removeBookFromShelf(shelf.id, bookId));
     res.json({ ok: true });
-  });
+  }));
 
-  app.delete('/api/shelves/:id/books/:bookId', requireApiAuth, (req, res) => {
+  app.delete('/api/shelves/:id/books/:bookId', requireApiAuth, asyncHandler(async (req, res) => {
     const shelf = getShelfById(Number(req.params.id), req.user.username);
     if (!shelf) return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
-    removeBookFromShelf(shelf.id, req.params.bookId);
+    await runWriteWithRetry(() => removeBookFromShelf(shelf.id, req.params.bookId));
     res.json({ ok: true });
-  });
+  }));
 
   app.get('/api/book-shelves/:bookId', requireApiAuth, (req, res) => {
     res.json(getBookShelves(req.user.username, req.params.bookId));
@@ -619,14 +622,14 @@ export function registerUserApiRoutes(app, deps) {
     res.json({ email, sentAt: last.sentAt, formats, configured: Boolean(getSmtpSettings().host) });
   });
 
-  app.post('/api/ereader-email', requireApiAuth, (req, res) => {
+  app.post('/api/ereader-email', requireApiAuth, asyncHandler(async (req, res) => {
     if (denyEreaderEmailAccess(res, req.user)) return;
     const rawEmail = String(req.body.email || '').trim();
     if (rawEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(rawEmail)) {
       return apiFail(res, 400, ApiErrorCode.PROFILE_INVALID_EMAIL, t('profile.invalidEmail'));
     }
     try {
-      setEreaderEmail(req.user.username, rawEmail);
+      await runWriteWithRetry(() => setEreaderEmail(req.user.username, rawEmail));
     } catch (error) {
       if (error.message === 'Invalid email') {
         return apiFail(res, 400, ApiErrorCode.PROFILE_INVALID_EMAIL, t('profile.invalidEmail'));
@@ -637,7 +640,7 @@ export function registerUserApiRoutes(app, deps) {
       throw error;
     }
     res.json({ ok: true, email: getEreaderEmail(req.user.username) });
-  });
+  }));
 
   /* ── Account email (users.email; separate from the e-reader email) ─ */
 
@@ -645,9 +648,9 @@ export function registerUserApiRoutes(app, deps) {
     res.json({ email: getUserByUsername(req.user.username)?.email || '' });
   });
 
-  app.post('/api/account-email', requireApiAuth, (req, res) => {
+  app.post('/api/account-email', requireApiAuth, asyncHandler(async (req, res) => {
     try {
-      const email = setUserAccountEmail(req.user.username, req.body?.email);
+      const email = await runWriteWithRetry(() => setUserAccountEmail(req.user.username, req.body?.email));
       res.json({ ok: true, email });
     } catch (error) {
       if (error.message === 'Invalid email') {
@@ -658,7 +661,7 @@ export function registerUserApiRoutes(app, deps) {
       }
       throw error;
     }
-  });
+  }));
 
   /* ── Send to E-reader ──────────────────────────────────────────── */
 
@@ -1063,20 +1066,20 @@ export function registerUserApiRoutes(app, deps) {
     res.json({ ok: true, limit: 0, devices: [] });
   });
 
-  app.post('/api/auth/device', requireApiAuth, (req, res) => {
-    const issued = mintDeviceToken(req.user.username, req.body?.deviceName);
-    recordUserLogin(req.user.username, 'device');
+  app.post('/api/auth/device', requireApiAuth, asyncHandler(async (req, res) => {
+    const issued = await runWriteWithRetry(() => mintDeviceToken(req.user.username, req.body?.deviceName));
+    await runWriteWithRetry(() => recordUserLogin(req.user.username, 'device'));
     res.json({ ok: true, token: issued.token, tokenId: issued.tokenId, deviceName: issued.deviceName });
-  });
+  }));
 
-  app.delete('/api/auth/device/:tokenId', requireApiAuth, (req, res) => {
-    revokeDeviceToken(req.user.username, req.params.tokenId);
+  app.delete('/api/auth/device/:tokenId', requireApiAuth, asyncHandler(async (req, res) => {
+    await runWriteWithRetry(() => revokeDeviceToken(req.user.username, req.params.tokenId));
     res.json({ ok: true });
-  });
+  }));
 
   app.post('/api/auth/pairing', requireApiAuth, asyncHandler(async (req, res) => {
     try {
-      const { token, expiresAt } = createAppPairingToken(req.user.username);
+      const { token, expiresAt } = await runWriteWithRetry(() => createAppPairingToken(req.user.username));
       const serverUrl = resolvePublicBaseUrl(req);
       if (!serverUrl) {
         return apiFail(res, 500, ApiErrorCode.INTERNAL, t('profile.appPair.errorNoServerUrl'));
@@ -1105,11 +1108,12 @@ export function registerUserApiRoutes(app, deps) {
         svg,
       });
     } catch (err) {
+      if (isSqliteBusyError(err)) throw err;
       return apiFail(res, 500, ApiErrorCode.INTERNAL, err?.message || t('api.error.unknown'));
     }
   }));
 
-  app.post('/api/auth/pairing/redeem', (req, res) => {
+  app.post('/api/auth/pairing/redeem', asyncHandler(async (req, res) => {
     if (isPairingRedeemRateLimited(req)) {
       return apiFail(res, 429, ApiErrorCode.RATE_LIMITED, t('auth.rateLimitLogin'));
     }
@@ -1118,13 +1122,13 @@ export function registerUserApiRoutes(app, deps) {
       registerPairingRedeemAttempt(req);
       return apiFail(res, 400, ApiErrorCode.PAIRING_INVALID, t('profile.appPair.errorInvalid'));
     }
-    const consumed = consumeAppPairingToken(code, (username) => mintDeviceToken(username, req.body?.deviceName || 'INPX Reader'));
+    const consumed = await runWriteWithRetry(() => consumeAppPairingToken(code, (username) => mintDeviceToken(username, req.body?.deviceName || 'INPX Reader')));
     if (!consumed) {
       registerPairingRedeemAttempt(req);
       return apiFail(res, 400, ApiErrorCode.PAIRING_INVALID, t('profile.appPair.errorInvalid'));
     }
     const issued = consumed.device;
-    recordUserLogin(consumed.username, 'pairing');
+    await runWriteWithRetry(() => recordUserLogin(consumed.username, 'pairing'));
     const serverUrl = resolvePublicBaseUrl(req);
     res.json({
       ok: true,
@@ -1134,5 +1138,5 @@ export function registerUserApiRoutes(app, deps) {
       deviceTokenId: issued.tokenId,
       deviceName: issued.deviceName,
     });
-  });
+  }));
 }

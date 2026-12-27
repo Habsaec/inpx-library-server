@@ -7,6 +7,7 @@ import { requireApiAuth, requireWebAuth } from '../middleware/auth.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { safePage } from '../utils/safe-int.js';
 import { asyncHandler } from '../utils/async-handler.js';
+import { isSqliteBusyError, runWriteWithRetry } from '../services/db-write-queue.js';
 import {
   listSmartShelves, getSmartShelf, createSmartShelf, updateSmartShelf, deleteSmartShelf, getSmartShelfBooks, setSmartShelfOnHome,
   warmSmartShelfTotals, warmSmartShelfPage
@@ -27,42 +28,42 @@ export function registerSmartShelfRoutes(app) {
       .map(({ kind, ...s }) => s));
   }));
 
-  app.post('/api/smart-shelves', requireApiAuth, (req, res) => {
+  app.post('/api/smart-shelves', requireApiAuth, asyncHandler(async (req, res) => {
     try {
-      const id = createSmartShelf(req.user.username, req.body?.name, req.body?.query);
+      const id = await runWriteWithRetry(() => createSmartShelf(req.user.username, req.body?.name, req.body?.query));
       res.json({ ok: true, id });
     } catch (error) {
-      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
+      if (isSqliteBusyError(error)) throw error;
       return apiFail(res, 400, ApiErrorCode.VALIDATION, translateKnownErrorMessage(error.message));
     }
-  });
+  }));
 
-  app.put('/api/smart-shelves/:id', requireApiAuth, (req, res) => {
+  app.put('/api/smart-shelves/:id', requireApiAuth, asyncHandler(async (req, res) => {
     try {
-      const changed = updateSmartShelf(req.params.id, req.user.username, { name: req.body?.name, filter: req.body?.query });
+      const changed = await runWriteWithRetry(() => updateSmartShelf(req.params.id, req.user.username, { name: req.body?.name, filter: req.body?.query }));
       if (!changed) return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
       res.json({ ok: true });
     } catch (error) {
-      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
+      if (isSqliteBusyError(error)) throw error;
       return apiFail(res, 400, ApiErrorCode.VALIDATION, translateKnownErrorMessage(error.message));
     }
-  });
+  }));
 
-  app.delete('/api/smart-shelves/:id', requireApiAuth, (req, res) => {
-    if (!deleteSmartShelf(req.params.id, req.user.username)) {
+  app.delete('/api/smart-shelves/:id', requireApiAuth, asyncHandler(async (req, res) => {
+    if (!await runWriteWithRetry(() => deleteSmartShelf(req.params.id, req.user.username))) {
       return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
     }
     res.json({ ok: true });
-  });
+  }));
 
   /* Pin to the home page (web form: POST /shelves/smart/:id/home): { on } → { ok, onHome }. */
-  app.post('/api/smart-shelves/:id/home', requireApiAuth, (req, res) => {
+  app.post('/api/smart-shelves/:id/home', requireApiAuth, asyncHandler(async (req, res) => {
     const on = [true, 1, '1', 'true'].includes(req.body?.on);
-    if (!setSmartShelfOnHome(req.params.id, req.user.username, on)) {
+    if (!await runWriteWithRetry(() => setSmartShelfOnHome(req.params.id, req.user.username, on))) {
       return apiFail(res, 404, ApiErrorCode.SHELF_NOT_FOUND, t('shelf.notFound'));
     }
     res.json({ ok: true, onHome: on ? 1 : 0 });
-  });
+  }));
 
   app.get('/api/smart-shelves/:id/books', requireApiAuth, asyncHandler(async (req, res) => {
     const shelf = getSmartShelf(req.params.id, req.user.username);
@@ -82,23 +83,23 @@ export function registerSmartShelfRoutes(app) {
     res.json({ items: result.items, total: result.total, page, pageSize });
   }));
 
-  app.post('/shelves/smart', requireWebAuth, (req, res) => {
+  app.post('/shelves/smart', requireWebAuth, asyncHandler(async (req, res) => {
     try {
-      createSmartShelf(req.user.username, req.body?.name, req.body?.query);
+      await runWriteWithRetry(() => createSmartShelf(req.user.username, req.body?.name, req.body?.query));
     } catch (error) {
-      if (/^SQLITE_BUSY(?:_|$)/.test(error?.code || '')) throw error;
+      if (isSqliteBusyError(error)) throw error;
       return res.status(400).type('text/plain; charset=utf-8').send(translateKnownErrorMessage(error.message));
     }
     res.redirect(303, '/shelves');
-  });
+  }));
 
-  app.post('/shelves/smart/:id/home', requireWebAuth, (req, res) => {
-    setSmartShelfOnHome(req.params.id, req.user.username, req.body?.on === '1');
+  app.post('/shelves/smart/:id/home', requireWebAuth, asyncHandler(async (req, res) => {
+    await runWriteWithRetry(() => setSmartShelfOnHome(req.params.id, req.user.username, req.body?.on === '1'));
     res.redirect(303, '/shelves');
-  });
+  }));
 
-  app.post('/shelves/smart/:id/delete', requireWebAuth, (req, res) => {
-    deleteSmartShelf(req.params.id, req.user.username);
+  app.post('/shelves/smart/:id/delete', requireWebAuth, asyncHandler(async (req, res) => {
+    await runWriteWithRetry(() => deleteSmartShelf(req.params.id, req.user.username));
     res.redirect(303, '/shelves');
-  });
+  }));
 }

@@ -1,3 +1,5 @@
+import { createBatchedWriteQueue } from '../services/db-write-queue.js';
+
 /**
  * Per-user action trail for Admin → Users → Statistics.
  *
@@ -7,23 +9,66 @@
 export const USER_ACTIVITY_MAX_PER_USER = 500;
 export const USER_ACTIVITY_PAGE_SIZE = 50;
 
-export function createUserActivityStore({ db }) {
+export function createUserActivityStore({ db, registerQueue = true } = {}) {
   let _stmtInsert = null;
   let _stmtPrune = null;
   let _stmtBookTitle = null;
   let _stmtCount = null;
   let _stmtList = null;
+  let _forceAsync = false;
+
+  function flushBatch(batch) {
+    _stmtInsert ??= db.prepare(`
+      INSERT INTO user_activity_log (username, action, book_id, book_title, details)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    _stmtPrune ??= db.prepare(`
+      DELETE FROM user_activity_log
+      WHERE username = ?
+        AND id IN (
+          SELECT id FROM user_activity_log
+          WHERE username = ?
+          ORDER BY id DESC
+          LIMIT -1 OFFSET ?
+        )
+    `);
+    const touchedUsers = new Set();
+    db.transaction((rows) => {
+      for (const row of rows) {
+        let bookTitle = row.bookTitle;
+        if (row.book && !bookTitle) {
+          _stmtBookTitle ??= db.prepare('SELECT title FROM books WHERE id = ?');
+          bookTitle = String(_stmtBookTitle.get(row.book)?.title || '').slice(0, 500);
+        }
+        const inserted = _stmtInsert.run(row.user, row.kind, row.book || null, bookTitle, row.detailsText).changes > 0;
+        if (inserted) touchedUsers.add(row.user);
+      }
+      for (const user of touchedUsers) {
+        _stmtPrune.run(user, user, USER_ACTIVITY_MAX_PER_USER);
+      }
+    })(batch);
+  }
+
+  const queue = createBatchedWriteQueue(flushBatch, {
+    name: 'user_activity_log',
+    batchSize: 50,
+    flushIntervalMs: 500,
+    maxBuffer: 2000,
+    retry: { maxAttempts: 5, baseDelayMs: 25, maxDelayMs: 250 },
+    register: registerQueue,
+    onError(error) {
+      if (process.env.INPX_TEST_RUN === '1') return;
+      if (error?.code === 'SQLITE_ERROR') return;
+      console.error('Failed to write user activity log', error);
+    },
+  });
 
   function recordUserActivity(username, action, { bookId = null, title = '', details = null } = {}) {
     const user = String(username ?? '').trim();
     const kind = String(action ?? '').trim().slice(0, 64);
     if (!user || !kind) return false;
     const book = bookId == null ? '' : String(bookId).trim();
-    let bookTitle = String(title ?? '').trim().slice(0, 500);
-    if (book && !bookTitle) {
-      _stmtBookTitle ??= db.prepare('SELECT title FROM books WHERE id = ?');
-      bookTitle = String(_stmtBookTitle.get(book)?.title || '').slice(0, 500);
-    }
+    const bookTitle = String(title ?? '').trim().slice(0, 500);
     let detailsText = null;
     if (details != null) {
       try {
@@ -33,25 +78,11 @@ export function createUserActivityStore({ db }) {
       }
       detailsText = String(detailsText).slice(0, 1000);
     }
-    _stmtInsert ??= db.prepare(`
-      INSERT INTO user_activity_log (username, action, book_id, book_title, details)
-      VALUES (?, ?, ?, ?, ?)
-    `);
-    const inserted = _stmtInsert.run(user, kind, book || null, bookTitle, detailsText).changes > 0;
-    if (inserted) {
-      _stmtPrune ??= db.prepare(`
-        DELETE FROM user_activity_log
-        WHERE username = ?
-          AND id IN (
-            SELECT id FROM user_activity_log
-            WHERE username = ?
-            ORDER BY id DESC
-            LIMIT -1 OFFSET ?
-          )
-      `);
-      _stmtPrune.run(user, user, USER_ACTIVITY_MAX_PER_USER);
+    queue.enqueue({ user, kind, book, bookTitle, detailsText });
+    if (process.env.INPX_TEST_RUN === '1' && !_forceAsync && !db.inTransaction) {
+      queue.flushSync();
     }
-    return inserted;
+    return true;
   }
 
   function parseDetails(raw) {
@@ -66,6 +97,7 @@ export function createUserActivityStore({ db }) {
 
   /** Newest-first page of actions for one account (admin only). */
   function getUserActivityLog(username, { page = 1, pageSize = USER_ACTIVITY_PAGE_SIZE } = {}) {
+    if (!db.inTransaction) queue.flushSync();
     const name = String(username || '').trim();
     const size = Math.max(1, Math.min(100, Math.trunc(Number(pageSize)) || USER_ACTIVITY_PAGE_SIZE));
     if (!name) return { total: 0, page: 1, pages: 0, pageSize: size, items: [] };
@@ -99,5 +131,20 @@ export function createUserActivityStore({ db }) {
     _stmtList = null;
   }
 
-  return { recordUserActivity, getUserActivityLog, resetStatements };
+  function flushUserActivityLog() {
+    return queue.flush();
+  }
+
+  function setAsyncMode(enabled) {
+    _forceAsync = Boolean(enabled);
+  }
+
+  return {
+    recordUserActivity,
+    getUserActivityLog,
+    resetStatements,
+    flushUserActivityLog,
+    setAsyncMode,
+    disposeQueue: queue.dispose,
+  };
 }

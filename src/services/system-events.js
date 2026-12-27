@@ -5,6 +5,7 @@ import { db } from '../db.js';
 import { SYSTEM_EVENTS_MAX_COUNT, SYSTEM_EVENTS_RETAIN_COUNT } from '../constants.js';
 import { config } from '../config.js';
 import { emitRuntimeLog } from './runtime-logs.js';
+import { createBatchedWriteQueue } from './db-write-queue.js';
 
 const systemEventSubscribers = new Set();
 const MAX_EVENT_SUBSCRIBERS = 50;
@@ -103,43 +104,76 @@ export function logSystemEvent(level, category, message, details = '') {
   persistSystemEvent(level, category, message, details);
 }
 
-function persistSystemEvent(level, category, message, details, attempt = 0) {
-  let inserted = false;
-  try {
-    const result = db.prepare(`
-      INSERT INTO system_events(level, category, message, details)
-      VALUES(?, ?, ?, ?)
-    `).run(level, category, message, details ? JSON.stringify(details) : null);
-    inserted = true;
-    publishSystemEvent({
-      id: Number(result.lastInsertRowid || 0),
-      level,
-      category,
-      message,
-      details: details ? JSON.stringify(details) : null,
-      createdAt: new Date().toISOString()
-    });
-    db.prepare(`
-      DELETE FROM system_events
-      WHERE id NOT IN (
-        SELECT id FROM system_events ORDER BY id DESC LIMIT ?
-      )
-    `).run(SYSTEM_EVENTS_MAX_COUNT);
-  } catch (error) {
-    // A worker can be initializing the catalog. Retry only the failed insert,
-    // never the stdout/runtime log or an event already published before pruning.
-    if (!inserted && error?.code?.startsWith('SQLITE_BUSY') && attempt < 4) {
-      setTimeout(persistSystemEvent, 100 * (attempt + 1), level, category, message, details, attempt + 1).unref();
-      return;
+let _forceAsyncSystemEvents = false;
+
+function flushSystemEventsBatch(batch) {
+  const insertStmt = db.prepare(`
+    INSERT INTO system_events(level, category, message, details)
+    VALUES(?, ?, ?, ?)
+  `);
+  const pruneStmt = db.prepare(`
+    DELETE FROM system_events
+    WHERE id NOT IN (
+      SELECT id FROM system_events ORDER BY id DESC LIMIT ?
+    )
+  `);
+  const inserted = [];
+  db.transaction((rows) => {
+    for (const row of rows) {
+      const result = insertStmt.run(row.level, row.category, row.message, row.detailsJson);
+      inserted.push({
+        id: Number(result.lastInsertRowid || 0),
+        level: row.level,
+        category: row.category,
+        message: row.message,
+        details: row.detailsJson,
+        createdAt: row.createdAt,
+      });
     }
+    pruneStmt.run(SYSTEM_EVENTS_MAX_COUNT);
+  })(batch);
+  for (const event of inserted) {
+    publishSystemEvent(event);
+  }
+}
+
+const systemEventsQueue = createBatchedWriteQueue(flushSystemEventsBatch, {
+  name: 'system_events',
+  batchSize: 50,
+  flushIntervalMs: 500,
+  maxBuffer: 2000,
+  retry: { maxAttempts: 5, baseDelayMs: 50, maxDelayMs: 400 },
+  onError(error) {
     // Best-effort persistence: migration unit tests use in-memory DBs without system_events.
     if (process.env.INPX_TEST_RUN === '1') return;
     if (error?.code === 'SQLITE_ERROR') return;
     console.error('Failed to write system event', error);
+  },
+});
+
+export function flushSystemEventsQueue() {
+  return systemEventsQueue.flush();
+}
+
+export function setSystemEventsAsyncMode(enabled) {
+  _forceAsyncSystemEvents = Boolean(enabled);
+}
+
+function persistSystemEvent(level, category, message, details) {
+  systemEventsQueue.enqueue({
+    level,
+    category,
+    message,
+    detailsJson: details ? JSON.stringify(details) : null,
+    createdAt: new Date().toISOString(),
+  });
+  if (process.env.INPX_TEST_RUN === '1' && !_forceAsyncSystemEvents && !db.inTransaction) {
+    systemEventsQueue.flushSync();
   }
 }
 
 export function getSystemEventCategories() {
+  if (!db.inTransaction) systemEventsQueue.flushSync();
   return db.prepare(`
     SELECT DISTINCT category
     FROM system_events
@@ -163,6 +197,7 @@ export function parseSystemEventsFilters(query = {}) {
 }
 
 export function getRecentSystemEvents({ page = 1, pageSize = 30, level = '', category = '' } = {}) {
+  if (!db.inTransaction) systemEventsQueue.flushSync();
   const conditions = [];
   const params = [];
 
@@ -198,6 +233,7 @@ export function getRecentSystemEvents({ page = 1, pageSize = 30, level = '', cat
 }
 
 export function retainRecentSystemEvents(limit = SYSTEM_EVENTS_RETAIN_COUNT) {
+  if (!db.inTransaction) systemEventsQueue.flushSync();
   return db.prepare(`
     DELETE FROM system_events
     WHERE id NOT IN (
@@ -207,5 +243,6 @@ export function retainRecentSystemEvents(limit = SYSTEM_EVENTS_RETAIN_COUNT) {
 }
 
 export function clearSystemEventsTable() {
+  if (!db.inTransaction) systemEventsQueue.flushSync();
   return db.prepare('DELETE FROM system_events').run().changes;
 }
