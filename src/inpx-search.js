@@ -4,7 +4,6 @@ import {
   setMeta,
   isActiveBooksProjectionFresh,
   isBooksFtsUsable,
-  ensureSearchTitleTokensTable,
   catalogNameTokensReady,
   catalogLangCountsReady,
   CATALOG_LANG_KIND
@@ -12,7 +11,6 @@ import {
 import { languageFilterClause, resolveContentLangFilter } from './user-content-langs.js';
 import { attachEditionCounts, editionKey, editionLeader } from './editions.js';
 import { queryAsync } from './services/query-pool.js';
-import { expandSearchTokenVariants } from './search-stem.js';
 import { filterSearchContentTokens, normalizeLookalikeSortKey } from './search-normalize.js';
 import { createSortKey, normalizeText, normalizeYo } from './text-normalize.js';
 import {
@@ -47,6 +45,42 @@ import {
   authorColumnPrefixClause,
   buildAuthorWhereFromMatchedNames
 } from './inpx-authors-match.js';
+import {
+  SELECTIVE_BROWSE_FILTER_RE,
+  GENRE_DRIVEN_DEEP_OFFSET,
+  appendBookFilterSql,
+  browseWhere,
+  genreDrivenBrowse,
+  reverseOrderSql,
+  resolveTailFlip
+} from './inpx-search-filters.js';
+import {
+  isShortPrefixQuery,
+  buildShortPrefixSearchPlan
+} from './inpx-search-short.js';
+import {
+  FTS_RANK_WINDOW,
+  ONLY_IDS_FAST_LIMIT,
+  FTS_BOOK_PAGE_COLUMNS,
+  FTS_COLUMN_PROP_MAP,
+  escapeFts5Token,
+  prepareSearchQueryInput,
+  buildBooksFtsMatchQuery,
+  buildTitleBoostExpr,
+  buildFtsDirectSql,
+  finalizeSearchBookPage,
+  tokenizeUnicode61,
+  buildJsFtsMatcher,
+  matchesJsFts,
+  titleBoostRank,
+  compareSearchTie,
+  stripSearchRankFields,
+  sliceRankedFtsHits
+} from './inpx-search-fts.js';
+import {
+  rebuildTitleTokenDictionary,
+  findDidYouMeanSuggestions
+} from './inpx-search-didyoumean.js';
 
 /**
  * A healthy FTS miss is authoritative. Falling through to a multi-column LIKE
@@ -487,21 +521,6 @@ function invalidateBrowseTotalMemoForUser(username) {
     };
   }
 
-  /** Escape a token for FTS5 quoted phrase / prefix query. */
-  function escapeFts5Token(token = '') {
-    return String(token || '').replace(/"/g, '').trim();
-  }
-
-  /** Query-time lookalike fix; preserves leading search operators. */
-  function prepareSearchQueryInput(query = '') {
-    const parsed = parseSearchOperator(query);
-    if (parsed.operator === 'empty') return String(query || '');
-    const fixed = normalizeLookalikeSortKey(createSortKey(parsed.value || ''));
-    if (!fixed) return String(query || '').trim();
-    if (parsed.operator === 'prefix') return fixed;
-    return `${parsed.operator}${fixed}`;
-  }
-
   /**
    * Split "Author Title Words" into author names + title remainder when confident.
    * @returns {{ authorNames: string[], titleQuery: string, fullNeedle: string } | null}
@@ -543,234 +562,6 @@ function invalidateBrowseTotalMemoForUser(username) {
     return null;
   }
 
-  /**
-   * Build books_fts MATCH string.
-   * Default operator → one prefix per token (`stem*` when the stem is 4+ chars);
-   * `=` → exact token; `*` → signal LIKE fallback.
-   * Multi-token also ORs an exact phrase MATCH for ranking/recall.
-   * @returns {{ mode: 'fts', match: string } | { mode: 'like' } | null}
-   */
-  function buildBooksFtsMatchQuery(field, query) {
-    const parsed = parseSearchOperator(query);
-    if (parsed.operator === 'empty' || parsed.operator === '~') return null;
-    if (parsed.operator === '*') return { mode: 'like' };
-
-    const needleKey = normalizeLookalikeSortKey(createSortKey(parsed.value || query));
-    const tokens = parsed.operator === '='
-      ? [needleKey].filter(Boolean)
-      : needleKey.split(/\s+/).filter(Boolean);
-    if (!tokens.length) return null;
-
-    const columnMap = {
-      all: '',
-      title: 'title_search',
-      authors: 'authors_search',
-      series: 'series_search',
-      genres: 'genres_search',
-      keywords: 'keywords_search'
-    };
-    if (!(field in columnMap)) return null;
-    const col = columnMap[field];
-
-    const prefixCol = (body) => (col ? `${col}:${body}` : body);
-    const parts = [];
-
-    if (parsed.operator === '=') {
-      for (const token of tokens) {
-        const safe = escapeFts5Token(token);
-        if (!safe) continue;
-        parts.push(prefixCol(`"${safe}"`));
-      }
-    } else {
-      /* AND on content tokens only — «с»/«не» make FTS intersect huge posting lists. */
-      const andTokens = tokens.length >= 2 ? filterSearchContentTokens(tokens) : tokens;
-      const groups = expandSearchTokenVariants(andTokens);
-      for (const variants of groups) {
-        const bodies = [];
-        for (const variant of variants) {
-          const safe = escapeFts5Token(variant);
-          if (!safe) continue;
-          bodies.push(prefixCol(`"${safe}"*`));
-        }
-        if (!bodies.length) continue;
-        parts.push(bodies.length === 1 ? bodies[0] : `(${bodies.join(' OR ')})`);
-      }
-    }
-
-    if (!parts.length) return null;
-    /* FTS5 requires explicit AND between parenthesized OR-groups; bare space fails. */
-    let match = parts.join(' AND ');
-    if (parsed.operator !== '=' && tokens.length >= 2) {
-      /* Full phrase keeps stopwords so exact titles still MATCH. */
-      const phraseSafe = tokens.map((tok) => escapeFts5Token(tok)).filter(Boolean).join(' ');
-      if (phraseSafe) {
-        match = `(${match}) OR ${prefixCol(`"${phraseSafe}"`)}`;
-      }
-    }
-    return { mode: 'fts', match };
-  }
-
-  function appendBookFilterSql(whereParts, whereParams, genreFilter, extraFilters, { alias = 'active_books' } = {}) {
-    if (genreFilter) {
-      const sql = alias === 'active_books'
-        ? genreFilter.where
-        : genreFilter.where.replace(/active_books\./g, `${alias}.`);
-      whereParts.push(sql);
-      whereParams.push(...genreFilter.params);
-    }
-    for (const ef of extraFilters) {
-      const sql = alias === 'active_books'
-        ? ef.where
-        : ef.where.replace(/active_books\./g, `${alias}.`);
-      whereParts.push(sql);
-      whereParams.push(...ef.params);
-    }
-  }
-
-  /** Title ranking: exact / prefix / ordered-token contains (NEAR-like). */
-  function buildTitleBoostExpr(column, needleKey, contentTokens = []) {
-    const col = String(column || 'title_search');
-    if (!needleKey) return { sql: '0', params: [] };
-    const ordered = buildOrderedTitleLikePattern(contentTokens);
-    const parts = [
-      `WHEN LOWER(COALESCE(${col}, '')) = ? THEN -2000`,
-      `WHEN LOWER(COALESCE(${col}, '')) LIKE ? THEN -2000`,
-      `WHEN LOWER(COALESCE(${col}, '')) LIKE ? THEN -1000`
-    ];
-    const params = [needleKey, `${needleKey} %`, `${needleKey}%`];
-    if (ordered) {
-      parts.splice(2, 0, `WHEN LOWER(COALESCE(${col}, '')) LIKE ? THEN -1500`);
-      params.splice(2, 0, ordered);
-    }
-    return { sql: `CASE ${parts.join(' ')} ELSE 0 END`, params };
-  }
-
-  function isShortPrefixQuery(parsedQuery, needleKey, field) {
-    if (!parsedQuery || parsedQuery.operator !== 'prefix') return false;
-    if (!needleKey || needleKey.length < 1 || needleKey.length > 2) return false;
-    if (/\s/.test(needleKey)) return false;
-    return field === 'all' || field === 'title' || field === 'authors' || field === 'series';
-  }
-
-  /**
-   * Build indexed prefix-range SQL for 1–2 character queries (`title_sort`,
-   * `authors.sort_name`/`books.author_sort`, `series_catalog.sort_name`/`books.series_sort`)
-   * instead of ranking hundreds of thousands of FTS5 hits.
-   */
-  function buildShortPrefixSearchPlan({
-    field, needleKey, genreFilter, extraFilters,
-    groupEditions, mode, countCap, sort, order, pageSize, offset
-  }) {
-    const filterParts = [];
-    const filterParams = [];
-    appendBookFilterSql(filterParts, filterParams, genreFilter, extraFilters, { alias: 'b' });
-
-    const cteBranches = [];
-    const cteParams = [];
-    let fromSql = 'candidates c JOIN active_books b ON b.id = c.id';
-    let whereParts = [...filterParts];
-    let whereParams = [...filterParams];
-
-    if (field === 'title') {
-      const titleClause = authorColumnPrefixClause('b.title_sort', needleKey);
-      fromSql = 'active_books b';
-      whereParts = [`(${titleClause.sql})`, ...filterParts];
-      whereParams = [...titleClause.params, ...filterParams];
-    } else {
-      if (field === 'all') {
-        const titleClause = authorColumnPrefixClause('b.title_sort', needleKey);
-        cteBranches.push(`SELECT b.id AS id FROM books b WHERE ${titleClause.sql}`);
-        cteParams.push(...titleClause.params);
-      }
-      if (field === 'all' || field === 'authors') {
-        const authorCatClause = authorColumnPrefixClause('a.sort_name', needleKey);
-        const authorBookClause = authorColumnPrefixClause('b.author_sort', needleKey);
-        cteBranches.push(
-          `SELECT ba.book_id AS id FROM authors a JOIN book_authors ba ON ba.author_id = a.id WHERE ${authorCatClause.sql}`
-        );
-        cteParams.push(...authorCatClause.params);
-        cteBranches.push(`SELECT b.id AS id FROM books b WHERE ${authorBookClause.sql}`);
-        cteParams.push(...authorBookClause.params);
-      }
-      if (field === 'all' || field === 'series') {
-        const seriesCatClause = authorColumnPrefixClause('sc.sort_name', needleKey);
-        const seriesBookClause = authorColumnPrefixClause('b.series_sort', needleKey);
-        cteBranches.push(
-          `SELECT bs.book_id AS id FROM series_catalog sc JOIN book_series bs ON bs.series_id = sc.id WHERE ${seriesCatClause.sql}`
-        );
-        cteParams.push(...seriesCatClause.params);
-        cteBranches.push(`SELECT b.id AS id FROM books b WHERE ${seriesBookClause.sql}`);
-        cteParams.push(...seriesBookClause.params);
-      }
-    }
-
-    const whereClause = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
-    const cteSql = cteBranches.length ? `WITH candidates(id) AS (${cteBranches.join(' UNION ')})` : '';
-    const cteGroupedPrefix = cteBranches.length
-      ? `WITH candidates(id) AS (${cteBranches.join(' UNION ')}),`
-      : 'WITH';
-
-    const totalSql = groupEditions
-      ? `${cteSql}
-         SELECT COUNT(*) AS count FROM (
-           SELECT DISTINCT ${editionKey('b')}
-           FROM ${fromSql}
-           ${whereClause}
-           ${mode === 'capped' ? `LIMIT ${countCap}` : ''}
-         )`
-      : mode === 'capped'
-        ? `${cteSql}
-           SELECT COUNT(*) AS count FROM (
-             SELECT 1
-             FROM ${fromSql}
-             ${whereClause}
-             LIMIT ${countCap}
-           )`
-        : `${cteSql}
-           SELECT COUNT(*) AS count
-           FROM ${fromSql}
-           ${whereClause}`;
-    const totalParams = [...cteParams, ...whereParams];
-
-    const listOrder = resolveBookAliasSort(sort, 'b', order);
-    const rankParams = [];
-    let ordering = listOrder;
-    if (field === 'all' || field === 'title') {
-      const titleRankClause = authorColumnPrefixClause('b.title_sort', needleKey);
-      const rankSql = `CASE WHEN b.title_sort = ? THEN 0 WHEN b.title_sort LIKE ? THEN 1 WHEN ${titleRankClause.sql} THEN 2 ELSE 3 END`;
-      rankParams.push(needleKey, `${needleKey} %`, ...titleRankClause.params);
-      ordering = sort === 'series' ? `${listOrder}, ${rankSql} ASC` : `${rankSql} ASC, ${listOrder}`;
-    }
-
-    const pageSql = groupEditions
-      ? `${cteGroupedPrefix}
-         ranked AS (
-           SELECT b.id, ${editionKey('b')} AS workKey,
-                  ROW_NUMBER() OVER (ORDER BY ${ordering}) AS pos
-           FROM ${fromSql}
-           ${whereClause}
-         ),
-         deduped AS (
-           SELECT id, MIN(pos) AS first_pos
-           FROM ranked
-           GROUP BY workKey
-         )
-         SELECT id FROM deduped ORDER BY first_pos ASC LIMIT ? OFFSET ?`
-      : `${cteSql}
-         SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
-                b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted, b.date AS bookDate
-         FROM ${fromSql}
-         ${whereClause}
-         ORDER BY ${ordering}
-         LIMIT ? OFFSET ?`;
-
-    const pageParams = groupEditions
-      ? [...cteParams, ...rankParams, ...whereParams, pageSize, offset]
-      : [...cteParams, ...whereParams, ...rankParams, pageSize, offset];
-
-    return { totalSql, totalParams, pageSql, pageParams };
-  }
-
   function hydrateDirectPageRows(rows, { groupEditions, pageSize }) {
     let items;
     if (groupEditions) {
@@ -784,65 +575,6 @@ function invalidateBrowseTotalMemoForUser(username) {
     return items;
   }
 
-  function buildFtsDirectSql({
-    whereSql, whereParams, needleKey, groupEditions, mode, countCap, sort, order, pageSize, offset
-  }) {
-    const totalSql = groupEditions
-      ? `SELECT COUNT(*) AS count FROM (SELECT DISTINCT ${editionKey('b')} FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql}${mode === 'capped' ? ` LIMIT ${countCap}` : ''})`
-      : mode === 'capped'
-        ? `SELECT COUNT(*) AS count FROM (SELECT 1 FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql} LIMIT ${countCap})`
-        : `SELECT COUNT(*) AS count FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql}`;
-
-    const contentTokens = filterSearchContentTokens(String(needleKey || '').split(/\s+/));
-    const boost = buildTitleBoostExpr('b.title_search', needleKey, contentTokens);
-    const listOrder = resolveBookAliasSort(sort, 'b', order);
-    const ranks = `${boost.sql} ASC, bm25(books_fts) ASC`;
-    const ordering = sort === 'series' ? `${listOrder}, ${ranks}` : `${ranks}, ${listOrder}`;
-    const pageSql = groupEditions
-      ? `WITH ranked AS (
-           SELECT b.id, ${editionKey('b')} AS workKey,
-                  ROW_NUMBER() OVER (ORDER BY ${ordering}) AS pos
-           FROM books_fts
-           JOIN active_books b ON b.id = books_fts.id
-           WHERE ${whereSql}
-         ),
-         deduped AS (
-           SELECT id, MIN(pos) AS first_pos
-           FROM ranked
-           GROUP BY workKey
-         )
-         SELECT id FROM deduped ORDER BY first_pos ASC LIMIT ? OFFSET ?`
-      : `SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
-                b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted, b.date AS bookDate
-         FROM books_fts
-         JOIN active_books b ON b.id = books_fts.id
-         WHERE ${whereSql}
-         ORDER BY ${ordering}
-         LIMIT ? OFFSET ?`;
-    const pageParams = groupEditions
-      ? [...boost.params, ...whereParams, pageSize, offset]
-      : [...whereParams, ...boost.params, pageSize, offset];
-
-    return { totalSql, totalParams: whereParams, pageSql, pageParams };
-  }
-
-  function finalizeSearchBookPage(items, pageSize) {
-    const list = dedupeSearchBookItems(items || []);
-    for (const item of list) delete item.bookDate;
-    if (pageSize > 0 && list.length > pageSize) return list.slice(0, pageSize);
-    return list;
-  }
-
-  /** Only sort complete FTS result sets in memory. */
-  const FTS_RANK_WINDOW = 400;
-
-  const FTS_BOOK_PAGE_COLUMNS = `
-    b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
-    b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
-    b.title_search AS titleSearch, b.title_sort AS titleSort, b.author_sort AS authorSort, ${editionKey('b')} AS workKey,
-    b.date AS bookDate, b.imported_at AS importedAt
-  `;
-
   let _stmtFtsRankWindow = null;
 
   function ftsRankWindow(match) {
@@ -853,147 +585,6 @@ function invalidateBrowseTotalMemoForUser(username) {
       LIMIT ?
     `);
     return _stmtFtsRankWindow.all(match, FTS_RANK_WINDOW + 1);
-  }
-
-  /** Max bounded `onlyIds` count evaluated in JS without a full-catalog `books_fts MATCH` scan. */
-  const ONLY_IDS_FAST_LIMIT = 200;
-
-  const FTS_COLUMN_PROP_MAP = {
-    title_search: 'titleSearch',
-    authors_search: 'authorsSearch',
-    genres_search: 'genresSearch',
-    series_search: 'seriesSearch',
-    keywords_search: 'keywordsSearch'
-  };
-  const ALL_FTS_PROPS = ['titleSearch', 'authorsSearch', 'genresSearch', 'seriesSearch', 'keywordsSearch'];
-  const FIELD_TO_FTS_PROPS = {
-    all: ALL_FTS_PROPS,
-    title: ['titleSearch'],
-    authors: ['authorsSearch'],
-    series: ['seriesSearch'],
-    genres: ['genresSearch'],
-    keywords: ['keywordsSearch']
-  };
-
-  /**
-   * Mirror SQLite FTS5 default `unicode61` tokenizer (remove_diacritics 1):
-   * lowercase, strip Latin diacritics (keeping Cyrillic й/ё distinct, matching SQLite),
-   * and split on every non-letter / non-digit separator (including `_` and `-`).
-   */
-  function tokenizeUnicode61(text = '') {
-    const raw = String(text || '').toLowerCase();
-    if (!raw) return [];
-    const folded = raw
-      .replace(/[\u00C0-\u024F\u1E00-\u1EFF]/g, (ch) => {
-        // unicode61 remove_diacritics=1 keeps precomposed Latin letters with multiple marks.
-        const parts = ch.normalize('NFD');
-        return /^[a-z]\p{M}$/u.test(parts) ? parts[0] : ch;
-      })
-      // unicode61 folds final sigma and ignores these combining marks inside
-      // any token, including Cyrillic stress marks. Other marks can split words.
-      .replace(/ς/g, 'σ')
-      .replace(/([\p{L}\p{N}])[\u0300-\u0304\u0306-\u030c\u030f\u0311\u031b\u0323-\u0328\u032d\u032e\u0330\u0331]+/gu, '$1');
-    return folded.match(/[\p{L}\p{N}]+/gu) || [];
-  }
-
-  function phraseMatchesTokens(colTokens, queryTokens, isPrefix) {
-    const qLen = queryTokens.length;
-    if (!qLen || colTokens.length < qLen) return false;
-    if (qLen === 1) {
-      const q0 = queryTokens[0];
-      if (isPrefix) {
-        for (let i = 0; i < colTokens.length; i += 1) {
-          if (colTokens[i].startsWith(q0)) return true;
-        }
-        return false;
-      }
-      for (let i = 0; i < colTokens.length; i += 1) {
-        if (colTokens[i] === q0) return true;
-      }
-      return false;
-    }
-    const limit = colTokens.length - qLen;
-    const lastIdx = qLen - 1;
-    const lastTok = queryTokens[lastIdx];
-    outer: for (let i = 0; i <= limit; i += 1) {
-      for (let j = 0; j < lastIdx; j += 1) {
-        if (colTokens[i + j] !== queryTokens[j]) continue outer;
-      }
-      const candidateLast = colTokens[i + lastIdx];
-      if (isPrefix ? candidateLast.startsWith(lastTok) : candidateLast === lastTok) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Build an in-memory FTS5 matcher with identical semantics to `buildBooksFtsMatchQuery`.
-   * @returns {{ mode: 'fts', targetProps: string[], groups: { tokens: string[], prefix: boolean }[][], phrase: { tokens: string[], prefix: boolean } | null, needleKey: string } | { mode: 'like' } | null}
-   */
-  function buildJsFtsMatcher(field, query) {
-    const parsed = parseSearchOperator(query);
-    if (parsed.operator === 'empty' || parsed.operator === '~') return null;
-    if (parsed.operator === '*') return { mode: 'like' };
-
-    const needleKey = normalizeLookalikeSortKey(createSortKey(parsed.value || query));
-    const tokens = parsed.operator === '='
-      ? [needleKey].filter(Boolean)
-      : needleKey.split(/\s+/).filter(Boolean);
-    if (!tokens.length) return null;
-
-    const targetProps = FIELD_TO_FTS_PROPS[field];
-    if (!targetProps) return null;
-
-    const groups = [];
-    let phrase = null;
-    if (parsed.operator === '=') {
-      for (const token of tokens) {
-        const safe = escapeFts5Token(token);
-        if (!safe) continue;
-        groups.push([{ tokens: tokenizeUnicode61(safe), prefix: false }]);
-      }
-    } else {
-      const andTokens = tokens.length >= 2 ? filterSearchContentTokens(tokens) : tokens;
-      const expanded = expandSearchTokenVariants(andTokens);
-      for (const variants of expanded) {
-        const group = [];
-        for (const variant of variants) {
-          const safe = escapeFts5Token(variant);
-          if (!safe) continue;
-          group.push({ tokens: tokenizeUnicode61(safe), prefix: true });
-        }
-        if (group.length) groups.push(group);
-      }
-      if (tokens.length >= 2) {
-        const phraseSafe = tokens.map((tok) => escapeFts5Token(tok)).filter(Boolean).join(' ');
-        if (phraseSafe) {
-          phrase = { tokens: tokenizeUnicode61(phraseSafe), prefix: false };
-        }
-      }
-    }
-    if (!groups.length) return null;
-    return { mode: 'fts', targetProps, groups, phrase, needleKey };
-  }
-
-  function matchesJsFts(rowTokens, matcher) {
-    const matchTerm = (term) => {
-      if (!term.tokens.length) return false;
-      for (const prop of matcher.targetProps) {
-        if (phraseMatchesTokens(rowTokens[prop], term.tokens, term.prefix)) return true;
-      }
-      return false;
-    };
-    let allGroupsMatch = true;
-    for (const group of matcher.groups) {
-      if (!group.some(matchTerm)) {
-        allGroupsMatch = false;
-        break;
-      }
-    }
-    if (allGroupsMatch) return true;
-    if (matcher.phrase && matchTerm(matcher.phrase)) return true;
-    return false;
   }
 
   function loadActiveBooksByIds(ids, filterParts = [], filterParams = []) {
@@ -1012,112 +603,6 @@ function invalidateBrowseTotalMemoForUser(username) {
       `).all(...slice, ...extraParams));
     }
     return out;
-  }
-
-  function titleHasOrderedTokens(title, contentTokens) {
-    const parts = (Array.isArray(contentTokens) ? contentTokens : [])
-      .map((tok) => String(tok || '').trim().toLowerCase())
-      .filter((tok) => tok.length >= 3);
-    if (parts.length < 2) return false;
-    let from = 0;
-    for (const tok of parts) {
-      const idx = title.indexOf(tok, from);
-      if (idx < 0) return false;
-      from = idx + tok.length;
-    }
-    return true;
-  }
-
-  /** Same bands as buildTitleBoostExpr: exact -2000, ordered -1500, prefix -1000. */
-  function titleBoostRank(titleSearch, needleKey, contentTokens) {
-    const title = String(titleSearch || '').toLowerCase();
-    const needle = String(needleKey || '').toLowerCase();
-    if (!needle) return 0;
-    if (title === needle || title.startsWith(`${needle} `)) return -2000;
-    if (titleHasOrderedTokens(title, contentTokens)) return -1500;
-    if (title.startsWith(needle)) return -1000;
-    return 0;
-  }
-
-  function compareSearchTie(a, b, sort, order) {
-    const cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
-    const text = (value) => String(value || '');
-    let primary = 0;
-    if (sort === 'recent') {
-      const aKey = text(a.bookDate).trim() || text(a.importedAt);
-      const bKey = text(b.bookDate).trim() || text(b.importedAt);
-      primary = cmp(bKey, aKey);
-      if (!primary) primary = cmp(text(b.importedAt), text(a.importedAt));
-    } else if (sort === 'author') {
-      primary = cmp(text(a.authorSort), text(b.authorSort));
-    } else if (sort === 'rating') {
-      primary = (Number(b.libRate) || 0) - (Number(a.libRate) || 0);
-    } else if (sort === 'series') {
-      primary = cmp(text(a.seriesSort), text(b.seriesSort));
-    } else {
-      primary = cmp(text(a.titleSort), text(b.titleSort));
-    }
-    const natural = (sort === 'recent' || sort === 'rating') ? 'desc' : 'asc';
-    if ((order === 'asc' || order === 'desc') && order !== natural && primary) primary = -primary;
-    if (primary) return primary;
-    if (sort === 'series') {
-      const idxCmp = (Number(a.seriesIndex) || 0) - (Number(b.seriesIndex) || 0);
-      if (idxCmp) return idxCmp;
-      const titleCmp = cmp(text(a.titleSort), text(b.titleSort));
-      if (titleCmp) return titleCmp;
-    } else if (sort === 'author' || sort === 'rating' || sort === 'recent') {
-      const titleCmp = cmp(text(a.titleSort), text(b.titleSort));
-      if (titleCmp) return titleCmp;
-    } else {
-      const titleCmp = cmp(text(a.title).toLowerCase(), text(b.title).toLowerCase());
-      if (titleCmp) return titleCmp;
-    }
-    return cmp(text(b.id), text(a.id));
-  }
-
-  function stripSearchRankFields(row) {
-    const copy = { ...row };
-    delete copy.workKey;
-    delete copy.titleSearch;
-    delete copy.authorsSearch;
-    delete copy.seriesSearch;
-    delete copy.genresSearch;
-    delete copy.keywordsSearch;
-    delete copy.titleSort;
-    delete copy.authorSort;
-    delete copy.seriesSort;
-    delete copy.seriesIndex;
-    delete copy.bookDate;
-    delete copy.importedAt;
-    delete copy.ftsRank;
-    return copy;
-  }
-
-  function sliceRankedFtsHits(rows, { groupEditions, needleKey, contentTokens, sort, order, pageSize, offset }) {
-    const decorated = rows.map((row) => ({
-      ...row,
-      titleBoost: titleBoostRank(row.titleSearch, needleKey, contentTokens),
-      ftsRank: Number.isFinite(Number(row.ftsRank)) ? Number(row.ftsRank) : 0
-    }));
-    decorated.sort((a, b) => {
-      if (a.titleBoost !== b.titleBoost) return a.titleBoost - b.titleBoost;
-      if (a.ftsRank !== b.ftsRank) return a.ftsRank - b.ftsRank;
-      return compareSearchTie(a, b, sort, order);
-    });
-    if (groupEditions) {
-      const works = new Map();
-      for (const row of decorated) if (!works.has(row.workKey)) works.set(row.workKey, row);
-      return [...works.values()].slice(offset, offset + pageSize).map(row => mapBookListRow(stripSearchRankFields(row)));
-    }
-    const deduped = dedupeSearchBookItems(
-      decorated.map((row) => {
-        const item = mapBookListRow(stripSearchRankFields(row));
-        if (row.bookDate) item.bookDate = row.bookDate;
-        return item;
-      })
-    );
-    for (const item of deduped) delete item.bookDate;
-    return deduped.slice(offset, offset + pageSize);
   }
 
   // Iterate narrow ranked hits, keeping the first matching edition in the chosen order.
@@ -1208,7 +693,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     const rankById = new Map(ranked.map(row => [row.id, Number(row.ftsRank)]));
     const hits = loadActiveBooksByIds([...rankById.keys()], filterParts, filterParams)
       .map(row => ({ ...row, ftsRank: rankById.get(row.id) }));
-    return sliceRankedFtsHits(hits, { groupEditions, needleKey, contentTokens, sort, order, pageSize, offset });
+    return sliceRankedFtsHits(hits, { groupEditions, needleKey, contentTokens, sort, order, pageSize, offset, mapBookListRow });
   }
 
   function finalizeBoundedOnlyIdsResult(matchedRows, {
@@ -1467,8 +952,6 @@ function invalidateBrowseTotalMemoForUser(username) {
     return null;
   }
 
-  /** Selective sargable filters (year, letter, format, minRate) backed by B-tree indexes on `books`. */
-  const SELECTIVE_BROWSE_FILTER_RE = /\b(?:SUBSTR\(b\.date,\s*1,\s*10\)\s*>=|b\.title_sort\s*>=|b\.ext\s*(?:=|IN\b)|b\.lib_rate\s*>=)/i;
   /** Cached excess-edition delta for unfiltered grouped browse, keyed by `${generation}|${projected ? 'p' : 'v'}`. */
   let _unfilteredExcessDelta = null;
 
@@ -1759,7 +1242,8 @@ function invalidateBrowseTotalMemoForUser(username) {
         sort,
         order,
         pageSize,
-        offset
+        offset,
+        resolveBookAliasSort
       });
       let total = 0;
       let capped = false;
@@ -2056,202 +1540,7 @@ function invalidateBrowseTotalMemoForUser(username) {
   }
 
   /** Levenshtein distance for short catalog tokens (did-you-mean). */
-  function levenshteinDistance(a, b) {
-    const s = String(a || '');
-    const t = String(b || '');
-    if (s === t) return 0;
-    if (!s.length) return t.length;
-    if (!t.length) return s.length;
-    const row = new Array(t.length + 1);
-    for (let j = 0; j <= t.length; j += 1) row[j] = j;
-    for (let i = 1; i <= s.length; i += 1) {
-      let prev = i - 1;
-      row[0] = i;
-      for (let j = 1; j <= t.length; j += 1) {
-        const cur = row[j];
-        const cost = s[i - 1] === t[j - 1] ? 0 : 1;
-        row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + cost);
-        prev = cur;
-      }
-    }
-    return row[t.length];
-  }
-
-  const TITLE_TOKEN_DICT_LIMIT = 50_000;
-  const TITLE_TOKEN_META_KEY = 'search_title_tokens_built';
-  let _titleTokenBuildScheduled = false;
-
-  /**
-   * Compact frequency dictionary of title tokens for did-you-mean (not full trigram).
-   * @param {{ force?: boolean }} [opts]
-   */
-  function rebuildTitleTokenDictionary({ force = false } = {}) {
-    ensureSearchTitleTokensTable();
-    if (!force && getMeta(TITLE_TOKEN_META_KEY) === '1') {
-      const n = Number(db.prepare('SELECT COUNT(*) AS c FROM search_title_tokens').get()?.c) || 0;
-      if (n > 0) return { ok: true, tokens: n, skipped: true };
-    }
-
-    const freqs = new Map();
-    const rows = db.prepare(`
-      SELECT title_search AS titleSearch
-      FROM books
-      WHERE deleted = 0 AND COALESCE(title_search, '') != ''
-    `).iterate();
-    for (const row of rows) {
-      for (const tok of String(row.titleSearch || '').split(/\s+/)) {
-        if (tok.length < 4) continue;
-        freqs.set(tok, (freqs.get(tok) || 0) + 1);
-      }
-      if (freqs.size > TITLE_TOKEN_DICT_LIMIT * 4) break;
-    }
-
-    const top = [...freqs.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, TITLE_TOKEN_DICT_LIMIT);
-
-    const clear = db.prepare('DELETE FROM search_title_tokens');
-    const ins = db.prepare('INSERT INTO search_title_tokens(token, freq) VALUES (?, ?)');
-    db.transaction(() => {
-      clear.run();
-      for (const [token, freq] of top) {
-        ins.run(token, freq);
-      }
-    })();
-    setMeta(TITLE_TOKEN_META_KEY, '1');
-    return { ok: true, tokens: top.length, skipped: false };
-  }
-
-  function ensureTitleTokenDictionaryLazy() {
-    try {
-      ensureSearchTitleTokensTable();
-      const n = Number(db.prepare('SELECT COUNT(*) AS c FROM search_title_tokens').get()?.c) || 0;
-      if (n > 0) return;
-    } catch {
-      /* ignore */
-    }
-    if (_titleTokenBuildScheduled) return;
-    _titleTokenBuildScheduled = true;
-    setImmediate(() => {
-      try {
-        rebuildTitleTokenDictionary({ force: true });
-      } catch (err) {
-        console.warn('[search] title token dictionary build failed:', err.message);
-      } finally {
-        _titleTokenBuildScheduled = false;
-      }
-    });
-  }
-
-  /**
-   * Lightweight typo suggestions from authors/series catalogs + title token dictionary.
-   * @returns {{ type: 'author'|'series'|'title', label: string, query: string, name: string }[]}
-   */
-  function findDidYouMeanSuggestions(query = '', limit = 3) {
-    const tokens = normalizeLookalikeSortKey(createSortKey(query)).split(/\s+/).filter((tok) => tok.length >= 4);
-    if (!tokens.length) return [];
-
-    ensureTitleTokenDictionaryLazy();
-
-    const scored = [];
-    const seen = new Set();
-
-    for (const token of tokens) {
-      const maxDist = token.length >= 6 ? 2 : 1;
-      const prefixLen = Math.max(2, token.length - maxDist);
-      const prefix = token.slice(0, prefixLen);
-      const prefixEnd = prefix + String.fromCharCode(0xffff); // a range, not LIKE: LIKE on COALESCE(...) cannot use the name index
-
-      const authors = db.prepare(`
-        SELECT name, COALESCE(display_name, name) AS displayName, sort_name, book_count
-        FROM authors
-        WHERE book_count > 0 AND search_name >= ? AND search_name < ?
-        ORDER BY book_count DESC
-        LIMIT 48
-      `).all(prefix, prefixEnd);
-
-      for (const row of authors) {
-        for (const part of createSortKey(row.sort_name || '').split(/\s+/).filter(Boolean)) {
-          const dist = levenshteinDistance(token, part);
-          if (dist <= 0 || dist > maxDist) continue;
-          const key = `author:${row.name}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          scored.push({
-            type: 'author',
-            label: row.displayName,
-            query: row.displayName,
-            name: row.name,
-            dist,
-            bookCount: row.book_count || 0
-          });
-        }
-      }
-
-      const seriesRows = db.prepare(`
-        SELECT name, COALESCE(display_name, name) AS displayName, sort_name, book_count
-        FROM series_catalog
-        WHERE book_count > 0 AND search_name >= ? AND search_name < ?
-        ORDER BY book_count DESC
-        LIMIT 48
-      `).all(prefix, prefixEnd);
-
-      for (const row of seriesRows) {
-        for (const part of createSortKey(row.sort_name || row.name || '').split(/\s+/).filter(Boolean)) {
-          const dist = levenshteinDistance(token, part);
-          if (dist <= 0 || dist > maxDist) continue;
-          const key = `series:${row.name}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          scored.push({
-            type: 'series',
-            label: row.displayName,
-            query: row.displayName,
-            name: row.name,
-            dist,
-            bookCount: row.book_count || 0
-          });
-        }
-      }
-
-      try {
-        const titleRows = db.prepare(`
-          SELECT token, freq
-          FROM search_title_tokens
-          WHERE token >= ? AND token < ?
-          ORDER BY freq DESC
-          LIMIT 48
-        `).all(prefix, prefixEnd);
-        for (const row of titleRows) {
-          const part = String(row.token || '');
-          /* Стем-префикс введённого слова («плам» для «пламя») — не исправление опечатки. */
-          if (token.startsWith(part)) continue;
-          const dist = levenshteinDistance(token, part);
-          if (dist <= 0 || dist > maxDist) continue;
-          const key = `title:${part}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          scored.push({
-            type: 'title',
-            label: part,
-            query: part,
-            name: part,
-            dist,
-            bookCount: row.freq || 0
-          });
-        }
-      } catch {
-        /* table may be missing on first call */
-      }
-    }
-
-    scored.sort((a, b) => {
-      if (a.dist !== b.dist) return a.dist - b.dist;
-      return (b.bookCount || 0) - (a.bookCount || 0);
-    });
-
-    return scored.slice(0, limit).map(({ type, label, query: q, name }) => ({ type, label, query: q, name }));
-  }
+  /* Did-you-mean & title token dictionary moved to src/inpx-search-didyoumean.js. */
 
   /**
    * Genres present among books matching q + filters (genre filter excluded — faceted UX).
@@ -2652,96 +1941,8 @@ function invalidateBrowseTotalMemoForUser(username) {
   }
 
   /** WHERE + params of plain catalog browse (no text query) — shared by `searchCatalog` and `warmBrowseTotal`. */
-  function browseWhere(genreFilter, letterNorm, extraFilters) {
-    const whereParts = [];
-    const params = [];
-    if (genreFilter) { whereParts.push(genreFilter.where.replace(/active_books\./g, 'b.')); params.push(...genreFilter.params); }
-    if (letterNorm) {
-      const clause = authorColumnPrefixClause('b.title_sort', letterNorm);
-      whereParts.push(clause.sql);
-      params.push(...clause.params);
-    }
-    for (const ef of extraFilters) { whereParts.push(ef.where.replace(/active_books\./g, 'b.')); params.push(...ef.params); }
-    return { whereSql: whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '', params };
-  }
-
-
-  /** Up to this many books in the selected genres a browse page is read from the genre's own book list. */
-  const GENRE_DRIVEN_BROWSE_MAX = 8000;
-  /** Deep pages (the default plan walks the sort index past every earlier hit): worth sorting a bigger genre. */
-  const GENRE_DRIVEN_DEEP_MAX = 100_000;
-  const GENRE_DRIVEN_DEEP_OFFSET = 240;
-  /** Extra filters that leave few books of a genre (language and «скрыть прочитанное» usually keep most of them). */
-  const GENRE_DRIVEN_NARROWING_RE = /lib_rate|active_books\.date|active_books\.ext|book_series/;
-
-  /**
-   * Browse by genre, small genres: the default plan walks the whole sort index and tests every book for the genre —
-   * fine for a big genre (24 hits come fast), 0.5–2 s for page 50 of a genre with a few thousand books and for any page
-   * of a rare one, the COUNT always a full pass. Starting from the genre's rows in book_genres and sorting only those
-   * books is 2–70 ms. Returns { from, whereSql, params } (same rows as the default plan) or null — use the default.
-   */
-  function genreDrivenBrowse(genre, genreMode, projectionFresh, letterNorm, extraFilters, offset = 0) {
-    /* A second narrowing filter (rating, year, format, «в серии») makes hits rare: the default plan then walks most of
-       the sort index before it has 24 of them — a pinned smart shelf «sf_action + оценка 5 + в серии» (24.5k books in
-       the genre) took 7 s warm and 100 s on a cold disk, blocking the event loop at every start. Reading the genre's
-       own list is 0.2 s, so such a page takes it up to the bigger limit as well. */
-    const narrowed = extraFilters.some((ef) => GENRE_DRIVEN_NARROWING_RE.test(ef.where));
-    const max = offset >= GENRE_DRIVEN_DEEP_OFFSET || narrowed ? GENRE_DRIVEN_DEEP_MAX : GENRE_DRIVEN_BROWSE_MAX;
-    const genres = parseGenreList(genre);
-    if (!genres.length) return null;
-    let rows;
-    try {
-      rows = db.prepare(`SELECT name, book_count AS n FROM genres_catalog WHERE name IN (${genres.map(() => '?').join(',')})`).all(...genres);
-    } catch {
-      return null;
-    }
-    if (!rows.length) return null;
-    const and = genreMode === 'and';
-    let driver;
-    if (and) {
-      if (rows.length < genres.length) return null;
-      const rarest = rows.reduce((a, b) => (Number(b.n) < Number(a.n) ? b : a));
-      if (!(Number(rarest.n) > 0) || Number(rarest.n) > max) return null;
-      driver = [rarest.name];
-    } else {
-      const sum = rows.reduce((acc, row) => acc + (Number(row.n) || 0), 0);
-      if (!(sum > 0) || sum > max) return null;
-      driver = rows.map((row) => row.name);
-    }
-    // DISTINCT also for one genre: it keeps the subquery from being flattened (flattened, the planner scanned the id list first — 10× slower)
-    const ids = `(SELECT DISTINCT bg.book_id AS id FROM book_genres bg JOIN genres_catalog g ON g.id = bg.genre_id WHERE g.name IN (${driver.map(() => '?').join(',')}))`;
-    const from = projectionFresh
-      ? `${ids} gx CROSS JOIN books b ON b.id = gx.id JOIN active_book_ids visible ON visible.book_id = b.id`
-      : `${ids} gx CROSS JOIN active_books b ON b.id = gx.id`;
-    // AND: the other genres stay as EXISTS tests on the driver's books
-    const rest = and ? buildGenreFilterSql(genres.filter((name) => name !== driver[0]).join(','), 'and') : null;
-    const { whereSql, params } = browseWhere(rest, letterNorm, extraFilters);
-    return { from, whereSql, params: [...driver, ...params] };
-  }
+  /* Browse filter/clause & tail-flip helpers moved to src/inpx-search-filters.js. */
   const _browseTotalInflight = new Map();
-
-  /** Flip every ASC/DESC in a total-order expression so SQLite walks the same B-tree index backwards. */
-  function reverseOrderSql(orderSql) {
-    return String(orderSql || '').replace(/\b(ASC|DESC)\b/gi, (m) => (m.toUpperCase() === 'ASC' ? 'DESC' : 'ASC'));
-  }
-
-  /**
-   * When total is exact and offset is in the second half of the result set, walk from the tail
-   * of the same index with reversed ORDER BY and reverse the 24 rows in JS.
-   */
-  function resolveTailFlip(offset, pageSize, total, canFlip) {
-    if (!canFlip || total < 0) return { empty: false, reversed: false, limit: pageSize, offset };
-    if (offset >= total) return { empty: true, reversed: false, limit: 0, offset: 0 };
-    if (total > 0 && offset > Math.floor(total / 2)) {
-      return {
-        empty: false,
-        reversed: true,
-        limit: Math.min(pageSize, total - offset),
-        offset: Math.max(0, total - offset - pageSize)
-      };
-    }
-    return { empty: false, reversed: false, limit: pageSize, offset };
-  }
 
   /** ORDER BY of a plain browse page (see the sidecar note in `searchBooks`). */
   function browseListOrderBy(sort, order) {
@@ -2844,7 +2045,8 @@ function invalidateBrowseTotalMemoForUser(username) {
       let job = _ftsSearchInflight.get(key);
       if (!job) {
         const { totalSql, totalParams, pageSql, pageParams } = buildFtsDirectSql({
-          whereSql, whereParams, needleKey, groupEditions, mode, countCap, sort, order, pageSize, offset
+          whereSql, whereParams, needleKey, groupEditions, mode, countCap, sort, order, pageSize, offset,
+          resolveBookAliasSort
         });
 
         const gen = getRuntimeQueryCacheGeneration();
@@ -3297,7 +2499,8 @@ function invalidateBrowseTotalMemoForUser(username) {
         sort,
         order,
         pageSize,
-        offset
+        offset,
+        resolveBookAliasSort
       });
       let total = 0;
       let capped = false;
@@ -3339,7 +2542,8 @@ function invalidateBrowseTotalMemoForUser(username) {
           const titleNeedle = createSortKey(split.titleQuery);
           const plan = buildFtsDirectSql({
             whereSql, whereParams, needleKey: titleNeedle,
-            groupEditions, mode, countCap, sort, order, pageSize, offset
+            groupEditions, mode, countCap, sort, order, pageSize, offset,
+            resolveBookAliasSort
           });
           let total = 0;
           let capped = false;
@@ -3390,7 +2594,8 @@ function invalidateBrowseTotalMemoForUser(username) {
       const ftsLane = needleKey.length <= 2 ? 'heavy' : 'interactive';
       const plan = buildFtsDirectSql({
         whereSql, whereParams, needleKey,
-        groupEditions, mode, countCap, sort, order, pageSize, offset
+        groupEditions, mode, countCap, sort, order, pageSize, offset,
+        resolveBookAliasSort
       });
 
       let total = 0;
