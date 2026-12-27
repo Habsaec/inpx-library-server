@@ -13,10 +13,15 @@ import { db, getVisibleShelfById, getVisibleShelfBooks, recordUserDownload } fro
 import { invalidateRecommendationsCache } from '../services/recommendations.js';
 import { getBookById, getBooksByIds, normalizeBookId, getAllBookIdsByFacet } from '../inpx.js';
 import { logSystemEvent } from '../services/system-events.js';
-import { resolveDownload, getAvailableDownloadFormats } from '../conversion.js';
+import { resolveDownload, resolveDownloadStream, getAvailableDownloadFormats } from '../conversion.js';
 import { uniqueTemplateArchivePath } from '../download-formats.js';
 import { contentDispositionAttachment } from '../download-filename.js';
-import { rememberKosyncDocument, kosyncFormatFromFileName } from '../kosync.js';
+import {
+  rememberKosyncDocument,
+  rememberKosyncDocumentHash,
+  createPartialMd5Hasher,
+  kosyncFormatFromFileName
+} from '../kosync.js';
 import { streamShelfInpxExport, shelfInpxExportHeaders } from '../shelf-inpx-export.js';
 
 const batchDownloadLocks = new Set();
@@ -543,13 +548,20 @@ export function registerDownloadRoutes(app) {
   });
 
   app.get('/download/:id', requireDownloadAuth, async (req, res, next) => {
+    let download = null;
     try {
       const book = getBookById(req.params.id);
       if (!book) {
         return res.status(404).send(t('book.notFound'));
       }
 
-      const download = await resolveDownload(book, req.query.format);
+      download = await resolveDownloadStream(book, req.query.format);
+      if (req.destroyed || res.destroyed || res.writableEnded) {
+        if (download.stream && !download.stream.destroyed) download.stream.destroy();
+        download.release?.();
+        return;
+      }
+
       res.setHeader('Cache-Control', 'private, no-store');
       res.vary('Cookie, Authorization');
       res.setHeader('Content-Disposition', contentDispositionAttachment(download.fileName));
@@ -560,22 +572,107 @@ export function registerDownloadRoutes(app) {
           invalidateRecommendationsCache(req.user.username);
         } catch { /* рекомендательный сигнал не должен ломать скачивание */ }
       }
-      if (download.filePath) {
-        const buf = await fs.promises.readFile(download.filePath);
-        if (req.user) rememberKosyncDocument(book.id, buf, kosyncFormatFromFileName(download.fileName));
-        res.send(buf);
+
+      if (download.stream) {
+        if (Number.isFinite(download.size) && download.size >= 0) {
+          res.setHeader('Content-Length', String(download.size));
+        }
+        const kosyncHasher = req.user ? createPartialMd5Hasher() : null;
+        const kosyncFormat = req.user ? kosyncFormatFromFileName(download.fileName) : '';
+        const source = download.stream;
+        let finishedCleanly = false;
+        const abortStream = () => {
+          if (!source.destroyed) source.destroy();
+          download.release?.();
+        };
+
+        await new Promise((resolve, reject) => {
+          let settled = false;
+          const done = (err) => {
+            if (settled) return;
+            settled = true;
+            req.off('aborted', onClientAbort);
+            res.off('close', onResClose);
+            res.off('finish', onResFinish);
+            res.off('error', onResError);
+            source.off('error', onSourceError);
+            source.off('end', onSourceEnd);
+            if (kosyncHasher) source.off('data', onData);
+            download.release?.();
+            if (err) reject(err);
+            else resolve();
+          };
+          const onData = (chunk) => {
+            kosyncHasher.update(chunk);
+          };
+          const onSourceEnd = () => {
+            finishedCleanly = true;
+            if (kosyncHasher) {
+              rememberKosyncDocumentHash(book.id, kosyncHasher.digest(), kosyncFormat);
+            }
+          };
+          const onClientAbort = () => {
+            abortStream();
+            done();
+          };
+          const onResClose = () => {
+            if (!finishedCleanly || !res.writableFinished) {
+              abortStream();
+            }
+            done();
+          };
+          const onResFinish = () => {
+            done();
+          };
+          const onResError = (err) => {
+            abortStream();
+            done(err);
+          };
+          const onSourceError = (err) => {
+            abortStream();
+            if (!res.headersSent) {
+              done(err);
+              return;
+            }
+            try { res.destroy(err); } catch { /* ignore */ }
+            done();
+          };
+
+          if (kosyncHasher) source.on('data', onData);
+          source.once('end', onSourceEnd);
+          source.once('error', onSourceError);
+          req.once('aborted', onClientAbort);
+          res.once('close', onResClose);
+          res.once('finish', onResFinish);
+          res.once('error', onResError);
+
+          source.pipe(res);
+        });
         return;
       }
-      if (req.user) rememberKosyncDocument(book.id, download.content, kosyncFormatFromFileName(download.fileName));
-      res.send(download.content);
+
+      try {
+        if (req.user) rememberKosyncDocument(book.id, download.content, kosyncFormatFromFileName(download.fileName));
+        res.send(download.content);
+      } finally {
+        download.release?.();
+      }
     } catch (error) {
+      if (download) {
+        if (download.stream && !download.stream.destroyed) {
+          try { download.stream.destroy(); } catch { /* ignore */ }
+        }
+        download.release?.();
+      }
       if (error?.code === 'FB2CNG_NOT_CONFIGURED') {
-        return res.status(503).send(t('api.email.err.converterMissing'));
+        if (!res.headersSent) return res.status(503).send(t('api.email.err.converterMissing'));
+        return;
       }
       if (error?.code === 'DOWNLOAD_FORMAT_DISABLED') {
-        return res.status(400).send(t('api.download.formatDisabled'));
+        if (!res.headersSent) return res.status(400).send(t('api.download.formatDisabled'));
+        return;
       }
-      next(error);
+      if (!res.headersSent) next(error);
     }
   });
 

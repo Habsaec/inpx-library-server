@@ -9,6 +9,8 @@ import { logSystemEvent } from './services/system-events.js';
 import {
   readBookBuffer,
   readBookBufferForDelivery,
+  openBookStream,
+  bookNeedsFb2SidecarDelivery,
   patchFb2TitleInfo,
   getStoredBookAnnotationInfo
 } from './fb2.js';
@@ -556,6 +558,89 @@ export {
 /** Every delivery path (download, batch ZIP, e-mail, Telegram) goes through the download limiter. */
 export function resolveDownload(book, requestedFormat, options = {}) {
   return downloadLimiter.run(() => resolveDownloadNow(book, requestedFormat, options));
+}
+
+function canDirectStreamTarget(targetBook, targetExt, { skipFb2DeliveryProcessing = false } = {}) {
+  if (targetExt === 'epub') return false;
+  if (targetExt !== 'fb2') return true;
+  if (getFb2WebpMode() === 'png') return false;
+  if (isOverwriteFb2InfoEnabled()) return false;
+  if (!skipFb2DeliveryProcessing && bookNeedsFb2SidecarDelivery(targetBook)) return false;
+  return true;
+}
+
+/**
+ * Stream-capable download resolver for HTTP single-book downloads.
+ * Acquires a `downloadLimiter` slot that stays held until the caller invokes `result.release()`
+ * (on stream finish/close/error or after sending a buffered fallback). Direct unmodified files
+ * (plain files and Store/Deflate ZIP entries) and cached converted files return `{ stream, size }`
+ * without buffering the book in RAM; converted/patched/7z/PPMd/nested/EPUB cases fall back cleanly.
+ */
+export async function resolveDownloadStream(book, requestedFormat, options = {}) {
+  const release = await downloadLimiter.acquire();
+  try {
+    const skipFb2DeliveryProcessing = options?.skipFb2DeliveryProcessing === true;
+    const style = options?.filenameStyle || null;
+    const sourceFormat = String(book?.ext || 'fb2').toLowerCase();
+    const format = normalizeDownloadFormat(book, requestedFormat);
+    const extraFile = format !== sourceFormat ? getBookExtraFile(book, format) : null;
+
+    let streamTarget = null;
+    let streamExt = null;
+    if (extraFile) {
+      const extraBook = { ...book, ext: extraFile.ext, fileName: extraFile.fileName, size: extraFile.size };
+      if (canDirectStreamTarget(extraBook, extraFile.ext, { skipFb2DeliveryProcessing: false })) {
+        streamTarget = extraBook;
+        streamExt = extraFile.ext;
+      }
+    } else if (format === sourceFormat && sourceFormat !== 'fb2') {
+      if (canDirectStreamTarget(book, sourceFormat, { skipFb2DeliveryProcessing })) {
+        streamTarget = book;
+        streamExt = sourceFormat;
+      }
+    } else if (format === 'fb2') {
+      if (canDirectStreamTarget(book, 'fb2', { skipFb2DeliveryProcessing })) {
+        streamTarget = book;
+        streamExt = 'fb2';
+      }
+    }
+
+    if (streamTarget) {
+      const opened = await openBookStream(streamTarget, { maxBytes: options?.maxBytes });
+      if (opened) {
+        return {
+          format,
+          ...getDownloadFileNames(book, streamExt, style),
+          mimeType: getFormatMimeType(streamExt),
+          stream: opened.stream,
+          size: opened.size,
+          streamed: true,
+          release
+        };
+      }
+    }
+
+    const result = await resolveDownloadNow(book, requestedFormat, options);
+    if (result.filePath) {
+      const stat = await fs.promises.stat(result.filePath);
+      const stream = fs.createReadStream(result.filePath);
+      return {
+        ...result,
+        stream,
+        size: stat.size,
+        streamed: true,
+        release
+      };
+    }
+    return {
+      ...result,
+      streamed: false,
+      release
+    };
+  } catch (err) {
+    release();
+    throw err;
+  }
 }
 
 async function resolveDownloadNow(book, requestedFormat, options = {}) {

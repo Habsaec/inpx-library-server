@@ -11,6 +11,10 @@ import { getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook } from '.
 import {
   readArchiveEntryBuffer,
   readZipEntryFromBuffer,
+  openArchiveEntryStream,
+  createByteLimitStream,
+  archiveEntryTooLargeError,
+  MAX_ARCHIVE_ENTRY_SIZE,
   isTransientArchiveError,
   ARCHIVE_ENTRY_NOT_FOUND
 } from './archives.js';
@@ -1021,11 +1025,7 @@ function bookFileMissingError(filePath, cause) {
   return error;
 }
 
-export async function readBookBuffer(book) {
-  if (!book.archiveName) {
-    return readDirectFile(book);
-  }
-
+function resolveBookArchivePath(book) {
   const libraryRoot = book.sourceId ? getSourceRoot(book.sourceId) : getLibraryRoot();
   const resolvedRoot = path.resolve(libraryRoot);
   let archivePath =
@@ -1042,6 +1042,15 @@ export async function readBookBuffer(book) {
     throw new Error('Invalid archive path');
   }
   if (!fs.existsSync(archivePath)) throw bookFileMissingError(archivePath);
+  return archivePath;
+}
+
+export async function readBookBuffer(book) {
+  if (!book.archiveName) {
+    return readDirectFile(book);
+  }
+
+  const archivePath = resolveBookArchivePath(book);
   const normalizedFileName = `${book.fileName}.${book.ext}`;
   try {
     return await readArchiveEntryBuffer(archivePath, normalizedFileName);
@@ -1051,6 +1060,58 @@ export async function readBookBuffer(book) {
     const nested = await readNestedArchiveBookBuffer(archivePath, book);
     if (!nested) throw err;
     return nested;
+  }
+}
+
+/**
+ * True when an FB2 book may require Flibusta sidecar image merging (cannot be streamed raw).
+ */
+export function bookNeedsFb2SidecarDelivery(book) {
+  const ext = String(book?.ext || 'fb2').toLowerCase();
+  return ext === 'fb2' && shouldTryFlibustaCoverPaths(book);
+}
+
+/**
+ * Open a direct Readable stream for an unmodified book (plain file or Store/Deflate ZIP entry).
+ * Returns `{ stream, size }` or `null` when the book needs the buffered fallback (7z, PPMd/LZMA
+ * ZIP entry, or nested `<libid>.zip` inside a range archive).
+ */
+export async function openBookStream(book, options = {}) {
+  const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : MAX_ARCHIVE_ENTRY_SIZE;
+  if (!book.archiveName) {
+    const sourceRoot = getSourceRoot(book.sourceId);
+    const candidates = looseBookPathCandidates(sourceRoot, book);
+    if (!candidates.length) {
+      throw new Error('Invalid file path');
+    }
+    let stat = null;
+    let filePath = candidates[0];
+    let lastError = null;
+    for (const candidate of candidates) {
+      try {
+        stat = await fs.promises.stat(candidate);
+        filePath = candidate;
+        break;
+      } catch (err) {
+        if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') throw err;
+        lastError = err;
+      }
+    }
+    if (!stat) throw bookFileMissingError(filePath, lastError);
+    if (stat.size > maxBytes) throw archiveEntryTooLargeError(maxBytes);
+    const raw = fs.createReadStream(filePath);
+    const stream = createByteLimitStream(raw, maxBytes);
+    return { stream, size: stat.size };
+  }
+
+  const archivePath = resolveBookArchivePath(book);
+  const normalizedFileName = `${book.fileName}.${book.ext}`;
+  try {
+    return await openArchiveEntryStream(archivePath, normalizedFileName, { maxBytes });
+  } catch (err) {
+    // Missing direct entry may still exist as a nested `<libid>.zip` (Libruks): fall back to buffered path.
+    if (err?.code === ARCHIVE_ENTRY_NOT_FOUND) return null;
+    throw err;
   }
 }
 

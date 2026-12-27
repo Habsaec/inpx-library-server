@@ -35,17 +35,16 @@ export function createTaskLimiter({ name, max, maxQueue, timeoutMs }) {
     }
   }
 
-  function run(task) {
+  function acquire() {
     return new Promise((resolve, reject) => {
-      const start = () => {
-        Promise.resolve()
-          .then(task)
-          .finally(() => {
-            active = Math.max(0, active - 1);
-            grant();
-          })
-          .then(resolve, reject);
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        active = Math.max(0, active - 1);
+        grant();
       };
+      const start = () => resolve(release);
       if (active < max) {
         active++;
         start();
@@ -65,7 +64,17 @@ export function createTaskLimiter({ name, max, maxQueue, timeoutMs }) {
     });
   }
 
+  async function run(task) {
+    const release = await acquire();
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  }
+
   return {
+    acquire,
     run,
     stats: () => ({ active, queued: queue.length, max, maxQueue })
   };

@@ -12,6 +12,7 @@ import { db } from './db.js';
 import { timingSafeStringEqual } from './auth.js';
 
 const SAMPLE_SIZE = 1024;
+const PARTIAL_MD5_OFFSETS = Array.from({ length: 12 }, (_, idx) => (idx === 0 ? 0 : SAMPLE_SIZE * 4 ** (idx - 1)));
 const KEY_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 const KEY_LENGTH = 14;
 
@@ -24,6 +25,48 @@ export function partialMd5(buffer) {
     hash.update(buffer.subarray(offset, offset + SAMPLE_SIZE));
   }
   return hash.digest('hex');
+}
+
+/** Streaming equivalent of `partialMd5(buffer)` with O(1) memory for streamed downloads. */
+export function createPartialMd5Hasher() {
+  const hash = crypto.createHash('md5');
+  let pos = 0;
+  let winIdx = 0;
+  let digested = null;
+  return {
+    update(chunk) {
+      if (digested !== null || !chunk || !chunk.length) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      const chunkStart = pos;
+      const chunkEnd = pos + buf.length;
+      while (winIdx < PARTIAL_MD5_OFFSETS.length) {
+        const winStart = PARTIAL_MD5_OFFSETS[winIdx];
+        const winEnd = winStart + SAMPLE_SIZE;
+        if (chunkEnd <= winStart) break;
+        if (chunkStart >= winEnd) {
+          winIdx += 1;
+          continue;
+        }
+        const sliceStart = Math.max(chunkStart, winStart) - chunkStart;
+        const sliceEnd = Math.min(chunkEnd, winEnd) - chunkStart;
+        hash.update(buf.subarray(sliceStart, sliceEnd));
+        if (chunkEnd >= winEnd) {
+          winIdx += 1;
+        } else {
+          break;
+        }
+      }
+      pos = chunkEnd;
+    },
+    get bytesRead() {
+      return pos;
+    },
+    digest() {
+      if (digested !== null) return digested;
+      digested = pos > 0 ? hash.digest('hex') : '';
+      return digested;
+    }
+  };
 }
 
 function keyHashOf(md5Key) {
@@ -140,10 +183,10 @@ export function getKosyncPercentMap(username, bookIds = null) {
   return out;
 }
 
-/** Запомнить, что файл с таким содержимым — это книга bookId (вызывать при выдаче файла пользователю). */
-export function rememberKosyncDocument(bookId, buffer, format = '') {
+/** Запомнить соответствие уже вычисленного partialMd5-хеша книге (для потоковой выдачи). */
+export function rememberKosyncDocumentHash(bookId, documentHash, format = '') {
   try {
-    if (!bookId || !Buffer.isBuffer(buffer) || !buffer.length) return;
+    if (!bookId || !documentHash) return;
     db.prepare(`
       INSERT INTO kosync_documents(document, book_id, format) VALUES(?, ?, ?)
       ON CONFLICT(document) DO UPDATE SET
@@ -152,6 +195,12 @@ export function rememberKosyncDocument(bookId, buffer, format = '') {
           WHEN kosync_documents.format = '' AND excluded.format != '' THEN excluded.format
           ELSE kosync_documents.format
         END
-    `).run(partialMd5(buffer), String(bookId), String(format || ''));
+    `).run(String(documentHash), String(bookId), String(format || ''));
   } catch { /* кэш соответствия не должен ломать скачивание */ }
+}
+
+/** Запомнить, что файл с таким содержимым — это книга bookId (вызывать при выдаче файла пользователю). */
+export function rememberKosyncDocument(bookId, buffer, format = '') {
+  if (!bookId || !Buffer.isBuffer(buffer) || !buffer.length) return;
+  rememberKosyncDocumentHash(bookId, partialMd5(buffer), format);
 }

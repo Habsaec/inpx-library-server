@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { Transform } from 'node:stream';
+import zlib from 'node:zlib';
 import unzipper from 'unzipper';
 import {
   isSevenZipPath,
@@ -38,12 +40,63 @@ export function zipEntryNeedsSevenZip(entry) {
   return Number.isFinite(method) && !UNZIPPER_METHODS.has(method);
 }
 
-function archiveEntryTooLargeError(maxBytes) {
+export function archiveEntryTooLargeError(maxBytes) {
   const error = new Error(
     `Book file too large: >${(maxBytes / (1024 * 1024)).toFixed(1)} MB (decompressed while reading)`
   );
   error.code = ARCHIVE_ENTRY_TOO_LARGE;
   return error;
+}
+
+/**
+ * Wraps a readable stream with a real-time byte limit. Exceeding `maxBytes` destroys the
+ * source stream (and any `extraStreams`, e.g. the backing ZIP fs.ReadStream) and emits
+ * `ARCHIVE_ENTRY_TOO_LARGE`. Destroying the returned stream also tears down all sources.
+ */
+export function createByteLimitStream(sourceStream, maxBytes = MAX_ARCHIVE_ENTRY_SIZE, { extraStreams = [] } = {}) {
+  const limit = Number(maxBytes) > 0 ? Number(maxBytes) : MAX_ARCHIVE_ENTRY_SIZE;
+  let total = 0;
+  let cleanedUp = false;
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    for (const s of [sourceStream, ...extraStreams]) {
+      if (s && typeof s.destroy === 'function' && !s.destroyed) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+    }
+  };
+
+  const limiter = new Transform({
+    transform(chunk, _encoding, callback) {
+      total += chunk.length;
+      if (total > limit) {
+        const err = archiveEntryTooLargeError(limit);
+        cleanup();
+        callback(err);
+        return;
+      }
+      callback(null, chunk);
+    },
+    destroy(err, callback) {
+      cleanup();
+      callback(err);
+    }
+  });
+
+  const onSourceError = (err) => {
+    cleanup();
+    if (!limiter.destroyed) limiter.destroy(err);
+  };
+  sourceStream.on('error', onSourceError);
+  for (const s of extraStreams) {
+    if (s && s !== sourceStream && typeof s.on === 'function') {
+      s.on('error', onSourceError);
+    }
+  }
+  limiter.on('close', cleanup);
+  sourceStream.pipe(limiter);
+  return limiter;
 }
 
 function archiveReadTimeoutError(label, timeoutMs) {
@@ -436,6 +489,74 @@ export async function readArchiveEntryBuffer(archivePath, entryPath, options = {
     throw error;
   }
   return readResolvedZipEntry(archivePath, entry, normalized, maxBytes);
+}
+
+async function readZipEntryDataOffset(archivePath, localHeaderOffset) {
+  const fh = await fs.promises.open(archivePath, 'r');
+  try {
+    const hdr = Buffer.alloc(30);
+    const { bytesRead } = await fh.read(hdr, 0, 30, localHeaderOffset);
+    if (bytesRead < 30 || hdr.readUInt32LE(0) !== 0x04034b50) return -1;
+    const nameLen = hdr.readUInt16LE(26);
+    const extraLen = hdr.readUInt16LE(28);
+    return localHeaderOffset + 30 + nameLen + extraLen;
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
+ * Open a direct stream for a Store/Deflate ZIP entry without buffering the whole file in RAM.
+ * Returns `{ stream, size }` where `stream` enforces `maxBytes` on the fly and destroys both
+ * the inflate stream and the underlying `fs.ReadStream` on abort/close/error.
+ * Returns `null` when the archive is `.7z` or the entry uses a compression method requiring 7z
+ * (e.g. PPMd/LZMA/BZIP2/Zstd) so the caller can fall back to the buffered path.
+ */
+export async function openArchiveEntryStream(archivePath, entryPath, options = {}) {
+  if (isSevenZipPath(archivePath)) return null;
+  const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : MAX_ARCHIVE_ENTRY_SIZE;
+  const normalized = normalizeEntryKey(entryPath);
+  const { directory, entryLookup } = await getZipDirectoryCached(archivePath);
+  const directHit = entryLookup.get(normalized.toLowerCase());
+  const entry = directHit || (normalized.includes('/') ? findEntryInZipFiles(directory.files, normalized) : undefined);
+  if (!entry) {
+    const error = new Error(`Book file not found in archive: ${normalized}`);
+    error.code = ARCHIVE_ENTRY_NOT_FOUND;
+    throw error;
+  }
+  if (zipEntryNeedsSevenZip(entry)) return null;
+  const declared = Number(entry.uncompressedSize) || 0;
+  if (declared > maxBytes) throw archiveEntryTooLargeError(maxBytes);
+
+  const method = Number(entry.compressionMethod) || 0;
+  const encrypted = Boolean((Number(entry.flags) || 0) & 0x01);
+  const compressedSize = Number(entry.compressedSize) || 0;
+  const headerOffset = Number(entry.offsetToLocalFileHeader);
+
+  if (!encrypted && compressedSize > 0 && Number.isFinite(headerOffset) && headerOffset >= 0) {
+    const dataOffset = await readZipEntryDataOffset(archivePath, headerOffset);
+    if (dataOffset >= 0) {
+      const fileStream = fs.createReadStream(archivePath, {
+        start: dataOffset,
+        end: dataOffset + compressedSize - 1
+      });
+      if (method === 8) {
+        const inflater = zlib.createInflateRaw();
+        fileStream.pipe(inflater);
+        const stream = createByteLimitStream(inflater, maxBytes, { extraStreams: [fileStream] });
+        return { stream, size: declared > 0 ? declared : null };
+      }
+      const stream = createByteLimitStream(fileStream, maxBytes);
+      return { stream, size: declared > 0 ? declared : null };
+    }
+  }
+
+  const entryStream = entry.stream();
+  const stream = createByteLimitStream(entryStream, maxBytes);
+  return {
+    stream,
+    size: declared > 0 ? declared : null
+  };
 }
 
 /**
