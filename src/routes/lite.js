@@ -441,6 +441,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       accountEmail: fullUser?.email || '',
       ereaderEmailAllowed: fullUser ? isEreaderEmailAllowedForUser(fullUser) : true,
       hasLocalPassword: Number(fullUser?.hasLocalPassword ?? 1) !== 0,
+      relaxedPasswordRules: user.role !== 'admin' && getSetting('relaxed_user_passwords') === '1',
       flash: String(req.query.flash || ''),
       csrfToken: csrf(req)
     }));
@@ -456,6 +457,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       accountEmail: fullUser?.email || '',
       ereaderEmailAllowed: fullUser ? isEreaderEmailAllowedForUser(fullUser) : true,
       hasLocalPassword: Number(fullUser?.hasLocalPassword ?? 1) !== 0,
+      relaxedPasswordRules: user.role !== 'admin' && getSetting('relaxed_user_passwords') === '1',
       flash,
       csrfToken
     };

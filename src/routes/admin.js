@@ -133,6 +133,19 @@ export function registerAdminRoutes(app, deps) {
     }
   });
 
+  app.post('/admin/settings/password-policy', requireAdminWeb, (req, res) => {
+    try {
+      const enabled = lastFormFieldValue(req.body.enabled) === '1';
+      setSetting('relaxed_user_passwords', enabled ? '1' : '0');
+      logSystemEvent('info', 'admin', enabled ? 'relaxed user passwords enabled' : 'relaxed user passwords disabled', {
+        admin: req.user.username
+      });
+      res.redirect('/admin/users?flash=' + encodeURIComponent(t(enabled ? 'admin.flash.relaxedPasswordsEnabled' : 'admin.flash.relaxedPasswordsDisabled')) + '#access');
+    } catch (error) {
+      res.redirect('/admin/users?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)) + '#access');
+    }
+  });
+
   app.post('/admin/settings/registration-invite', requireAdminWeb, (req, res) => {
     try {
       const action = String(lastFormFieldValue(req.body.inviteAction ?? req.body.action) || 'save');
@@ -539,6 +552,7 @@ export function registerAdminRoutes(app, deps) {
       errorField: String(req.query.field || ''),
       adminCount: countAdminUsers(),
       registrationEnabled: getSetting('allow_registration') === '1',
+      relaxedUserPasswords: getSetting('relaxed_user_passwords') === '1',
       registrationInviteToken,
       recaptchaSiteKey: getSetting('recaptcha_site_key'),
       recaptchaSecretKey: decryptValue(getSetting('recaptcha_secret_key')),

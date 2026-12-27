@@ -54,7 +54,7 @@ export function renderAdminUsers({
   selectedUser = null, selectedUsername = '', explicitSelected = false, selectedSection = 'account', selectedBookTab = 'reading',
   selectedActivityDetail = null, selectedActivityLog = null,
   flash = '', fieldError = '', errorField = '', adminCount = 0,
-  registrationEnabled = false, registrationInviteToken = '', registrationInviteUrl = '',
+  registrationEnabled = false, relaxedUserPasswords = false, registrationInviteToken = '', registrationInviteUrl = '',
   recaptchaSiteKey = '', recaptchaSecretKey = '',
   allowAnonymousBrowse = false, allowAnonymousRead = false, anonymousSamplesOnly = false, allowAnonymousDownload = false, allowAnonymousOpds = false,
   publicBaseUrl = '', oidc = null, csrfToken = ''
@@ -567,6 +567,21 @@ export function renderAdminUsers({
                 </div>
               </div>
             </form>
+          </div>
+          <div class="admin-subsection">
+            <div class="admin-action-item">
+              <div class="admin-action-item-info">
+                <strong>${escapeHtml(t('admin.users.relaxedPasswords'))}</strong>
+                <span class="muted">${escapeHtml(t('admin.users.relaxedPasswordsHint'))}</span>
+              </div>
+              <div class="admin-actions-row">
+                <form method="post" action="/admin/settings/password-policy" class="admin-inline-form">
+                  ${csrfHiddenField(csrfToken)}
+                  <input type="hidden" name="enabled" value="${relaxedUserPasswords ? '0' : '1'}">
+                  <button type="submit" class="${relaxedUserPasswords ? 'button button-danger' : 'button'}">${relaxedUserPasswords ? escapeHtml(t('admin.users.disable')) : escapeHtml(t('admin.users.enable'))}</button>
+                </form>
+              </div>
+            </div>
           </div>
         </div>
 

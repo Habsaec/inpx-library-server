@@ -159,6 +159,7 @@ export function registerAuthRoutes(app, deps) {
       telegramBotAllowed: fullUser ? isTelegramBotAllowedForUser(fullUser) : true,
       ereaderEmailAllowed: fullUser ? isEreaderEmailAllowedForUser(fullUser) : true,
       hasLocalPassword: Number(fullUser?.hasLocalPassword ?? 1) !== 0,
+      relaxedPasswordRules: user.role !== 'admin' && getSetting('relaxed_user_passwords') === '1',
       hideRead: getUserHideRead(user.username),
       downloadFormat: getUserDownloadFormat(user.username),
       downloadFormatOptions: getConfiguredDownloadFormats()

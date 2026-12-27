@@ -597,9 +597,12 @@ function renderHomeLayoutForm(layout, csrfToken) {
       </div>`;
 }
 
-export function renderPasswordForm(hasLocalPassword, csrfToken) {
+export function renderPasswordForm(hasLocalPassword, csrfToken, relaxedPasswordRules = false) {
+  const hintKey = hasLocalPassword
+    ? (relaxedPasswordRules ? 'profile.passwordRulesRelaxed' : 'profile.passwordRules')
+    : 'profile.setPasswordHint';
   return `
-  <div class="muted" style="margin:4px 0 8px;font-size:12px;">${escapeHtml(hasLocalPassword ? t('profile.passwordRules') : t('profile.setPasswordHint'))}</div>
+  <div class="muted" style="margin:4px 0 8px;font-size:12px;">${escapeHtml(t(hintKey))}</div>
   <form method="post" action="/profile/password" class="vertical-form">
     ${csrfHiddenField(csrfToken)}
     ${hasLocalPassword
@@ -648,7 +651,7 @@ export function renderProfileSettings({
   user, stats, indexStatus, userStats,
   ereaderEmail = '', accountEmail = '', telegramId = '', telegramLinkedAt = '',
   telegramBotAvailable = false, telegramBotAllowed = true, ereaderEmailAllowed = true,
-  flash = '', csrfToken = '', hasLocalPassword = true,
+  flash = '', csrfToken = '', hasLocalPassword = true, relaxedPasswordRules = false,
   homeView = 'grid', catalogView = 'grid',
   contentLangOptions = [], contentLangs = [],
   kosyncUrl = '', kosyncHasPassword = false,
@@ -730,7 +733,7 @@ export function renderProfileSettings({
       <div class="table-row table-row-stack profile-form-row">
         <div>
           <strong>${escapeHtml(hasLocalPassword ? t('profile.changePassword') : t('profile.setPassword'))}</strong>
-          ${renderPasswordForm(hasLocalPassword, csrfToken)}
+          ${renderPasswordForm(hasLocalPassword, csrfToken, relaxedPasswordRules)}
         </div>
       </div>
     </div>`;

@@ -1016,9 +1016,9 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'self-register-invites',
               name: 'Self-registration and invite link',
               level: 'optional',
-              description: 'Allow open sign-up or require a secret invite code. Generate a code in one click and copy a ready-to-share registration link for friends.',
+              description: 'Allow open sign-up or require a secret invite code. Generate a code in one click and copy a ready-to-share registration link for friends. You can also enable simplified passwords for regular users (at least 4 ASCII characters with no case or digit requirements); administrators always require strong passwords.',
               advice: 'Handy for inviting family and friends so they can choose their own passwords.',
-              keywords: 'self registration invite token link register signup'
+              keywords: 'self registration invite token link register signup password simplified relaxed'
             },
             {
               id: 'recaptcha',

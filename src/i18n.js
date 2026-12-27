@@ -156,6 +156,7 @@ const KNOWN_ERROR_TO_KEY = {
   'Пользователь с таким логином уже существует': 'validation.userExists',
   'Пароль слишком длинный (макс. 1024 символа)': 'validation.passwordMax',
   'Пароль должен быть не менее 8 символов': 'validation.passwordMin',
+  'Пароль должен быть не менее 4 символов': 'validation.passwordMinRelaxed',
   'Пароль может содержать только латинские буквы, цифры и спецсимволы': 'validation.passwordChars',
   'Пароль должен содержать хотя бы одну строчную букву': 'validation.passwordLower',
   'Пароль должен содержать хотя бы одну заглавную букву': 'validation.passwordUpper',

@@ -94,6 +94,8 @@ On Unix, setup initializes the database as the service user after fixing applica
   Admin → Users → Statistics shows it in the summary and action journal; regression
   `test/admin-user-activity.test.js`.
 
+- `POST /admin/settings/password-policy` toggles `relaxed_user_passwords` (`'0'` default). When `'1'`, regular users (`role !== 'admin'`) can register, change, reset, or be assigned ASCII passwords of at least 4 characters without lowercase/uppercase/digit requirements (web/lite profile hints adapt accordingly); admin accounts always keep the strict 8+ `a-z`/`A-Z`/`0-9` policy. Admin-only setting (Android has no registration or password-change UI). Regression: `test/password-policy.test.js`.
+
 ## Initial setup
 
 Only creation of the users table marks a new library for setup. Local web, admin and OIDC sign-in redirect administrators to `/admin/setup` while `admin_setup_pending=1`. Pausing or finishing clears the prompt. No unauthenticated first-user endpoint. Docker and headless bootstrap stay unchanged. Inline administrator profile forms still require the authenticated session and CSRF checks. Refresh the wizard CSRF token after changing the password. Generate the Android pairing code only when the panel opens.

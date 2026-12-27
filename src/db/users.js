@@ -39,15 +39,20 @@ export function isEreaderEmailAllowedForUser(user) {
   return Number(user.ereaderEmailAllowed ?? 1) !== 0;
 }
 
-function validatePassword(password) {
+function validatePassword(password, { relaxed = false } = {}) {
   if (password.length > 1024) throw new Error('Пароль слишком длинный (макс. 1024 символа)');
-  if (password.length < 8) throw new Error('Пароль должен быть не менее 8 символов');
+  const minLength = relaxed ? 4 : 8;
+  if (password.length < minLength) {
+    throw new Error(relaxed ? 'Пароль должен быть не менее 4 символов' : 'Пароль должен быть не менее 8 символов');
+  }
   if (!/^[a-zA-Z0-9!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?`~]+$/.test(password)) {
     throw new Error('Пароль может содержать только латинские буквы, цифры и спецсимволы');
   }
-  if (!/[a-z]/.test(password)) throw new Error('Пароль должен содержать хотя бы одну строчную букву');
-  if (!/[A-Z]/.test(password)) throw new Error('Пароль должен содержать хотя бы одну заглавную букву');
-  if (!/[0-9]/.test(password)) throw new Error('Пароль должен содержать хотя бы одну цифру');
+  if (!relaxed) {
+    if (!/[a-z]/.test(password)) throw new Error('Пароль должен содержать хотя бы одну строчную букву');
+    if (!/[A-Z]/.test(password)) throw new Error('Пароль должен содержать хотя бы одну заглавную букву');
+    if (!/[0-9]/.test(password)) throw new Error('Пароль должен содержать хотя бы одну цифру');
+  }
 }
 
 /** A fresh account must not accept a session cookie issued for an older user with the same name. */
@@ -338,9 +343,15 @@ export function createUsersStore({
     return { username: row.username };
   }
 
+  function useRelaxedPasswordForRole(role) {
+    return role !== 'admin' && getSetting('relaxed_user_passwords') === '1';
+  }
+
   function changePassword(username, newPassword) {
+    const existing = getUserByUsername(username);
+    if (!existing) throw new Error('Пользователь не найден');
     const normalizedPassword = String(newPassword || '');
-    validatePassword(normalizedPassword);
+    validatePassword(normalizedPassword, { relaxed: useRelaxedPasswordForRole(existing.role) });
     const passwordHash = hashPassword(normalizedPassword);
     const result = db.prepare(
       'UPDATE users SET password_hash = ?, has_local_password = 1, session_gen = COALESCE(session_gen, 0) + 1 WHERE username = ?'
@@ -538,7 +549,7 @@ export function createUsersStore({
     }
 
     const normalizedPassword = String(password || '');
-    validatePassword(normalizedPassword);
+    validatePassword(normalizedPassword, { relaxed: useRelaxedPasswordForRole(normalizedRole) });
     const passwordHash = hashPassword(normalizedPassword);
   db.prepare(`
     INSERT INTO users(username, password_hash, role, session_gen)
@@ -568,7 +579,7 @@ export function createUsersStore({
     }
 
     if (String(password || '')) {
-      validatePassword(password);
+      validatePassword(password, { relaxed: useRelaxedPasswordForRole(normalizedRole) });
       db.prepare(`
         UPDATE users
         SET password_hash = ?, role = ?, has_local_password = 1, session_gen = COALESCE(session_gen, 0) + 1
@@ -661,7 +672,7 @@ export function createUsersStore({
       throw new Error('Логин может содержать только латинские буквы, цифры, точку, дефис и подчёркивание');
     }
     const normalizedPassword = String(password || '');
-    validatePassword(normalizedPassword);
+    validatePassword(normalizedPassword, { relaxed: useRelaxedPasswordForRole('user') });
     const existing = getUserByUsername(normalizedUsername);
     if (existing) throw new Error('Пользователь с таким логином уже существует');
     const passwordHash = hashPassword(normalizedPassword);
