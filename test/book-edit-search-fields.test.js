@@ -62,6 +62,11 @@ test('admin book metadata edit keeps canonical stemmed/genre search fields searc
     assert.equal(searchBooks({ query: 'Солярис', field: 'authors' }).total, 0);
   };
   check();
+  db.prepare('DELETE FROM books WHERE id = ?').run(row.id);
+  prepareBookCatalogWriter().upsertBook({ ...row, sourceId: null, title: 'Source', authors: 'Other', series: 'Original' });
+  check();
+  assert.equal(searchBooks({ query: 'Космическая библиотека', field: 'series' }).total, 1);
+  assert.equal(db.prepare('SELECT authors FROM books WHERE id=?').pluck().get(row.id), row.authors);
   updateBookMetadata(row.id, row);
   check();
   db.prepare('DELETE FROM books WHERE id = ?').run(row.id);

@@ -8,7 +8,9 @@ Scope: what must never destroy a reader's data, and how the catalog is rebuilt a
 
 ---
 
-Manual included-work titles in `book_works` are catalog metadata. They survive a same-ID rescan and full database backup. The portable user-data export excludes catalog edits.
+The web editor writes originals only on explicit confirmation. For standalone folder books or ZIP/7z members, check containment, links, access and file identity, build a temporary sibling and create an exclusive full .bak backup before rename. The archive path uses the normal INPX resolver. Check names, sizes, CRCs and run 7-Zip integrity testing before replacing the archive. Failed renames roll back the catalog transaction. A filesystem rename and SQLite commit cannot form one crash-atomic transaction. Keep backups for manual recovery.
+
+Manual fields in `book_metadata_overrides`, covers in `book_cover_overrides` and included-work titles in `book_works` are catalog metadata. They survive a same-ID rescan and full database backup. The portable user-data export excludes catalog edits.
 
 ## Rules
 

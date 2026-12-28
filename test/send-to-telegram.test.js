@@ -131,8 +131,21 @@ test('sendBookCardToChat sends the bot card with a button for every format', asy
     assert.deepEqual(buttons.map((b) => b.text), ['📥 FB2', '📥 FB2.ZIP', '📥 EPUB', '📥 EPUB3', '📥 KEPUB', '📥 KEPUB3', '📥 KFX', '📥 AZW8', '📥 AZW3', '📥 PDF', '📥 TXT', '📥 Markdown']);
     assert.ok(buttons.every((b) => /^dl:\d+$/.test(b.callback_data)));
     assert.ok(card.body.reply_markup.inline_keyboard.every((row) => row.length <= 3));
+
+    const sharp = await (await import('../src/services/sharp-loader.js')).getSharp();
+    if (sharp) {
+      for (const background of ['red', 'blue']) {
+        const image = await sharp({ create: { width: 80, height: 100, channels: 3, background } }).webp().toBuffer();
+        db.prepare('INSERT OR REPLACE INTO book_cover_overrides(book_id, data) VALUES (?, ?)').run(bookId, image);
+        await sendBookCardToChat('555', bookId);
+        const photo = calls.findLast(call => call.method === 'sendPhoto').body.get('photo');
+        const pixel = await sharp(Buffer.from(await photo.arrayBuffer())).raw().toBuffer();
+        assert.ok(pixel[background === 'red' ? 0 : 2] > 200);
+      }
+    }
   } finally {
     globalThis.fetch = realFetch;
+    db.prepare('DELETE FROM book_cover_overrides WHERE book_id = ?').run(bookId);
     config.fb2cngPath = prevFb2cng;
   }
 });

@@ -12,6 +12,8 @@ Calibre import/delete chunks that read book state before writing use `BEGIN IMME
 
 ## Included works
 
+Both the INPX importer and shared folder/Calibre writer apply `book_metadata_overrides` at the final scoped ID before writing search fields and facets. A save stores the editable fields as a snapshot including secondary series. Preserve those sparse rows across reindex. Folder scans skip .bak and .tmp files.
+
 `book_works` holds manual catalog entries by exact book ID. Reapply the stored search suffix in both book writers and the search-field maintenance pass. Do not cascade these rows when indexing replaces books. A different book ID does not inherit the list.
 
 ## Rules

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { ZipArchive } from 'archiver';
+import { zipBuffers } from './utils/zip-buffers.js';
 import { config } from './config.js';
 import { tempDirPath } from './utils/temp-dir.js';
 import { listSevenZipEntries, readSevenZipEntry } from './seven-zip.js';
@@ -222,20 +222,6 @@ function normalizeEpubEntryList(entries) {
     return { ...entry, rel };
   }).filter((entry) => entry.rel && entry.rel !== '.');
   return { mimetypeEntry, relEntries };
-}
-
-function zipBuffers(entries) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    const archive = new ZipArchive({ zlib: { level: 9 } });
-    archive.on('error', reject);
-    archive.on('data', (chunk) => chunks.push(chunk));
-    archive.on('end', () => resolve(Buffer.concat(chunks)));
-    for (const entry of entries) {
-      archive.append(entry.data, { name: entry.name, store: entry.store === true });
-    }
-    archive.finalize();
-  });
 }
 
 function orderEpubZipEntries(entries) {

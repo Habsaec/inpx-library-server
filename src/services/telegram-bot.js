@@ -42,7 +42,7 @@ import {
   setCachedCoverThumb,
   getDiskCachedCoverThumb,
   setDiskCachedCoverThumb,
-  coverTelegramCacheKey,
+  coverCacheId, getCoverRevision, coverTelegramCacheKey,
   normalizeBookImageForClient,
 } from './cover.js';
 import { logSystemEvent } from './system-events.js';
@@ -824,7 +824,8 @@ function withPresentationLimit(fn) {
 }
 
 async function loadBookPresentation(book) {
-  const thumbKey = coverTelegramCacheKey(book.id);
+  const revision = getCoverRevision(book.id);
+  const thumbKey = coverTelegramCacheKey(coverCacheId(book.id, revision));
   let cover = getCachedCoverThumb(thumbKey);
   if (!cover?.data?.length) {
     cover = await getDiskCachedCoverThumb(thumbKey);
@@ -841,7 +842,7 @@ async function loadBookPresentation(book) {
   }
 
   if (!cover?.data?.length) {
-    let src = details?.cover;
+    let src = revision ? null : details?.cover;
     if (!src?.data?.length) {
       try {
         const best = await resolveBestCoverDetails(book);

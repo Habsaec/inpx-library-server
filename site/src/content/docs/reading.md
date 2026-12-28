@@ -13,7 +13,15 @@ Open the library address in your browser. Sign in to keep your shelves, bookmark
 
 You can also find a collection by any title listed under **Included works**. Select **and … more** to expand the list.
 
-As an administrator, select the pencil on the book page, use **Add work** for each title and save. Select **×** to remove a row. The list is stored in the catalog and leaves the collection title and book file unchanged.
+As an administrator, select the pencil on the book page, use **Add work** for each title and save. Select **×** to remove a row. The list leaves the collection title unchanged.
+
+To change the catalog cover, select **Set cover** or **Replace cover**. Choose a JPEG, PNG or WebP up to 5 MB and 24 megapixels, check the preview and choose an action below. Uploads require server image processing. **Restore original cover** followed by **Save to catalog** removes the uploaded copy and shows the current source cover.
+
+- **Save to catalog** updates the book page and search. Regular FB2 and EPUB downloads include saved fields and covers, including for archived books, even when automatic FB2 metadata replacement is off. Edits survive reindexing with the same book ID. The source stays unchanged.
+- **Download corrected copy** creates a separate FB2 or EPUB with the current form values and cover. Both the catalog and the original stay unchanged.
+- **Save to file and catalog** asks for confirmation before replacing a standalone file in a folder source or a book in a ZIP or 7z archive, including a nested ZIP. The server keeps a `.bak` copy of the entire original file or archive alongside it and shows its name on the book page. To restore it, give the backup the original name and reindex. Catalog edits persist separately.
+
+Writing requires write access to the file and its directory and space for the new version and a full backup. In Docker, check that the library mount allows writes. For Calibre files, use the download option. File operations support books up to 48 MB and exclude signed or encrypted EPUBs. Included titles use custom fields that some readers may ignore.
 
 Add each author and series on a separate row. Enter the number next to its series. The first series determines sorting. To add a genre, type part of its name or code and select a suggestion. Select an existing genre to remove it. **Cancel** restores all fields.
 

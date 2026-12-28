@@ -205,7 +205,7 @@ export function createInpxBookHydrationStore({
    * genres, lang, date, keywords, lib_rate.
    * Пересчитывает sort/search поля, обновляет junction-таблицы и кеши.
    */
-  function updateBookMetadata(bookId, { title, workTitles, authors, series, seriesNo, genres = '', lang = '', date = '', keywords = '', libRate = '' }) {
+  function updateBookMetadata(bookId, { title, workTitles, coverOverride, authors, series, seriesNo, genres = '', lang = '', date = '', keywords = '', libRate = '' }) {
     const existing = db.prepare('SELECT id FROM books WHERE id = ? AND deleted = 0').get(String(bookId));
     if (!existing) return false;
 
@@ -252,7 +252,16 @@ export function createInpxBookHydrationStore({
     const doUpdate = db.transaction(() => {
       const touchedAuthorRows = [];
       const touchedSeriesRows = [];
+      db.prepare('INSERT OR REPLACE INTO book_metadata_overrides(book_id, fields) VALUES (?, ?)').run(String(bookId), JSON.stringify({
+        title: titleNorm, authors: authorsNorm, genres: genresNorm, series: seriesNorm, seriesNo: seriesNoNorm,
+        manualSeries: [...seriesRows.values()], lang: langNorm, date: dateNorm, keywords: keywordsNorm, libRate: libRateNum
+      }));
       // A missing field (older form) preserves the list. An empty list clears it.
+      if (coverOverride === null) {
+        db.prepare('DELETE FROM book_cover_overrides WHERE book_id = ?').run(String(bookId));
+      } else if (coverOverride !== undefined) {
+        db.prepare('INSERT OR REPLACE INTO book_cover_overrides(book_id, data) VALUES (?, ?)').run(String(bookId), coverOverride);
+      }
       if (workTitles !== undefined) {
         const input = Array.isArray(workTitles) ? workTitles : [workTitles];
         const titles = [...new Set(input.map(value => normalizeText(String(value || ''))).filter(Boolean))];

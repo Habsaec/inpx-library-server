@@ -469,6 +469,20 @@ function buildAuthorsSearchField(authors = '') {
     .join(' | ');
 }
 
+// Both indexers call this after the final scoped ID has been resolved, before linking facets.
+export function prepareMetadataOverrides() {
+  const lookup = db.prepare('SELECT fields FROM book_metadata_overrides WHERE book_id = ?').pluck();
+  return row => {
+    const saved = lookup.get(row.id);
+    if (!saved) return;
+    const fields = JSON.parse(saved);
+    Object.assign(row, enrichBookRow({ ...row, ...fields }), {
+      date: fields.date,
+      seriesSearch: fields.manualSeries.map(item => createSortKey(item.name)).join(' | ')
+    });
+  };
+}
+
 export function enrichBookRow(row) {
   if (!row) {
     return null;
@@ -1463,6 +1477,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       if (!changed.has(entry)) unchangedArchives.add(resolveArchiveNameForInp(archiveRoot, entry.path));
     }
   }
+  const applyEdits = prepareMetadataOverrides();
   const diagnosticsTotal = createIndexDiagnostics();
   const seenUniqueBookIds = new Set();
   // UPSERT preserves created_at on conflict. Only full replacement needs a date snapshot.
@@ -1693,6 +1708,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
         deleteBookDetailsCache.run(resolved.id);
         incrementalRereadBookIds.add(resolved.id);
       }
+      applyEdits(resolved);
       insert.run(resolved);
       if (incremental && !isDeleted && !existing) bumpIndexNewBooks();
       if (!seenUniqueBookIds.has(resolved.id)) {
@@ -1716,11 +1732,10 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
         }
       }
 
-      if (resolved.series) {
-        const seriesId = resolveSeriesId(resolved.series);
-        if (seriesId) {
-          linkSeries.run(resolved.id, seriesId, resolved.seriesNo || '');
-        }
+      for (const item of resolved.manualSeries || [{ name: resolved.series, number: resolved.seriesNo }]) {
+        if (!item.name) continue;
+        const seriesId = resolveSeriesId(item.name);
+        if (seriesId) linkSeries.run(resolved.id, seriesId, item.number || '');
       }
 
       for (const genreName of splitFacetValues(resolved.genres)) {

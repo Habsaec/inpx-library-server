@@ -5,6 +5,7 @@ import path from 'node:path';
 import iconv from 'iconv-lite';
 import { getSharp } from '../../services/sharp-loader.js';
 import {
+  coverCacheId, getCoverOverride, getCoverRevision,
   acquireSharpSlot,
   releaseSharpSlot,
   ALLOWED_BOOK_IMAGE_TYPES,
@@ -52,7 +53,7 @@ const SHARP_SLOTS = { acquire: acquireSharpSlot, release: releaseSharpSlot };
 /* Lists schedule missing tones from the disk thumb cache (covers cached by the browser / app never come back). */
 setCoverToneSource({
   ...SHARP_SLOTS,
-  loadCached: async (bookId) => (await getDiskCachedCoverThumb(coverThumbCacheKey(bookId)))?.data || null,
+  loadCached: async (bookId) => (await getDiskCachedCoverThumb(coverThumbCacheKey(coverCacheId(bookId))))?.data || null,
 });
 
 const detailsCache = new SizedCache(Math.min(24, workerMemoryMB / 128) * 1024 ** 2);
@@ -184,7 +185,8 @@ const coverResolveInflight = new Map();
 const coverThumbInflight = new Map();
 
 function sendCachedMedia(req, res, contentType, data, etag = computeBufferEtag(data)) {
-  res.set('Cache-Control', 'private, max-age=86400');
+  // A metadata edit can change the cover at the same URL.
+  res.set('Cache-Control', /\/cover(?:-thumb)?\/?$/.test(req.path) ? 'private, no-cache' : 'private, max-age=86400');
   if (etag) {
     res.set('ETag', etag);
     if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
@@ -268,6 +270,8 @@ async function generateCoverThumb(bookId, cacheKey, hd) {
 
 async function resolveBestCoverDetails(book) {
   if (!book?.id) return null;
+  const custom = getCoverOverride(book.id);
+  if (custom) return { cover: { contentType: 'image/webp', data: custom } };
   const id = coverThumbGeneration() + ':' + book.id;
   const existing = coverResolveInflight.get(id);
   if (existing) return existing;
@@ -350,7 +354,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       res.json({
         annotation: details.annotation,
         annotationIsHtml: Boolean(details.annotationIsHtml),
-        coverAvailable: Boolean(details.cover),
+        coverAvailable: Boolean(details.cover || getCoverRevision(book.id)),
         publishYear: details.publishYear || null,
         isbn: details.isbn || '',
         fantlabEnabled: Boolean(req.user?.username) && getSetting('fantlab_enabled') === '1',
@@ -395,7 +399,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
         ready.set(book.id, {
           annotation: details.annotation,
           annotationIsHtml: Boolean(details.annotationIsHtml),
-          coverAvailable: Boolean(details.cover)
+          coverAvailable: Boolean(details.cover || getCoverRevision(book.id))
         });
       }
       for (const book of booksMap.values()) {
@@ -479,7 +483,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       // Additive `hd=1`: twice the configured size, for E-Ink readers (~300 ppi) where
       // the normal thumb is upscaled and looks soft. Cached apart from the normal one.
       const hd = req.query.hd === '1';
-      const cacheKey = coverThumbCacheKey(bookId, hd);
+      const cacheKey = coverThumbCacheKey(coverCacheId(bookId), hd);
       const ifNoneMatch = req.headers['if-none-match'] || '';
 
       // 1. Check in-memory cache FIRST (cheapest). HD thumbs skip it: ~4× larger, disk is enough.
@@ -493,7 +497,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       // 2. Check disk cache BEFORE expensive cover resolution (stat + ETag 304 before readFile)
       const diskCached = await getDiskCachedCoverThumb(cacheKey, { ifNoneMatch });
       if (diskCached?.notModified) {
-        res.set('Cache-Control', 'private, max-age=86400');
+        res.set('Cache-Control', 'private, no-cache');
         res.set('ETag', diskCached.etag);
         return res.status(304).end();
       }
@@ -685,7 +689,8 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
         return res.type(sample.contentType).send(sample.buffer);
       }
       const { readBookBufferForDelivery } = await import('../../fb2.js');
-      const buffer = await readBookBufferForDelivery(book);
+      const { withCatalogEdits } = await import('../../conversion.js');
+      const buffer = await withCatalogEdits(book, await readBookBufferForDelivery(book));
       const ext = String(book.ext || 'fb2').toLowerCase();
       if (ext === 'fb2') {
         if (bookFlibustaSidecarEffective(book)) {

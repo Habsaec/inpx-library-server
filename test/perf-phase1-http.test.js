@@ -205,7 +205,7 @@ test('cover-thumb supports precomputed ETag/304, disk 304 without readFile, and 
   let res = await fetch(`${srv.baseUrl}/api/books/${cachedBookId}/cover-thumb`);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('etag'), memItem.etag);
-  assert.equal(res.headers.get('cache-control'), 'private, max-age=86400');
+  assert.equal(res.headers.get('cache-control'), 'private, no-cache');
   await res.arrayBuffer();
 
   res = await fetch(`${srv.baseUrl}/api/books/${cachedBookId}/cover-thumb`, {

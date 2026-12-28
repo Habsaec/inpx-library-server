@@ -1,5 +1,7 @@
 # Catalog, search and facets
 
+Admin `POST /book/:id/edit` accepts the existing form or a CSRF-header multipart upload with repeated metadata fields and an optional cover. The default saves to the catalog. `editMode=copy` downloads the draft only. `editMode=file` requires `confirmWrite=1` and saves the file and catalog. These actions are web-admin only. Validate and normalize the image before committing the metadata and cover together. Omission preserves artwork. Only `resetCover=1` restores the source.
+
 Series pages support shared administrator descriptions (see personal-lists.md).
 
 In web, Lite and Android pagination, the page count opens a compact jump form. OK or Enter submits the page number while preserving filters and sorting. Keep the current page highlighted separately. Narrow layouts reduce the number of shortcuts to fit.
@@ -88,7 +90,7 @@ Plain browse and its worker warmups use the same size-dependent join order descr
 - The wide `preferredField` series-sample fallback runs only when `seriesTotal` exceeds the already fetched items, avoiding a duplicate full series query for one-to-three-result searches.
 
 - The admin editor submits repeated authors, genres and paired series/seriesNo. Preserve original INPX author tokens when display names are unchanged. The first nonempty series drives sorting, all series have independent numbers and search tokens. Legacy colon-separated authors and genres remain accepted.
-- Administrators add included works to /book/:id/edit using repeated `workTitles` fields. The empty hidden value clears the list when all rows are removed. Omitting the field preserves it. Store trimmed unique titles in entered order. GET /api/books/:id/meta returns `workTitles: string[]` for the selected edition. The web and Android detail views show three titles and expand the rest. The title field and general catalog search match their stemmed tokens through title_search. The main title, title_sort, edition key and files stay unchanged.
+- Administrators add included works to /book/:id/edit using repeated `workTitles` fields. The empty hidden value clears the list when all rows are removed. Omitting the field preserves it. Store trimmed unique titles in entered order. GET /api/books/:id/meta returns `workTitles: string[]` for the selected edition. The web and Android detail views show three titles and expand the rest. The title field and general catalog search match their stemmed tokens through title_search. Included titles leave the main title, title_sort and edition key unchanged. Catalog saves leave files unchanged.
 - `updateBookMetadata` mirrors `enrichBookRow`'s indexed search recipe: stemmed title/authors fields and raw+localized genre-label tokens. Editing a book no longer drops it from genre-label or stem search. Regression: `test/book-edit-search-fields.test.js`.
 
 - Use in-memory FTS sorting only for complete match sets of at most 400 rows. A 401st match switches every page to SQL ordering before pagination, including grouped and filtered searches. This keeps equal ranks and title boosts stable even when many matches are hidden. See `test/fts-fast-page-partial-visibility.test.js` and `test/perf-phase2-search.test.js`.

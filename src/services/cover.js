@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { config } from '../config.js';
-import { getSetting } from '../db.js';
+import { db, getSetting } from '../db.js';
 import { getSharp } from './sharp-loader.js';
 import { deleteCoverTones } from './cover-tones.js';
 import { cacheRegistry, resolveClusterCacheBudget } from './cache-registry.js';
@@ -82,6 +82,32 @@ const _pendingCoverThumbInvalidations = new Map();
 const _deferredCoverThumbWrites = new Map();
 let _coverThumbDiskResetCount = 0;
 let _coverThumbInvalidationVersion = 0;
+
+export function getCoverRevision(bookId) {
+  return db.prepare('SELECT revision FROM book_cover_overrides WHERE book_id = ?').pluck().get(bookId) || 0;
+}
+
+export function coverCacheId(bookId, revision = getCoverRevision(bookId)) {
+  return revision ? 'override:' + revision + ':' + bookId : bookId;
+}
+
+export function getCoverOverride(bookId) {
+  return db.prepare('SELECT data FROM book_cover_overrides WHERE book_id = ?').pluck().get(bookId);
+}
+
+export async function prepareBookCover(file, sharp) {
+  if (!file?.size || file.size > 5 * 1024 * 1024) return null;
+  const data = Buffer.from(await file.arrayBuffer());
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(detectImageMimeFromBuffer(data))) return null;
+  await acquireSharpSlot();
+  try {
+    return await sharp(data, { limitInputPixels: 24_000_000, failOn: 'error' })
+      .rotate().resize({ width: 1600, height: 2400, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 90 }).toBuffer();
+  } finally {
+    releaseSharpSlot();
+  }
+}
 
 export function detectImageMimeFromBuffer(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 4) return null;

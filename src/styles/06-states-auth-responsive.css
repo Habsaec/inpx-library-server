@@ -601,6 +601,17 @@ html[data-theme="light"] .alert-info {
   padding: 16px;
 }
 
+.book-edit-cover {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.book-edit-cover img { width: min(22%, 96px); max-height: 150px; object-fit: contain; }
+.book-edit-cover .button { margin: 0 .4rem .5rem 0; white-space: normal; }
+.book-edit-cover [hidden] { display: none; }
+.book-edit-cover [role="alert"]:not(:empty) { margin-top: .5rem; font-weight: 600; }
+
 .book-edit-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -670,7 +681,18 @@ html[data-theme="light"] .alert-info {
   color: var(--muted);
 }
 
+.book-edit-help {
+  margin-top: 16px;
+  font-size: .875rem;
+  line-height: 1.5;
+}
+.book-edit-help p { margin: 6px 0; }
+.book-edit-help p:nth-last-child(2) { margin-top: 14px; }
+
+.book-edit-flash { overflow-wrap: anywhere; }
+
 .book-edit-actions {
+  flex-wrap: wrap;
   margin-top: 16px;
   display: flex;
   gap: 8px;

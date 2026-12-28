@@ -4,7 +4,7 @@
  */
 import { db } from './db.js';
 import {
-  splitAuthorValues, splitFacetValues,
+  prepareMetadataOverrides, splitAuthorValues, splitFacetValues,
   authorDisplayName, authorSortKey, authorSearchName,
   seriesDisplayName, seriesSortName, seriesSearchName, seriesCatalogKey,
   genreDisplayName, genreSortName, genreSearchName,
@@ -12,6 +12,7 @@ import {
 } from './inpx.js';
 
 export function prepareBookCatalogWriter() {
+  const applyEdits = prepareMetadataOverrides();
   const insertAuthor = db.prepare(`
     INSERT INTO authors(name, display_name, sort_name, search_name)
     VALUES(?, ?, ?, ?)
@@ -95,7 +96,10 @@ export function prepareBookCatalogWriter() {
 
   return {
     /** row — результат enrichBookRow + sourceId. */
-    upsertBook: (row) => insertBook.run(row),
+    upsertBook(row) {
+      applyEdits(row);
+      return insertBook.run(row);
+    },
     unlinkAuthors: (bookId) => unlinkAuthors.run(bookId),
     unlinkSeries: (bookId) => unlinkSeries.run(bookId),
     unlinkGenres: (bookId) => unlinkGenres.run(bookId),
@@ -104,9 +108,10 @@ export function prepareBookCatalogWriter() {
         const authorId = resolveAuthorId(authorName);
         if (authorId) linkAuthor.run(row.id, authorId);
       }
-      if (row.series) {
-        const seriesId = resolveSeriesId(row.series);
-        if (seriesId) linkSeries.run(row.id, seriesId, row.seriesNo || '');
+      for (const item of row.manualSeries || [{ name: row.series, number: row.seriesNo }]) {
+        if (!item.name) continue;
+        const seriesId = resolveSeriesId(item.name);
+        if (seriesId) linkSeries.run(row.id, seriesId, item.number || '');
       }
       for (const genreName of splitFacetValues(row.genres)) {
         const genreId = resolveGenreId(genreName);

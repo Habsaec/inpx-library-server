@@ -210,6 +210,22 @@ export const ADMIN_HELP_CONTENT_EN = {
               targetSection: 'sources'
             },
             {
+              id: 'faq-metadata',
+              name: 'How do I save book metadata and covers?',
+              level: 'optional',
+              description: 'Open the editor on the book page. “Save to catalog” updates the book page and search while leaving the source unchanged. Edits survive reindexing with the same book ID. “Download corrected copy” includes unsaved changes without updating the catalog or original.',
+              advice: '“Save to file and catalog” updates the original after confirmation and saves a backup (.bak) of the file or entire archive alongside it. This requires write access and free space. You can update individual files in folder sources, ZIP, 7z and nested ZIP archives. For Calibre, download a corrected copy.',
+              keywords: 'faq editor metadata cover save archive zip 7z backup bak'
+            },
+            {
+              id: 'faq-edited-downloads',
+              name: 'Will downloads include edits saved only to the catalog?',
+              level: 'optional',
+              description: 'Yes. The server applies saved metadata and covers to FB2 and EPUB downloads, including batch and Android downloads, conversions, and delivery by Telegram or email. This works even when automatic FB2 metadata replacement is off. Download the book again to update an existing copy.',
+              advice: 'The 48 MB processing limit applies to the book itself, not the entire archive. Signed and encrypted EPUBs are unsupported.',
+              keywords: 'faq download edits fb2 epub android telegram email conversion 48 mb'
+            },
+            {
               id: 'faq-formats',
               name: 'Why is EPUB or AZW3 missing from the download menu?',
               level: 'optional',
@@ -780,7 +796,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               name: 'Update book title and series inside FB2 files',
               level: 'optional',
               description: 'Writes the clean title, author, series, and genres from your catalog into the downloaded FB2 file without changing the original archive on disk.',
-              advice: 'Useful when the catalog has accurate details, but your e-reader shows outdated info from inside the file.',
+              advice: 'Manual edits are included in FB2 and EPUB downloads even when this setting is off.',
               keywords: 'overwrite_fb2_info title-info metadata fb2 header series'
             }
           ],

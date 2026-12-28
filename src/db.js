@@ -1228,6 +1228,15 @@ WHERE rp.progress >= 99
     ) WITHOUT ROWID;
 
     -- Manual catalog data survives deletion/reinsertion of books during a full scan.
+    CREATE TABLE IF NOT EXISTS book_metadata_overrides (
+      book_id TEXT PRIMARY KEY,
+      fields TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS book_cover_overrides (
+      revision INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id TEXT NOT NULL UNIQUE,
+      data BLOB NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS book_works (
       book_id TEXT PRIMARY KEY,
       titles TEXT NOT NULL,

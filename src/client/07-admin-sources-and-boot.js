@@ -272,6 +272,82 @@ document.querySelectorAll('.book-genre-editor').forEach((editor) => {
   });
 });
 
+document.querySelectorAll('.book-edit-cover').forEach(editor => {
+  const form = editor.closest('form');
+  const input = editor.querySelector('input[type=file]');
+  const reset = editor.querySelector('[name=resetCover]');
+  const preview = editor.querySelector('img');
+  const restore = editor.querySelector('[data-cover-restore]');
+  const undo = editor.querySelector('[data-cover-undo]');
+  const error = editor.querySelector('[role=alert]');
+  const pending = editor.querySelector('[role=status]');
+  const submit = form.querySelector('button[type=submit]');
+  function select(file, restoring = false) {
+    if (preview.src) URL.revokeObjectURL(preview.src);
+    preview.removeAttribute('src');
+    error.textContent = '';
+    if (file && (!file.size || file.size > 5 * 1024 * 1024 || !input.accept.split(',').includes(file.type))) {
+      error.textContent = editor.dataset.invalid;
+      file = null;
+    }
+    if (file) preview.src = URL.createObjectURL(file);
+    else input.value = '';
+    preview.hidden = !file;
+    reset.disabled = pending.hidden = !restoring;
+    undo.hidden = !file && !restoring;
+    if (restore) restore.hidden = restoring || Boolean(file);
+  }
+  editor.querySelector('[data-cover-pick]').addEventListener('click', () => input.click());
+  input.addEventListener('change', () => select(input.files[0]));
+  restore?.addEventListener('click', () => select(null, true));
+  undo.addEventListener('click', () => select(null));
+  form.addEventListener('reset', () => select(null));
+  preview.addEventListener('error', () => {
+    if (!preview.hidden) error.textContent = editor.dataset.invalid;
+  });
+  form.addEventListener('submit', async event => {
+    const file = input.files[0];
+    const mode = event.submitter?.name === 'editMode' ? event.submitter.value : '';
+    if (!file && !mode) return;
+    event.preventDefault();
+    if (submit.disabled || (mode === 'file' && event.submitter.dataset.confirmed !== '1')) return;
+    const body = new FormData(form);
+    if (file) body.set('cover', file);
+    if (mode) body.set('editMode', mode);
+    if (mode === 'file') body.set('confirmWrite', '1');
+    error.textContent = '';
+    const actions = form.querySelectorAll('.book-edit-actions button');
+    const active = event.submitter || submit;
+    const label = active.textContent;
+    active.textContent = uiT('app.running') || '…';
+    actions.forEach(button => { button.disabled = true; });
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST', headers: { 'X-CSRF-Token': body.get('_csrf') || '' }, body
+      });
+      const disposition = response.headers.get('Content-Disposition') || '';
+      if (mode === 'copy' && response.ok && disposition.startsWith('attachment')) {
+        const link = document.createElement('a');
+        const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+        link.download = encoded ? decodeURIComponent(encoded) : disposition.match(/filename="([^"]+)"/)?.[1] || 'book';
+        link.href = URL.createObjectURL(await response.blob());
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        return;
+      }
+      const result = await response.json();
+      if (response.ok && result.redirect) location.assign(result.redirect);
+      else error.textContent = result.error || editor.dataset.failed;
+    } catch {
+      error.textContent = editor.dataset.failed;
+    } finally {
+      active.textContent = label;
+      actions.forEach(button => { button.disabled = false; });
+      if (error.textContent) error.scrollIntoView({ block: 'center' });
+    }
+  });
+});
+
 /* Кнопка «Отмена» в редакторе метаданных книги: откатывает поля формы
    к исходным значениям (form.reset()) и закрывает <details>. */
 document.querySelectorAll('[data-book-edit-cancel]').forEach((btn) => {

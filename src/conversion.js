@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { workerSlots } from './services/cache-registry.js';
 import { spawn } from 'node:child_process';
 import { config } from './config.js';
-import { getSetting } from './db.js';
+import { db, getSetting } from './db.js';
 import { logSystemEvent } from './services/system-events.js';
 import {
   readBookBuffer,
@@ -317,7 +317,43 @@ function applyFb2InfoOverwrite(book, buffer) {
   return patchFb2TitleInfo(buffer, fb2MetaForBook(book));
 }
 
-function getBookCacheKey(book, format) {
+// A manual edit takes precedence over optional automatic FB2 metadata replacement.
+// Keep cover blobs out of stream eligibility and conversion cache checks.
+let deliveryEdits;
+function savedEdits(book) {
+  if (!book?.id || !['fb2', 'epub'].includes(book.ext || 'fb2')) return null;
+  deliveryEdits ??= db.prepare(`SELECT
+    (SELECT fields FROM book_metadata_overrides WHERE book_id = @id) AS fields,
+    (SELECT titles FROM book_works WHERE book_id = @id) AS titles,
+    (SELECT revision FROM book_cover_overrides WHERE book_id = @id) AS revision`);
+  const row = deliveryEdits.get({ id: String(book.id) });
+  return row.fields || row.titles || row.revision ? row : null;
+}
+
+async function deliveryContent(book, skipSidecar = false, saved = savedEdits(book)) {
+  const ext = book.ext || 'fb2';
+  let data = await (skipSidecar ? readBookBuffer(book) : readBookBufferForDelivery(book));
+  if (ext === 'fb2') data = applyFb2InfoOverwrite(book, await applyFb2WebpMode(data));
+  return withCatalogEdits(book, data, saved);
+}
+
+export async function withCatalogEdits(book, data, saved = savedEdits(book)) {
+  const ext = book.ext || 'fb2';
+  if (!saved || !['fb2', 'epub'].includes(ext)) return data;
+  const meta = saved.fields ? JSON.parse(saved.fields) : book;
+  const series = meta.manualSeries || meta.seriesList || [];
+  const cover = saved.revision && db.prepare('SELECT data FROM book_cover_overrides WHERE revision = ?').pluck().get(saved.revision);
+  if (saved.revision && !cover) throw Error('Cover changed during download');
+  const { applySavedBookEdits } = await import('./services/book-file-edit.js');
+  return applySavedBookEdits(data, ext, {
+    title: meta.title, authors: meta.authors || '', genres: meta.genres || '',
+    lang: meta.lang, date: meta.date, keywords: meta.keywords, libRate: meta.libRate,
+    series: series.map(item => item.name), seriesNo: series.map(item => item.number ?? item.seriesNo),
+    workTitles: JSON.parse(saved.titles || '[]'), cover
+  });
+}
+
+function getBookCacheKey(book, format, saved) {
   return crypto.createHash('sha1')
     .update(
       [
@@ -331,6 +367,7 @@ function getBookCacheKey(book, format) {
         'sidecar-images-v1',
         ...(getFb2WebpMode() === 'png' ? ['webp-png'] : []),
         ...fb2OverwriteCacheTag(book),
+        ...(saved ? ['editor-v1', JSON.stringify(saved)] : []),
         ...(isFb2cngFormat(format) && getFb2cngOptionsHash() ? [`opts-${getFb2cngOptionsHash()}`] : []),
         ...(isFb2cngFormat(format) ? [`fbc-${getFb2cngVersion() || '0'}`] : [])
       ].join(':')
@@ -343,8 +380,8 @@ async function applyFb2WebpMode(buffer) {
   return getFb2WebpMode() === 'png' ? convertFb2WebpBinariesToPng(buffer) : buffer;
 }
 
-function getFormatCachePath(book, format) {
-  return path.join(config.conversionCacheDir, `${getBookCacheKey(book, format)}.${getFormatExtension(format)}`);
+function getFormatCachePath(book, format, saved) {
+  return path.join(config.conversionCacheDir, `${getBookCacheKey(book, format, saved)}.${getFormatExtension(format)}`);
 }
 
 /**
@@ -437,8 +474,9 @@ async function runConverter(args, bookInfo = {}, configOverride = '') {
 async function convertFb2Book(book, format) {
   ensureDir(config.conversionTempDir);
   ensureDir(config.conversionCacheDir);
-  const cachePath = getFormatCachePath(book, format);
-  const lockKey = `${book.id}:${format}:${getFb2cngOptionsHash()}`;
+  const saved = savedEdits(book);
+  const cachePath = getFormatCachePath(book, format, saved);
+  const lockKey = cachePath;
   const existingLock = conversionLocks.get(lockKey);
   if (existingLock) {
     const result = await existingLock;
@@ -461,7 +499,7 @@ async function convertFb2Book(book, format) {
         const sourcePath = path.join(sessionDir, 'source.fb2');
         const outputDir = path.join(sessionDir, 'out');
         ensureDir(outputDir);
-        const rawBuffer = applyFb2InfoOverwrite(book, await applyFb2WebpMode(await readBookBufferForDelivery(book)));
+        const rawBuffer = await deliveryContent(book, false, saved);
         await fs.promises.writeFile(sourcePath, rawBuffer);
         const convertArgs = ['convert', '--to', format, '--ow', '--nd'];
         if (KINDLE_EBOOK_FORMATS.has(format)) {
@@ -563,6 +601,7 @@ export function resolveDownload(book, requestedFormat, options = {}) {
 function canDirectStreamTarget(targetBook, targetExt, { skipFb2DeliveryProcessing = false } = {}) {
   if (targetExt === 'epub') return false;
   if (targetExt !== 'fb2') return true;
+  if (savedEdits(targetBook)) return false;
   if (getFb2WebpMode() === 'png') return false;
   if (isOverwriteFb2InfoEnabled()) return false;
   if (!skipFb2DeliveryProcessing && bookNeedsFb2SidecarDelivery(targetBook)) return false;
@@ -649,14 +688,11 @@ async function resolveDownloadNow(book, requestedFormat, options = {}) {
   const style = options?.filenameStyle || null;
   const sourceFormat = String(book?.ext || 'fb2').toLowerCase();
   const format = normalizeDownloadFormat(book, requestedFormat);
-  // Another stored file of the same book (Calibre: EPUB + AZW3 + PDF…) — served as is, never converted.
+  // Another stored file of the same book (Calibre: EPUB + AZW3 + PDF…) — served without format conversion.
   const extraFile = format !== sourceFormat ? getBookExtraFile(book, format) : null;
   if (extraFile) {
     const extraBook = { ...book, ext: extraFile.ext, fileName: extraFile.fileName, size: extraFile.size };
-    let content = extraFile.ext === 'fb2'
-      ? await applyFb2WebpMode(await readBookBufferForDelivery(extraBook))
-      : await readBookBufferForDelivery(extraBook);
-    if (extraFile.ext === 'fb2') content = applyFb2InfoOverwrite(book, content);
+    const content = await deliveryContent(extraBook);
     return {
       format,
       ...getDownloadFileNames(book, extraFile.ext, style),
@@ -665,7 +701,7 @@ async function resolveDownloadNow(book, requestedFormat, options = {}) {
     };
   }
   if (format === sourceFormat && sourceFormat !== 'fb2') {
-    const content = await readBookBufferForDelivery(book);
+    const content = await deliveryContent(book);
     return {
       format,
       ...getDownloadFileNames(book, sourceFormat, style),
@@ -674,12 +710,7 @@ async function resolveDownloadNow(book, requestedFormat, options = {}) {
     };
   }
   if (format === 'fb2' || format === FB2_ZIP_FORMAT) {
-    let content = await applyFb2WebpMode(
-      skipFb2DeliveryProcessing
-        ? await readBookBuffer(book)
-        : await readBookBufferForDelivery(book)
-    );
-    content = applyFb2InfoOverwrite(book, content);
+    const content = await deliveryContent(book, skipFb2DeliveryProcessing);
     const templateNames = getDownloadFileNames(book, format, style);
     const fb2InnerName = format === FB2_ZIP_FORMAT
       ? getDownloadFileNames(book, 'fb2', style).fileName

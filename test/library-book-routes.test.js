@@ -377,6 +377,86 @@ test('book-level library routes work against a real FB2 in a folder source', asy
     assert.ok(res.status === 404 || res.status === 302, `${endpoint} -> ${res.status}`);
   }
 
+  const uploadCover = (data, title = 'Cover edit') => {
+    const body = new FormData();
+    body.set('title', title);
+    body.append('authors', 'First');
+    body.append('authors', 'Second');
+    body.set('cover', new Blob([data], { type: 'image/png' }), 'cover.png');
+    return fetch(base + '/book/' + id + '/edit', { method: 'POST', body, redirect: 'manual' });
+  };
+  guest = true;
+  assert.ok([302, 401, 403].includes((await uploadCover('bad')).status));
+  guest = false;
+  const sharp = await (await import('../src/services/sharp-loader.js')).getSharp();
+  if (sharp) {
+    const covers = async (previous = []) => Promise.all(['cover', 'cover-thumb', 'cover-thumb?hd=1'].map(async (suffix, i) => {
+      const response = await fetch(base + '/api/books/' + id + '/' + suffix, {
+        headers: previous[i] ? { 'If-None-Match': previous[i] } : {}
+      });
+      assert.equal(response.status, 200, suffix);
+      await response.arrayBuffer();
+      return response.headers.get('etag');
+    }));
+    const original = await covers();
+    let tags = original;
+    for (const background of ['red', 'blue']) {
+      const data = await sharp({ create: { width: 80, height: 120, channels: 3, background } }).png().toBuffer();
+      assert.equal((await uploadCover(data)).status, 200);
+      const delivered = await (await fetch(base + '/api/books/' + id + '/content')).text();
+      assert.match(delivered, /<book-title>Cover edit<\/book-title>/);
+      assert.match(delivered, /id="inpx-editor-cover.jpg"/);
+      assert.equal(fs.readFileSync(path.join(folder, 'route-book.fb2'), 'utf8'), FB2);
+      tags = await covers(tags);
+      assert.match(await guestPage(), /data-cover-restore/);
+      assert.match(await guestPage(), /value="First"[\s\S]*value="Second"/);
+    }
+    for (const bad of [Buffer.from('not an image'), Buffer.alloc(5 * 1024 * 1024 + 1)]) {
+      assert.equal((await uploadCover(bad, 'Rejected title')).status, 400);
+      assert.doesNotMatch(await guestPage(), /Rejected title/);
+      assert.deepEqual(await covers(), tags);
+    }
+    const editMetadata = body => fetch(base + '/book/' + id + '/edit', {
+      method: 'POST', body: new URLSearchParams({ title: 'Updated', ...body }), redirect: 'manual'
+    });
+    assert.equal((await editMetadata({})).status, 302);
+    assert.deepEqual(await covers(), tags);
+    assert.equal((await editMetadata({ resetCover: '1' })).status, 302);
+    const reset = await (await fetch(base + '/api/books/' + id + '/content')).text();
+    assert.match(reset, /<book-title>Updated<\/book-title>/);
+    assert.doesNotMatch(reset, /inpx-editor-cover/);
+    assert.deepEqual(await covers(tags), original);
+    assert.doesNotMatch(await guestPage(), /data-cover-restore/);
+  } else {
+    assert.equal((await uploadCover('bad')).status, 503);
+  }
+
+  const editHelp = (await guestPage()).match(/<div class="book-edit-help">([\s\S]*?)<\/div>/)?.[1] || '';
+  for (const term of ['.bak', 'ZIP', '7z', '48', 'EPUB', 'Telegram', 'Android']) assert.ok(editHelp.includes(term), term);
+  const sourceFile = path.join(folder, 'route-book.fb2');
+  const postFile = (editMode, title) => fetch(base + '/book/' + id + '/edit', {
+    method: 'POST', body: new URLSearchParams({ title, editMode, confirmWrite: '1', lang: 'ru', authors: 'Tester,Route', genres: 'sf' }), redirect: 'manual'
+  });
+  assert.equal((await fetch(base + '/book/' + id + '/edit', {
+    method: 'POST', body: new URLSearchParams({ title: 'Unconfirmed', editMode: 'file' }), redirect: 'manual'
+  })).status, 400);
+  const corrected = await postFile('copy', 'Draft & copy');
+  assert.equal(corrected.status, 200);
+  assert.match(corrected.headers.get('content-disposition'), /attachment/);
+  assert.match(await corrected.text(), /Draft &amp; copy/);
+  assert.equal(fs.readFileSync(sourceFile, 'utf8'), FB2);
+  assert.doesNotMatch(await guestPage(), /Draft &amp; copy/);
+  const written = await postFile('file', 'On disk');
+  assert.equal(written.status, 302);
+  assert.match(await guestPage(), /On disk/);
+  assert.match(fs.readFileSync(sourceFile, 'utf8'), /<book-title>On disk<\/book-title>/);
+  assert.equal(fs.readFileSync(path.join(folder, fs.readdirSync(folder).find(n => n.endsWith('.bak'))), 'utf8'), FB2);
+  fs.writeFileSync(sourceFile, 'broken');
+  assert.equal((await postFile('file', 'Must fail')).status, 400);
+  assert.equal(fs.readFileSync(sourceFile, 'utf8'), 'broken');
+  assert.match(await guestPage(), /On disk/);
+  fs.writeFileSync(sourceFile, FB2);
+
   // Admin metadata edit redirects back to the book
   const edit = await fetch(`${base}/book/${id}/edit`, {
     method: 'POST',

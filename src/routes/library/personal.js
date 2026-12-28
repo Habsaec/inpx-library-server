@@ -1,3 +1,8 @@
+import { canWriteBook, editBookFile } from '../../services/book-file-edit.js';
+import { buildDownloadBaseName, contentDispositionAttachment } from '../../download-filename.js';
+import express from 'express';
+import { getSharp } from '../../services/sharp-loader.js';
+import { prepareBookCover, getCoverRevision, coverCacheId, invalidateCoverThumbCachesMany } from '../../services/cover.js';
 import { formatAuthorLabel } from '../../genre-map.js';
 import { bookEditions } from '../../editions.js';
 import { t } from '../../i18n.js';
@@ -54,7 +59,7 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
 
       res.send(
         renderBook({
-          book: { ...book, workTitles: getBookWorkTitles(book.id) }, editions: bookEditions(book.id), details, bookmarked, isRead, wantToRead, myRating, readProgress, user, telegramSendAvailable,
+          book: { ...book, canWriteSource: user?.role === 'admin' && canWriteBook(book), hasCustomCover: Boolean(getCoverRevision(book.id)), workTitles: getBookWorkTitles(book.id) }, editions: bookEditions(book.id), details, bookmarked, isRead, wantToRead, myRating, readProgress, user, telegramSendAvailable,
           stats: getCachedStats(),
           indexStatus: getIndexStatus(),
           similarBooks, csrfToken: req.csrfToken || '',
@@ -72,10 +77,43 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
   });
 
   // --- Book edit (admin) ---
-  app.post('/book/:id/edit', requireAdminWeb, (req, res) => {
+  const readEdit = express.raw({ type: 'multipart/form-data', limit: '6mb' });
+  app.post('/book/:id/edit', requireAdminWeb, readEdit, asyncHandler(async (req, res) => {
     const bookId = req.params.id;
+    const upload = Buffer.isBuffer(req.body);
+    let coverOverride;
+    if (upload) {
+      if (!getBookById(bookId)) return res.status(404).json({ error: t('book.edit.notFound') });
+      try {
+        const form = await new Response(req.body, { headers: { 'Content-Type': req.get('content-type') } }).formData();
+        if (form.has('cover')) {
+          const sharp = await getSharp();
+          if (!sharp) return res.status(503).json({ error: t('book.edit.coverDisabled') });
+          coverOverride = await prepareBookCover(form.get('cover'), sharp);
+          if (!coverOverride) return res.status(400).json({ error: t('book.edit.coverInvalid') });
+        }
+        const fields = Object.create(null);
+        for (const [name, value] of form) {
+          if (typeof value !== 'string') continue;
+          if (!(name in fields)) fields[name] = value;
+          else if (Array.isArray(fields[name])) fields[name].push(value);
+          else fields[name] = [fields[name], value];
+        }
+        req.body = fields;
+      } catch {
+        return res.status(400).json({ error: t('book.edit.coverInvalid') });
+      }
+      if (!coverOverride && !['copy', 'file'].includes(req.body.editMode)) return res.status(400).json({ error: t('book.edit.coverInvalid') });
+    }
+    const mode = req.body.editMode;
+    if (mode === 'file' && req.body.confirmWrite !== '1') return res.sendStatus(400);
+    if (mode && !['copy', 'file'].includes(mode)) return res.sendStatus(400);
+    if (!coverOverride && req.body.resetCover === '1') {
+      coverOverride = null;
+    }
     const { title, authors, series, seriesNo, genres, lang, date, keywords, libRate } = req.body;
     if (!title || !String(title).trim()) {
+      if (upload) return res.status(400).json({ error: t('book.edit.titleRequired') });
       return res.redirect(`${bookPagePath(bookId)}?flash=` + encodeURIComponent(t('book.edit.titleRequired')));
     }
     try {
@@ -85,7 +123,9 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
         const original = originals[index];
         return original && formatAuthorLabel(original) === name ? original : name;
       });
-      const ok = updateBookMetadata(bookId, {
+      const oldRevision = coverOverride !== undefined && getCoverRevision(bookId);
+      const fields = {
+        coverOverride,
         title: String(title).trim(),
         workTitles: req.body.workTitles,
         authors: [...new Set(names.filter(Boolean))].join(':'),
@@ -96,7 +136,24 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
         date: String(date || '').trim(),
         keywords: String(keywords || '').trim(),
         libRate: String(libRate || '').trim()
-      });
+      };
+      let backup;
+      if (mode) {
+        const book = getBookById(bookId);
+        if (!book) return res.status(404).json({ error: t('book.edit.notFound') });
+        fields.workTitles ??= getBookWorkTitles(bookId);
+        const output = await editBookFile(book, fields, mode === 'file');
+        if (mode === 'copy') {
+          const name = buildDownloadBaseName({ ...book, title: fields.title, authors: fields.authors, series: fields.series[0], seriesNo: fields.seriesNo[0] });
+          return res.set('Content-Disposition', contentDispositionAttachment(name + '.' + book.ext))
+            .set('Cache-Control', 'private, no-store').type(book.ext === 'fb2' ? 'application/x-fictionbook+xml' : 'application/epub+zip').send(output);
+        }
+        backup = output;
+      }
+      const ok = Boolean(backup) || updateBookMetadata(bookId, fields);
+      if (ok && (backup || coverOverride !== undefined)) {
+        await invalidateCoverThumbCachesMany(oldRevision ? [bookId, coverCacheId(bookId, oldRevision)] : [bookId]);
+      }
       detailsCache.delete(bookId);
       clearPageDataCache();
       clearCardHtmlCache();
@@ -104,12 +161,20 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
         try { broadcastSettingsChanged?.(); } catch { /* peers refresh lazily */ }
       }
       logSystemEvent('info', 'operations', 'book metadata edited', { actor: req.user.username, bookId });
-      const msg = ok ? t('book.edit.saved') : t('book.edit.notFound');
-      res.redirect(`${bookPagePath(bookId)}?flash=` + encodeURIComponent(msg));
+      const msg = backup ? t('book.edit.written') + ' ' + backup : ok ? t('book.edit.saved') : t('book.edit.notFound');
+      const redirect = bookPagePath(bookId) + '?flash=' + encodeURIComponent(msg);
+      if (upload) return ok ? res.json({ redirect }) : res.status(404).json({ error: msg });
+      res.redirect(redirect);
     } catch (error) {
+      if (mode) {
+        const denied = ['EACCES', 'EPERM', 'EROFS'].includes(error.code);
+        logSystemEvent('warn', 'operations', 'book file edit failed', { actor: req.user.username, bookId, mode, code: error.code || error.name });
+        return res.status(400).json({ error: t(denied ? 'book.edit.denied' : error.code === 'ENOSPC' ? 'book.edit.diskFull' : 'book.edit.fileError') });
+      }
+      if (upload) return res.status(500).json({ error: t('book.edit.coverFailed') });
       res.redirect(`${bookPagePath(bookId)}?flash=` + encodeURIComponent(error.message));
     }
-  });
+  }));
 
   // --- Favorites & shelves ---
   app.get('/favorites', requireWebAuth, (req, res) => {

@@ -99,6 +99,18 @@ function renderEditions(book, editions) {
   </details>`;
 }
 
+function renderEditHelp(book) {
+  const hint = action => `<p><strong>${escapeHtml(t('book.edit.' + action))}</strong> — ${escapeHtml(t('book.edit.' + action + 'Hint'))}</p>`;
+  return `<div class="book-edit-help">
+    ${hint('save')}
+    ${['fb2', 'epub'].includes(book.ext) ? `
+      ${hint('copy')}
+      ${book.canWriteSource ? hint('file') : `<p>${escapeHtml(t('book.edit.readOnlyHint'))}</p>`}
+      <p>${escapeHtml(t('book.edit.deliveryHint'))}</p>
+      <p>${escapeHtml(t('book.edit.limitsHint'))}</p>` : ''}
+  </div>`;
+}
+
 export function renderBook({
   book, editions = [],
   details,
@@ -124,7 +136,7 @@ export function renderBook({
   const similar = similarBooks || { title: t('book.similar'), items: [] };
   const isAuthenticated = Boolean(user?.username);
   /* A stored cover tone means the server has already seen a real cover (the details may not know yet). */
-  const hasRealCover = Boolean(details?.cover?.data?.length || details?.cover?.hasData || book.coverLqip);
+  const hasRealCover = Boolean(book.hasCustomCover || details?.cover?.data?.length || details?.cover?.hasData || book.coverLqip);
   const primaryAuthor = book.authorsList?.[0] || firstAuthorValue(book.authors);
   const genreCodesSummary = book.genres ? parseGenreCodes(book.genres).slice(0, 3) : [];
   const genreSummaryHtml = genreCodesSummary.length
@@ -231,8 +243,21 @@ export function renderBook({
           <summary class="book-edit-summary book-edit-summary--inline book-detail-icon-action" title="${escapeHtml(t('book.edit.title'))}" aria-label="${escapeHtml(t('book.edit.title'))}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
         </summary>
-        <form class="book-edit-form" action="${bookPagePath(book.id, '/edit')}" method="post">
+        <form class="book-edit-form" data-ajax action="${bookPagePath(book.id, '/edit')}" method="post">
           ${csrfHiddenField(csrfToken)}
+          <div class="book-edit-cover" data-invalid="${escapeHtml(t('book.edit.coverInvalid'))}" data-failed="${escapeHtml(t('book.edit.coverFailed'))}">
+            <img hidden alt="${escapeHtml(t('book.edit.coverPreview'))}">
+            <div>
+              <input type="file" hidden accept="image/jpeg,image/png,image/webp">
+              <input type="hidden" name="resetCover" value="1" disabled>
+              <button type="button" class="button" data-cover-pick>${escapeHtml(t(hasRealCover ? 'book.edit.coverReplace' : 'book.edit.coverSet'))}</button>
+              ${book.hasCustomCover ? `<button type="button" class="button" data-cover-restore>${escapeHtml(t('book.edit.coverRestore'))}</button>` : ''}
+              <button type="button" class="button" data-cover-undo hidden>${escapeHtml(t('book.edit.coverUndo'))}</button>
+              <div class="book-edit-hint">${escapeHtml(t('book.edit.coverHint'))}</div>
+              <div role="status" hidden>${escapeHtml(t('book.edit.coverPending'))}</div>
+              <div role="alert"></div>
+            </div>
+          </div>
           <div class="book-edit-grid">
             <div class="book-edit-field book-edit-wide">
               <label for="edit-title">${escapeHtml(t('book.edit.labelTitle'))}</label>
@@ -260,8 +285,11 @@ export function renderBook({
               <input type="number" id="edit-lib-rate" name="libRate" value="${escapeHtml(String(book.libRate || ''))}" min="0" max="5" step="1" class="book-edit-short">
             </div>
           </div>
+          ${renderEditHelp(book)}
           <div class="book-edit-actions">
             <button type="submit" class="button-primary">${escapeHtml(t('book.edit.save'))}</button>
+            ${['fb2','epub'].includes(book.ext) ? `<button type="submit" class="button" name="editMode" value="copy">${escapeHtml(t('book.edit.copy'))}</button>` : ''}
+            ${book.canWriteSource ? `<button type="submit" class="button" name="editMode" value="file" data-confirm-danger data-confirm="${escapeHtml(t('book.edit.confirm'))}">${escapeHtml(t('book.edit.file'))}</button>` : ''}
             <button type="button" class="button" data-book-edit-cancel>${escapeHtml(t('common.cancel'))}</button>
           </div>
         </form>
