@@ -156,13 +156,24 @@ function presentRawLangs() {
     }
   }
   _fallbackLangRevision = getMeta('catalog_lang_revision');
-  _stmtPresentLangsFromBooks ??= db.prepare(`
-    SELECT lang AS code
-    FROM active_books
-    WHERE lang != ''
-    GROUP BY lang
-  `);
-  _presentLangsCache = _stmtPresentLangsFromBooks.all().map((row) => String(row.code || ''));
+  // Bulk imports temporarily drop the language index. Avoid a full scan per spelling then.
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='idx_books_lang'").get()) {
+    _presentLangsCache = db.prepare("SELECT DISTINCT lang FROM active_books WHERE lang > ''").pluck().all();
+  } else {
+    _stmtPresentLangsFromBooks ??= db.prepare(`
+      -- Seek straight to the next spelling in idx_books_lang. Validate just one
+      -- visible book per spelling, preserving all active_books visibility rules.
+      WITH RECURSIVE spellings(code) AS (
+        SELECT MIN(lang) FROM books WHERE lang > ''
+        UNION ALL
+        SELECT (SELECT MIN(lang) FROM books WHERE lang > spellings.code)
+        FROM spellings WHERE code IS NOT NULL
+      )
+      SELECT code FROM spellings
+      WHERE code IS NOT NULL AND EXISTS (SELECT 1 FROM active_books b WHERE b.lang = spellings.code)
+    `);
+    _presentLangsCache = _stmtPresentLangsFromBooks.all().map((row) => String(row.code || ''));
+  }
   _presentLangsCacheFromCounts = false;
   _presentLangsCacheAt = now;
   return _presentLangsCache;

@@ -650,4 +650,14 @@ test('fallback languages follow active books after soft deletion and repeated di
   }
   db.prepare('UPDATE sources SET enabled=1 WHERE id=?').run(off.lastInsertRowid);
   assert.deepEqual(listEnabledContentLangs(), ['de', 'fr']);
+
+  // During a bulk rebuild the index may disappear after the fast statement was cached.
+  db.exec('DROP INDEX idx_books_lang');
+  try {
+    db.prepare("UPDATE books SET lang='en' WHERE id='keep-lang'").run();
+    clearEnabledContentLangCache();
+    assert.deepEqual(listEnabledContentLangs(), ['en', 'fr']);
+  } finally {
+    ensureSchemaIndexes({ sync: true });
+  }
 });

@@ -145,3 +145,11 @@ Keep responsive grid overrides after base rules in the admin CSS bundle. The mon
 Admin event and activity views await the corresponding log flush. Performance metrics for administrators are served by GET /health/perf. Timings are process-local and restart with the server.
 
 Events renders four responsive charts from the admin-only performance snapshot. The current process keeps 30 samples spaced 10 seconds apart. Each line uses its own scale. SQL duration and queue wait are cumulative averages. Hidden tabs skip polling.
+
+### Process memory monitor
+
+The memory tile splits the server and resident database file pages when the OS exposes them. The graph always shows total RSS as a share of RAM. Fall back to the total alone if sampling fails.
+
+Keep CPU and memory meters and graphs aligned. Show the total above the memory graph and the matching server/database split in a stacked bar and legend below it. Show a pending message until the first database breakdown arrives. Empty polls must not clear a populated legend.
+
+CPU headline, meter and graph use the same all-CPU percentage. Show only the library process load, without host or per-core statistics. Keep cpuSingle available to existing API consumers.

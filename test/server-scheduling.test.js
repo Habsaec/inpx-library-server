@@ -9,11 +9,41 @@ import { getQueryPoolStats, currentQueryContext, queryAsync, stopQueryWorker, wi
 import Database from 'better-sqlite3';
 import { createUsersStore } from '../src/db/users.js';
 import { runWriteWithRetry } from '../src/services/db-write-queue.js';
-import { adjustPageCacheBudget, getCachedPageData, getCachedPageDataAsync, clearPageDataCache } from '../src/services/cache.js';
+import { adjustPageCacheBudget, getStaleOrSchedule, getStaleOrScheduleAsync, getCachedPageData, getCachedPageDataAsync, clearPageDataCache } from '../src/services/cache.js';
 import { runBackgroundTask } from '../src/services/background-tasks.js';
 
 initDb();
 test.after(stopQueryWorker);
+
+test('page refresh replaces only its own entry and async hits promote hot pages', async () => {
+  const max = adjustPageCacheBudget(0, Infinity);
+  if (max < 2) return;
+  const fill = () => {
+    clearPageDataCache();
+    for (let i = 0; i < max; i++) getCachedPageData(i, () => i);
+  };
+  try {
+    for (const refresh of [getStaleOrSchedule, getStaleOrScheduleAsync]) {
+      fill();
+      assert.equal(await refresh(1, () => 'new', 0), 1);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(getCachedPageData(1, () => 'miss'), 'new');
+      assert.equal(getCachedPageData(0, () => 'miss'), 0);
+    }
+    for (const read of [getCachedPageDataAsync, getStaleOrScheduleAsync]) {
+      fill();
+      assert.equal(await read(0, () => 'miss'), 0);
+      getCachedPageData(max, () => max);
+      assert.equal(getCachedPageData(0, () => 'miss'), 0);
+      assert.equal(getCachedPageData(1, () => 'miss'), 'miss');
+    }
+    fill();
+    assert.throws(() => getCachedPageData(max, () => { throw Error('failed'); }), /failed/);
+    assert.equal(getCachedPageData(0, () => 'miss'), 0);
+  } finally {
+    clearPageDataCache();
+  }
+});
 
 test('a timed out worker is replaced without losing waiting jobs', async () => {
   const slow = queryAsync('SELECT 1', [], { timeoutMs: 1 });

@@ -45,3 +45,5 @@ The OPDS route smoke test uses a real FB2 in its temporary source directory. The
 - Guest samples mode (`anonymous_samples_only=1`, see `auth.md`): when `allow_anonymous_opds=1` is enabled, OPDS 1.x and 2.0 catalog feeds remain browseable anonymously (catalog metadata and annotations only, no book text), while acquisition links (`/download/:id?opds=1&format=...`) are blocked at `requireDownloadAuth` with `401` + `WWW-Authenticate: Basic` so OPDS clients prompt for sign-in before downloading full files. Server only — Android does not use OPDS and is authenticated-only.
 
 Both OPDS versions share the distinct-book genre group counts prewarmed by the catalog scheduler. Prefix worker overload must propagate without repeating the scan on the HTTP connection. Feed URLs and page numbers are unchanged.
+
+Both OPDS versions await getOpdsNewBooks. Cold counts and ungrouped pages use the heavy query worker and the shared asynchronous page cache. Keep the blocked-language sentinel distinct from unrestricted access. Grouped editions and user-specific hide-read totals retain the synchronous library path.

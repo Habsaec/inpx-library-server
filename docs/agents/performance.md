@@ -147,3 +147,29 @@ Every ten seconds the page cache drops its oldest entries down to a quarter of i
 Of 128 pending reads per lane, background work may fill 96 and heavy work 112. Other priorities may use the remaining slots. An active SQL statement runs to completion unless timed out. Admin /health/perf exposes queries.slowQueries with the ten largest successful worker SQL durations from 100 ms upwards, counts while retained, queue wait for the slowest sample, requested lane, table hint and a truncated SHA-256 of statement text. No SQL or bindings are included. Synchronous main-thread statements are outside this sample.
 
 Bulk INPX requests a PASSIVE checkpoint between archives after roughly 100k more books. The maintenance worker gives TRUNCATE 50 ms to acquire a lock and reports busy without failing startup. Index restoration uses one worker statement per index after restoring the HTTP timeout. After checkpoint, post-index ANALYZE waits up to 30 s for 3 s without client traffic (health and readiness probes do not reset this window). Worker ANALYZE samples up to approximately 1000 entries per index and yields between tables and individual indexes of multi-index tables to allow pending writes. It excludes virtual tables and their internal shadow tables. Log writes have a separate 5 s worker timeout. At up to 1024 MiB SQLite temporary storage for the main connection, maintenance and recount workers can spill to disk. The recount worker uses a 16 MiB page cache and the main connection requests shrink_memory after INPX indexing on these hosts.
+
+### Process memory monitor
+
+Only admin dashboard polls with memory=1 request the optional workingSet. Sample Windows working set mappings or Linux smaps asynchronously at most once per 30 seconds per process. Count resident library.db mappings consistently with RSS, which can count a file page once per connection. The main connection and the interactive and heavy query workers can map the same file. Keep the two indexed deleted ranges in countIndexedDeletedBooks to avoid scanning books on each dashboard count refresh.
+
+Persist the last valid category sizes in meta (dashboard_db_breakdown_v1) for immediate display after restart. Keep the original one-hour expiry. The first cold dashboard request schedules an idle check after 750 ms so the request itself cannot defer the scan for five minutes.
+
+Page cache hits promote entries for synchronous and asynchronous callers. Replace an existing key before checking capacity so that background refreshes never evict a second page. Track capacity evictions separately from hits.
+
+### Mixed load check (2026-12-28)
+
+Docker amd64, 2 CPUs, 5 GiB, fresh copies of the same synthetic 1M-book DB. Two runs per version. Cold denotes empty application caches, OS cache uncontrolled. Ten catalog and search queries (including deep pages) repeated warm gave matching totals and page ID hashes. First Writer123 + en + minimum rating 4 took 541/639 ms before and 25/27 ms after, warm 16/16 and 16/6 ms. Warm container memory.current before indexing was 515-517 MiB before and 471-472 MiB after. These are samples, not peaks.
+
+Started a 2,000-file folder index and EPUB conversion, then 30 rounds of 10 concurrent requests (120 ms between rounds). Indexing completed in each run. Each pair below gives p95 milliseconds in run order.
+
+| Request | Before | After |
+| --- | --- | --- |
+| Catalog | 643 / 651 | 92 / 83 |
+| Search | 642 / 643 | 54 / 61 |
+| Book | 636 / 649 | 82 / 82 |
+| Position write with revision check | 77 / 78 | 52 / 70 |
+| Download | 642 / 650 | 96 / 96 |
+| Health | 618 / 112 | 59 / 66 |
+| OPDS new | 638 / 652 | 679 / 671 |
+
+OPDS still counts the entire matching window. Its slowest response increased from 722 to 1172 ms while concurrent requests avoided waiting behind the count. Keep the date prefix GLOB equivalent to the original ten-character test. On the baseline a separate worker mmap=0 trial lowered RSS but increased cold container memory.current from 515 to 547 MiB. Keep the existing RAM-dependent mapping policy.

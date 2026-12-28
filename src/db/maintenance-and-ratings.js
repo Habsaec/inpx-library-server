@@ -39,10 +39,25 @@ export function getSuppressedBookSubquery() {
   return 'SELECT book_id FROM suppressed_books';
 }
 
-export function createMaintenanceAndRatingsStore({ db, refreshCatalogBookCounts }) {
+export function createMaintenanceAndRatingsStore({ db, getMeta, setMeta, refreshCatalogBookCounts }) {
   let _stmtCountSuppressed;
   let _stmtCountIndexedDeleted;
   let _dbBreakdownCache = null;
+  let restored = false;
+  const snapshotKey = 'dashboard_db_breakdown_v1';
+
+  function restoreBreakdown() {
+    if (restored || _dbBreakdownCache) return;
+    restored = true;
+    try {
+      const saved = JSON.parse(getMeta?.(snapshotKey) || 'null');
+      if (!saved || !Number.isSafeInteger(saved.at) || saved.at > Date.now()) return;
+      const buckets = saved.buckets;
+      if (!buckets || !Object.values(buckets).every(bytes => Number.isSafeInteger(bytes) && bytes >= 0)) return;
+      const value = buildBreakdown(buckets);
+      if (value.total) _dbBreakdownCache = { value, expiresAt: saved.at + DB_BREAKDOWN_TTL_MS };
+    } catch { /* Missing or invalid snapshots are rebuilt in the background. */ }
+  }
   let _stmtDbStat = null;
   let _dbStatSupported = null;
   let _stmtScheduleLogInsert = null;
@@ -169,30 +184,41 @@ export function createMaintenanceAndRatingsStore({ db, refreshCatalogBookCounts 
   }
 
   function countIndexedDeletedBooks() {
+    // Two index ranges preserve != 0 semantics without scanning every book on dashboard polls.
     _stmtCountIndexedDeleted ??= db.prepare(`
       SELECT COUNT(*) AS count FROM books b
-      WHERE b.deleted != 0
+      WHERE (b.deleted < 0 OR b.deleted > 0)
         AND NOT EXISTS (SELECT 1 FROM suppressed_books sp WHERE sp.book_id = b.id)
     `);
     return _stmtCountIndexedDeleted.get()?.count || 0;
   }
 
   function markDbBreakdownUnsupported() {
-    const value = { supported: false, total: 0, segments: [] };
+    const value = _dbBreakdownCache?.value || { supported: false, total: 0, segments: [] };
     _dbBreakdownCache = { value, expiresAt: Date.now() + DB_BREAKDOWN_TTL_MS };
     return value;
   }
 
   function storeDbBreakdownFromStatRows(rows) {
     const buckets = Object.create(null);
-    let total = 0;
     for (const row of rows || []) {
       const bytes = Number(row.bytes) || 0;
       if (bytes <= 0) continue;
       const category = classifyDbObject(String(row.name || ''));
       buckets[category] = (buckets[category] || 0) + bytes;
-      total += bytes;
     }
+    const value = buildBreakdown(buckets);
+    if (!value.total) return markDbBreakdownUnsupported();
+    const at = Date.now();
+    _dbBreakdownCache = { value, expiresAt: at + DB_BREAKDOWN_TTL_MS };
+    try {
+      setMeta?.(snapshotKey, JSON.stringify({ at, buckets }));
+    } catch (err) { console.warn('[db] breakdown snapshot not saved:', err.message); }
+    return value;
+  }
+
+  function buildBreakdown(buckets) {
+    const total = DB_CATEGORY_ORDER.reduce((sum, key) => sum + (buckets[key] || 0), 0);
     const segments = DB_CATEGORY_ORDER
       .map((key) => ({
         key,
@@ -200,16 +226,15 @@ export function createMaintenanceAndRatingsStore({ db, refreshCatalogBookCounts 
         pct: total > 0 ? ((buckets[key] || 0) / total) * 100 : 0
       }))
       .filter((s) => s.bytes > 0);
-    const value = { supported: true, total, segments };
-    _dbBreakdownCache = { value, expiresAt: Date.now() + DB_BREAKDOWN_TTL_MS };
-    return value;
+    return { supported: true, total, segments };
   }
 
   function getDbBreakdown({ compute = true } = {}) {
+    restoreBreakdown();
     const now = Date.now();
     if (_dbBreakdownCache && now < _dbBreakdownCache.expiresAt) return _dbBreakdownCache.value;
     if (!compute) {
-      return _dbBreakdownCache?.value || { supported: false, total: 0, segments: [] };
+      return _dbBreakdownCache?.value || { supported: false, pending: true, total: 0, segments: [] };
     }
 
     if (_dbStatSupported === null) {
@@ -237,6 +262,7 @@ export function createMaintenanceAndRatingsStore({ db, refreshCatalogBookCounts 
   }
 
   function isDbBreakdownFresh() {
+    restoreBreakdown();
     return Boolean(_dbBreakdownCache && Date.now() < _dbBreakdownCache.expiresAt);
   }
 

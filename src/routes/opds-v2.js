@@ -92,7 +92,7 @@ export function registerOpdsV2Routes(app, deps) {
     const page = safePage(req.query.page);
     const sort = OPDS_NEW_SORTS.includes(String(req.query.sort || '')) ? String(req.query.sort) : 'recent';
     const lang = String(req.query.lang || '').trim().slice(0, 16);
-    const result = getOpdsNewBooks(username, { page, pageSize: PAGE_SIZE, sort, lang });
+    const result = await getOpdsNewBooks(username, { page, pageSize: PAGE_SIZE, sort, lang });
     await attachFlibustaAnnotationsFromShards(result.items);
     res.type(OPDS_JSON);
     res.send(renderOpds2PublicationsFeed(baseUrl(req), {

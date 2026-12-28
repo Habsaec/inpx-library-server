@@ -578,6 +578,10 @@ html[data-theme="light"] .topbar-admin {
   background: var(--field-bg);
 }
 
+.db-stacked-bar:empty {
+  display: none;
+}
+
 .monitor-item-top {
   display: flex;
   align-items: baseline;

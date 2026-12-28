@@ -99,7 +99,7 @@ export function registerOpdsRoutes(app, deps) {
     const limit = 100;
     const sort = OPDS_NEW_SORTS.includes(String(req.query.sort || '')) ? String(req.query.sort) : 'recent';
     const lang = String(req.query.lang || '').trim().slice(0, 16);
-    const result = getOpdsNewBooks(username, { page, pageSize: limit, sort, lang });
+    const result = await getOpdsNewBooks(username, { page, pageSize: limit, sort, lang });
     await attachFlibustaAnnotationsFromShards(result.items);
     res.type('application/atom+xml; charset=utf-8');
     res.send(renderOpdsBooksFeed(baseUrl(req), {

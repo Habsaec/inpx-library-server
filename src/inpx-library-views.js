@@ -1,4 +1,5 @@
 import { editionKey } from './editions.js';
+import { queryAsync } from './services/query-pool.js';
 import { db } from './db.js';
 import { PAGE_CACHE_TTL_MS } from './constants.js';
 import { normalizeCachedAnnotation } from './html-sanitize.js';
@@ -105,13 +106,11 @@ export function createInpxLibraryViewsStore({
     minRate = 0,
     hasSeries = null,
     hideReadUser = ''
-  } = {}) {
+  } = {}, { background = false } = {}) {
     const limit = Math.max(1, Math.min(100, Math.floor(Number(pageSize) || 24)));
     const offset = (Math.max(1, Math.floor(Number(page) || 1)) - 1) * limit;
     const bounds = resolveRecentCatalogCutoff();
-    if (!bounds) {
-      return { total: 0, items: [], cutoff: null, cutoffStamp: null };
-    }
+    if (!bounds) return { total: 0, items: [], cutoff: null, cutoffStamp: null };
 
     const whereParts = [`${ADDED_AT_PRED('b')}`, 'SUBSTR(b.created_at, 1, 19) >= ?'];
     const whereParams = [bounds.cutoffStamp];
@@ -127,66 +126,11 @@ export function createInpxLibraryViewsStore({
     }
     const whereSql = whereParts.join(' AND ');
 
-    const totals = _recentCutoffMemo?.totals;
-    const totalKey = `${groupEditions ? 'g' : 'p'}|${whereSql}|${JSON.stringify(whereParams)}`;
-    const cachedTotal = totals?.get(totalKey);
-    let total;
-    if (cachedTotal && (Date.now() - cachedTotal.at) < PAGE_CACHE_TTL_MS) {
-      total = cachedTotal.total;
-      totals.delete(totalKey);
-      totals.set(totalKey, cachedTotal);
-    } else {
-      total = Number(db.prepare(`
-        SELECT COUNT(${groupEditions ? 'DISTINCT ' + editionKey('b') : '*'}) AS count FROM active_books b WHERE ${whereSql}
-      `).get(...whereParams).count) || 0;
-      if (totals) {
-        totals.delete(totalKey);
-        totals.set(totalKey, { total, at: Date.now() });
-        while (totals.size > 200) {
-          const oldest = totals.keys().next().value;
-          if (oldest === undefined) break;
-          totals.delete(oldest);
-        }
-      }
-    }
-
-    if (total === 0 || offset >= total) {
-      return { total, items: [], cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp };
-    }
-
     const listOrderBy = sort === 'recent' || !sort
       ? applyOrder('SUBSTR(b.created_at, 1, 19) DESC, b.id DESC', order)
       : resolveBookAliasSort(sort, 'b', order);
 
-    const streamRecent = groupEditions
-      && (sort === 'recent' || !sort)
-      && listOrderBy === 'SUBSTR(b.created_at, 1, 19) DESC, b.id DESC';
-    let items;
-    if (streamRecent) {
-      /* Do not GROUP BY the 30-day window (after an import it is the whole catalog) just to
-         show one page: walk idx_books_created_at19 in display order, keep the first (newest)
-         edition per work and stop once the requested page is full. */
-      const rows = db.prepare(`
-        SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
-               b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
-               ${editionKey('b')} AS __workKey
-        FROM active_books b
-        WHERE ${whereSql}
-        ORDER BY ${listOrderBy}
-      `).iterate(...whereParams);
-      const seen = new Set();
-      let skipped = 0;
-      items = [];
-      for (const row of rows) {
-        if (seen.has(row.__workKey)) continue;
-        seen.add(row.__workKey);
-        if (skipped < offset) { skipped += 1; continue; }
-        const { __workKey, ...bookRow } = row;
-        items.push(mapBookListRow(bookRow));
-        if (items.length >= limit) break;
-      }
-    } else {
-      items = db.prepare(`
+    const pageSql = `
         SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
                b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
                ${groupEditions ? ', MAX(substr(b.created_at,1,19) || b.id) AS newestKey' : ''}
@@ -195,15 +139,81 @@ export function createInpxLibraryViewsStore({
         ${groupEditions ? 'GROUP BY ' + editionKey('b') : ''}
         ORDER BY ${listOrderBy}
         LIMIT ? OFFSET ?
-      `).all(...whereParams, limit, offset).map(mapBookListRow);
+      `;
+    const countSql = `
+        SELECT COUNT(${groupEditions ? 'DISTINCT ' + editionKey('b') : '*'}) AS count FROM active_books b WHERE ${whereSql}
+      `;
+    // OPDS pages are ungrouped. Keep the bounded streaming edition path for grouped callers.
+    background = background && !groupEditions && !hideReadUser;
+    const totals = _recentCutoffMemo?.totals;
+    const totalKey = `${groupEditions ? 'g' : 'p'}|${whereSql}|${JSON.stringify(whereParams)}`;
+    const cachedTotal = totals?.get(totalKey);
+    function readPage(total) {
+      if (!total || offset >= total) return { total, items: [], cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp };
+      if (background) {
+        return queryAsync(pageSql, [...whereParams, limit, offset], { lane: 'heavy' })
+          .then(rows => finish(rows.map(mapBookListRow), total));
+      }
+      return readLocalPage(total);
     }
 
-    attachSeriesListsToBooks(items);
-    attachCachedAnnotationsToBooks(items);
-    if (groupEditions && !streamRecent) {
-      for (const book of items) delete book.newestKey;
+    if (cachedTotal && (Date.now() - cachedTotal.at) < PAGE_CACHE_TTL_MS) {
+      totals.delete(totalKey);
+      totals.set(totalKey, cachedTotal);
+      return readPage(cachedTotal.total);
     }
-    return { total, items, cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp };
+    function counted(row) {
+      const total = Number(row.count) || 0;
+      if (totals && totals === _recentCutoffMemo?.totals) {
+        totals.delete(totalKey);
+        totals.set(totalKey, { total, at: Date.now() });
+        if (totals.size > 200) totals.delete(totals.keys().next().value);
+      }
+      return readPage(total);
+    }
+    if (background) return queryAsync(countSql, whereParams, { mode: 'get', lane: 'heavy' }).then(counted);
+    return counted(db.prepare(countSql).get(...whereParams));
+
+    function readLocalPage(total) {
+      const streamRecent = groupEditions
+        && (sort === 'recent' || !sort)
+        && listOrderBy === 'SUBSTR(b.created_at, 1, 19) DESC, b.id DESC';
+      let items;
+      if (streamRecent) {
+        /* Do not GROUP BY the 30-day window (after an import it is the whole catalog) just to
+           show one page: walk idx_books_created_at19 in display order, keep the first (newest)
+           edition per work and stop once the requested page is full. */
+        const rows = db.prepare(`
+          SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
+                 b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
+                 ${editionKey('b')} AS __workKey
+          FROM active_books b
+          WHERE ${whereSql}
+          ORDER BY ${listOrderBy}
+        `).iterate(...whereParams);
+        const seen = new Set();
+        let skipped = 0;
+        items = [];
+        for (const row of rows) {
+          if (seen.has(row.__workKey)) continue;
+          seen.add(row.__workKey);
+          if (skipped < offset) { skipped += 1; continue; }
+          const { __workKey, ...bookRow } = row;
+          items.push(mapBookListRow(bookRow));
+          if (items.length >= limit) break;
+        }
+      } else {
+        items = db.prepare(pageSql).all(...whereParams, limit, offset).map(mapBookListRow);
+      }
+      if (groupEditions && !streamRecent) for (const book of items) delete book.newestKey;
+      return finish(items, total);
+    }
+
+    function finish(items, total) {
+      attachSeriesListsToBooks(items);
+      attachCachedAnnotationsToBooks(items);
+      return { total, items, cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp };
+    }
   }
 
   /** Genres that actually appear in the novinki window, with counts from that window. */

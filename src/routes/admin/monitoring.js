@@ -1,3 +1,4 @@
+import { workingSetSample } from '../../services/working-set.js';
 import { asyncHandler } from '../../utils/async-handler.js';
 import fs from 'node:fs';
 import { ApiErrorCode, apiFail } from '../../api-errors.js';
@@ -36,6 +37,7 @@ export function registerAdminMonitoringRoutes(app, { getOperationsSnapshot, getS
     res.json({
       indexStatus: getIndexStatus(),
       operations: getOperationsSnapshot(),
+      ...(req.query.memory === '1' ? { workingSet: workingSetSample() } : {}),
       events: getRecentSystemEvents()
     });
   }));

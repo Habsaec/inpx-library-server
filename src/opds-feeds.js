@@ -6,9 +6,9 @@
 import { db } from './db.js';
 import { t } from './i18n.js';
 import { PAGE_CACHE_TTL_MS } from './constants.js';
-import { getLibraryView, listLanguages } from './inpx.js';
+import { getLibraryView, getRecentArrivals, listLanguages } from './inpx.js';
 import { listCollections, getCollection } from './collections.js';
-import { getStaleOrSchedule } from './services/cache.js';
+import { getStaleOrScheduleAsync } from './services/cache.js';
 import { effectiveContentLangs, resolveContentLangFilter } from './user-content-langs.js';
 import { withParam } from './opds-common.js';
 
@@ -21,9 +21,9 @@ export function getOpdsNewBooks(username, { page = 1, pageSize = 100, sort = 're
   /* JSON keeps the `['__none__']` blocked-filter sentinel distinct from [] (contentLangCacheKey
      strips it, which made a blocked user share the unrestricted feed cache entry). */
   const key = `opds:new:v1:${safeSort}:${JSON.stringify([langFilter.lang || '', langFilter.langs || []])}:p${page}:s${pageSize}`;
-  return getStaleOrSchedule(key, () => getLibraryView('recent', {
+  return getStaleOrScheduleAsync(key, () => getRecentArrivals({
     page, pageSize, sort: safeSort, lang: langFilter.lang, langs: langFilter.langs,
-  }), PAGE_CACHE_TTL_MS, { total: 0, items: [] });
+  }, { background: true }), PAGE_CACHE_TTL_MS);
 }
 
 /** OPDS facets of «Новинки»: sort and language (the languages the user may see, most books first, ≤ 12). */

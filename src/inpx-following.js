@@ -13,7 +13,8 @@ export const ISO_DATE_PRED = (alias = '') => {
 /** Row has a usable ISO `YYYY-MM-DD[ HH:MM:SS]` first-added timestamp (`books.created_at`). */
 export const ADDED_AT_PRED = (alias = '') => {
   const col = alias ? `${alias}.created_at` : 'created_at';
-  return `${col} IS NOT NULL AND LENGTH(TRIM(${col})) >= 10 AND SUBSTR(${col}, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`;
+  // The ten required characters already exclude NULL and short strings.
+  return `${col} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'`;
 };
 
 /** Normalize a `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS` stamp to 19 chars for lexicographical comparison. */

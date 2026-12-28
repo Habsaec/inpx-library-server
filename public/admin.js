@@ -603,6 +603,17 @@ async function pollOperationsDashboard() {
     svg.innerHTML = `${grid.join('')}<path class="spark-fill" d="${fillPath}"></path><path class="spark-line" d="${linePath}"></path>`;
   };
   /* Статистика под графиком отключена — данные видны в заголовке тайла. */
+  function updateMemoryBreakdown(first, second) {
+    const row = dashboard.querySelector('[data-monitor-breakdown="mem"]');
+    if (!row) return;
+    row.hidden = !Number.isFinite(first) || !Number.isFinite(second);
+    if (row.hidden) return;
+    const total = first + second;
+    const [left, right] = row.querySelectorAll('.db-seg');
+    left.style.width = (total ? 100 * first / total : 0) + '%';
+    right.style.width = (total ? 100 * second / total : 0) + '%';
+  }
+
   const renderSparkStats = (field) => {
     const el = document.querySelector(`[data-operations-field="${field}"]`);
     if (el) el.innerHTML = '';
@@ -612,7 +623,7 @@ async function pollOperationsDashboard() {
     clearTimer();
     if (!dashboard.isConnected) { cleanupObserved(); return; }
     try {
-      const response = await fetch('/api/operations', { credentials: 'same-origin' });
+      const response = await fetch('/api/operations?memory=1', { credentials: 'same-origin' });
       if (!response.ok) {
         timerId = window.setTimeout(scheduleRefresh, 2000);
         return;
@@ -634,10 +645,15 @@ async function pollOperationsDashboard() {
       const mb = (Number(operations.cacheApproxBytes) || 0) / 1024 / 1024;
       /* CPU: оба значения (% от всех ядер / % от одного ядра). */
       const cpuAll = Number(operations.cpuAll ?? operations.cpuPercent);
-      const cpuSingle = Number(operations.cpuSingle);
-      /* «Память приложения» = RSS (как в htop / диспетчере задач), а не V8 heap.
-         Heap показывает только JS-объекты (~5% от реального потребления у нас),
-         основная масса сидит в нативной памяти SQLite page cache. */
+      const fmtCpu = n => Number.isFinite(n)
+        ? n.toLocaleString(loc, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%'
+        : uiT('common.dash');
+      const sample = payload.workingSet;
+      const sampleBytes = sample && sample.serverBytes + sample.databaseBytes;
+      updateMemoryBreakdown(sample?.serverBytes, sample?.databaseBytes);
+      const formatMemory = mb => mb >= 1024
+        ? (mb / 1024).toLocaleString(loc, { maximumFractionDigits: 2 }) + ' ' + uiT('common.unitGB')
+        : mb.toLocaleString(loc, { maximumFractionDigits: 0 }) + ' ' + uiT('common.unitMB');
       const rssMb = Number(operations.memoryMB);
       const systemMb = Number(operations.systemMemoryMB);
       const memPct = Number.isFinite(rssMb) && Number.isFinite(systemMb) && systemMb > 0
@@ -710,17 +726,13 @@ async function pollOperationsDashboard() {
         lastRepairAt: `${uiT('app.lastRepair')} ${operations.lastRepairAt || uiT('common.dash')}`,
         lastRepairError: operations.lastRepairError || '',
         cacheCountInline: `${uiCountLabel('record', operations.cacheCount)} · ${mb.toLocaleString(loc, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} ${uiT('app.unitMb')}`,
-        /* CPU: «% всей машины · % на ядро», как в серверном рендере; полоска и график — % одного ядра. */
-        monitorCpu: (() => {
-          const fmt = (n) => (Number.isFinite(n) ? n.toLocaleString(loc, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : uiT('common.dash'));
-          return `${fmt(cpuAll)}% · ${fmt(cpuSingle)}% ${uiT('admin.monitor.cpuSingleSuffix')}`;
-        })(),
-        /* RSS как для тайла «Память приложения». Авто-единицы + «из X ГБ». */
+        monitorCpu: fmtCpu(cpuAll),
+        memServer: sample ? formatMemory(sample.serverBytes / 1048576) : '',
+        memDb: sample ? formatMemory(sample.databaseBytes / 1048576) : '',
         monitorMem: (() => {
           if (!Number.isFinite(rssMb)) return uiT('common.dash');
-          const cur = rssMb >= 1024
-            ? `${(rssMb / 1024).toLocaleString(loc, { maximumFractionDigits: 2, minimumFractionDigits: 2 })} ${uiT('common.unitGB') || uiT('app.unitGb')}`
-            : `${rssMb.toLocaleString(loc, { maximumFractionDigits: 0 })} ${uiT('common.unitMB')}`;
+          // Keep the headline and both legend values from the same reading. The chart stays live.
+          const cur = formatMemory(sampleBytes ? sampleBytes / 1048576 : rssMb);
           if (!Number.isFinite(systemMb) || systemMb <= 0) return cur;
           const totalStr = systemMb >= 1024
             ? `${(systemMb / 1024).toLocaleString(loc, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} ${uiT('common.unitGB') || uiT('app.unitGb')}`
@@ -758,8 +770,7 @@ async function pollOperationsDashboard() {
       }
 
       const monitorBars = {
-        /* CPU-полоска опирается на cpuSingle: 1 ядро = реальный лимит для нашей синхронной нагрузки. */
-        monitorCpuBar: Number.isFinite(cpuSingle) ? Math.max(0, Math.min(100, cpuSingle)) : 0,
+        monitorCpuBar: Number.isFinite(cpuAll) ? Math.max(0, Math.min(100, cpuAll)) : 0,
         monitorMemBar: memPct,
         monitorDiskBar: Number.isFinite(diskUsedMb) && Number.isFinite(diskTotalMb) && diskTotalMb > 0
           ? Math.max(0, Math.min(100, (diskUsedMb / diskTotalMb) * 100))
@@ -768,7 +779,7 @@ async function pollOperationsDashboard() {
 
       /* Перестраиваем разбивку БД (стэковый бар + легенда) если данные пришли. */
       const dbBreakdown = operations.dbBreakdown;
-      if (dbBreakdown && Array.isArray(dbBreakdown.segments)) {
+      if (dbBreakdown && Array.isArray(dbBreakdown.segments) && dbBreakdown.segments.length) {
         const fmtSize = (bytes) => {
           const n = Number(bytes) || 0;
           if (n >= 1024 * 1024 * 1024) return `${(n / (1024*1024*1024)).toLocaleString(loc, { maximumFractionDigits: 2, minimumFractionDigits: 2 })} ${uiT('common.unitGB') || uiT('app.unitGb')}`;
@@ -792,6 +803,9 @@ async function pollOperationsDashboard() {
             return `<span class="db-legend-item"><i class="db-seg-dot db-seg-${escapeHtml(s.key)}"></i><span class="db-legend-label">${escapeHtml(label)}</span><span class="db-legend-size muted">${escapeHtml(size)}</span></span>`;
           }).join('');
         }
+      } else if (dbBreakdown && !dbBreakdown.pending) {
+        const legend = document.querySelector('[data-operations-field="monitorDbLegend"]');
+        if (legend && !legend.querySelector('.db-legend-item')) legend.textContent = uiT('admin.monitor.dbUnavailable');
       }
       /* Тот же градиент severity, что и на сервере: зелёный → жёлтый (0–70%) → красный (70–100%).
          Используется и для полосок (линейная заливка), и для donut-индикатора диска (solid stroke). */

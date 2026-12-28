@@ -2158,7 +2158,7 @@ import { createMaintenanceAndRatingsStore, getSuppressedBookSubquery } from './d
 export { getSuppressedBookSubquery };
 
 const _maintRatingsStore = createMaintenanceAndRatingsStore({
-  db,
+  db, getMeta, setMeta,
   refreshCatalogBookCounts
 });
 

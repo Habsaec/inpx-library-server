@@ -484,12 +484,12 @@ let _dbBreakdownLastAttemptAt = 0;
    повторяем через 5 минут, чтобы дашборд не запускал скан на каждом заходе. */
 const DB_BREAKDOWN_REFRESH_RETRY_MS = 5 * 60_000;
 
-function scheduleDbBreakdownRefresh() {
+function scheduleDbBreakdownRefresh(delay = DB_BREAKDOWN_REFRESH_RETRY_MS) {
   if (_dbBreakdownRetryTimer || _dbBreakdownRefresh || isDbBreakdownFresh()) return;
   _dbBreakdownRetryTimer = setTimeout(() => {
     _dbBreakdownRetryTimer = null;
     requestDbBreakdownRefresh();
-  }, DB_BREAKDOWN_REFRESH_RETRY_MS);
+  }, delay);
   if (typeof _dbBreakdownRetryTimer.unref === 'function') _dbBreakdownRetryTimer.unref();
 }
 
@@ -573,7 +573,8 @@ function getOperationsSnapshot() {
   let dbBreakdown = null;
   try {
     dbBreakdown = getDbBreakdown({ compute: false });
-    if (!isDbBreakdownFresh()) requestDbBreakdownRefresh();
+    // Check for idle after this HTTP request finishes, never during the poll itself.
+    if (!isDbBreakdownFresh()) scheduleDbBreakdownRefresh(_dbBreakdownLastAttemptAt ? DB_BREAKDOWN_REFRESH_RETRY_MS : 750);
   } catch (err) {
     console.warn('[ops snapshot] getDbBreakdown failed:', err.message);
   }

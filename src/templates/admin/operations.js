@@ -62,15 +62,8 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
   const loc = getLocale() === 'en' ? 'en-US' : 'ru-RU';
   /* CPU: % от общей мощности (нормирован на количество ядер). */
   const cpuAllPct = Number(operations.cpuAll ?? operations.cpuPercent);
-  const cpuSinglePct = Number(operations.cpuSingle);
   const fmtPct = (n) => Number.isFinite(n) ? n.toLocaleString(loc, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : t('common.dash');
-  /* Same text as the client poll: «% всей машины · % на ядро» (bar and graph = one core). */
-  const cpuStr = `${fmtPct(cpuAllPct)}% · ${fmtPct(cpuSinglePct)}% ${escapeHtml(t('admin.monitor.cpuSingleSuffix'))}`;
-  /* «Память приложения»: RSS (Resident Set Size) — то, что показывает ОС в htop.
-     Раньше я показывал V8 heap, но это лишь ~5% от реальной памяти процесса —
-     SQLite page cache живёт в нативной C++-памяти и в heap не видна. Админу нужна
-     цифра, совпадающая с тем, что он видит в системных мониторах. Полоска —
-     доля памяти всего хоста: на 4 ГБ NAS 600 МБ даст осязаемые ~15%. */
+  const cpuStr = fmtPct(cpuAllPct) + '%';
   const rssMemMb = Number(operations.memoryMB);
   const systemMemMb = Number(operations.systemMemoryMB);
   const memPct = Number.isFinite(rssMemMb) && Number.isFinite(systemMemMb) && systemMemMb > 0
@@ -237,7 +230,7 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
               <span class="monitor-label">${escapeHtml(t('admin.monitor.cpu'))}</span>
               <span class="monitor-value" data-operations-field="monitorCpu">${cpuStr}</span>
             </div>
-            <div class="monitor-meter"><span data-operations-field="monitorCpuBar" style="width:${Number.isFinite(cpuSinglePct) ? cpuSinglePct : 0}%;background:${monitorBarGradient(Number.isFinite(cpuSinglePct) ? cpuSinglePct : 0)}"></span></div>
+            <div class="monitor-meter"><span data-operations-field="monitorCpuBar" style="width:${Number.isFinite(cpuAllPct) ? cpuAllPct : 0}%;background:${monitorBarGradient(Number.isFinite(cpuAllPct) ? cpuAllPct : 0)}"></span></div>
             <div class="spark-stats" data-operations-field="monitorCpuStats"></div>
             <svg class="monitor-spark monitor-spark--lg" data-operations-field="monitorCpuSpark" aria-hidden="true"></svg>
           </div>
@@ -249,6 +242,24 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
             <div class="monitor-meter"><span data-operations-field="monitorMemBar" style="width:${memPct.toFixed(1)}%;background:${monitorBarGradient(memPct)}"></span></div>
             <div class="spark-stats" data-operations-field="monitorMemStats"></div>
             <svg class="monitor-spark monitor-spark--lg" data-operations-field="monitorMemSpark" aria-hidden="true"></svg>
+            <div data-monitor-breakdown="mem" hidden>
+              <div class="db-stacked-bar" aria-hidden="true">
+                <span class="db-seg db-seg-books"></span>
+                <span class="db-seg db-seg-catalogs"></span>
+              </div>
+              <div class="db-legend">
+                <span class="db-legend-item">
+                  <i class="db-seg-dot db-seg-books"></i>
+                  <span class="db-legend-label">${escapeHtml(t('admin.monitor.memServer'))}</span>
+                  <span class="db-legend-size" data-operations-field="memServer"></span>
+                </span>
+                <span class="db-legend-item">
+                  <i class="db-seg-dot db-seg-catalogs"></i>
+                  <span class="db-legend-label">${escapeHtml(t('admin.monitor.memDb'))}</span>
+                  <span class="db-legend-size" data-operations-field="memDb"></span>
+                </span>
+              </div>
+            </div>
           </div>
           <div class="monitor-item" data-monitor-key="db" title="${escapeHtml(t('admin.monitor.dbHint'))}">
             <div class="monitor-item-top">
@@ -256,7 +267,7 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
               <span class="monitor-value" data-operations-field="monitorDb">${dbStr}</span>
             </div>
             <div class="db-stacked-bar" data-operations-field="monitorDbStack">${dbSegmentsHtml}</div>
-            <div class="db-legend" data-operations-field="monitorDbLegend">${dbLegendHtml}</div>
+            <div class="db-legend" data-operations-field="monitorDbLegend">${dbLegendHtml || escapeHtml(t(dbBreakdown.pending ? 'admin.monitor.dbPending' : 'admin.monitor.dbUnavailable'))}</div>
             <small class="monitor-hint">${escapeHtml(t('admin.monitor.dbHint'))}</small>
           </div>
           <div class="monitor-item monitor-item--disk" data-monitor-key="disk" title="${escapeHtml(t('admin.monitor.diskHint'))}">

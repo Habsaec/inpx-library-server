@@ -202,3 +202,26 @@ test('startup truncate yields to a reader pinning a large WAL', { timeout: 10000
   reader.exec('ROLLBACK');
   assert.equal((await request(worker, 2, 'truncate')).busy, 0);
 });
+
+test('dashboard restores the last breakdown across restarts without scanning or extending its TTL', async () => {
+  const { createMaintenanceAndRatingsStore } = await import('../src/db/maintenance-and-ratings.js');
+  const meta = new Map();
+  const start = () => createMaintenanceAndRatingsStore({
+    getMeta: key => meta.get(key), setMeta: (key, value) => meta.set(key, value)
+  });
+  const first = start();
+  assert.equal(first.getDbBreakdown({ compute: false }).pending, true);
+  const result = first.storeDbBreakdownFromStatRows([{ name: 'books', bytes: 75 }, { name: 'authors', bytes: 25 }]);
+  assert.equal(result.segments.length, 2);
+  const restarted = start();
+  assert.equal(restarted.isDbBreakdownFresh(), true);
+  assert.deepEqual(restarted.getDbBreakdown({ compute: false }), result);
+  const [key, json] = [...meta][0];
+  meta.set(key, JSON.stringify({ ...JSON.parse(json), at: Date.now() - 3_700_000 }));
+  const stale = start();
+  assert.deepEqual(stale.getDbBreakdown({ compute: false }), result);
+  assert.equal(stale.isDbBreakdownFresh(), false);
+  assert.deepEqual(stale.storeDbBreakdownFromStatRows([]), result);
+  meta.set(key, '{');
+  assert.equal(start().getDbBreakdown({ compute: false }).pending, true);
+});

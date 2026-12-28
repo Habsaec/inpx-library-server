@@ -26,22 +26,30 @@ setInterval(adjustPageCacheBudget, 10_000).unref();
 const refreshing = new Map();
 const counters = { hits: 0, misses: 0, resets: 0, evictions: 0, favorites: 0, library: 0, home: 0, reading: 0 };
 
-/**
- * Get or compute a cached value.
- * @param {string} key
- * @param {() => any} compute
- * @param {number} [ttlMs]
- * @returns {any}
- */
+function storePage(key, entry) {
+  // A refresh replaces the existing entry without evicting an unrelated page.
+  pageDataCache.delete(key);
+  if (pageDataCache.size >= pageLimit) {
+    pageDataCache.delete(pageDataCache.keys().next().value);
+    counters.evictions++;
+  }
+  pageDataCache.set(key, entry);
+}
+
+function freshPage(key, cached, ttlMs) {
+  if (!cached || !(Date.now() - cached.createdAt < ttlMs)) return false;
+  counters.hits++;
+  pageDataCache.delete(key);
+  pageDataCache.set(key, cached);
+  return true;
+}
+
 const _asyncInflight = new Map();
 
 /** Like getCachedPageData, for async computations (query worker): one computation per key at a time. */
 export async function getCachedPageDataAsync(key, computeAsync, ttlMs = PAGE_CACHE_TTL_MS) {
   const cached = pageDataCache.get(key);
-  if (cached && Date.now() - cached.createdAt < ttlMs) {
-    counters.hits++;
-    return cached.value;
-  }
+  if (freshPage(key, cached, ttlMs)) return cached.value;
   counters.misses++;
   const scope = currentQueryContext();
   let job = _asyncInflight.get(key);
@@ -51,8 +59,7 @@ export async function getCachedPageDataAsync(key, computeAsync, ttlMs = PAGE_CAC
       .then(() => withQueryContext({ ...scope, signal: job.controller.signal }, computeAsync))
       .then((value) => {
         if (_asyncInflight.get(key) !== job) return value;
-        if (pageDataCache.size >= pageLimit) pageDataCache.delete(pageDataCache.keys().next().value);
-        pageDataCache.set(key, { value, createdAt: Date.now() });
+        storePage(key, { value, createdAt: Date.now() });
         return value;
       })
       .finally(() => {
@@ -84,7 +91,7 @@ export async function getCachedPageDataAsync(key, computeAsync, ttlMs = PAGE_CAC
  */
 export async function getStaleOrScheduleAsync(key, computeAsync, ttlMs = PAGE_CACHE_TTL_MS) {
   const cached = pageDataCache.get(key);
-  if (cached && Date.now() - cached.createdAt < ttlMs) return cached.value;
+  if (freshPage(key, cached, ttlMs)) return cached.value;
   if (cached) {
     void getCachedPageDataAsync(key, computeAsync, 0).catch(() => {});
     return cached.value;
@@ -95,23 +102,10 @@ export async function getStaleOrScheduleAsync(key, computeAsync, ttlMs = PAGE_CA
 export function getCachedPageData(key, compute, ttlMs = PAGE_CACHE_TTL_MS) {
   const now = Date.now();
   const cached = pageDataCache.get(key);
-  if (cached && now - cached.createdAt < ttlMs) {
-    counters.hits++;
-    // True LRU behavior: promote on access.
-    pageDataCache.delete(key);
-    pageDataCache.set(key, cached);
-    return cached.value;
-  }
-  if (cached) {
-    pageDataCache.delete(key);
-  }
-  if (pageDataCache.size >= pageLimit) {
-    const oldest = pageDataCache.keys().next().value;
-    if (oldest !== undefined) pageDataCache.delete(oldest);
-  }
+  if (freshPage(key, cached, ttlMs)) return cached.value;
   counters.misses++;
   const value = compute();
-  pageDataCache.set(key, { value, createdAt: now });
+  storePage(key, { value, createdAt: now });
   return value;
 }
 
@@ -133,13 +127,7 @@ export function getCachedPageData(key, compute, ttlMs = PAGE_CACHE_TTL_MS) {
 export function getStaleOrSchedule(key, compute, ttlMs = PAGE_CACHE_TTL_MS, fallback = null) {
   const now = Date.now();
   const cached = pageDataCache.get(key);
-  if (cached && now - cached.createdAt < ttlMs) {
-    counters.hits++;
-    // Fresh hit
-    pageDataCache.delete(key);
-    pageDataCache.set(key, cached);
-    return cached.value;
-  }
+  if (freshPage(key, cached, ttlMs)) return cached.value;
   if (cached) {
     // Stale hit — return stale data instantly, refresh in background
     scheduleRefresh(key, compute);
@@ -148,12 +136,8 @@ export function getStaleOrSchedule(key, compute, ttlMs = PAGE_CACHE_TTL_MS, fall
   counters.misses++;
   // Cold miss — compute synchronously to avoid empty page
   try {
-    if (pageDataCache.size >= pageLimit) {
-      const oldest = pageDataCache.keys().next().value;
-      if (oldest !== undefined) pageDataCache.delete(oldest);
-    }
     const value = compute();
-    pageDataCache.set(key, { value, createdAt: now });
+    storePage(key, { value, createdAt: now });
     return value;
   } catch (err) {
     console.error(`[cache] sync compute failed for ${key}:`, err?.message || err);
@@ -169,11 +153,7 @@ function scheduleRefresh(key, compute) {
     if (refreshing.get(key) !== token) return;
     try {
       const value = compute();
-      if (pageDataCache.size >= pageLimit) {
-        const oldest = pageDataCache.keys().next().value;
-        if (oldest !== undefined && oldest !== key) pageDataCache.delete(oldest);
-      }
-      pageDataCache.set(key, { value, createdAt: Date.now() });
+      storePage(key, { value, createdAt: Date.now() });
     } catch (error) {
       console.error(`[cache] background refresh failed for ${key}:`, error?.message || error);
     } finally {
