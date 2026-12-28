@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /** One active SQL per lane. Keep waiting work here so it can be cancelled or reprioritized. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { serverBusyError } from './heavy-task-limiter.js';
@@ -64,6 +65,24 @@ const context = new AsyncLocalStorage();
 export const withQueryContext = (options, task) => context.run(options, task);
 export const currentQueryContext = () => context.getStore();
 const MAX_PENDING = 128;
+const slowQueries = new Map();
+
+function recordSlowQuery(job, elapsed) {
+  if (elapsed < 100) return;
+  const id = createHash('sha256').update(job.sql).digest('hex').slice(0, 12);
+  const old = slowQueries.get(id);
+  const sample = old || { id, count: 0, maxMs: 0 };
+  sample.count++;
+  if (elapsed > sample.maxMs) {
+    Object.assign(sample, { maxMs: elapsed, waitMs: job.waitMs, lane: job.requested, mode: job.mode,
+      table: job.sql.match(/\b(?:books_fts|book_authors|book_series|active_books|books|authors|series|book_genres)\b/i)?.[0].toLowerCase() || 'other' });
+  }
+  slowQueries.set(id, sample);
+  if (slowQueries.size > 10) {
+    const smallest = [...slowQueries.values()].sort((a, b) => a.maxMs - b.maxMs)[0];
+    slowQueries.delete(smallest.id);
+  }
+}
 const priorities = { critical: 0, interactive: 1, normal: 2, heavy: 3, background: 4 };
 const stats = { rejected: 0, cancelled: 0, timeouts: 0, merged: 0, fallbacks: 0, failures: 0, completed: 0,
   maxWaitMs: 0, maxSqlMs: 0, totalWaitMs: 0, totalSqlMs: 0 };
@@ -72,6 +91,7 @@ const lanes = new Map();
 export function getQueryPoolStats() {
   return {
     ...resolveQueryPoolConfig(), ...stats,
+    slowQueries: [...slowQueries.values()].map(item => ({ ...item })).sort((a, b) => b.maxMs - a.maxMs),
     activeLanes: [...workers.keys()],
     pendingCount: [...lanes.values()].reduce((n, lane) => n + lane.queue.length + Number(!!lane.active), 0),
     dispatchedByLane: { ...dispatchedByLane }
@@ -88,6 +108,7 @@ function finish(lane, job, error, result, elapsed = 0) {
   }
   if (error) job.reject(error);
   else {
+    recordSlowQuery(job, elapsed);
     stats.completed++;
     stats.totalSqlMs += elapsed;
     stats.maxSqlMs = Math.max(stats.maxSqlMs, elapsed);
@@ -129,6 +150,7 @@ function dispatch(lane) {
   const job = lane.queue.reduce((best, item) => score(item) < score(best) ? item : best);
   lane.queue.splice(lane.queue.indexOf(job), 1);
   lane.active = job;
+  job.waitMs = now - job.start;
   job.signal?.removeEventListener('abort', job.cancel);
   stats.maxWaitMs = Math.max(stats.maxWaitMs, now - job.start);
   stats.totalWaitMs += now - job.start;
@@ -176,7 +198,9 @@ function enqueueQuery(sql, params, {
       return shared.promise.then(value => structuredClone(value));
     }
   }
-  if (state.queue.length >= MAX_PENDING) {
+  // Leave queue slots for foreground work even when lanes share a thread.
+  const reserve = rank >= priorities.background ? 32 : rank >= priorities.heavy ? 16 : 0;
+  if (state.queue.length >= MAX_PENDING - reserve) {
     stats.rejected++;
     return Promise.reject(serverBusyError('query queue is full'));
   }

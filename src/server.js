@@ -130,6 +130,7 @@ import {
   getStats,
   setConfiguredInpxFile,
   startBackgroundIndexing,
+  resumeInterruptedIndex,
   markLibraryDedupProjectionStale,
   clearWarmSearchBooksPages,
   onIndexComplete
@@ -945,6 +946,17 @@ registerOpdsRoutes(app, { baseUrl });
 registerOpdsV2Routes(app, { baseUrl });
 registerKosyncRoutes(app);
 
+// Avoid writing another system event to the same full disk.
+app.use((error, req, res, next) => {
+  if (error?.code !== 'SQLITE_FULL' && error?.code !== 'ENOSPC') return next(error);
+  if (res.headersSent) return next(error);
+  const message = t('errors.diskFull');
+  if (req.path.startsWith('/api/')) {
+    return res.status(507).json({ ok: false, code: ApiErrorCode.INTERNAL, error: message });
+  }
+  return res.status(507).type('text/plain').send(message);
+});
+
 /* Download / 7z queues full: an expected overload, not a server fault — 503 + Retry-After. */
 let _busyLoggedAt = 0;
 app.use((error, req, res, next) => {
@@ -1135,6 +1147,8 @@ async function bootstrap() {
 
     if (process.argv.includes('--reindex')) {
       startBackgroundIndexing(true, false);
+    } else {
+      void resumeInterruptedIndex().catch(error => console.warn('[index] recovery:', error.message));
     }
 
     {

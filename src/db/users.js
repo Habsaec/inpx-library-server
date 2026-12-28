@@ -666,7 +666,7 @@ export function createUsersStore({
       db.prepare(`DELETE FROM meta WHERE key = ?`).run(`following_seen:${normalizedUsername}`);
       db.prepare(`DELETE FROM meta WHERE key = ?`).run(`telegram_digest_sent:${normalizedUsername}`);
       return db.prepare(`DELETE FROM users WHERE username = ?`).run(normalizedUsername).changes;
-    })();
+    }).immediate();
     if (changes > 0) notifyUserMutation(normalizedUsername);
     return changes;
   }

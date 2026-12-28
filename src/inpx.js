@@ -1,3 +1,5 @@
+import { workerMemoryMB } from './services/cache-registry.js';
+import { hasActiveRequests } from './services/perf-metrics.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeCachedAnnotation } from './html-sanitize.js';
@@ -49,8 +51,9 @@ import {
   isFtsRebuildActive,
   catalogNameTokensReady,
   catalogLangCountsReady,
-  CATALOG_LANG_KIND,
+  CATALOG_LANG_KIND
 } from './db.js';
+import { saveIndexDates, clearIndexDates } from './db/index-dates.js';
 import { languageFilterClause, resolveContentLangFilter } from './user-content-langs.js';
 import {
   resolvePendingFavorites,
@@ -804,13 +807,52 @@ export function getIndexStatus() {
   return out;
 }
 
-export function startBackgroundIndexing(force = false, incremental = true) {
+function indexDescriptor(sourceId, incremental) {
+  const sources = getEnabledSources().filter(src => sourceId === null || src.id === Number(sourceId))
+    .map(({ id, type, path, createdAt }) => ({ id, type, path, createdAt }));
+  return sources.length ? { sourceId, incremental, sources } : null;
+}
+
+// Retry the original scan once. Never infer intent from a stale heartbeat alone.
+export async function resumeInterruptedIndex(expected, retries = 120) {
+  try {
+    expected ??= getMeta('index_resume');
+    if (!expected || indexState.active) return false;
+    const { sourceId, incremental, sources, force, nonce } = JSON.parse(expected);
+    if (!nonce || typeof force !== 'boolean' || typeof incremental !== 'boolean'
+        || (sourceId !== null && !Number.isSafeInteger(sourceId))) return false;
+    const matches = () => getMeta('index_resume') === expected
+      && getMeta('index_cancel_requested') !== '1' && getMeta('index_pause_requested') !== '1'
+      && JSON.stringify(indexDescriptor(sourceId, incremental)?.sources) === JSON.stringify(sources);
+    if (!sources?.length || !matches()) return false;
+    for (const source of sources) {
+      const stat = await fs.promises.stat(source.path);
+      if (stat.isDirectory()) {
+        const dir = await fs.promises.opendir(source.path);
+        try { if (!await dir.read()) return false; } finally { await dir.close(); }
+      } else if (!stat.isFile() || !stat.size) return false;
+    }
+    if (indexState.active || !matches()) return false;
+    if (!isClusterIndexActive() && !isFtsRebuildActive() && (sourceId === null
+      ? startBackgroundIndexing(force, incremental, expected)
+      : startSourceIndexing(sourceId, force, expected))) return true;
+  } catch (error) {
+    if (!String(error.code).startsWith('SQLITE_BUSY')) {
+      console.warn('[index] automatic recovery skipped:', error.message);
+      return false;
+    }
+  }
+  if (retries > 0) setTimeout(() => void resumeInterruptedIndex(expected, retries - 1), 5000).unref();
+  return false;
+}
+
+export function startBackgroundIndexing(force = false, incremental = true, resume = '') {
   if (indexState.active) {
     console.warn('[index] reindex skipped: already running (wait for completion or restart server)');
     logSystemEvent('warn', 'index', 'global reindex skipped: already running', {});
     return false;
   }
-  if (!tryClaimClusterIndexLock(force)) {
+  if (!tryClaimClusterIndexLock(force, indexDescriptor(null, incremental), resume)) {
     console.warn('[index] reindex skipped: another cluster worker is indexing');
     logSystemEvent('warn', 'index', 'reindex skipped: another cluster worker is indexing', {});
     return false;
@@ -879,13 +921,13 @@ export function startBackgroundIndexing(force = false, incremental = true) {
   return true;
 }
 
-export function startSourceIndexing(sourceId, force = false) {
+export function startSourceIndexing(sourceId, force = false, resume = '') {
   if (indexState.active) {
     console.warn('[index] source reindex skipped: global indexer already running');
     logSystemEvent('warn', 'index', 'source reindex skipped: global indexer already running', { sourceId });
     return false;
   }
-  if (!tryClaimClusterIndexLock(force)) {
+  if (!tryClaimClusterIndexLock(force, indexDescriptor(Number(sourceId), true), resume)) {
     console.warn('[index] source reindex skipped: another cluster worker is indexing');
     logSystemEvent('warn', 'index', 'source reindex skipped: another cluster worker is indexing', { sourceId });
     return false;
@@ -1309,14 +1351,15 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
   db.exec('CREATE TEMP TABLE IF NOT EXISTS _prev_created_at (id TEXT PRIMARY KEY, created_at TEXT); DELETE FROM _prev_created_at;');
   // A full pass removes old rows with foreign keys off: snapshot their ids before the DELETE so
   // derived cover tones, memory thumbnails and disk thumbnails do not survive a re-read cover.
+  const durableDates = !incremental && sourceId != null && sourceId !== '';
   const previousFullBookIds = !incremental
-    ? (sourceId != null && sourceId !== ''
-        ? db.prepare('SELECT id FROM books WHERE source_id = ?').all(sourceId)
-        : db.prepare('SELECT id FROM books').all()).map((row) => row.id)
+    ? Array.from(durableDates
+        ? db.prepare('SELECT id FROM books WHERE source_id = ?').iterate(sourceId)
+        : db.prepare('SELECT id FROM books').iterate(), (row) => row.id)
     : [];
   if (!incremental) {
     if (sourceId != null && sourceId !== '') {
-      db.prepare('INSERT OR REPLACE INTO _prev_created_at (id, created_at) SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').run(sourceId);
+      saveIndexDates(sourceId);
     } else {
       db.prepare('INSERT OR REPLACE INTO _prev_created_at (id, created_at) SELECT id, created_at FROM books WHERE created_at IS NOT NULL').run();
     }
@@ -1439,7 +1482,9 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       @seriesSort, @seriesIndex, @titleSearch, @authorsSearch, @seriesSearch,
       @genresSearch, @keywordsSearch, @fileName, @archiveName, @size, @libId, @deleted,
       @ext, @date, @lang, @keywords, @libRate, @sourceId,
-      COALESCE((SELECT created_at FROM _prev_created_at WHERE id = @id), CURRENT_TIMESTAMP)
+      COALESCE((SELECT created_at FROM ${durableDates
+        ? 'index_previous_dates WHERE source_id = @sourceId AND'
+        : '_prev_created_at WHERE'} id = @id), CURRENT_TIMESTAMP)
     )
     ON CONFLICT(id) DO UPDATE SET
       title = excluded.title,
@@ -1565,10 +1610,10 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     }
   }
 
-  function inpxImportChunkTarget() {
-    return 500;
-  }
-  const importChunkSize = inpxImportChunkTarget();
+  const lowMemory = workerMemoryMB <= 1024;
+  const importChunkSize = lowMemory ? 160 : 500;
+  let chunkTarget = importChunkSize;
+  const maxCachedNames = lowMemory ? 16000 : 100000;
   const DIARY_CHUNK_LOG_EVERY = 20;
   const authorIdCache = new Map();
   const seriesIdCache = new Map();
@@ -1580,6 +1625,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     const key = name.toLowerCase();
     insertAuthor.run(key, authorDisplayName(name), createSortKey(authorSortKey(name)), authorSearchName(name));
     id = selectAuthor.get(key)?.id || null;
+    if (authorIdCache.size >= maxCachedNames) authorIdCache.clear();
     authorIdCache.set(name, id);
     return id;
   }
@@ -1590,6 +1636,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     const key = seriesCatalogKey(name);
     insertSeries.run(key, seriesDisplayName(name), seriesSortName(name), seriesSearchName(name));
     id = selectSeries.get(key)?.id || null;
+    if (seriesIdCache.size >= maxCachedNames) seriesIdCache.clear();
     seriesIdCache.set(name, id);
     return id;
   }
@@ -1600,6 +1647,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     const key = name.toLowerCase();
     insertGenre.run(key, genreDisplayName(name), genreSortName(name), genreSearchName(name));
     id = selectGenre.get(key)?.id || null;
+    if (genreIdCache.size >= maxCachedNames) genreIdCache.clear();
     genreIdCache.set(name, id);
     return id;
   }
@@ -1808,7 +1856,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       }
       const t0 = Date.now();
       try {
-        processChunk(batch, archiveName, archiveDiagnostics);
+        processChunk.immediate(batch, archiveName, archiveDiagnostics);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         appendIndexDiaryLine(`INPX ОШИБКА чанк ${nextChunk} ${archiveName}: ${msg}`);
@@ -1851,7 +1899,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
         continue;
       }
       batch.push(line);
-      if (batch.length >= importChunkSize) {
+      if (batch.length >= chunkTarget) {
         flush();
         if (chunkSeq % UI_LINE_PROGRESS_EVERY === 0) {
           indexState.currentArchive = `${archiveName} … импорт ~${lineCount} строк (чанк ${chunkSeq}, архив ${ei + 1}/${entriesToProcess.length})`;
@@ -1861,6 +1909,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
         }
         await yieldEventLoop();
         await checkIndexControlPoint();
+        chunkTarget = hasActiveRequests() ? 64 : importChunkSize;
       }
     }
     flush();
@@ -1959,6 +2008,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
 
   // A favorite restored by name before indexing can be attached once its catalog row exists.
   resolvePendingFavorites();
+  if (durableDates) clearIndexDates(sourceId);
   completedSuccessfully = true;
   return {
     imported: indexState.importedBooks,

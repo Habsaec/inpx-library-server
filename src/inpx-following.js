@@ -1,4 +1,5 @@
 import { db, getMeta, setMeta, getReadBookIdSet } from './db.js';
+import { workerMemoryMB } from './services/cache-registry.js';
 import { queryAsync } from './services/query-pool.js';
 import { languageFilterClause } from './user-content-langs.js';
 import { buildCatalogExtraFilters } from './inpx-filters.js';
@@ -35,6 +36,7 @@ const FOLLOWING_BADGE_TTL_MS = 600_000;
    the total, the sidebar badge and the home shelf: they used to run 3 – 4 such scans per request. */
 const FOLLOWING_LIST_TTL_MS = 600_000;
 const FOLLOWING_LIST_CACHE_LIMIT = 5000;
+const windowLimit = workerMemoryMB <= 2048 ? 12000 : 40000;
 
 function followingSeenKey(username) {
   return `following_seen:${username}`;
@@ -76,15 +78,17 @@ export function createInpxFollowingStore({
     return { cutoff, cutoffStamp: `${cutoff} 00:00:00`, maxDate: bounds.maxDate, maxStamp };
   }
 
-  /** True when the favorites cover fewer books than a quarter of the recent window (decided from catalog counters). */
+  /** Prefer favorite links for matches estimated below a quarter of the recent window. */
   function followingFavoritesDriven(username, cutoffStamp) {
     try {
       const fav = db.prepare(`
         SELECT (SELECT COALESCE(SUM(a.book_count), 0) FROM favorite_authors fa JOIN authors a ON a.id = fa.author_id WHERE fa.username = ?)
              + (SELECT COALESCE(SUM(s.book_count), 0) FROM favorite_series fs JOIN series_catalog s ON s.id = fs.series_id WHERE fs.username = ?) AS volume
       `).get(username, username).volume;
-      const windowBooks = db.prepare(`SELECT COUNT(*) AS c FROM books WHERE deleted = 0 AND SUBSTR(created_at, 1, 19) >= ?`).get(cutoffStamp).c;
-      return Number(fav) * 4 < Number(windowBooks);
+      if (!fav) return true;
+      // Only need to know whether there is a row beyond this threshold.
+      return !!db.prepare(`SELECT 1 FROM books WHERE deleted = 0 AND SUBSTR(created_at, 1, 19) >= ? LIMIT 1 OFFSET ?`)
+        .get(cutoffStamp, 4 * fav);
     } catch {
       return true;
     }
@@ -166,20 +170,37 @@ export function createInpxFollowingStore({
         const generation = _followingWindowGeneration;
         const q = followingWindowSql();
         const params = [window.cutoffStamp];
-        const job = Promise.all([
-          queryAsync(q.books, params, { lane: 'heavy' }),
-          queryAsync(q.authors, params, { lane: 'heavy' }),
-          queryAsync(q.series, params, { lane: 'heavy' })
-        ])
-          .then(([b, a, s2]) => {
-            if (generation === _followingWindowGeneration) buildFollowingWindow(window.cutoffStamp, b, a, s2);
-          })
+        const job = (async () => {
+          // A first import can put the entire catalog in the 90-day window.
+          // Bound every worker result, including many-to-many links, before cloning.
+          const options = { lane: 'heavy', priority: 'background' };
+          const cutoff = window.cutoffStamp;
+          const oversized = () => {
+            if (generation === _followingWindowGeneration) {
+              _followingWindowMemo = { cutoff, books: null, at: Date.now() };
+              _followingListMemo.clear();
+            }
+          };
+          const overflow = await queryAsync(
+            'SELECT 1 FROM books WHERE SUBSTR(created_at, 1, 19) >= ? LIMIT 1 OFFSET ?',
+            [cutoff, windowLimit], { ...options, mode: 'get' });
+          if (overflow) return oversized();
+          const rows = [];
+          for (const sql of [q.books, q.authors, q.series]) {
+            if (generation !== _followingWindowGeneration) return;
+            const limit = sql === q.books ? windowLimit : windowLimit * 4;
+            const part = await queryAsync(sql + ' LIMIT ?', [...params, limit + 1], options);
+            if (part.length > limit) return oversized();
+            rows.push(part);
+          }
+          if (generation === _followingWindowGeneration) buildFollowingWindow(cutoff, ...rows);
+        })()
           .catch(() => {})
           .finally(() => { if (_followingWindowRefresh === job) _followingWindowRefresh = null; });
         _followingWindowRefresh = job;
       }
       await _followingWindowRefresh;
-    } catch { /* the sync build below still works */ }
+    } catch { /* exact SQL remains available */ }
   }
 
   function followingWindowBooks(cutoffStamp) {
@@ -189,15 +210,12 @@ export function createInpxFollowingStore({
       if (Date.now() - hit.at >= FOLLOWING_LIST_TTL_MS) void warmFollowingWindow();
       return hit.books;
     }
-    const q = followingWindowSql();
-    return buildFollowingWindow(
-      cutoffStamp, db.prepare(q.books).all(cutoffStamp), db.prepare(q.authors).all(cutoffStamp), db.prepare(q.series).all(cutoffStamp)
-    );
+    return null;
   }
 
   /** True when the shared in-memory window matches the current catalog cutoff and can serve a request. */
   function hasWarmFollowingWindow(window) {
-    return Boolean(window && _followingWindowMemo && _followingWindowMemo.cutoff === window.cutoffStamp);
+    return Boolean(window && _followingWindowMemo?.books && _followingWindowMemo.cutoff === window.cutoffStamp);
   }
 
   function followingRows(username, langs) {
@@ -214,7 +232,9 @@ export function createInpxFollowingStore({
       const favAuthors = new Set(db.prepare('SELECT author_id AS id FROM favorite_authors WHERE username = ?').all(username).map((r) => r.id));
       const favSeries = new Set(db.prepare('SELECT series_id AS id FROM favorite_series WHERE username = ?').all(username).map((r) => r.id));
       if (favAuthors.size || favSeries.size) {
-        for (const book of followingWindowBooks(window.cutoffStamp)) {
+        const books = followingWindowBooks(window.cutoffStamp);
+        if (!books) return null;
+        for (const book of books) {
           if (book.authors.some((id) => favAuthors.has(id)) || book.series.some((id) => favSeries.has(id))) {
             // The limit bounds memo memory only. Use exact SQL for larger lists.
             if (matched.length === FOLLOWING_LIST_CACHE_LIMIT) {

@@ -2049,7 +2049,7 @@ function invalidateBrowseTotalMemoForUser(username) {
       db.prepare('SELECT total_changes() AS n').get().n].join('/');
   }
 
-  async function readBrowsePage(options, sequential) {
+  async function readBrowsePage(options, sequential, reversed = false) {
     const query = browsePageQuery(options);
     const memo = takeBrowsePageMemo(query.key);
     if (memo) return memo;
@@ -2059,7 +2059,9 @@ function invalidateBrowseTotalMemoForUser(username) {
 
     // Only the server-generated ORDER BY reaches here. Split at direction markers,
     // never at commas within COALESCE. Include the id tie-breaker in the cursor.
-    const terms = listOrderBy.split(/(?<= ASC| DESC), /).map(term => {
+    // A tail jump scans backwards, but the next page still moves forwards.
+    const seekOrder = reversed ? reverseOrderSql(listOrderBy) : listOrderBy;
+    const terms = seekOrder.split(/(?<= ASC| DESC), /).map(term => {
       const match = term.match(/^(.+) (ASC|DESC)$/);
       return match && { column: match[1], desc: match[2] === 'DESC' };
     });
@@ -2085,14 +2087,15 @@ function invalidateBrowseTotalMemoForUser(username) {
         params.push(anchor.values[i]);
         return '(' + cmp + ' OR (' + column + ' = ? AND ' + after(i + 1) + '))';
       }
-      cursor = { offset: 0, pageWhere: pageWhere + (pageWhere ? ' AND ' : ' WHERE ') + range + ' AND ' + after(0), pageParams: params };
+      cursor = { listOrderBy: seekOrder, offset: 0, pageWhere: pageWhere + (pageWhere ? ' AND ' : ' WHERE ') + range + ' AND ' + after(0), pageParams: params };
     }
     const rows = await run(browsePageQuery({ ...options, ...cursor, selectKeys }));
     if (version !== browseVersion() && seek) return run(query);
-    const values = terms.map((_, i) => rows.at(-1)?.['seek' + i]);
+    if (reversed && seek) rows.reverse();
+    const values = terms.map((_, i) => rows.at(reversed ? 0 : -1)?.['seek' + i]);
     if (rows.length === pageSize && values.every(value => value != null)) {
       if (pageAnchors.size >= 64) pageAnchors.delete(pageAnchors.keys().next().value);
-      pageAnchors.set(JSON.stringify([query.sql, pageParams, pageSize, offset + pageSize]), { version, values });
+      pageAnchors.set(JSON.stringify([query.sql, pageParams, pageSize, reversed ? offset - pageSize : offset + pageSize]), { version, values });
     }
     for (const row of rows) for (let i = 0; i < terms.length; i++) delete row['seek' + i];
     return rows;
@@ -2100,10 +2103,13 @@ function invalidateBrowseTotalMemoForUser(username) {
 
   /** SQL + params of one plain browse page; `key` names the result in `_browsePageMemo`. */
   function browsePageQuery({ pageFrom, pageWhere, pageParams, listOrderBy, lang, langs, pageSize, offset, selectKeys = '' }) {
+    // Avoid a source lookup per skipped row on deep catalog jumps.
+    const sourceJoin = pageFrom === BROWSE_FROM_PROJECTION && !/\bs\./i.test(pageWhere + ' ' + listOrderBy + ' ' + selectKeys)
+      ? '' : 'LEFT JOIN sources s ON s.id = b.source_id';
     const sql = `
         SELECT ${selectKeys} b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
         FROM ${pageFrom}
-        LEFT JOIN sources s ON s.id = b.source_id
+        ${sourceJoin}
         ${langFilterIsBroad(lang, langs) ? pageWhere.replace(/\bb\.lang\b/g, '+b.lang') : pageWhere}
         ORDER BY ${listOrderBy}
         LIMIT ? OFFSET ?
@@ -2539,7 +2545,7 @@ function invalidateBrowseTotalMemoForUser(username) {
           offset: flip.offset,
           pageWhere: groupEditions ? `${pageWhere} ${pageWhere ? 'AND' : 'WHERE'} ${editionLeader(projectionFresh, whereSql)}` : pageWhere,
           pageParams: groupEditions ? [...pageParams, ...gfParams] : pageParams
-        }, !flip.reversed && !hideReadUser && !boundedOnlyIds);
+        }, !hideReadUser && !boundedOnlyIds, flip.reversed);
         items = (flip.reversed ? rawRows.slice().reverse() : rawRows).map(mapBookListRow);
         attachSeriesListsToBooks(items);
       }

@@ -3,12 +3,26 @@ import { currentQueryContext, withQueryContext } from './query-pool.js';
  * In-memory page data cache with TTL and LRU-like eviction.
  */
 import { PAGE_CACHE_MAX, PAGE_CACHE_TTL_MS } from '../constants.js';
-import { cacheRegistry } from './cache-registry.js';
+import { cacheRegistry, workerMemoryMB } from './cache-registry.js';
 import { invalidateRecommendationsCache } from './recommendations.js';
 import { invalidateFollowingBadge, invalidateBrowseTotalMemoForUser } from '../inpx.js';
 import { invalidateRecentTotalsForUser } from '../inpx-library-views.js';
 
 const pageDataCache = new Map();
+let pageLimit = PAGE_CACHE_MAX;
+
+export function adjustPageCacheBudget(rss = process.memoryUsage.rss(), available = process.availableMemory?.() ?? Infinity) {
+  const ratio = rss / (workerMemoryMB * 1024 * 1024);
+  const free = available / (workerMemoryMB * 1024 * 1024);
+  if (ratio >= 0.75 || free <= 0.1) pageLimit = Math.min(PAGE_CACHE_MAX, Math.max(1, Math.floor(PAGE_CACHE_MAX / 4)));
+  else if (ratio <= 0.6 && free >= 0.2) pageLimit = PAGE_CACHE_MAX;
+  while (pageDataCache.size > pageLimit) {
+    pageDataCache.delete(pageDataCache.keys().next().value);
+    counters.evictions++;
+  }
+  return pageLimit;
+}
+setInterval(adjustPageCacheBudget, 10_000).unref();
 const refreshing = new Map();
 const counters = { hits: 0, misses: 0, resets: 0, evictions: 0, favorites: 0, library: 0, home: 0, reading: 0 };
 
@@ -37,7 +51,7 @@ export async function getCachedPageDataAsync(key, computeAsync, ttlMs = PAGE_CAC
       .then(() => withQueryContext({ ...scope, signal: job.controller.signal }, computeAsync))
       .then((value) => {
         if (_asyncInflight.get(key) !== job) return value;
-        if (pageDataCache.size >= PAGE_CACHE_MAX) pageDataCache.delete(pageDataCache.keys().next().value);
+        if (pageDataCache.size >= pageLimit) pageDataCache.delete(pageDataCache.keys().next().value);
         pageDataCache.set(key, { value, createdAt: Date.now() });
         return value;
       })
@@ -91,7 +105,7 @@ export function getCachedPageData(key, compute, ttlMs = PAGE_CACHE_TTL_MS) {
   if (cached) {
     pageDataCache.delete(key);
   }
-  if (pageDataCache.size >= PAGE_CACHE_MAX) {
+  if (pageDataCache.size >= pageLimit) {
     const oldest = pageDataCache.keys().next().value;
     if (oldest !== undefined) pageDataCache.delete(oldest);
   }
@@ -134,7 +148,7 @@ export function getStaleOrSchedule(key, compute, ttlMs = PAGE_CACHE_TTL_MS, fall
   counters.misses++;
   // Cold miss — compute synchronously to avoid empty page
   try {
-    if (pageDataCache.size >= PAGE_CACHE_MAX) {
+    if (pageDataCache.size >= pageLimit) {
       const oldest = pageDataCache.keys().next().value;
       if (oldest !== undefined) pageDataCache.delete(oldest);
     }
@@ -155,7 +169,7 @@ function scheduleRefresh(key, compute) {
     if (refreshing.get(key) !== token) return;
     try {
       const value = compute();
-      if (pageDataCache.size >= PAGE_CACHE_MAX) {
+      if (pageDataCache.size >= pageLimit) {
         const oldest = pageDataCache.keys().next().value;
         if (oldest !== undefined && oldest !== key) pageDataCache.delete(oldest);
       }
@@ -256,5 +270,5 @@ cacheRegistry.register('pageDataCache', {
   tags: ['catalog', 'covers', 'settings', 'user'],
   clear: clearPageDataCache,
   invalidateUser: invalidateUserPageCaches,
-  stats: () => ({ ...counters, entries: pageDataCache.size, maxEntries: PAGE_CACHE_MAX })
+  stats: () => ({ ...counters, entries: pageDataCache.size, maxEntries: pageLimit })
 });

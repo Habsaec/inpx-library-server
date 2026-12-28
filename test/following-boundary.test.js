@@ -22,7 +22,7 @@ function add(id, lang) {
 }
 
 beforeEach(() => {
-  db.exec('DELETE FROM book_authors WHERE author_id=1; DELETE FROM books WHERE source_id=1');
+  db.exec('DELETE FROM read_books; DELETE FROM book_authors WHERE author_id=1; DELETE FROM books WHERE source_id=1');
   setMeta('following_seen:admin', '');
   markLibraryDedupProjectionStale();
 });
@@ -68,4 +68,15 @@ test('warm following lists retain matches beyond 5000 before language and read f
   markLibraryDedupProjectionStale();
   await warmFollowingWindow();
   assert.deepEqual(getFollowingNewBooks('admin', options).items.map(book => book.id), ['0']);
+});
+
+test('oversized following windows fall back to exact matches beyond the cache limit', async () => {
+  add('a', 'ru');
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 40001)
+    INSERT INTO books(id,source_id,title,authors,lang,ext,created_at,deleted)
+    SELECT 'z'||i,1,'Other '||i,'Other','ru','fb2','2026-12-20 10:00:00',0 FROM n`);
+  markLibraryDedupProjectionStale();
+  await warmFollowingWindow();
+  assert.equal(getFollowingNewCount('admin'), 1);
+  assert.deepEqual(getFollowingNewBooks('admin').items.map(book => book.id), ['a']);
 });

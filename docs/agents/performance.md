@@ -139,3 +139,9 @@ A synchronous postMessage failure must release the query worker slot and reject 
 - Regression checks live in test/server-scheduling.test.js. Run `node scripts/bench-catalog-latency.mjs 700000` for three passes over 20 title pages and a 300 ms writer conflict in an isolated synthetic database. For performance comparisons use the same catalog, sequential pages and cache state. Record wall time and event-loop delay separately.
 
 The admin snapshot includes the last five minutes of process-local measurements and server time. No samples are persisted. HTTP startup defers path probes and runs both series normalization passes in a child process. See [Docker measurements](../server-load-check.md) for limitations and remaining stalls.
+
+## Memory pressure and SQL diagnostics
+
+Every ten seconds the page cache drops its oldest entries down to a quarter of its configured ceiling when RSS reaches 75% of the per-worker budget or available memory is at most 10% of that budget. Recovery requires RSS at most 60% and available memory at least 20%. This controls entry count and cannot force V8 or SQLite to return memory to the OS.
+
+Of 128 pending reads per lane, background work may fill 96 and heavy work 112. Other priorities may use the remaining slots. An active SQL statement runs to completion unless timed out. Admin /health/perf exposes queries.slowQueries with the ten largest successful worker SQL durations from 100 ms upwards, counts while retained, queue wait for the slowest sample, requested lane, table hint and a truncated SHA-256 of statement text. No SQL or bindings are included. Synchronous main-thread statements are outside this sample.

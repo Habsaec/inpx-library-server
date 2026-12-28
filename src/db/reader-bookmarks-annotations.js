@@ -145,18 +145,18 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
       WHERE id = ? AND username = ? AND (? IS NULL OR book_id = ?)
       RETURNING book_id
     `);
-    const row = _stmtDelReaderBm.get(id, username, bookId, bookId);
+    const [row] = _stmtDelReaderBm.all(id, username, bookId, bookId);
     if (!row) return false;
     if (row.book_id) touchReaderBookRevision(username, row.book_id, 'bookmarks_rev');
     return true;
   }
 
   function updateReaderBookmarkTitle(id, username, title, bookId = null) {
-    const row = db.prepare(`
+    const [row] = db.prepare(`
       UPDATE reader_bookmarks SET title = ?
       WHERE id = ? AND username = ? AND (? IS NULL OR book_id = ?)
       RETURNING book_id
-    `).get(String(title || ''), id, username, bookId, bookId);
+    `).all(String(title || ''), id, username, bookId, bookId);
     if (!row) return false;
     touchReaderBookRevision(username, row.book_id, 'bookmarks_rev');
     return true;
@@ -317,7 +317,7 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
       WHERE id = ? AND username = ? AND (? IS NULL OR book_id = ?)
       RETURNING book_id
     `);
-    const row = _stmtUpdateReaderAnnotation.get(
+    const [row] = _stmtUpdateReaderAnnotation.all(
       note === undefined ? null : String(note), color === undefined ? null : String(color),
       id, username, bookId, bookId
     );
@@ -332,7 +332,7 @@ export function createReaderBookmarksAnnotationsStore({ db, touchReaderBookRevis
       WHERE id = ? AND username = ? AND (? IS NULL OR book_id = ?)
       RETURNING book_id
     `);
-    const row = _stmtDelReaderAnnotation.get(id, username, bookId, bookId);
+    const [row] = _stmtDelReaderAnnotation.all(id, username, bookId, bookId);
     if (!row) return false;
     if (row.book_id) touchReaderBookRevision(username, row.book_id, 'annotations_rev');
     return true;

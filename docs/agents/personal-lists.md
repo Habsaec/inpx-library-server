@@ -98,3 +98,5 @@ A SQLite write lock when saving a reading goal or creating or editing a shelf pr
 Web /library/read and Android MyBooksTab group finished books by series by default. Modes are series, author, date (month from /api/library/read items[].readAt) and all (flat). ProfileYearReview and web year/all-time reviews show collapsed series with counts and individually linked volumes using /api/reading-stats/year covers[].series and seriesNo. The preview includes up to 60 books. Missing series go in a separate group.
 
 Keep author subgroups compatible with Node 20 using a Map keyed by trimmed, lowercased series names. The library route smoke test exercises this without Map.groupBy.
+
+The 90-day following window preflights its size before copying worker results. Cache at most 12,000 books on workers up to 2 GiB and 40,000 otherwise, with each link set capped at four times that limit. Oversized or cold windows use exact SQL for badges and pages. Cache limits never truncate matches.

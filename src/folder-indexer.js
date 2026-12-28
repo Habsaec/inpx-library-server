@@ -1,3 +1,5 @@
+import { hasActiveRequests } from './services/perf-metrics.js';
+import { workerMemoryMB } from './services/cache-registry.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeFolderBookId as makeBookId } from './folder-book-id.js';
@@ -35,6 +37,7 @@ import {
   getSourceById,
   getSuppressedBookIds
 } from './db.js';
+import { saveIndexDates, clearIndexDates } from './db/index-dates.js';
 import {
   enrichBookRow, normalizeText,
   bumpIndexNewBooks,
@@ -1087,9 +1090,13 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   // всех индексов по всей БД — минуты эксклюзивной работы ради нескольких десятков книг.
   // A full pass removes every old book with foreign keys off: snapshot their ids to drop the
   // derived cover thumbnails / tones that would otherwise survive the delete (FK cascade is off).
-  const previousFullBookIds = !incremental
-    ? db.prepare('SELECT id FROM books WHERE source_id = ?').all(source.id).map((r) => r.id)
-    : [];
+  const previousIds = [];
+  if (!incremental) {
+    saveIndexDates(source.id);
+    for (const { id } of db.prepare('SELECT id FROM books WHERE source_id = ?').iterate(source.id)) {
+      previousIds.push(id);
+    }
+  }
   const libraryRows = db.prepare('SELECT MAX(rowid) AS n FROM books').get()?.n || 0;
   // A full folder replacement still deletes and reinserts every source row.
   // Count both sides before deciding whether to rebuild indexes for ALL sources.
@@ -1098,7 +1105,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     toProcess: workUnits,
     total: Math.max(allFiles.length, libraryRows),
     replacedRows: !incremental && libraryRows && getBooksFtsStatus().status === 'ok'
-      ? previousFullBookIds.length : undefined
+      ? previousIds.length : undefined
   });
   console.log(
     `[folder-index] import plan source_id=${source.id}: process=${filesToProcess.length}/${allFiles.length} ftsBulk=${ftsBulkMode}`
@@ -1120,20 +1127,16 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     dropBulkImportIndexes();
     ftsBulkEntered = true;
   }
-  const existingCreatedAt = !incremental
-    ? new Map(db.prepare('SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').all(source.id).map((r) => [r.id, r.created_at]))
-    : null;
-  const previousFullBookIdSet = new Set(previousFullBookIds);
   if (!incremental) {
     // Полный проход тоже теряет старые id при переименовании/переносе: сначала запоминаем
     // source-scoped «переездные» отпечатки только для пропавших/переименованных путей; книги,
     // оставшиеся на месте (тот же id), не должны становиться кандидатами на «переезд».
     const currentBookIds = new Set(Object.keys(currentFiles).map((key) => makeBookId(source.id, key)));
     db.transaction(() => {
-      for (const bookId of previousFullBookIds) {
+      for (const bookId of previousIds) {
         if (!currentBookIds.has(bookId)) stashMovedFolderBookRef(bookId, source.id);
       }
-    })();
+    }).immediate();
     stashUserDataRefsForSource(source.id);
     runWithForeignKeysOff(() => db.transaction(() => {
       db.prepare('DELETE FROM book_details_cache WHERE book_id IN (SELECT id FROM books WHERE source_id = ?)').run(source.id);
@@ -1144,7 +1147,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
       db.prepare('DELETE FROM books WHERE source_id = ?').run(source.id);
     })());
     await yieldEventLoop();
-    invalidateCoverThumbCachesMany(previousFullBookIds);
+    invalidateCoverThumbCachesMany(previousIds);
   } else {
     if (!canReconcileDeletedFiles && deletedKeys.length > 0) {
       console.warn(
@@ -1193,27 +1196,26 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   const deleteFantlabLink = db.prepare('DELETE FROM fantlab_book_links WHERE book_id = ?');
   const deleteLitresLink = db.prepare('DELETE FROM litres_book_links WHERE book_id = ?');
 
-  const existingBookIds = new Set();
-  if (incremental) {
-    for (const row of db.prepare('SELECT id FROM books WHERE source_id = ?').iterate(source.id)) {
-      existingBookIds.add(row.id);
-    }
-  }
+  // Most incremental scans touch only a handful of files. Probe the primary key
+  // inside the write transaction instead of retaining every id in the source.
+  const existingBook = db.prepare('SELECT 1 FROM books WHERE id = ? AND source_id = ?');
   // Книги, появившиеся в этом проходе, — кандидаты на «переезд» пропавших файлов (только если такие есть).
   const newBookIds = incremental
     ? (hasMovedFolderBookRefs(source.id) ? [] : null)
     : [];
 
   /** Меньший batch = короче одна db.transaction(); в bulk — уступка после каждого batch. */
-  const BATCH_SIZE = ftsBulkMode ? 350 : 120;
-  const YIELD_EVERY_N_BATCHES = 1;
+  const previousDate = db.prepare('SELECT created_at FROM index_previous_dates WHERE source_id = ? AND id = ?');
+  const restoreDate = db.prepare('UPDATE books SET created_at = ? WHERE id = ? AND source_id = ?');
+  const defaultBatchSize = workerMemoryMB <= 1024 ? 32 : (ftsBulkMode ? 350 : 120);
   let batchSeq = 0;
-  for (let i = 0; i < filesToProcess.length; i += BATCH_SIZE) {
+  for (let i = 0; i < filesToProcess.length;) {
+    const batchSize = hasActiveRequests() ? Math.min(24, defaultBatchSize) : defaultBatchSize;
     throwIfCancelled();
     await waitIfPaused();
-    const batchEnd = Math.min(i + BATCH_SIZE, filesToProcess.length);
+    const batchEnd = Math.min(i + batchSize, filesToProcess.length);
     console.log(`[folder-index] files ${i + 1}–${batchEnd} of ${filesToProcess.length} (source_id=${source.id})`);
-    const batch = filesToProcess.slice(i, i + BATCH_SIZE);
+    const batch = filesToProcess.slice(i, i + batchSize);
     const batchRows = [];
 
     const metaStartedAt = Date.now();
@@ -1295,22 +1297,24 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         const row = enrichBookRow(rawRow);
         if (!row || suppressedIds.has(row.id)) continue;
         row.sourceId = source.id;
+        const prior = incremental ? null : previousDate.get(source.id, row.id);
         const isNewBook = incremental
-          ? !existingBookIds.has(row.id)
-          : !previousFullBookIdSet.has(row.id);
+          ? !existingBook.get(row.id, source.id)
+          : !prior;
         // Перечитанная книга (сменился файл или OPF рядом): аннотация / обложка в кэше устарели.
-        if (incremental && existingBookIds.has(row.id)) {
+        if (incremental && !isNewBook) {
           deleteDetailsCache.run(row.id);
           deleteFantlabLink.run(row.id);
           deleteLitresLink.run(row.id);
           rereadIds.push(row.id);
         }
         writer.upsertBook(row);
+        const originalDate = prior?.created_at;
+        if (originalDate != null) restoreDate.run(originalDate, row.id, source.id);
         if (isNewBook) {
           if (incremental) bumpIndexNewBooks();
           if (newBookIds) newBookIds.push(row.id);
         }
-        if (incremental) existingBookIds.add(row.id);
 
         if (incremental && !batchSeenIds.has(row.id)) {
           batchSeenIds.add(row.id);
@@ -1324,7 +1328,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         imported++;
       }
     });
-    tx(batchRows);
+    tx.immediate(batchRows);
     for (const id of rereadIds) invalidateCoverThumbCaches(id);
     if (rereadIds.length) clearKosyncXmlCache();
     throwIfCancelled();
@@ -1380,31 +1384,14 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
         console.log(`[folder-index] adaptive concurrency up -> ${metadataExtractConcurrency} (meta=${metaMs}ms tx=${txMs}ms lag=${loopLagMs}ms)`);
       }
     }
+    i = batchEnd;
     batchSeq += 1;
-    const lastBatch = i + BATCH_SIZE >= filesToProcess.length;
-    if (batchSeq % YIELD_EVERY_N_BATCHES === 0 || lastBatch) {
-      await yieldEventLoop();
-    }
+    await yieldEventLoop();
 
     if (onProgress) {
-      onProgress({ processed: Math.min(i + BATCH_SIZE, filesToProcess.length), total: filesToProcess.length, imported });
+      onProgress({ processed: batchEnd, total: filesToProcess.length, imported });
     }
   }
-  if (existingCreatedAt && existingCreatedAt.size > 0) {
-    const restoreCreatedAt = db.prepare('UPDATE books SET created_at = ? WHERE id = ? AND source_id = ?');
-    const entries = [...existingCreatedAt.entries()];
-    const RESTORE_CHUNK = 1000;
-    for (let i = 0; i < entries.length; i += RESTORE_CHUNK) {
-      const slice = entries.slice(i, i + RESTORE_CHUNK);
-      db.transaction(() => {
-        for (const [bookId, createdAt] of slice) {
-          restoreCreatedAt.run(createdAt, bookId, source.id);
-        }
-      })();
-      await yieldEventLoop();
-    }
-  }
-
   if (incremental && !canReconcileDeletedFiles) {
     for (const k of deletedKeys) {
       if (previousFiles[k] && !(k in currentFiles)) currentFiles[k] = previousFiles[k];
@@ -1531,6 +1518,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   };
   completedSuccessfully = true;
   if (!result.unchanged) repairBookJunctionLinks();
+  if (!incremental && !hadReadErrors && !hadListErrors) clearIndexDates(source.id);
   
   // Фоновое предизвлечение обложек/аннотаций для новых книг (не блокирует завершение индексации;
   // при быстром сканировании архивы не распаковываем)

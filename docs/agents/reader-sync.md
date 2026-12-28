@@ -134,3 +134,5 @@ Reading time uses the device calendar. Web and Android send optional `utcOffsetM
 
 - KOSync FB2 XML cache carries an invalidation generation; `clearKosyncXmlCache()` clears in-flight entries and a pre-invalidation load cannot write its old XML into the cache afterwards; its stale finally does not delete a newer in-flight job. Regression: `test/kosync-xml-cache-invalidation-race.test.js`.
 In the web reader, initialize slider steppers and touch guards after the lazy TTS panel mounts. The button, shortcut and tap zone share a single pending toggle during module loading.
+
+Reader writes must reach SQLite completion before success. Position CAS and idle takeover use run().changes. For single-row RETURNING on bookmarks, annotations and KOSync, consume all() so a late SQLITE_FULL cannot be mistaken for success. When propagated to the central HTTP middleware this returns 507. Retry after freeing space using the last committed revision.

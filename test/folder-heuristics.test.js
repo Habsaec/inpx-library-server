@@ -235,6 +235,12 @@ test('indexFolder: fbz, cb7, zip-inner OPF, archive basename fallback, and folde
   fs.writeFileSync(path.join(cleanRoot, 'Clean Author - Clean Book.pdf'), Buffer.from('%PDF-1.4\n%%EOF'));
   const cleanSource = addSource({ name: 'Clean Test', path: cleanRoot, type: 'folder' });
   await indexFolder(cleanSource, { incremental: false });
+  // Simulate a crash after the destructive phase and before the first insert.
+  db.prepare("INSERT INTO index_previous_dates SELECT source_id, id, '2001-02-03 04:05:06' FROM books WHERE source_id = ?").run(cleanSource.id);
+  db.prepare('DELETE FROM books WHERE source_id = ?').run(cleanSource.id);
+  await indexFolder(cleanSource, { incremental: false });
+  assert.equal(db.prepare('SELECT created_at FROM books WHERE source_id = ?').get(cleanSource.id).created_at, '2001-02-03 04:05:06');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM index_previous_dates WHERE source_id = ?').get(cleanSource.id).n, 0);
   assert.equal(getMeta(`folder_attention_${cleanSource.id}`), null);
 });
 

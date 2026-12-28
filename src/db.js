@@ -1264,6 +1264,13 @@ WHERE rp.progress >= 99
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS index_previous_dates (
+      source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+      id TEXT NOT NULL,
+      created_at TEXT,
+      PRIMARY KEY (source_id, id)
+    ) WITHOUT ROWID;
+
     CREATE TABLE IF NOT EXISTS oauth_users (
       provider TEXT NOT NULL,
       provider_user_id TEXT NOT NULL,

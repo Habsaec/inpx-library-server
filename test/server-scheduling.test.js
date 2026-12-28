@@ -5,8 +5,11 @@ import { createInpxIndexControl, releasePreviousIndexOwner } from '../src/inpx-i
 import { initDb, db, getMeta, setMeta, ensureActiveBooksProjection } from '../src/db.js';
 import { createUserActivityStore } from '../src/db/user-activity-log.js';
 import { searchBooks, searchBooksAsync } from '../src/inpx.js';
-import { currentQueryContext, queryAsync, stopQueryWorker, withQueryContext } from '../src/services/query-pool.js';
-import { getCachedPageDataAsync, clearPageDataCache } from '../src/services/cache.js';
+import { getQueryPoolStats, currentQueryContext, queryAsync, stopQueryWorker, withQueryContext } from '../src/services/query-pool.js';
+import Database from 'better-sqlite3';
+import { createUsersStore } from '../src/db/users.js';
+import { runWriteWithRetry } from '../src/services/db-write-queue.js';
+import { adjustPageCacheBudget, getCachedPageData, getCachedPageDataAsync, clearPageDataCache } from '../src/services/cache.js';
 import { runBackgroundTask } from '../src/services/background-tasks.js';
 
 initDb();
@@ -78,9 +81,9 @@ test('maintenance is serialized and merges duplicates', async () => {
 });
 
 test('deep title pages match OFFSET across identical titles and mutations', async () => {
-  db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<500) INSERT INTO books(id,title,title_sort,author_sort) SELECT i,'Title','title','writer' FROM n");
+  db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2100) INSERT INTO books(id,title,title_sort,author_sort) SELECT i,'Title','title','writer' FROM n");
   await ensureActiveBooksProjection();
-  for (const page of [30, 31, 32, 33, 2]) {
+  for (const page of [30, 31, 32, 33, 205, 206, 2]) {
     if (page === 32) db.exec("UPDATE books SET title_sort='zzz' WHERE id='99'");
     const args = { page, pageSize: 7, sort: 'title' };
     const actual = await searchBooksAsync(args);
@@ -93,7 +96,7 @@ test('all catalog sort orders preserve page boundaries with ties and missing rat
   db.exec("UPDATE books SET series_sort='s'||(id%4), series_index=id%8, lib_rate=CASE WHEN id%5>0 THEN id%6 END, date='2026-01-0'||(id%7+1)");
   for (const sort of ['title','recent','rating','author','series']) {
     for (const order of ['asc','desc']) {
-      for (const page of [2,3,4,7,8,9]) {
+      for (const page of [2,3,4,7,8,9,130,131,132,161,162]) {
         const args = { sort, order, page, pageSize: 13 };
         assert.deepEqual((await searchBooksAsync(args)).items, searchBooks(args).items, sort + order + page);
       }
@@ -150,4 +153,89 @@ test('boot clears a recycled PID only and full index claim rolls back all marker
   } finally {
     control.clearClusterIndexState();
   }
+});
+
+test('background saturation leaves space for reader requests', async () => {
+  const bg = { priority: 'background', lane: 'interactive' };
+  const jobs = Array.from({ length: 97 }, (_, n) => queryAsync('SELECT ?', [n], bg));
+  await assert.rejects(queryAsync('SELECT 98', [], bg), /full/);
+  assert.deepEqual(await queryAsync('SELECT 99 AS n', [], { priority: 'critical' }), [{ n: 99 }]);
+  await Promise.all(jobs);
+});
+
+test('memory pressure evicts old pages and preserves the newest entry', () => {
+  clearPageDataCache();
+  const max = adjustPageCacheBudget(0, Infinity);
+  try {
+    for (let i = 0; i < max; i++) getCachedPageData(i, () => i);
+    const reduced = adjustPageCacheBudget(Number.MAX_VALUE);
+    assert.equal(adjustPageCacheBudget(0, 0), reduced);
+    assert.equal(reduced, Math.max(1, Math.floor(max / 4)));
+    assert.equal(getCachedPageData(max - 1, () => -1), max - 1);
+    if (max > 1) assert.equal(getCachedPageData(0, () => -1), -1);
+  } finally {
+    clearPageDataCache();
+    assert.equal(adjustPageCacheBudget(0, Infinity), max);
+  }
+});
+
+test('a recovery marker is single-use and a pause or cancellation prevents boot recovery', () => {
+  const control = createInpxIndexControl({ indexState: {} });
+  const task = { sourceId: 1, incremental: true };
+  try {
+    for (const flag of ['index_pause_requested', 'index_cancel_requested']) {
+      assert.ok(control.tryClaimClusterIndexLock(false, task));
+      const token = getMeta('index_resume');
+      assert.ok(token);
+      setMeta(flag, '1');
+      assert.equal(control.tryClaimClusterIndexLock(false, task, token), false);
+      assert.ok(releasePreviousIndexOwner());
+      assert.equal(getMeta('index_resume'), '');
+    }
+    assert.ok(control.tryClaimClusterIndexLock(false, task));
+    const token = getMeta('index_resume');
+    assert.ok(releasePreviousIndexOwner());
+    assert.equal(control.tryClaimClusterIndexLock(false, task, token + 'x'), false);
+    assert.ok(control.tryClaimClusterIndexLock(false, task, token));
+    assert.equal(control.tryClaimClusterIndexLock(false, task, token), false);
+  } finally { control.clearClusterIndexState(); }
+});
+
+test('a full SQLite database rolls back without busy retries and accepts later writes', async () => {
+  const disk = new Database(':memory:');
+  try {
+    disk.exec('CREATE TABLE saved (data BLOB); INSERT INTO saved VALUES (1)');
+    disk.pragma('max_page_count = ' + disk.pragma('page_count', { simple: true }));
+    let attempts = 0;
+    await assert.rejects(runWriteWithRetry(disk.transaction(() => {
+      attempts++;
+      disk.exec('UPDATE saved SET data=2; INSERT INTO saved VALUES (zeroblob(1000000))');
+    })), { code: 'SQLITE_FULL' });
+    assert.equal(attempts, 1);
+    assert.deepEqual(disk.prepare('SELECT data FROM saved').all(), [{ data: 1 }]);
+    await runWriteWithRetry(() => disk.exec('UPDATE saved SET data=3'));
+    assert.equal(disk.prepare('SELECT data FROM saved').get().data, 3);
+  } finally { disk.close(); }
+});
+
+test('account deletion takes a write lock before reading activity', () => {
+  const peer = new Database(db.name, { timeout: 1 });
+  try {
+    db.exec("INSERT INTO users(username,password_hash,role) VALUES('locktest','test','user')");
+    let checked = false;
+    const store = createUsersStore({ db, getMeta, discardUserActivityLog() {
+      assert.throws(() => peer.exec("INSERT INTO meta(key,value) VALUES('competing','1')"), { code: 'SQLITE_BUSY' });
+      checked = true;
+    } });
+    assert.equal(store.deleteUser('locktest'), 1);
+    assert.ok(checked);
+  } finally { peer.close(); }
+});
+
+test('slow worker profiles exclude SQL and bound values', async () => {
+  await queryAsync('WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2000000) SELECT sum(i), ? AS private_alias FROM n', ['private_value']);
+  const { slowQueries } = getQueryPoolStats();
+  assert.ok(slowQueries.length > 0 && slowQueries.length <= 10);
+  assert.ok(slowQueries[0].maxMs >= 100);
+  assert.doesNotMatch(JSON.stringify(slowQueries), /private_|SELECT/);
 });

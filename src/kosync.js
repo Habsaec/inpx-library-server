@@ -112,7 +112,7 @@ export function saveKosyncProgress(username, { document, progress, percentage, d
   const pct = Number.isFinite(Number(percentage)) ? Math.min(1, Math.max(0, Number(percentage))) : 0;
   // An unchanged position keeps its time: KOReader re-sends it on every sleep / close, and a fresh
   // timestamp would hide a newer web / Android position from the next KOReader pull.
-  const row = db.prepare(`
+  const [row] = db.prepare(`
     INSERT INTO kosync_progress(username, document, progress, percentage, device, device_id, updated_at)
     VALUES(?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(username, document) DO UPDATE SET
@@ -121,7 +121,7 @@ export function saveKosyncProgress(username, { document, progress, percentage, d
       updated_at = CASE WHEN kosync_progress.progress = excluded.progress
         THEN kosync_progress.updated_at ELSE excluded.updated_at END
     RETURNING updated_at AS timestamp
-  `).get(username, document, String(progress ?? '').slice(0, 2000), pct, String(device ?? '').slice(0, 120), String(deviceId ?? '').slice(0, 120), timestamp);
+  `).all(username, document, String(progress ?? '').slice(0, 2000), pct, String(device ?? '').slice(0, 120), String(deviceId ?? '').slice(0, 120), timestamp);
   return row?.timestamp ?? timestamp;
 }
 

@@ -25,6 +25,7 @@ export function releasePreviousIndexOwner() {
   if (getMeta('index_active') !== '1' || getMeta('index_pid') !== String(process.pid)) return false;
   return db.transaction(() => {
     if (getMeta('index_active') !== '1' || getMeta('index_pid') !== String(process.pid)) return false;
+    if (getMeta('index_pause_requested') === '1' || getMeta('index_cancel_requested') === '1') setMeta('index_resume', '');
     for (const key of ['index_active', 'index_pid', 'index_heartbeat', 'index_progress', 'index_pause_requested', 'index_cancel_requested']) {
       setMeta(key, '');
     }
@@ -153,7 +154,7 @@ export function createInpxIndexControl({ indexState }) {
   }
 
   /** Атомарно захватить cluster-lock индексации (meta-таблица). */
-  function tryClaimClusterIndexLock(force = false) {
+  function tryClaimClusterIndexLock(force = false, descriptor = null, resume = '') {
     const now = new Date().toISOString();
     const myPid = String(process.pid);
     const claimed = db.transaction(() => {
@@ -162,6 +163,10 @@ export function createInpxIndexControl({ indexState }) {
         const lockPid = getMeta('index_pid');
         if (lockPid && lockPid !== myPid && !isIndexLockStale(getMeta('index_heartbeat'), lockPid)) return false;
       }
+      if (resume && (getMeta('index_resume') !== resume || getMeta('index_pause_requested') === '1'
+          || getMeta('index_cancel_requested') === '1')) return false;
+      // Consume a recovery attempt before launching work, including across simultaneous boots.
+      setMeta('index_resume', resume || !descriptor ? '' : JSON.stringify({ ...descriptor, force, nonce: crypto.randomUUID() }));
       // A busy writer must leave neither a partial reset nor an orphaned lease.
       if (force) {
         setMeta('catalog_normalization_v1', '');
@@ -188,6 +193,7 @@ export function createInpxIndexControl({ indexState }) {
       db.transaction(() => {
         if (getMeta('index_pid') !== String(process.pid)) return;
         writeClusterIndexProgress();
+        setMeta('index_resume', '');
         setMeta('index_active', '');
         setMeta('index_pid', '');
         setMeta('index_heartbeat', '');

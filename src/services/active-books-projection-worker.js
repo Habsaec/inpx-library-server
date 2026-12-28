@@ -25,7 +25,7 @@ try {
   await checkpoint();
   const previous = state.get();
   generation = db.prepare(`UPDATE active_books_projection_state
-    SET dirty = 2, generation = generation + 1 WHERE id = 1 RETURNING generation`).get().generation;
+    SET dirty = 2, generation = generation + 1 WHERE id = 1 RETURNING generation`).all()[0].generation;
   parentPort.postMessage({ type: 'progress', stage: 'building', generation, previousDirty: previous.dirty });
 
   // The generation check and each chunk share the same write transaction. A newer

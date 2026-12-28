@@ -539,3 +539,17 @@ test('catalog workers never retry SQL synchronously on the HTTP thread', () => {
     assert.doesNotMatch(fs.readFileSync(path.join(dir, name), 'utf8'), /fallback:\s*\([^)]*\)\s*=>\s*db\.prepare/, name);
   }
 });
+
+// SQLite can report SQLITE_FULL after the first RETURNING row, at SQLITE_DONE.
+// better-sqlite3 .get() would then acknowledge a rolled-back write.
+test('writes with RETURNING consume the statement to completion', () => {
+  const src = path.join(ROOT, 'src');
+  for (const file of fs.readdirSync(src, { recursive: true })) {
+    if (!file.endsWith('.js')) continue;
+    const code = fs.readFileSync(path.join(src, file), 'utf8');
+    assert.doesNotMatch(code, /\bRETURNING\b[^`]*`\s*\)\s*\.get\(/i, file);
+    for (const [, name] of code.matchAll(/(\w+)\s*\?\?=\s*db\.prepare\(`[^`]*\bRETURNING\b[^`]*`/gi)) {
+      assert.ok(!code.includes(name + '.get('), file + ' ' + name);
+    }
+  }
+});

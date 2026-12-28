@@ -302,10 +302,10 @@ export function createReadingPositionsStore({ db, recordUserActivity = () => fal
           OR reading_positions.last_user_activity_at IS NULL
           OR datetime(reading_positions.last_user_activity_at) <= datetime('now', ?)
         )
-      RETURNING revision`);
+    `);
     const fields = readingPositionWriteFields(position, progress, fraction, fb2Href, anchors);
     const normalizedBaseRevision = Number(baseRevision);
-    const saved = _stmtSetReadPosCas.get(
+    const saved = _stmtSetReadPosCas.run(
       username,
       bookId,
       fields.position,
@@ -330,7 +330,7 @@ export function createReadingPositionsStore({ db, recordUserActivity = () => fal
       fields.sessionId,
       IDLE_SQL_MODIFIER,
     );
-    return saved ? getReadingPosition(username, bookId) : null;
+    return saved.changes ? getReadingPosition(username, bookId) : null;
   }
 
   /**
@@ -386,9 +386,9 @@ export function createReadingPositionsStore({ db, recordUserActivity = () => fal
           last_user_activity_at IS NULL
           OR datetime(last_user_activity_at) <= datetime('now', ?)
         )
-      RETURNING revision`);
+    `);
     const fields = readingPositionWriteFields(position, progress, fraction, fb2Href, anchors);
-    const saved = _stmtSetReadPosIdleSteal.get(
+    const saved = _stmtSetReadPosIdleSteal.run(
       fields.position,
       fields.progress,
       fields.fractionVal,
@@ -407,7 +407,7 @@ export function createReadingPositionsStore({ db, recordUserActivity = () => fal
       holder,
       IDLE_SQL_MODIFIER,
     );
-    return saved ? getReadingPosition(username, bookId) : null;
+    return saved.changes ? getReadingPosition(username, bookId) : null;
   }
 
   let _stmtDeleteReadHistory = null;
