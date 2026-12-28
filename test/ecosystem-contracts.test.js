@@ -553,3 +553,22 @@ test('writes with RETURNING consume the statement to completion', () => {
     }
   }
 });
+
+test('direct FTS counts and pages use the same visibility source across query modes', async () => {
+  const { buildFtsDirectSql } = await import('../src/inpx-search-fts.js');
+  for (const projected of [false, true]) {
+    for (const groupEditions of [false, true]) {
+      for (const mode of ['exact', 'capped']) {
+        const { totalSql, pageSql } = buildFtsDirectSql({
+          projected, groupEditions, mode, countCap: 50, pageSize: 24, offset: 0,
+          whereSql: 'books_fts MATCH ? AND b.lang = ?', whereParams: ['title', 'en'],
+          needleKey: 'title', resolveBookAliasSort: () => 'b.id'
+        });
+        for (const sql of [totalSql, pageSql]) {
+          assert.match(sql, projected ? /active_book_ids visible ON visible.book_id = b.id/ : /active_books b ON b.id = books_fts.id/);
+          assert.match(sql, /books_fts MATCH [?] AND b.lang = [?]/);
+        }
+      }
+    }
+  }
+});

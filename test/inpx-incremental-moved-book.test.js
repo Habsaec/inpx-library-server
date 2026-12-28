@@ -112,3 +112,28 @@ test('incremental INPX does not purge a suppressed duplicate of a changed .inp',
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('incremental INPX preserves a duplicate id owned by an unchanged archive', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-owner-'));
+  const inpxPath = path.join(dir, 'lib.inpx');
+  const first = { author: 'A', title: 'First', libId: '911' };
+  const second = { ...first, title: 'Other' };
+  const source = addSource({ name: 'Owner', type: 'inpx', path: inpxPath });
+  try {
+    await writeInpx(inpxPath, { 'a.inp': [first, first], 'b.inp': [second] });
+    await rebuildIndex(inpxPath, false, source.id);
+    const titles = db.prepare('SELECT title FROM books WHERE source_id = ? ORDER BY archive_name').pluck();
+    assert.deepEqual(titles.all(source.id), ['First', 'Other']);
+    await writeInpx(inpxPath, { 'a.inp': [first, first], 'b.inp': [{ ...second, title: 'Revised' }] });
+    await rebuildIndex(inpxPath, true, source.id);
+    assert.deepEqual(titles.all(source.id), ['First', 'Revised']);
+    assert.equal((await rebuildIndex(inpxPath, true, source.id)).unchanged, true);
+    await writeInpx(inpxPath, { 'a.inp': [first, first] });
+    assert.equal((await rebuildIndex(inpxPath, true, source.id)).unchanged, false);
+    assert.deepEqual(titles.all(source.id), ['First']);
+  } finally {
+    db.prepare('DELETE FROM books WHERE source_id = ?').run(source.id);
+    db.prepare('DELETE FROM sources WHERE id = ?').run(source.id);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

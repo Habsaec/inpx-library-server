@@ -35,7 +35,7 @@ function unrefIfIdle() {
 function ensureWorker() {
   if (worker) return worker;
   const next = new Worker(WORKER_URL, {
-    workerData: { dbPath: config.dbPath },
+    workerData: { dbPath: config.dbPath, lowMemory: config.totalMemMb <= 1024 },
     execArgv: []
   });
   next.on('message', (msg) => {

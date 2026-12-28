@@ -9,7 +9,9 @@
  * TRUNCATE с коротким busy_timeout не ждёт читателей. Эксклюзивная фаза
  * checkpoint больше не выполняется в потоке, который принимает HTTP.
  */
+import { removeOrphanJunctions } from '../db/junction-repair.js';
 import fs from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 
@@ -101,15 +103,32 @@ function writeStats(db) {
   return { ...snapshot, ms: Date.now() - t0 };
 }
 
-function analyzeAll(db) {
+async function analyzeAll(db) {
   const t0 = Date.now();
   const rows = db.prepare(`
-    SELECT name FROM sqlite_master
-    WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'sqlite_stat%'
+    SELECT name FROM pragma_table_list
+    WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite_%'
     ORDER BY name
   `).all();
-  for (const row of rows) {
-    db.exec(`ANALYZE ${quoteIdent(row.name)}`);
+  // Keep the write lock short even when a table has dozens of large indexes.
+  const limit = db.pragma('analysis_limit', { simple: true });
+  try {
+    db.pragma('analysis_limit = 1000');
+    for (const row of rows) {
+      const indexes = db.pragma(`index_list(${quoteIdent(row.name)})`);
+      if (indexes.length > 1) {
+        for (const index of indexes) {
+          db.exec(`ANALYZE ${quoteIdent(index.name)}`);
+          // Give waiting HTTP writers a chance to acquire the lock between indexes.
+          await delay(12);
+        }
+      } else {
+        db.exec(`ANALYZE ${quoteIdent(row.name)}`);
+        await delay(12);
+      }
+    }
+  } finally {
+    db.pragma(`analysis_limit = ${limit}`);
   }
   return { tables: rows.length, ms: Date.now() - t0 };
 }
@@ -143,6 +162,11 @@ function runOp(db, dbPath, op) {
   if (op && typeof op === 'object' && op.type === 'createIndexes') {
     return createIndexes(db, op.statements);
   }
+  if (op === 'repairJunctions') return { removedOrphans: removeOrphanJunctions(db) };
+  if (op === 'passive') {
+    // Bulk imports leave readers and writers running. Never escalate to TRUNCATE here.
+    return { passive: db.pragma('wal_checkpoint(PASSIVE)')[0] || {} };
+  }
   if (op === 'checkpoint') {
     const t0 = Date.now();
     const passive = db.pragma('wal_checkpoint(PASSIVE)')[0] || {};
@@ -151,8 +175,8 @@ function runOp(db, dbPath, op) {
   }
   if (op === 'truncate') {
     const t0 = Date.now();
-    const truncate = truncateWal(db, dbPath, 600_000);
-    return { ...truncate, ms: Date.now() - t0 };
+    const truncate = truncateWal(db, dbPath, 50);
+    return { ...truncate, ok: true, ms: Date.now() - t0 };
   }
   if (op === 'stats') return writeStats(db);
   if (op === 'analyze') return analyzeAll(db);
@@ -185,12 +209,12 @@ if (!dbPath || !parentPort) {
 const db = new Database(dbPath, { timeout: 30000 });
 db.pragma('journal_mode = WAL');
 db.pragma('busy_timeout = 30000');
-db.pragma('temp_store = MEMORY');
+db.pragma(workerData.lowMemory ? 'temp_store = FILE' : 'temp_store = MEMORY');
 
-parentPort.on('message', (msg) => {
+parentPort.on('message', async (msg) => {
   const id = msg?.id;
   try {
-    parentPort.postMessage({ id, ok: true, op: msg?.op, ...runOp(db, dbPath, msg?.op) });
+    parentPort.postMessage({ id, ok: true, op: msg?.op, ...await runOp(db, dbPath, msg?.op) });
   } catch (err) {
     parentPort.postMessage({ id, ok: false, op: msg?.op, error: err?.message || String(err) });
   }

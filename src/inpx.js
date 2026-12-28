@@ -1,3 +1,4 @@
+import { removeOrphanJunctions } from './db/junction-repair.js';
 import { workerMemoryMB } from './services/cache-registry.js';
 import { hasActiveRequests } from './services/perf-metrics.js';
 import fs from 'node:fs';
@@ -336,19 +337,17 @@ export function invalidateDuplicatesCache() {
  * (авторская + издательская и т.д.) через повторные строки INP с тем же lib_id.
  */
 export function repairBookJunctionLinks() {
-  const removedOrphans = db.transaction(() => {
-    const a = db.prepare(`
-      DELETE FROM book_authors WHERE book_id NOT IN (SELECT id FROM books)
-    `).run().changes;
-    const s = db.prepare(`
-      DELETE FROM book_series WHERE book_id NOT IN (SELECT id FROM books)
-    `).run().changes;
-    const g = db.prepare(`
-      DELETE FROM book_genres WHERE book_id NOT IN (SELECT id FROM books)
-    `).run().changes;
-    return { authors: a, series: s, genres: g };
-  })();
+  return reportJunctionRepair(removeOrphanJunctions(db));
+}
 
+export async function repairBookJunctionLinksAsync() {
+  if (db.memory || db.inTransaction) return repairBookJunctionLinks();
+  const { runDbMaintenance } = await import('./services/db-maintenance.js');
+  const { removedOrphans } = await runDbMaintenance('repairJunctions');
+  return reportJunctionRepair(removedOrphans);
+}
+
+function reportJunctionRepair(removedOrphans) {
   if (removedOrphans.authors || removedOrphans.series || removedOrphans.genres) {
     console.log('[index] repairBookJunctionLinks:', removedOrphans);
     logSystemEvent('info', 'index', 'orphan book junction links removed', removedOrphans);
@@ -1180,7 +1179,7 @@ async function ensureInpxSourceIndex(source, force = false, incremental = true) 
 
   const result = await rebuildIndex(inpxPath, useIncremental, source.id);
   setMeta(mtimeKey, currentMtime);
-  updateSourceBookCount(source.id);
+  if (!result.unchanged) updateSourceBookCount(source.id);
   updateSourceIndexedAt(source.id);
   reattachDetachedUserData(source.id);
   return result;
@@ -1319,6 +1318,8 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     : inpEntries;
 
   const skippedCount = inpEntries.length - entriesToProcess.length;
+  const unchanged = Boolean(incremental && !entriesToProcess.length &&
+    inpEntries.length === Object.keys(previousSizes).length);
 
   const { ftsBulkMode, useFastSqlite, incrementalBulk } = resolveIndexImportMode({
     incremental,
@@ -1453,24 +1454,18 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     : db.prepare('DELETE FROM books WHERE id = ?');
   const suppressedIds = getSuppressedBookIds();
   const legacyIdCollisions = new Set();
-  const legacyIdOwners = new Map();
+  const lookupBook = db.prepare('SELECT archive_name, file_name, ext FROM books WHERE id = ?');
+  const archiveRoot = sourceId ? getSourceRoot(sourceId) : getLibraryRoot();
+  const unchangedArchives = new Set();
+  if (skippedCount && entriesToProcess.length) {
+    const changed = new Set(entriesToProcess);
+    for (const entry of inpEntries) {
+      if (!changed.has(entry)) unchangedArchives.add(resolveArchiveNameForInp(archiveRoot, entry.path));
+    }
+  }
   const diagnosticsTotal = createIndexDiagnostics();
   const seenUniqueBookIds = new Set();
-  const existingBookIds = new Set();
-  if (incremental) {
-    if (sourceId != null && sourceId !== '') {
-      db.prepare('INSERT OR REPLACE INTO _prev_created_at (id, created_at) SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').run(sourceId);
-    } else {
-      db.prepare('INSERT OR REPLACE INTO _prev_created_at (id, created_at) SELECT id, created_at FROM books WHERE created_at IS NOT NULL').run();
-    }
-    const loadExisting = sourceId != null && sourceId !== ''
-      ? db.prepare('SELECT id FROM books WHERE source_id = ?')
-      : db.prepare('SELECT id FROM books');
-    const rows = sourceId != null && sourceId !== ''
-      ? loadExisting.iterate(sourceId)
-      : loadExisting.iterate();
-    for (const row of rows) existingBookIds.add(row.id);
-  }
+  // UPSERT preserves created_at on conflict. Only full replacement needs a date snapshot.
   const insert = db.prepare(`
     INSERT INTO books (
       id, title, authors, genres, series, series_no, title_sort, author_sort,
@@ -1516,7 +1511,6 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
   `);
 
   const newSizes = incremental ? { ...previousSizes } : {};
-  const archiveRoot = sourceId ? getSourceRoot(sourceId) : getLibraryRoot();
 
   function listBookIdsForArchive(archiveName) {
     const sel = sourceId != null && sourceId !== ''
@@ -1548,7 +1542,6 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     for (const username of historyUsers) touchUserReaderRevision(username, 'reading_history_rev');
     if (sourceId != null && sourceId !== '') deleteBookById.run(bookId, sourceId);
     else deleteBookById.run(bookId);
-    existingBookIds.delete(bookId);
     seenUniqueBookIds.delete(bookId);
     diagnostics.purgedRows = (diagnostics.purgedRows || 0) + 1;
   }
@@ -1611,7 +1604,8 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
   }
 
   const lowMemory = workerMemoryMB <= 1024;
-  const importChunkSize = lowMemory ? 160 : 500;
+  let checkpointAt = 100_000;
+  const importChunkSize = lowMemory ? 320 : 500;
   let chunkTarget = importChunkSize;
   const maxCachedNames = lowMemory ? 16000 : 100000;
   const DIARY_CHUNK_LOG_EVERY = 20;
@@ -1654,45 +1648,27 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
 
   const archiveSeenIds = new Set();
 
-  function resolveInpxRowBookId(row, diagnostics, { respectSuppression = true } = {}) {
+  function resolveInpxRowBookId(row, diagnostics) {
     const legacyId = sourceId != null && sourceId !== ''
       ? `${Number(sourceId)}:${String(row.libId || row.fileName || '').trim()}`
       : row.id;
-    const rowSignature = `${String(row.archiveName || '')}\u0000${String(row.fileName || '')}\u0000${String(row.ext || '').toLowerCase()}`;
-    const knownOwner = legacyIdOwners.get(legacyId);
-    let usesScopedId = false;
-    if (legacyIdCollisions.has(legacyId)) {
-      usesScopedId = true;
-      row.id = buildScopedBookId({
-        rawId: row.libId || row.fileName || '',
-        sourceId,
-        archiveName: row.archiveName,
-        fileName: row.fileName,
-        ext: row.ext
-      });
-    } else if (knownOwner === undefined) {
-      legacyIdOwners.set(legacyId, rowSignature);
-      row.id = legacyId;
-    } else if (knownOwner !== rowSignature) {
-      legacyIdCollisions.add(legacyId);
-      usesScopedId = true;
-      row.id = buildScopedBookId({
-        rawId: row.libId || row.fileName || '',
-        sourceId,
-        archiveName: row.archiveName,
-        fileName: row.fileName,
-        ext: row.ext
-      });
-    } else {
-      row.id = legacyId;
-    }
+    // The first row is already in this transaction. Look it up only for duplicates
+    // or incremental updates instead of retaining a signature per book in JS.
+    const seen = seenUniqueBookIds.has(legacyId);
+    const owner = (incremental || seen) && lookupBook.get(legacyId);
+    const different = owner && (owner.archive_name !== row.archiveName ||
+      owner.file_name !== row.fileName || owner.ext?.toLowerCase() !== row.ext.toLowerCase());
+    const usesScopedId = legacyIdCollisions.has(legacyId) ||
+      (different && (seen || unchangedArchives.has(owner.archive_name)));
+    if (usesScopedId) legacyIdCollisions.add(legacyId);
+    else row.id = legacyId; // parseLine already constructed the scoped id.
     if (usesScopedId) diagnostics.collisionScopedRows += 1;
     else diagnostics.legacyRows += 1;
-    if (respectSuppression && (suppressedIds.has(row.id) || suppressedIds.has(legacyId))) {
+    if (suppressedIds.has(row.id) || suppressedIds.has(legacyId)) {
       diagnostics.suppressedRows += 1;
       return null;
     }
-    return row;
+    return { row, existing: incremental && Boolean(usesScopedId ? lookupBook.get(row.id) : owner) };
   }
 
   const processChunk = db.transaction((batch, archiveName, diagnostics) => {
@@ -1708,17 +1684,17 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
          Показ в каталоге — через настройку show_deleted_books / active_books. */
       const isDeleted = Boolean(Number(row.deleted));
       if (isDeleted) diagnostics.deletedRows += 1;
-      const resolved = resolveInpxRowBookId(row, diagnostics);
-      if (!resolved) continue;
+      const result = resolveInpxRowBookId(row, diagnostics);
+      if (!result) continue;
+      const { row: resolved, existing } = result;
       resolved.sourceId = sourceId;
       resolved.deleted = isDeleted ? 1 : 0;
-      if (incremental && existingBookIds.has(resolved.id)) {
+      if (existing) {
         deleteBookDetailsCache.run(resolved.id);
         incrementalRereadBookIds.add(resolved.id);
       }
       insert.run(resolved);
-      if (incremental && !isDeleted && !existingBookIds.has(resolved.id)) bumpIndexNewBooks();
-      if (incremental) existingBookIds.add(resolved.id);
+      if (incremental && !isDeleted && !existing) bumpIndexNewBooks();
       if (!seenUniqueBookIds.has(resolved.id)) {
         seenUniqueBookIds.add(resolved.id);
         indexState.uniqueBooks += 1;
@@ -1843,6 +1819,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     const archiveDiagnostics = createIndexDiagnostics();
     let chunkSeq = 0;
     let lineCount = 0;
+    chunkTarget = hasActiveRequests() ? 64 : importChunkSize;
     let batch = [];
     let warnedLongLine = false;
     const flush = () => {
@@ -1909,6 +1886,11 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
         }
         await yieldEventLoop();
         await checkIndexControlPoint();
+        if (ftsBulkMode && indexState.importedBooks >= checkpointAt) {
+          checkpointAt = indexState.importedBooks + 100_000;
+          const { runDbMaintenance } = await import('./services/db-maintenance.js');
+          await runDbMaintenance('passive').catch(err => console.warn('[index] WAL checkpoint:', err.message));
+        }
         chunkTarget = hasActiveRequests() ? 64 : importChunkSize;
       }
     }
@@ -1941,6 +1923,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     unsettledInpPaths.clear();
   }
 
+  seenUniqueBookIds.clear();
   logSystemEvent('info', 'index', 'INPX import pass completed', {
     sourceId,
     archivesProcessed: entriesToProcess.length,
@@ -1999,12 +1982,12 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
   }
 
   // Фоновое предизвлечение обложек/аннотаций для новых книг этого источника
-  if (sourceId) {
+  if (sourceId && entriesToProcess.length) {
     const { warmupBookDetailsCache } = await import('./folder-indexer.js');
     setImmediate(() => warmupBookDetailsCache(sourceId, { limit: 300 }));
   }
 
-  repairBookJunctionLinks();
+  if (!unchanged) await repairBookJunctionLinksAsync();
 
   // A favorite restored by name before indexing can be attached once its catalog row exists.
   resolvePendingFavorites();
@@ -2012,6 +1995,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
   completedSuccessfully = true;
   return {
     imported: indexState.importedBooks,
+    unchanged,
     unchangedArchives: skippedCount,
     diagnostics: diagnosticsTotal
   };
@@ -2069,37 +2053,41 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
         invalidateBooksFtsHealthCache();
       }
     }
-    if (ftsBulkEntered) {
-      indexState.phase = 'indexes';
-      indexState.phaseDone = 0;
-      indexState.phaseTotal = 0;
-      assignIndexStage('index.stage.dbRestore');
-      await ensureBulkImportIndexesAsync({
-        onProgress: ({ done, total, name, phase }) => {
-          assignIndexStage('index.stage.dbIndexesLine', {
-            done,
-            total,
-            labelKey: getBulkIndexLabelKey(name),
-            phaseKey: phase === 'building' ? 'index.stage.dbPhaseBuilding' : 'index.stage.dbPhaseDone'
-          });
-          indexState.phaseDone = done;
-          indexState.phaseTotal = total;
-          writeClusterIndexProgress();
-        }
-      });
-      indexState.phase = '';
-      indexState.phaseDone = 0;
-      indexState.phaseTotal = 0;
-      assignIndexStage('index.stage.catalogShort');
-      writeClusterIndexProgress();
-    }
     if (fastSqliteEntered) {
       endFastSqliteImport();
     }
     try {
-      db.exec('DROP TABLE IF EXISTS _prev_created_at');
-    } catch { /* ignore */ }
-    endExclusiveOperation('indexing');
+      if (ftsBulkEntered) {
+        indexState.phase = 'indexes';
+        indexState.phaseDone = 0;
+        indexState.phaseTotal = 0;
+        assignIndexStage('index.stage.dbRestore');
+        await ensureBulkImportIndexesAsync({
+          onProgress: ({ done, total, name, phase }) => {
+            assignIndexStage('index.stage.dbIndexesLine', {
+              done,
+              total,
+              labelKey: getBulkIndexLabelKey(name),
+              phaseKey: phase === 'building' ? 'index.stage.dbPhaseBuilding' : 'index.stage.dbPhaseDone'
+            });
+            indexState.phaseDone = done;
+            indexState.phaseTotal = total;
+            writeClusterIndexProgress();
+          }
+        });
+        indexState.phase = '';
+        indexState.phaseDone = 0;
+        indexState.phaseTotal = 0;
+        assignIndexStage('index.stage.catalogShort');
+        writeClusterIndexProgress();
+      }
+    } finally {
+      try {
+        db.exec('DROP TABLE IF EXISTS _prev_created_at');
+      } catch { /* ignore */ }
+      endExclusiveOperation('indexing');
+      if (config.totalMemMb <= 1024) db.pragma('shrink_memory');
+    }
   }
 }
 

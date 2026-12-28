@@ -195,7 +195,7 @@ export function createSchemaIndexesStore({
   }
 
   /**
-   * На время массового импорта: synchronous=OFF (быстрее, при сбое питания возможна порча БД).
+   * На время массового импорта: synchronous=NORMAL.
    * wal_autocheckpoint по умолчанию 0 (SQLITE_WAL_AUTOCHECKPOINT); иначе коммит, переваливший
    * порог, запускает многсекундный PASSIVE checkpoint на main thread. WAL сдерживает
    * периодический checkpoint в worker и post-index maintenance; env задаёт порог при необходимости.
@@ -287,7 +287,13 @@ export function createSchemaIndexesStore({
       }
       await new Promise((resolve) => setImmediate(resolve));
       const tIdx = Date.now();
-      db.exec(idx.sql);
+      if (db.memory || db.inTransaction) {
+        db.exec(idx.sql);
+      } else {
+        const sql = idx.sql.replace(/^(CREATE (?:UNIQUE )?INDEX )(?!IF NOT EXISTS )/i, '$1IF NOT EXISTS ');
+        const result = await runBootMaintenance({ type: 'createIndexes', statements: [sql] });
+        if (result.errors.length) throw new Error(result.errors[0].error);
+      }
       done += 1;
       const idxMs = Date.now() - tIdx;
       if (idxMs > 3000) {

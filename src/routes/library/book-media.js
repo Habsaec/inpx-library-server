@@ -15,6 +15,7 @@ import {
   setCachedCoverThumb,
   getDiskCachedCoverThumb,
   cacheGeneratedCoverThumb,
+  coverThumbGeneration,
   invalidateCoverThumbCaches,
   coverThumbCacheKey,
   getCoverWidth,
@@ -198,7 +199,9 @@ function sendCachedMedia(req, res, contentType, data, etag = computeBufferEtag(d
 }
 
 async function generateCoverThumb(bookId, cacheKey, hd) {
-  const existing = coverThumbInflight.get(cacheKey);
+  const version = coverThumbGeneration();
+  const jobKey = version + ':' + cacheKey;
+  const existing = coverThumbInflight.get(jobKey);
   if (existing) return existing;
 
   const job = Promise.resolve().then(async () => {
@@ -249,7 +252,7 @@ async function generateCoverThumb(bookId, cacheKey, hd) {
       outBuf = coverBuffer;
     }
 
-    const etag = await cacheGeneratedCoverThumb(cacheKey, outType, outBuf, hd);
+    const etag = await cacheGeneratedCoverThumb(cacheKey, outType, outBuf, hd, version);
     if (!hd) {
       const thumb = outBuf;
       clearCoverToneMissing(book.id);
@@ -257,18 +260,18 @@ async function generateCoverThumb(bookId, cacheKey, hd) {
     }
     return { status: 200, contentType: outType, data: outBuf, etag };
   }).finally(() => {
-    if (coverThumbInflight.get(cacheKey) === job) {
-      coverThumbInflight.delete(cacheKey);
+    if (coverThumbInflight.get(jobKey) === job) {
+      coverThumbInflight.delete(jobKey);
     }
   });
 
-  coverThumbInflight.set(cacheKey, job);
+  coverThumbInflight.set(jobKey, job);
   return job;
 }
 
 async function resolveBestCoverDetails(book) {
   if (!book?.id) return null;
-  const id = String(book.id);
+  const id = coverThumbGeneration() + ':' + book.id;
   const existing = coverResolveInflight.get(id);
   if (existing) return existing;
 
@@ -448,7 +451,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       if (!book) {
         return res.status(404).end();
       }
-      if (!coverResolveInflight.has(String(book.id)) && !allowGuestMedia(req, res)) return;
+      if (!coverResolveInflight.has(coverThumbGeneration() + ':' + book.id) && !allowGuestMedia(req, res)) return;
       let details;
       try {
         details = await promiseWithTimeout(resolveBestCoverDetails(book), COVER_RESOLVE_MS, `cover ${book.id}`);
@@ -508,7 +511,7 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       }
 
       // 3. Cache miss — coalesce concurrent cover-thumb generation by cacheKey
-      if (!coverThumbInflight.has(cacheKey) && !allowGuestMedia(req, res)) return;
+      if (!coverThumbInflight.has(coverThumbGeneration() + ':' + cacheKey) && !allowGuestMedia(req, res)) return;
       const generated = await generateCoverThumb(bookId, cacheKey, hd);
       if (generated.status !== 200) {
         if (generated.transient) res.set('X-Cover-Transient', '1');

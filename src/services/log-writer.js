@@ -123,7 +123,7 @@ export function writeLogBatch(db, kind, batch, forceAsync) {
 }
 
 if (workerData?.logDatabase) {
-  const db = new Database(workerData.logDatabase, { fileMustExist: true, timeout: 250 });
+  const db = new Database(workerData.logDatabase, { fileMustExist: true, timeout: 5000 });
   db.pragma(`wal_autocheckpoint = ${workerData.walPages}`);
   db.pragma('synchronous = NORMAL');
   db.pragma('cache_size = -4096');

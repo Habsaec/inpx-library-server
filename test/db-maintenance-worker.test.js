@@ -34,6 +34,14 @@ test('maintenance worker checkpoints, analyzes and writes the stats snapshot', a
       source_id INTEGER,
       lang TEXT
     );
+    CREATE INDEX idx_books_deleted ON books(deleted);
+    CREATE INDEX idx_books_lang ON books(lang);
+    CREATE VIRTUAL TABLE sample_fts USING fts5(title);
+    INSERT INTO sample_fts VALUES ('sample');
+    CREATE TABLE book_authors (book_id INTEGER);
+    CREATE TABLE book_series (book_id INTEGER);
+    CREATE TABLE book_genres (book_id INTEGER);
+    INSERT INTO book_series VALUES (1), (2), (3);
     CREATE TABLE authors (id INTEGER PRIMARY KEY);
     CREATE TABLE series_catalog (id INTEGER PRIMARY KEY);
     CREATE TABLE genres_catalog (id INTEGER PRIMARY KEY);
@@ -44,6 +52,11 @@ test('maintenance worker checkpoints, analyzes and writes the stats snapshot', a
 
   const worker = new Worker(WORKER_URL, { workerData: { dbPath }, execArgv: [] });
   try {
+    const repair = await request(worker, 10, 'repairJunctions');
+    assert.deepEqual(repair.removedOrphans, { authors: 0, series: 1, genres: 0 });
+    const passive = await request(worker, 0, 'passive');
+    assert.equal(passive.passive.busy, 0);
+    assert.equal(passive.truncate, undefined);
     const checkpoint = await request(worker, 1, 'checkpoint');
     assert.equal(checkpoint.ok, true);
     assert.equal(typeof checkpoint.ms, 'number');
@@ -55,6 +68,14 @@ test('maintenance worker checkpoints, analyzes and writes the stats snapshot', a
 
     const analyzed = await request(worker, 3, 'analyze');
     assert.ok(analyzed.tables >= 4);
+    const statsReader = new Database(dbPath, { readonly: true });
+    try {
+      assert.equal(statsReader.prepare("SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl LIKE 'sample_fts%'").pluck().get(), 0);
+      assert.deepEqual(statsReader.prepare("SELECT idx FROM sqlite_stat1 WHERE tbl='books' ORDER BY idx").pluck().all(),
+        ['idx_books_deleted', 'idx_books_lang']);
+    } finally {
+      statsReader.close();
+    }
 
     const optimized = await request(worker, 4, 'optimize');
     assert.equal(optimized.ok, true);
@@ -158,4 +179,26 @@ test('shouldRefreshDbBreakdown: only on idle, stale cache and outside the retry 
   assert.equal(shouldRefreshDbBreakdown({ ...base, fresh: false, busy: false, lastAttemptAt: 0 }), true, 'first stale read scans');
   assert.equal(shouldRefreshDbBreakdown({ ...base, fresh: false, busy: false, lastAttemptAt: now - 30_000 }), false, 'retry cooldown');
   assert.equal(shouldRefreshDbBreakdown({ ...base, fresh: false, busy: false, lastAttemptAt: now - 60_000 }), true, 'cooldown passed');
+});
+
+test('startup truncate yields to a reader pinning a large WAL', { timeout: 10000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-reader-wal-'));
+  const dbPath = path.join(dir, 'test.db');
+  const writer = new Database(dbPath);
+  writer.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE blobs(data BLOB)');
+  const reader = new Database(dbPath);
+  const worker = new Worker(WORKER_URL, { workerData: { dbPath, lowMemory: true }, execArgv: [] });
+  t.after(async () => {
+    await worker.terminate();
+    reader.close();
+    writer.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  reader.exec('BEGIN; SELECT * FROM blobs');
+  writer.exec('INSERT INTO blobs VALUES (zeroblob(34000000))');
+  const truncate = await request(worker, 1, 'truncate');
+  assert.equal(truncate.busy, 1);
+  assert.ok(truncate.ms < 3000);
+  reader.exec('ROLLBACK');
+  assert.equal((await request(worker, 2, 'truncate')).busy, 0);
 });

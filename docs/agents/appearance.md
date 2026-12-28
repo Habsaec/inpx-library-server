@@ -84,3 +84,5 @@ Web and Lite book cover alt text uses the first formatted author and title separ
 Web and Android use the same local /read-ribbon.webp at the top right, opposite the rating. Both brighten the ribbon only (12% of the cover width, 15–24 px) and omit its shadows on E-Ink. The web read library still omits this redundant marker. Series use a separate inline check.
 
 Encode both quote characters in the continue-reading background URL in SSR and carousel updates. Normal and HD thumbnails use the same content-based weak ETag across generation, memory and disk. Strip the disk cache footer before sending the image.
+
+Full disk thumbnail reads for the same key and invalidation generation share an in-flight read. Conditional requests keep separate ETag handling. Carry the generation through media resolution and conversion so invalidation prevents stale cache writes. Deferred writes respect both the count and byte ceilings.

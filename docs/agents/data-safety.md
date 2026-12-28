@@ -69,3 +69,5 @@ Portable restore runs in a worker with its own module state; after a non-dry res
 Migration 12 clears last_login_at only where it predates users.created_at. Historical system events remain intact.
 
 A restart can retry one interrupted scan of registered sources (see indexing-sources.md). The source replacement remains batched. Full replacements of registered folder and INPX sources stage original dates in index_previous_dates in library.db before deleting books. A retry preserves the prior snapshot, and a successful full pass removes it. Allow disk space for the ids, timestamps and WAL during replacement. Backups remain necessary. SQLite FULL and filesystem ENOSPC reaching the central HTTP handler return 507 with the existing error envelope for API callers. These errors bypass busy retries and the handler avoids a second database write.
+
+INPX checks orphan author, series and genre links in the maintenance worker. Recheck the missing-book predicate in the DELETE itself. Retain all series links for existing books, including hidden books. In-memory databases and transactions use the same helper on the owning connection.

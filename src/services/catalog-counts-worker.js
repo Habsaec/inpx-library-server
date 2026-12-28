@@ -120,8 +120,8 @@ let db = null;
 try {
   db = new Database(workerData.dbPath, { timeout: 30000 });
   db.pragma('busy_timeout = 30000');
-  db.pragma('temp_store = MEMORY');
-  db.pragma('cache_size = -65536');
+  db.pragma(workerData.lowMemory ? 'temp_store = FILE' : 'temp_store = MEMORY');
+  db.pragma(workerData.lowMemory ? 'cache_size = -16384' : 'cache_size = -65536');
   const timings = {};
   for (const target of TARGETS) {
     parentPort.postMessage({ type: 'progress', stage: target.stage });

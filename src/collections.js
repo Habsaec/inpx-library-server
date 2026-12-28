@@ -446,6 +446,8 @@ function cachedTitleStmt(cacheKey, sql) {
 }
 
 /**
+ * Keep the visibility check separate so stale statistics after bulk imports cannot
+ * select a broad deleted/language index instead of the title range.
  * Full exact-title candidates via title_sort. The SQL author function has the same surname-stem
  * semantics as authorMatches (no first-name false positives), and candidates are score-ordered
  * with a small cap: the best plain/clean candidates are always included without loading 1000s.
@@ -457,8 +459,9 @@ function findExactTitleCandidates(cleanedTitle, keys, cyrillic) {
   const stmt = cachedTitleStmt(
     `exact:${keys.length}:${cyrillic ? 'c' : 'n'}`,
     `SELECT id, title, authors, lang, lib_rate AS libRate, ext
-     FROM active_books
-     WHERE title_sort = ?${authorFilter}
+     FROM books candidate
+     WHERE EXISTS (SELECT 1 FROM active_books ab WHERE ab.id = candidate.id)
+       AND title_sort = ?${authorFilter}
      ${scoreOrderSql(cyrillic)}
      LIMIT ${TITLE_EXACT_CANDIDATE_CAP}`,
   );
@@ -473,8 +476,9 @@ function findCleanTitleCandidates(cleanedTitle, wanted, keys, cyrillic) {
   const stmt = cachedTitleStmt(
     `clean:${keys.length}:${cyrillic ? 'c' : 'n'}`,
     `SELECT id, title, authors, lang, lib_rate AS libRate, ext
-     FROM active_books
-     WHERE title_sort >= ? AND title_sort < ?
+     FROM books candidate
+     WHERE EXISTS (SELECT 1 FROM active_books ab WHERE ab.id = candidate.id)
+       AND title_sort >= ? AND title_sort < ?
        AND (instr(title, ':') > 0 OR instr(title, '(') > 0 OR instr(title, '[') > 0)
        AND collection_title_exact(title, ?) = 1${authorFilter}
      ${scoreOrderSql(cyrillic)}
@@ -520,8 +524,9 @@ function findPrefixCandidatePage(cleanedTitle, keys) {
   const stmt = cachedTitleStmt(
     `prefix:${keys.length}`,
     `SELECT id, title, authors, lang, lib_rate AS libRate, ext
-     FROM active_books
-     WHERE title_search >= ? AND title_search < ?${authorFilter}
+     FROM books candidate
+     WHERE EXISTS (SELECT 1 FROM active_books ab WHERE ab.id = candidate.id)
+       AND title_search >= ? AND title_search < ?${authorFilter}
      ORDER BY title_search
      LIMIT ${TITLE_PREFIX_PAGE}`,
   );

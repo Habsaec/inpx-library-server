@@ -97,28 +97,31 @@ export function createFtsMaintenanceStore({ db, getMeta, setMeta }) {
       // Каждая строка токенизируется (слабый CPU NAS: ~1000 строк = секунды блокировки) — батчи небольшие.
       const BATCH = total > 500_000 ? 300 : 500;
       const sel = db.prepare(`
-        SELECT rowid FROM books
-        WHERE rowid > ? ORDER BY rowid LIMIT ?
+        SELECT MAX(rowid) AS through FROM (
+          SELECT rowid FROM books WHERE rowid > ? ORDER BY rowid LIMIT ?
+        )
       `);
       const ins = db.prepare(`
         INSERT INTO books_fts(rowid, ${BOOKS_FTS_COLUMNS})
-        SELECT rowid, ${BOOKS_FTS_COLUMNS} FROM books WHERE rowid = ?
+        SELECT rowid, ${BOOKS_FTS_COLUMNS} FROM books WHERE rowid > ? AND rowid <= ? ORDER BY rowid
       `);
       let done = resuming ? db.prepare('SELECT COUNT(*) AS c FROM books WHERE rowid <= ?').get(lastRowid)?.c ?? 0 : 0;
       let batchNum = 0;
       const saveProgress = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
       // FTS5 reads its shadow tables before the first write. Reserve the writer
       // before those reads so another boot worker cannot invalidate our snapshot.
-      const saveBatch = db.transaction((rows, through) => {
-        for (const r of rows) ins.run(r.rowid);
+      const saveBatch = db.transaction((after) => {
+        const { through } = sel.get(after, BATCH);
+        if (through == null) return null;
+        const { changes } = ins.run(after, through);
         saveProgress.run(FTS_REBUILD_PROGRESS_KEY, String(through));
+        return { through, changes };
       });
       for (;;) {
-        const rows = sel.all(lastRowid, BATCH);
-        if (!rows.length) break;
-        lastRowid = rows[rows.length - 1].rowid;
-        await withFtsWriteRetry(() => saveBatch.immediate(rows, lastRowid));
-        done += rows.length;
+        const batch = await withFtsWriteRetry(() => saveBatch.immediate(lastRowid));
+        if (!batch) break;
+        lastRowid = batch.through;
+        done += batch.changes;
         batchNum += 1;
         if (typeof onProgress === 'function') {
           try {

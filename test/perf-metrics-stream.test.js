@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import {
-  createPerfMetricsMiddleware, hasActiveRequests, markStreamingResponse,
+  createPerfMetricsMiddleware, hadRecentClientTraffic, hasActiveRequests, markStreamingResponse,
 } from '../src/services/perf-metrics.js';
 
 function fakeRequest(path = '/api/admin/runtime-logs/stream') {
@@ -17,6 +17,17 @@ function fakeRequest(path = '/api/admin/runtime-logs/stream') {
 function fakeResponse() {
   return Object.assign(new EventEmitter(), { statusCode: 200 });
 }
+
+test('health probes do not defer ANALYZE, client bursts do', () => {
+  const middleware = createPerfMetricsMiddleware();
+  for (const path of ['/health', '/ready', '/api/catalog']) {
+    const res = fakeResponse();
+    middleware(fakeRequest(path), res, () => {});
+    res.emit('finish');
+    assert.equal(hadRecentClientTraffic(3000), path === '/api/catalog');
+  }
+  assert.equal(hadRecentClientTraffic(3000, Date.now() + 3000), false);
+});
 
 test('an SSE response stops counting as an in-flight request', () => {
   const middleware = createPerfMetricsMiddleware();

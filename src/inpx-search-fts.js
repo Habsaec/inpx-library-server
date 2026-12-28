@@ -139,13 +139,16 @@ export function buildTitleBoostExpr(column, needleKey, contentTokens = []) {
 
 export function buildFtsDirectSql({
   whereSql, whereParams, needleKey, groupEditions, mode, countCap, sort, order, pageSize, offset,
-  resolveBookAliasSort
+  resolveBookAliasSort, projected = false
 }) {
+  const from = projected
+    ? 'books_fts CROSS JOIN books b ON b.rowid = books_fts.rowid CROSS JOIN active_book_ids visible ON visible.book_id = b.id'
+    : 'books_fts JOIN active_books b ON b.id = books_fts.id';
   const totalSql = groupEditions
-    ? `SELECT COUNT(*) AS count FROM (SELECT DISTINCT ${editionKey('b')} FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql}${mode === 'capped' ? ` LIMIT ${countCap}` : ''})`
+    ? `SELECT COUNT(*) AS count FROM (SELECT DISTINCT ${editionKey('b')} FROM ${from} WHERE ${whereSql}${mode === 'capped' ? ` LIMIT ${countCap}` : ''})`
     : mode === 'capped'
-      ? `SELECT COUNT(*) AS count FROM (SELECT 1 FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql} LIMIT ${countCap})`
-      : `SELECT COUNT(*) AS count FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql}`;
+      ? `SELECT COUNT(*) AS count FROM (SELECT 1 FROM ${from} WHERE ${whereSql} LIMIT ${countCap})`
+      : `SELECT COUNT(*) AS count FROM ${from} WHERE ${whereSql}`;
 
   const contentTokens = filterSearchContentTokens(String(needleKey || '').split(/\s+/));
   const boost = buildTitleBoostExpr('b.title_search', needleKey, contentTokens);
@@ -156,8 +159,7 @@ export function buildFtsDirectSql({
     ? `WITH ranked AS (
          SELECT b.id, ${editionKey('b')} AS workKey,
                 ROW_NUMBER() OVER (ORDER BY ${ordering}) AS pos
-         FROM books_fts
-         JOIN active_books b ON b.id = books_fts.id
+         FROM ${from}
          WHERE ${whereSql}
        ),
        deduped AS (
@@ -168,8 +170,7 @@ export function buildFtsDirectSql({
        SELECT id FROM deduped ORDER BY first_pos ASC LIMIT ? OFFSET ?`
     : `SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
               b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted, b.date AS bookDate
-       FROM books_fts
-       JOIN active_books b ON b.id = books_fts.id
+       FROM ${from}
        WHERE ${whereSql}
        ORDER BY ${ordering}
        LIMIT ? OFFSET ?`;

@@ -55,7 +55,7 @@ let _cacheSizeKb = config.sqliteCacheSizeMb * 1024;
 let _mmapSize = config.sqliteMmapSizeMb * 1024 * 1024;
 db.pragma(`cache_size = -${_cacheSizeKb}`);        // configurable page cache
 db.pragma(`mmap_size = ${_mmapSize}`);              // configurable memory-mapped I/O
-db.pragma('temp_store = MEMORY');       // temp tables in RAM
+db.pragma(config.totalMemMb <= 1024 ? 'temp_store = FILE' : 'temp_store = MEMORY');
 
 // Enable incremental auto-vacuum so deleted pages can be reclaimed
 // without a full VACUUM (which can't truncate the file while mmap is active).
@@ -1690,7 +1690,7 @@ let _catalogCountsInflight = null;
 function runCatalogCountsWorkerOnce(onProgress) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(CATALOG_COUNTS_WORKER_URL, {
-      workerData: { dbPath: config.dbPath },
+      workerData: { dbPath: config.dbPath, lowMemory: config.totalMemMb <= 1024 },
       execArgv: []
     });
     let settled = false;

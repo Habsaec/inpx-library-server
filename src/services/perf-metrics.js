@@ -15,6 +15,11 @@ const EVENT_LOOP_SAMPLE_LIMIT = 180;
 const routeStats = new Map();
 let totalRequests = 0;
 let inFlight = 0;
+let lastClientRequestAt = 0;
+
+export function hadRecentClientTraffic(windowMs, now = Date.now()) {
+  return lastClientRequestAt > 0 && now - lastClientRequestAt < windowMs;
+}
 
 /** Cheap idle check for background database maintenance; no route aggregation. */
 export function hasActiveRequests() { return inFlight > 0; }
@@ -83,12 +88,15 @@ export function createPerfMetricsMiddleware() {
   return function perfMetricsMiddleware(req, res, next) {
     totalRequests += 1;
     inFlight += 1;
+    const clientRequest = req.path !== '/health' && req.path !== '/ready';
+    if (clientRequest) lastClientRequestAt = Date.now();
     const startedAt = process.hrtime.bigint();
     let done = false;
 
     const finalize = () => {
       if (done) return;
       done = true;
+      if (clientRequest) lastClientRequestAt = Date.now();
       /* An SSE response already released its slot when it became a stream. */
       if (!streamingResponses.delete(res)) inFlight = Math.max(0, inFlight - 1);
       const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;

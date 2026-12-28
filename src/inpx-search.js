@@ -2089,7 +2089,22 @@ function invalidateBrowseTotalMemoForUser(username) {
       }
       cursor = { listOrderBy: seekOrder, offset: 0, pageWhere: pageWhere + (pageWhere ? ' AND ' : ' WHERE ') + range + ' AND ' + after(0), pageParams: params };
     }
-    const rows = await run(browsePageQuery({ ...options, ...cursor, selectKeys }));
+    // When every book is visible and represents one work, skip in the title
+    // index alone. Check both cardinalities in the page snapshot, retain the
+    // visibility and edition predicates, and fall back on any mismatch.
+    let rows;
+    if (!seek && options.plainTitleTotal && offset >= 10_000 && !pageParams.length) {
+      const narrow = `(SELECT COUNT(*) FROM books) = ?
+        AND (SELECT COUNT(*) FROM active_book_ids) = ?
+        AND b.id IN (SELECT b.id FROM books b ORDER BY ${listOrderBy} LIMIT ? OFFSET ?)`;
+      rows = await run(browsePageQuery({
+        ...options, selectKeys, offset: 0,
+        pageWhere: pageWhere ? `${pageWhere} AND ${narrow}` : `WHERE ${narrow}`,
+        pageParams: [options.plainTitleTotal, options.plainTitleTotal, pageSize, offset]
+      }));
+      if (rows.length !== pageSize || version !== browseVersion()) rows = null;
+    }
+    rows ??= await run(browsePageQuery({ ...options, ...cursor, selectKeys }));
     if (version !== browseVersion() && seek) return run(query);
     if (reversed && seek) rows.reverse();
     const values = terms.map((_, i) => rows.at(reversed ? 0 : -1)?.['seek' + i]);
@@ -2198,6 +2213,7 @@ function invalidateBrowseTotalMemoForUser(username) {
       let job = _ftsSearchInflight.get(key);
       if (!job) {
         const { totalSql, totalParams, pageSql, pageParams } = buildFtsDirectSql({
+          projected: isActiveBooksProjectionFresh(),
           whereSql, whereParams, needleKey, groupEditions, mode, countCap, sort, order, pageSize, offset,
           resolveBookAliasSort
         });
@@ -2539,6 +2555,9 @@ function invalidateBrowseTotalMemoForUser(username) {
       } else {
         const rawRows = await readBrowsePage({
           pageFrom,
+          plainTitleTotal: canFlip && !pageWhere && sort === 'title' && pageFrom === BROWSE_FROM_PROJECTION
+            && (!groupEditions || (_unfilteredExcessDelta?.key === `${getRuntimeQueryCacheGeneration()}|p` && !_unfilteredExcessDelta.excess))
+            ? total : 0,
           listOrderBy: flip.reversed ? reverseOrderSql(listOrderBy) : listOrderBy,
           lang, langs,
           pageSize: flip.limit,
@@ -2641,6 +2660,7 @@ function invalidateBrowseTotalMemoForUser(username) {
           const whereParams = [titlePlan.match, ...authorWhere.params, ...filterParams];
           const titleNeedle = createSortKey(split.titleQuery);
           const plan = buildFtsDirectSql({
+            projected: isActiveBooksProjectionFresh(),
             whereSql, whereParams, needleKey: titleNeedle,
             groupEditions, mode, countCap, sort, order, pageSize, offset,
             resolveBookAliasSort
@@ -2663,6 +2683,7 @@ function invalidateBrowseTotalMemoForUser(username) {
       const whereParams = [ftsPlan.match, ...filterParams];
       const ftsLane = needleKey.length <= 2 ? 'heavy' : 'interactive';
       const plan = buildFtsDirectSql({
+        projected: isActiveBooksProjectionFresh(),
         whereSql, whereParams, needleKey,
         groupEditions, mode, countCap, sort, order, pageSize, offset,
         resolveBookAliasSort

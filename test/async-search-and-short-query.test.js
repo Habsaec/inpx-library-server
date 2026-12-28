@@ -595,3 +595,30 @@ test('short word prefixes survive an FTS rebuild in sync and async search', asyn
     invalidateBooksFtsHealthCache();
   }
 });
+
+test('deep title jumps match the ordinary browse order with hidden books and editions', async () => {
+  db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21000)
+    INSERT INTO books(id,title,title_sort,author_sort,authors,source_id,lang,ext)
+    SELECT printf('jump%05d',i),printf('Jump%05d',i),printf('jump%05d',i),'writer'||(i/10),'Writer',?,'en','fb2' FROM n`).run(sourceId);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_books_author_title_id ON books(author_sort, title_sort, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_books_title_nocase_id ON books(title_sort, title COLLATE NOCASE, id DESC);
+    ANALYZE`);
+  const check = async () => {
+    await ensureActiveBooksProjection({ force: true });
+    markLibraryDedupProjectionStale();
+    for (const groupEditions of [true, false]) {
+      for (const page of [421, 446]) {
+        const opts = { query: '', pageSize: 24, page, sort: 'title', groupEditions };
+        const actual = await searchBooksAsync(opts);
+        const expected = searchBooks(opts);
+        assert.equal(actual.items.length, 24);
+        assert.deepEqual(actual.items.map(b => b.id), expected.items.map(b => b.id));
+      }
+    }
+  };
+  await check();
+  db.exec("UPDATE books SET deleted=1 WHERE id='jump00002'");
+  await check();
+  db.exec("UPDATE books SET title_sort='jump00004', title='Jump00004' WHERE id='jump00003'");
+  await check();
+});

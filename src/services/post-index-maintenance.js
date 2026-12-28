@@ -9,7 +9,7 @@ import {
 import { clearPageDataCache } from './cache.js';
 import { runDbMaintenance, shouldRunDbMaintenanceInThisProcess } from './db-maintenance.js';
 import { appendIndexDiaryLine } from './file-log.js';
-import { hasActiveRequests } from './perf-metrics.js';
+import { hadRecentClientTraffic, hasActiveRequests } from './perf-metrics.js';
 import { logSystemEvent } from './system-events.js';
 
 let postIndexMaintenanceTimer = null;
@@ -71,6 +71,12 @@ export function schedulePostIndexMaintenance({ warmSharedPageCaches } = {}) {
       } catch (err) {
         console.error('[index] post-index wal_checkpoint:', err.message);
         logSystemEvent('warn', 'index', 'post-index WAL checkpoint failed', { error: err.message });
+      }
+      // ANALYZE needs the writer lock. Let bursts of logins and position saves drain,
+      // but never starve planner statistics on a continuously busy server.
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline && (hasActiveRequests() || hadRecentClientTraffic(3000))) {
+        await new Promise(resolve => setTimeout(resolve, 250));
       }
       console.log('[analyze] post-index ANALYZE (worker)…');
       try {

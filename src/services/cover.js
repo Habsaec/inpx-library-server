@@ -246,11 +246,33 @@ function coverThumbDiskPath(bookId) {
   return path.join(COVER_THUMB_DISK_DIR, subDir, `${hash}.webp`);
 }
 
+const thumbReads = new Map();
+
+export function coverThumbGeneration() {
+  return _coverThumbInvalidationVersion;
+}
+
 export async function getDiskCachedCoverThumb(bookId, { ifNoneMatch = '' } = {}) {
   const key = String(bookId || '').trim();
   if (!key) return null;
   const version = _coverThumbInvalidationVersion;
   if (isCoverThumbInvalidationPending(key)) return null;
+  // Conditional reads may need just the footer. Never share their 304 with a full read.
+  const readKey = version + ':' + key;
+  let job = !ifNoneMatch && thumbReads.get(readKey);
+  if (!job) {
+    job = readDiskThumb(key, version, ifNoneMatch);
+    if (!ifNoneMatch) thumbReads.set(readKey, job);
+  }
+  try {
+    const result = await job;
+    return version === _coverThumbInvalidationVersion ? result : null;
+  } finally {
+    if (thumbReads.get(readKey) === job) thumbReads.delete(readKey);
+  }
+}
+
+async function readDiskThumb(key, version, ifNoneMatch) {
   let file;
   try {
     // Keep stat, validator and image on one snapshot across atomic replacements.
@@ -282,8 +304,8 @@ export async function getDiskCachedCoverThumb(bookId, { ifNoneMatch = '' } = {})
 const _createdThumbDirs = new Set();
 const thumbWrites = new Map();
 
-export async function cacheGeneratedCoverThumb(key, contentType, data, hd) {
-  const version = _coverThumbInvalidationVersion;
+export async function cacheGeneratedCoverThumb(key, contentType, data, hd, version = coverThumbGeneration()) {
+  if (version !== _coverThumbInvalidationVersion) return computeBufferEtag(data);
   const etag = await setDiskCachedCoverThumb(key, contentType, data) || computeBufferEtag(data);
   if (!hd && version === _coverThumbInvalidationVersion && !isCoverThumbInvalidationPending(key)) {
     setCachedCoverThumb(key, contentType, data, etag);
@@ -378,13 +400,22 @@ function releaseCoverThumbInvalidation(ids) {
   flushDeferredCoverThumbWrites();
 }
 
-function deferCoverThumbWrite(key, contentType, data) {
+let deferredThumbBytes = 0;
+
+function dropDeferredThumb(key) {
+  deferredThumbBytes -= _deferredCoverThumbWrites.get(key)?.data.length || 0;
   _deferredCoverThumbWrites.delete(key);
+}
+
+function deferCoverThumbWrite(key, contentType, data) {
+  dropDeferredThumb(key);
+  if (data.length > COVER_THUMB_CACHE_MAX_BYTES) return;
+  deferredThumbBytes += data.length;
   _deferredCoverThumbWrites.set(key, { contentType, data });
-  while (_deferredCoverThumbWrites.size > 1000) {
+  while (_deferredCoverThumbWrites.size > 1000 || deferredThumbBytes > COVER_THUMB_CACHE_MAX_BYTES) {
     const oldest = _deferredCoverThumbWrites.keys().next().value;
     if (oldest === undefined) break;
-    _deferredCoverThumbWrites.delete(oldest);
+    dropDeferredThumb(oldest);
   }
 }
 
@@ -392,7 +423,7 @@ function flushDeferredCoverThumbWrites() {
   if (_coverThumbDiskResetCount > 0) return;
   for (const [key, item] of [..._deferredCoverThumbWrites]) {
     if (isCoverThumbInvalidationPending(key)) continue;
-    _deferredCoverThumbWrites.delete(key);
+    dropDeferredThumb(key);
     setDiskCachedCoverThumb(key, item.contentType, item.data);
   }
 }
@@ -427,7 +458,7 @@ async function unlinkCoverThumbKeysAsync(keys) {
 
 function purgeDeferredCoverThumbWrites(idSet) {
   for (const k of _deferredCoverThumbWrites.keys()) {
-    if (coverThumbKeyBelongsTo(k, idSet)) _deferredCoverThumbWrites.delete(k);
+    if (coverThumbKeyBelongsTo(k, idSet)) dropDeferredThumb(k);
   }
 }
 
@@ -443,6 +474,7 @@ export function invalidateCoverThumbCachesMany(bookIds, { clearGlobalDiskDir = t
      out of the way and remove it asynchronously so the event loop is never stalled. */
   if (ids.length > 1000 && clearGlobalDiskDir) {
     _deferredCoverThumbWrites.clear();
+    deferredThumbBytes = 0;
     for (const k of [...coverThumbCache.keys()]) {
       if (!coverThumbKeyBelongsTo(k, idSet)) continue;
       const cached = coverThumbCache.get(k);
@@ -536,6 +568,7 @@ export async function clearCoverThumbDiskCache() {
   _coverThumbInvalidationVersion += 1;
   _coverThumbDiskResetCount += 1;
   _deferredCoverThumbWrites.clear();
+  deferredThumbBytes = 0;
   resetCoverThumbDiskDirState();
   try {
     await fs.promises.rm(COVER_THUMB_DISK_DIR, { recursive: true, force: true });

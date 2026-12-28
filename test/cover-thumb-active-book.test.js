@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import express from 'express';
 import { initDb, db } from '../src/db.js';
 import { registerBookMediaRoutes } from '../src/routes/library/book-media.js';
 import {
-  coverThumbCacheKey, setCachedCoverThumb, getCachedCoverThumb,
+  coverThumbGeneration, cacheGeneratedCoverThumb, coverThumbCacheKey, setCachedCoverThumb, getCachedCoverThumb,
   setDiskCachedCoverThumb, getDiskCachedCoverThumb,
   clearCoverThumbMemoryCache, clearCoverThumbDiskCache, invalidateCoverThumbCaches, invalidateCoverThumbCachesMany
 } from '../src/services/cover.js';
@@ -227,4 +228,30 @@ test('deferred cover thumb writes are dropped if a subsequent invalidation or cl
     null,
     'deferred write queued before clearCoverThumbDiskCache must not be flushed to disk'
   );
+});
+
+test('parallel thumbnail reads share one slow open and pre-invalidation work cannot refill the cache', async t => {
+  const key = coverThumbCacheKey('slow-thumb');
+  const data = Buffer.from('one snapshot');
+  const version = coverThumbGeneration();
+  const etag = await setDiskCachedCoverThumb(key, 'image/webp', data);
+  const open = fs.promises.open;
+  const spy = t.mock.method(fs.promises, 'open', async (...args) => {
+    await sleep(30);
+    return open(...args);
+  });
+  const reads = await Promise.all(Array.from({ length: 32 }, () => getDiskCachedCoverThumb(key)));
+  assert.equal(spy.mock.callCount(), 1);
+  for (const result of reads) assert.deepEqual(result.data, data);
+  const [conditional, full] = await Promise.all([
+    getDiskCachedCoverThumb(key, { ifNoneMatch: etag }), getDiskCachedCoverThumb(key)
+  ]);
+  assert.equal(conditional.notModified, true);
+  assert.deepEqual(full.data, data);
+  const pending = getDiskCachedCoverThumb(key);
+  await invalidateCoverThumbCaches('slow-thumb');
+  assert.equal(await pending, null);
+  await cacheGeneratedCoverThumb(key, 'image/webp', data, false, version);
+  assert.equal(await getDiskCachedCoverThumb(key), null);
+  assert.ok(!getCachedCoverThumb(key));
 });
