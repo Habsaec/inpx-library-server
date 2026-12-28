@@ -20,6 +20,8 @@ Guest samples (`anonymous_samples_only=1`, Web and Lite only): `GET /api/books/:
 
 ## Position, bookmarks, notes
 
+On web profile bookmark rows, use bookIdDataAttr and resolveBookIdFromElement so undo restores the bookmark via apiBookPath with the original book ID. The delete request uses the numeric bookmark ID.
+
 - `GET /api/books/:id/position` — position fields plus `positionVersion: 4`, monotonic `revision`, and holder `sessionId` / `lastUserActivityAt` / `sessionStatus` (`active` if user activity within 4 minutes); rows below v4 are migrated lazily and idempotently
 - `POST /api/books/:id/position` — CAS write; requires `positionVersion: 4` and `baseRevision`, optional `sessionId`; returns a new `revision`; a different *active* session cannot overwrite even with a matching revision; stale writes receive `409 { current }` unless the holder session is idle (>4 min) and the writer is a different `sessionId` (idle-steal); clients that omit `sessionId` keep revision-only CAS; legacy protocol clients receive `428`; marks read at `progress >= 99` and clears that status when rereading drops below 95%; additive `releaseSession: true` (with `sessionId`) releases the hold after the write (web reader `pagehide` with a pending save)
 - `POST /api/books/:id/position/release` `{ sessionId }` → `{ ok, released }` — a closing reader gives up its hold (`last_user_activity_at` = NULL, only when it is the current holder; coordinates/revision untouched). Without it a closed open stayed the «active» holder for 4 min, so the next open (new `sessionId`) got 409 on every save — Android showed the old % after exit and the web kept the old value. Android calls it after the close-time `finalizeReadingPositionSync`; web `reader.js` on `pagehide`

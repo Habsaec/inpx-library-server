@@ -2,7 +2,7 @@
  * Profile, reading lists, bookmarks, notes, year review, and profile settings templates.
  */
 import {
-  escapeHtml, coverAlt, csrfHiddenField, pageShell,
+  escapeHtml, bookIdDataAttr, coverAlt, csrfHiddenField, pageShell,
   renderPagination, renderEmptyState, renderAlert,
   renderProfileNav, renderAppPairWidget, renderListRemoveBtn,
   canSendToEmailInUi, bookPagePath, readPagePath, apiBookPath,
@@ -32,7 +32,7 @@ function renderReaderBookmarkRows(readerBookmarks = []) {
           : `<a class="profile-litem-link" href="${readPagePath(bm.bookId)}?pos=${encodeURIComponent(bm.position)}" title="${escapeHtml(bm.bookTitle)}" target="_blank" rel="noopener noreferrer">`;
         const close = '</a>';
         return `
-        <div class="profile-list-item profile-litem" data-profile-bookmark="${escapeHtml(String(bm.id))}" data-reader-bm-book-id="${escapeHtml(String(bm.bookId))}" data-reader-bm-position="${escapeHtml(String(bm.position ?? ''))}" data-reader-bm-title="${escapeHtml(String(bm.label || ''))}">
+        <div class="profile-list-item profile-litem" data-profile-bookmark="${escapeHtml(String(bm.id))}" ${bookIdDataAttr(bm.bookId)} data-reader-bm-position="${escapeHtml(String(bm.position ?? ''))}" data-reader-bm-title="${escapeHtml(String(bm.label || ''))}">
           ${open}
             ${profileCoverThumb(bm)}
             <span class="profile-litem-text">

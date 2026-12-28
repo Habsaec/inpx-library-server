@@ -974,7 +974,7 @@ function attachShelfActions() {
     btn.addEventListener('click', async (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const bookId = btn.dataset.shelfRemoveBook;
+      const bookId = resolveBookIdFromElement(btn);
       const shelfId = btn.dataset.shelfId;
       if (!bookId || !shelfId) return;
 
@@ -984,7 +984,7 @@ function attachShelfActions() {
       if (!await confirmAction(msg, { danger: true })) return;
 
       try {
-        const res = await fetch(`/api/shelves/${encodeURIComponent(shelfId)}/books/${encodeURIComponent(bookId)}`, { method: 'DELETE', credentials: 'same-origin' });
+        const res = await fetch(apiShelfBookPath(shelfId, bookId), { method: 'DELETE', credentials: 'same-origin' });
         if (await handleAuthRequired(res)) return;
         if (!res.ok) {
           showToast(uiT('app.removeFromShelfFail'), 'error');

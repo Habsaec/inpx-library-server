@@ -190,7 +190,7 @@ async function openAddToShelfPicker(bookIds, { series = '' } = {}) {
   try {
     let shelves;
     if (!isMulti) {
-      const res = await fetch(`/api/book-shelves/${ids[0]}`, { credentials: 'same-origin' });
+      const res = await fetch(apiBookShelvesPath(ids[0]), { credentials: 'same-origin' });
       if (!res.ok) {
         showToast(uiT('app.shelvesLoadFail'), 'error');
         return;
@@ -300,7 +300,7 @@ async function openAddToShelfPicker(bookIds, { series = '' } = {}) {
           );
         } else {
           ops.push(
-            fetch(`/api/shelves/${encodeURIComponent(shelfId)}/books/${encodeURIComponent(bookId)}`, { method: 'DELETE', credentials: 'same-origin' }).then(async (r) => {
+            fetch(apiShelfBookPath(shelfId, bookId), { method: 'DELETE', credentials: 'same-origin' }).then(async (r) => {
               if (await handleAuthRequired(r)) return;
               if (!r.ok) throw new Error('save');
             })

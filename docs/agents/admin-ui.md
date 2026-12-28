@@ -1,5 +1,7 @@
 # Admin UI standards
 
+Duplicate hide and restore buttons store encodeBookRef(id) in data-book-id-ref. Read it with resolveBookIdFromElement before sending the original ID in JSON. HTML parsing replaces raw NUL characters.
+
 Part of the INPX Library Server agent spec. The rules every task must obey are in
 [`AGENTS.md`](../../AGENTS.md); this file is the detailed reference of one subsystem.
 Read it before adding or changing an admin page and update it in the same commit as the code.

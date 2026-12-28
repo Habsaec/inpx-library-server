@@ -9,6 +9,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
+import { bookRefUrlRewrite } from '../src/middleware/book-ref-rewrite.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +20,31 @@ import { browseLimiter, BROWSE_MAX_HITS } from '../src/middleware/rate-limiter-b
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ROUTES_DIR = path.join(ROOT, 'src', 'routes');
 const PUBLIC_DIR = path.join(ROOT, 'public');
+
+test('browser book actions preserve nested archive IDs through DOM references and URL rewriting', () => {
+  const client = { TextEncoder, TextDecoder, btoa, atob };
+  vm.runInNewContext(fs.readFileSync(path.join(PUBLIC_DIR, 'book-ref.js'), 'utf8'), client);
+  const paths = {
+    apiBookPath: 'books', apiReadPath: 'read', apiBookmarkPath: 'bookmarks',
+    apiBookShelvesPath: 'book-shelves', apiWantPath: 'want', apiRatingPath: 'rating',
+    apiReadingHistoryPath: 'reading-history', apiSendToEreaderPath: 'send-to-ereader',
+    apiSendToTelegramPath: 'send-to-telegram'
+  };
+  for (const id of ['s1:1', 's1:папка/a?#%2F+&', '3:82\0папка/a?#%2F+&.zip\0file\0fb2']) {
+    const ref = Buffer.from(id).toString('base64url');
+    const host = { dataset: { bookIdRef: ref } };
+    assert.equal(client.resolveBookIdFromElement({ closest: () => host }), id);
+    const segment = id.includes('\0') ? 'b64/' + ref : encodeURIComponent(id);
+    assert.equal(client.apiShelfBookPath(42, id), '/api/shelves/42/books/' + segment);
+    for (const [fn, prefix] of Object.entries(paths)) {
+      const url = client[fn](id);
+      assert.equal(url, `/api/${prefix}/${segment}`);
+      const req = { url: url + '?a=1' };
+      bookRefUrlRewrite(req, {}, () => {});
+      assert.equal(req.url, `/api/${prefix}/${encodeURIComponent(id)}?a=1`);
+    }
+  }
+});
 
 const STRICT_AUTH_MIDDLEWARES = new Set([
   'requireAuth',

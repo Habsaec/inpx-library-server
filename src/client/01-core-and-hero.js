@@ -140,9 +140,9 @@ async function loadHomeContinueProgressively() {
   const mount = document.querySelector('[data-home-continue]');
   if (!mount || mount.dataset.loaded === '1') return;
   const isSsrContinue = mount.dataset.homeContinueSsr === '1';
+  const ssrBookId = isSsrContinue ? resolveBookIdFromElement(mount) : null;
   if (isSsrContinue) {
     attachCoverErrorFallback(mount);
-    const ssrBookId = String(mount.dataset.heroBookId || '');
     const ssrTotal = Math.max(1, Number(mount.dataset.heroTotal) || 1);
     if (ssrTotal <= 1) {
       const slot = mount.querySelector('[data-hero-annotation]');
@@ -164,7 +164,7 @@ async function loadHomeContinueProgressively() {
       return;
     }
     const total = Number(data?.total) || items.length;
-    if (isSsrContinue && String(items[0].id) === String(mount.dataset.heroBookId || '')) {
+    if (isSsrContinue && String(items[0].id) === ssrBookId) {
       hydrateSsrContinueHeroChrome(mount, items, total);
       if (items.length > 1) initHeroCarousel(mount, items);
       else applyHeroBookAnnotation(items[0], mount);
@@ -543,7 +543,7 @@ function applyHeroBookAnnotation(book, root = document) {
     return;
   }
   const existing = !slot.hidden ? String(slot.textContent || '').trim() : '';
-  if (existing && String(root.closest?.('[data-hero-book-id]')?.dataset?.heroBookId || '') === String(book.id)) {
+  if (existing && resolveBookIdFromElement(root) === String(book.id)) {
     heroAnnotationCache.set(book.id, existing);
     return;
   }

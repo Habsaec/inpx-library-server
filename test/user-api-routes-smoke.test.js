@@ -6,11 +6,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import vm from 'node:vm';
+import { bookRefUrlRewrite } from '../src/middleware/book-ref-rewrite.js';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
-import { renderYearReviewBody } from '../src/templates/library/profile.js';
+import { renderHome } from '../src/templates/library/home.js';
+import { renderShelfDetail } from '../src/templates/library/shelves.js';
+import { renderReaderBookmarksPage, renderYearReviewBody } from '../src/templates/library/profile.js';
 import { initDb, db, setSmtpSettings, getUserYearReview, getUserStats } from '../src/db.js';
 import { registerUserApiRoutes } from '../src/routes/user-api.js';
 import { setDisabledDownloadFormats } from '../src/download-formats.js';
@@ -56,6 +60,7 @@ test('user-api mutation, shelf, favorites, pairing and validation routes work en
 
   const app = express();
   app.use(express.json());
+  app.use(bookRefUrlRewrite);
   registerUserApiRoutes(app, { batchEmailLocks: new Set() });
 
   const server = await new Promise((resolve) => {
@@ -124,6 +129,46 @@ test('user-api mutation, shelf, favorites, pairing and validation routes work en
   assert.equal((await reqJson('POST', `/api/shelves/${shelfId}/books`, { bookId: 's1:1' })).status, 200);
   assert.equal((await reqJson('GET', `/api/shelves/${shelfId}/books`)).status, 200);
   assert.equal((await reqJson('GET', '/api/book-shelves/s1:1')).status, 200);
+  // Exercise the actual picker URL with a nested INPX archive and NUL separators.
+  const bookId = '3:82\0flibusta/f.fb2-396347-399579.zip\0' + '397134\0fb2';
+  insertBook(bookId, 'Архив', AUTHOR_DISPLAY);
+  let pickerUrl;
+  const browser = vm.createContext({ TextEncoder, TextDecoder, btoa, atob });
+  vm.runInContext(fs.readFileSync(new URL('../public/book-ref.js', import.meta.url), 'utf8'), browser);
+  const picker = vm.runInNewContext(
+    fs.readFileSync(new URL('../src/client/05-modals-and-delivery.js', import.meta.url), 'utf8') + '\nopenAddToShelfPicker',
+    {
+      ...browser,
+      fetch(url) { pickerUrl = url; return { ok: false }; },
+      uiT: key => key, showToast() {}
+    }
+  );
+  await picker([bookId]);
+  const ref = Buffer.from(bookId).toString('base64url');
+  assert.equal(pickerUrl, '/api/book-shelves/b64/' + ref);
+  const ctx = { user: { username: 'admin', role: 'admin' }, stats: {}, indexStatus: {} };
+  const book = { id: bookId, title: 'Архив', ext: 'fb2', downloadFormats: [] };
+  const pages = [
+    [renderHome({ ...ctx, hasContinueData: true, continueHero: { book, total: 1 } }), /<section [^>]*data-home-continue-ssr[^>]*>/],
+    [renderReaderBookmarksPage({ ...ctx, items: [{ id: 7, bookId, position: '123', bookTitle: book.title }], total: 1 }), /<div [^>]*data-profile-bookmark[^>]*>/],
+    [renderShelfDetail({ ...ctx, shelf: createdShelf, books: [book] }), /<article class="card"[^>]*>/]
+  ];
+  for (const [html, pattern] of pages) {
+    const tag = html.match(pattern)?.[0] || '';
+    assert.ok(tag.includes(`data-book-id-ref="${ref}"`), tag);
+  }
+  const membership = async () => {
+    const response = await reqJson('GET', pickerUrl);
+    assert.equal(response.status, 200, pickerUrl);
+    return (await response.json()).find(s => s.id === shelfId).hasBook;
+  };
+  assert.equal(await membership(), 0);
+  assert.equal((await reqJson('POST', `/api/shelves/${shelfId}/books`, { bookId })).status, 200);
+  assert.equal(await membership(), 1);
+  const removeUrl = browser.apiShelfBookPath(shelfId, bookId);
+  assert.equal(removeUrl, `/api/shelves/${shelfId}/books/b64/${ref}`);
+  assert.equal((await reqJson('DELETE', removeUrl)).status, 200);
+  assert.equal(await membership(), 0);
   const b64Ref = Buffer.from('s1:1', 'utf8').toString('base64url');
   assert.equal((await reqJson('DELETE', `/api/shelves/${shelfId}/books/b64/${b64Ref}`)).status, 200);
   assert.equal((await reqJson('POST', `/api/shelves/${shelfId}/books`, { bookId: 's1:2' })).status, 200);

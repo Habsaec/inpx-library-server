@@ -10,6 +10,7 @@ const API_B64_PREFIX_PATTERNS = [];
 for (const prefix of [
   '/api/read',
   '/api/bookmarks',
+  '/api/book-shelves',
   '/api/want',
   '/api/rating',
   '/api/reading-history',

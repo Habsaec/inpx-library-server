@@ -176,7 +176,7 @@ test('browser pages render on a minimal catalog', async (t) => {
     assert.equal(response.status, 200);
     return response.text();
   };
-  const ids = html => Array.from(html.matchAll(/data-shelf-remove-book="([^"]+)"/g), match => match[1]);
+  const ids = html => Array.from(html.matchAll(/<article class="card" data-book-id-ref="([^"]+)"/g), match => Buffer.from(match[1], 'base64url').toString('utf8'));
   assert.doesNotMatch(await shelfPage(shelf, 1), /class="page-picker"/);
   for (let i = 0; i < 49; i++) {
     if (i === 24) assert.doesNotMatch(await shelfPage(shelf, 1), /class="page-picker"/);

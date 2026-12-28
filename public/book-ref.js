@@ -68,6 +68,8 @@
 
   function apiReadPath(id) { return apiActionPath('/api/read', id); }
   function apiBookmarkPath(id) { return apiActionPath('/api/bookmarks', id); }
+  function apiBookShelvesPath(id) { return apiActionPath('/api/book-shelves', id); }
+  function apiShelfBookPath(shelfId, id) { return apiActionPath(`/api/shelves/${encodeURIComponent(shelfId)}/books`, id); }
   function apiWantPath(id) { return apiActionPath('/api/want', id); }
   function apiRatingPath(id) { return apiActionPath('/api/rating', id); }
   function apiReadingHistoryPath(id) { return apiActionPath('/api/reading-history', id); }
@@ -142,7 +144,7 @@
 
   const api = {
     bookIdNeedsSafeUrl, encodeBookRef, decodeBookRef, bookPagePath, readPagePath, liteBookPagePath, liteReadPagePath, apiBookPath, downloadBookPath,
-    apiReadPath, apiBookmarkPath, apiWantPath, apiRatingPath, apiReadingHistoryPath, apiSendToEreaderPath, apiSendToTelegramPath,
+    apiReadPath, apiBookmarkPath, apiBookShelvesPath, apiShelfBookPath, apiWantPath, apiRatingPath, apiReadingHistoryPath, apiSendToEreaderPath, apiSendToTelegramPath,
     resolveBookIdFromElement, resolveBatchBookIdFromElement, findCardsByBookId
   };
   globalThis.bookRef = api;

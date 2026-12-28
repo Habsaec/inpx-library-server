@@ -289,7 +289,7 @@ export function renderShelfDetail({ shelf, books = [], page = 1, pageSize = 24, 
               <div class="author">${book.authors ? renderAuthorLinks(book.authorsList, { limit: 1, bookAuthors: book.authors, popoverId: `shelf-a-${book.id}` }) : escapeHtml(t('book.authorUnknown'))}</div>
               ${book.seriesList?.length ? `<div class="card-series">${renderSeriesLinks(book.seriesList, { limit: 1, popoverId: `shelf-s-${book.id}` })}</div>` : ''}
               ${isOwner ? `<div class="card-actions card-actions-favorites">
-                <button class="button card-remove-favorite-action" type="button" data-shelf-remove-book="${escapeHtml(book.id)}" data-shelf-id="${shelf.id}">${escapeHtml(t('book.remove'))}</button>
+                <button class="button card-remove-favorite-action" type="button" data-shelf-remove-book data-shelf-id="${shelf.id}">${escapeHtml(t('book.remove'))}</button>
               </div>` : ''}
             </div>
           </article>

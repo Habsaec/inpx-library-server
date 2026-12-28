@@ -161,7 +161,7 @@ function attachProfileRemoveActions() {
     btn.addEventListener('click', async () => {
       const bmId = btn.dataset.removeBookmark;
       const row = btn.closest('.profile-list-item');
-      const bookId = row?.dataset.readerBmBookId;
+      const bookId = resolveBookIdFromElement(row);
       const position = row?.dataset.readerBmPosition ?? '';
       const bmTitle = row?.dataset.readerBmTitle ?? '';
       const link = row?.querySelector('a');

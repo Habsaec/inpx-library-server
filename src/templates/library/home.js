@@ -8,7 +8,7 @@ import {
   siteTitleForDisplay, renderCoverFallbackImage,
   bookPagePath, readPagePath, apiBookPath, coverAlt,
   formatAuthorLabel, renderAuthorLinks, renderCoverRatingBadge,
-  readActionLabel, safeDomIdPart,
+  readActionLabel, safeDomIdPart, bookIdDataAttr,
   t, tp, getLocale
 } from '../shared.js';
 import { pickHomeWelcomeQuote, getHomeWelcomeQuotePool } from '../../home-welcome-quotes.js';
@@ -59,7 +59,7 @@ function renderContinueHero({ book, total, user }) {
     ? `<a class="hero-carousel-all" href="/library/continue">${escapeHtml(t('home.showAll'))}</a>`
     : '';
   return `
-    <section class="premium-hero-card hero-carousel" data-hero-carousel data-home-continue data-home-continue-ssr="1" data-hero-book-id="${escapeHtml(String(book.id))}" data-hero-total="${safeTotal}"${multi ? ' aria-roledescription="carousel"' : ''} aria-label="${escapeHtml(t('home.shelfContinue'))}">
+    <section class="premium-hero-card hero-carousel" data-hero-carousel data-home-continue data-home-continue-ssr="1" ${bookIdDataAttr(book.id)} data-hero-total="${safeTotal}"${multi ? ' aria-roledescription="carousel"' : ''} aria-label="${escapeHtml(t('home.shelfContinue'))}">
       <div class="hero-cover-wash" style="--hero-cover:${washCover ? `url('${washCover}')` : 'none'}" aria-hidden="true"></div>
       <div class="hero-carousel-head">
         <div class="hero-card-kicker">${escapeHtml(t('home.heroKicker'))}</div>

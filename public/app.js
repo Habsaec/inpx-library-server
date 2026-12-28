@@ -140,9 +140,9 @@ async function loadHomeContinueProgressively() {
   const mount = document.querySelector('[data-home-continue]');
   if (!mount || mount.dataset.loaded === '1') return;
   const isSsrContinue = mount.dataset.homeContinueSsr === '1';
+  const ssrBookId = isSsrContinue ? resolveBookIdFromElement(mount) : null;
   if (isSsrContinue) {
     attachCoverErrorFallback(mount);
-    const ssrBookId = String(mount.dataset.heroBookId || '');
     const ssrTotal = Math.max(1, Number(mount.dataset.heroTotal) || 1);
     if (ssrTotal <= 1) {
       const slot = mount.querySelector('[data-hero-annotation]');
@@ -164,7 +164,7 @@ async function loadHomeContinueProgressively() {
       return;
     }
     const total = Number(data?.total) || items.length;
-    if (isSsrContinue && String(items[0].id) === String(mount.dataset.heroBookId || '')) {
+    if (isSsrContinue && String(items[0].id) === ssrBookId) {
       hydrateSsrContinueHeroChrome(mount, items, total);
       if (items.length > 1) initHeroCarousel(mount, items);
       else applyHeroBookAnnotation(items[0], mount);
@@ -543,7 +543,7 @@ function applyHeroBookAnnotation(book, root = document) {
     return;
   }
   const existing = !slot.hidden ? String(slot.textContent || '').trim() : '';
-  if (existing && String(root.closest?.('[data-hero-book-id]')?.dataset?.heroBookId || '') === String(book.id)) {
+  if (existing && resolveBookIdFromElement(root) === String(book.id)) {
     heroAnnotationCache.set(book.id, existing);
     return;
   }
@@ -4387,7 +4387,7 @@ function attachShelfActions() {
     btn.addEventListener('click', async (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const bookId = btn.dataset.shelfRemoveBook;
+      const bookId = resolveBookIdFromElement(btn);
       const shelfId = btn.dataset.shelfId;
       if (!bookId || !shelfId) return;
 
@@ -4397,7 +4397,7 @@ function attachShelfActions() {
       if (!await confirmAction(msg, { danger: true })) return;
 
       try {
-        const res = await fetch(`/api/shelves/${encodeURIComponent(shelfId)}/books/${encodeURIComponent(bookId)}`, { method: 'DELETE', credentials: 'same-origin' });
+        const res = await fetch(apiShelfBookPath(shelfId, bookId), { method: 'DELETE', credentials: 'same-origin' });
         if (await handleAuthRequired(res)) return;
         if (!res.ok) {
           showToast(uiT('app.removeFromShelfFail'), 'error');
@@ -4726,7 +4726,7 @@ async function openAddToShelfPicker(bookIds, { series = '' } = {}) {
   try {
     let shelves;
     if (!isMulti) {
-      const res = await fetch(`/api/book-shelves/${ids[0]}`, { credentials: 'same-origin' });
+      const res = await fetch(apiBookShelvesPath(ids[0]), { credentials: 'same-origin' });
       if (!res.ok) {
         showToast(uiT('app.shelvesLoadFail'), 'error');
         return;
@@ -4836,7 +4836,7 @@ async function openAddToShelfPicker(bookIds, { series = '' } = {}) {
           );
         } else {
           ops.push(
-            fetch(`/api/shelves/${encodeURIComponent(shelfId)}/books/${encodeURIComponent(bookId)}`, { method: 'DELETE', credentials: 'same-origin' }).then(async (r) => {
+            fetch(apiShelfBookPath(shelfId, bookId), { method: 'DELETE', credentials: 'same-origin' }).then(async (r) => {
               if (await handleAuthRequired(r)) return;
               if (!r.ok) throw new Error('save');
             })
@@ -5456,7 +5456,7 @@ function attachProfileRemoveActions() {
     btn.addEventListener('click', async () => {
       const bmId = btn.dataset.removeBookmark;
       const row = btn.closest('.profile-list-item');
-      const bookId = row?.dataset.readerBmBookId;
+      const bookId = resolveBookIdFromElement(row);
       const position = row?.dataset.readerBmPosition ?? '';
       const bmTitle = row?.dataset.readerBmTitle ?? '';
       const link = row?.querySelector('a');

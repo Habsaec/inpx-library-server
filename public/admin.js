@@ -4272,7 +4272,7 @@ function attachAdminUserFormAutofillGuard() {
             + '<td data-label="' + thSize + '" style="white-space:nowrap">' + escapeHtml(fmtSize(book.size)) + '</td>'
             + '<td data-label="' + thLang + '">' + escapeHtml(book.lang || '') + '</td>'
             + '<td data-label="' + thFile + '" class="muted" style="font-size:.85em;word-break:break-all">' + escapeHtml(book.archive_name || book.file_name || '') + '</td>'
-            + '<td data-label=""><button type="button" class="button-danger admin-compact-btn" data-dup-delete="' + escapeHtml(book.id) + '" data-title="' + escapeHtml(book.title) + '">' + escapeHtml(uiT('admin.duplicates.delete')) + '</button></td></tr>';
+            + '<td data-label=""><button type="button" class="button-danger admin-compact-btn" data-dup-delete data-book-id-ref="' + encodeBookRef(book.id) + '" data-title="' + escapeHtml(book.title) + '">' + escapeHtml(uiT('admin.duplicates.delete')) + '</button></td></tr>';
         }).join('');
         return '<div class="admin-dup-set">'
           + '<div class="admin-dup-set-title"><span>' + escapeHtml(set.title) + '</span>'
@@ -4349,7 +4349,7 @@ function attachAdminUserFormAutofillGuard() {
         return '<tr>'
           + '<td data-label="' + thTitle + '">' + escapeHtml(s.title || s.book_id) + '</td>'
           + '<td data-label=""><span class="admin-chip" style="font-size:.8em">' + escapeHtml(reasonLabel(s.reason)) + '</span></td>'
-          + '<td data-label="" style="text-align:right;white-space:nowrap"><button type="button" class="button admin-compact-btn" data-dup-unsuppress="' + escapeHtml(s.book_id) + '">' + escapeHtml(uiT('admin.duplicates.unsuppress')) + '</button></td></tr>';
+          + '<td data-label="" style="text-align:right;white-space:nowrap"><button type="button" class="button admin-compact-btn" data-dup-unsuppress data-book-id-ref="' + encodeBookRef(s.book_id) + '">' + escapeHtml(uiT('admin.duplicates.unsuppress')) + '</button></td></tr>';
       }).join('');
       return '<details class="admin-dup-group">'
         + '<summary class="admin-dup-group-summary">'
@@ -4374,7 +4374,8 @@ function attachAdminUserFormAutofillGuard() {
   function wireDupActions() {
     resultsWrap.querySelectorAll('[data-dup-delete]').forEach(function(btn) {
       btn.addEventListener('click', function() {
-        const id = btn.getAttribute('data-dup-delete');
+        const id = resolveBookIdFromElement(btn);
+        if (!id) return;
         const title = btn.getAttribute('data-title') || id;
         dupAction('/api/admin/duplicates/delete', { bookId: id }, uiTp('admin.duplicates.deleteConfirm', { title: title }), true, btn);
       });
@@ -4423,7 +4424,9 @@ function attachAdminUserFormAutofillGuard() {
   function wireSuppActions() {
     suppWrap.querySelectorAll('[data-dup-unsuppress]').forEach(function(btn) {
       btn.addEventListener('click', function() {
-        dupAction('/api/admin/duplicates/unsuppress', { bookId: btn.getAttribute('data-dup-unsuppress') }, null, false, btn);
+        const bookId = resolveBookIdFromElement(btn);
+        if (!bookId) return;
+        dupAction('/api/admin/duplicates/unsuppress', { bookId }, null, false, btn);
       });
     });
     suppWrap.querySelectorAll('[data-dup-unsuppress-all]').forEach(function(btn) {
