@@ -4,7 +4,7 @@
  * (sharp выключен, воркер не стартовал, таймаут) decodeJxlInWorker возвращает null —
  * вызывающий откатывается на декод в главном потоке.
  */
-import os from 'node:os';
+import { workerSlots } from './cache-registry.js';
 import { Worker } from 'node:worker_threads';
 import { config } from '../config.js';
 import { parseEnvTimeoutMs } from '../utils/async-timeout.js';
@@ -17,7 +17,7 @@ const TASK_TIMEOUT_MS = parseEnvTimeoutMs('JXL_WORKER_TIMEOUT_MS', 60_000);
 export function getJxlWorkerLimit() {
   const env = Number.parseInt(String(process.env.JXL_WORKERS ?? ''), 10);
   if (Number.isFinite(env)) return Math.max(0, Math.min(env, 16));
-  const cpus = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
+  const cpus = workerSlots;
   return Math.min(6, Math.max(1, cpus - 1));
 }
 

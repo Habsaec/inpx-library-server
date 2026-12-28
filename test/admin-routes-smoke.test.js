@@ -136,6 +136,10 @@ test('admin pages render on a minimal install', async (t) => {
   const folders = path => fetch(base + '/admin/setup/folders', {method:'POST', body:new URLSearchParams({path})});
   assert.equal((await folders('../')).status, 400);
   assert.equal((await folders(process.env.DATA_DIR)).status, 200);
+  const probe = await fetch(base + '/api/sources/probe', {
+    method: 'POST', body: new URLSearchParams({ path: process.env.DATA_DIR })
+  });
+  assert.equal((await probe.json()).exists, true);
   await advance('sources');
   assert.match(await setupPage('catalog'), /data-scan-schedule-form/);
   setSetting('fantlab_enabled', '1');
@@ -280,6 +284,7 @@ test('admin pages render on a minimal install', async (t) => {
   assert.match(users, /data-admin-user-activity="smokeadmin"/, 'the first user inspector still renders for desktop');
 
   const eventsPage = await (await fetch(`${base}/admin/events`)).text();
+  for (const key of ['lag', 'sql', 'wait', 'ram']) assert.ok(eventsPage.includes(`data-chart="${key}"`));
   assert.match(eventsPage, /admin-utility-strip/, 'events page renders compact diagnostics utility strip');
   assert.match(eventsPage, /admin-toolbar admin-events-bar/, 'events page renders unified toolbar');
 

@@ -414,21 +414,21 @@ export function createSchemaIndexesStore({
     });
   }
 
-  /*
-   * ANALYZE после создания индексов на большой БД — это десятки секунд блокировки:
-   * analyzeDatabaseYielding уступает цикл только между таблицами, а одна таблица books
-   * молотит 20–60 с и держит writer-lock SQLite. Поэтому запускаем тот же ANALYZE в
-   * db-maintenance worker (как post-index maintenance), а в процесс возвращаемся только
-   * если worker недоступен.
-   */
-  async function analyzeDatabaseInMaintenanceWorker() {
+  // Retry idempotent boot work on the maintenance connection only. A single
+  // CREATE INDEX or ANALYZE on books can stop HTTP for tens of seconds.
+  async function runBootMaintenance(operation) {
+    const { runDbMaintenance } = await import('../services/db-maintenance.js');
+    let result;
     try {
-      const { runDbMaintenance } = await import('../services/db-maintenance.js');
-      await runDbMaintenance('analyze');
-    } catch (err) {
-      console.warn('[boot] ANALYZE в worker не удался, выполняем в процессе:', err.message);
-      await analyzeDatabaseYielding();
+      result = await runDbMaintenance(operation);
+      if (!result?.errors?.some(item => /^SQLITE_(BUSY|LOCKED)/.test(item.code))) return result;
+    } catch (error) {
+      console.warn('[boot] повтор обслуживания SQLite в worker:', error.message);
     }
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const retry = await runDbMaintenance(operation);
+    if (result?.created) retry.created += result.created;
+    return retry;
   }
 
   /**
@@ -468,36 +468,18 @@ export function createSchemaIndexesStore({
     const finishIndexSetup = (createdCount) => {
       if (createdCount > 0) {
         console.log(`[boot] Создано индексов: ${createdCount} — запускаем ANALYZE в фоне…`);
-        return analyzeDatabaseInMaintenanceWorker()
+        return runBootMaintenance('analyze')
           .then(() => console.log('[boot] ANALYZE завершён после создания индексов.'))
           .catch((err) => console.warn('[boot] ANALYZE после индексов не удался:', err.message));
       } else if (booksIndexStatsMissing()) {
         console.log('[boot] Нет статистики индексов books — ANALYZE по индексам в фоне…');
-        return analyzeDatabaseInMaintenanceWorker()
+        return runBootMaintenance('analyze')
           .catch((err) => console.warn('[boot] ANALYZE индексов books не удался:', err.message));
       }
       return Promise.resolve();
     };
 
-    // CREATE INDEX itself is one blocking statement (13.5 s on a 664k-row books table in the
-    // runtime log): yielding only between statements does not help. Ask the maintenance worker
-    // (own connection) to create the missing indexes; fall back to the inline loop only on error.
-    const runInlineIndexCreation = () => new Promise((resolve) => {
-      i = 0;
-      created = 0;
-      beforeCount = indexCountBefore();
-      const step = () => {
-        if (i >= indexes.length) {
-          resolve(created);
-          return;
-        }
-        createOne();
-        setImmediate(step);
-      };
-      setImmediate(step);
-    });
-    return import('../services/db-maintenance.js')
-      .then(({ runDbMaintenance }) => runDbMaintenance({ type: 'createIndexes', statements: indexes }))
+    return runBootMaintenance({ type: 'createIndexes', statements: indexes })
       .then((result) => {
         if (result?.errors?.length) {
           console.warn('[boot] индексы: часть не создана в worker:',
@@ -506,10 +488,7 @@ export function createSchemaIndexesStore({
         return finishIndexSetup(Number(result?.created) || 0);
       })
       .catch((err) => {
-        console.warn('[boot] создание индексов в worker не удалось, выполняем в процессе:', err.message);
-        return runInlineIndexCreation()
-          .then(finishIndexSetup)
-          .catch((fallbackErr) => console.warn('[boot] индексы в процессе не удались:', fallbackErr.message));
+        console.warn('[boot] создание индексов в worker не удалось:', err.message);
       });
   }
 

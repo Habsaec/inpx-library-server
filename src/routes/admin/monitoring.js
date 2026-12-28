@@ -1,8 +1,9 @@
+import { asyncHandler } from '../../utils/async-handler.js';
 import fs from 'node:fs';
 import { ApiErrorCode, apiFail } from '../../api-errors.js';
 import { requireAdminApi } from '../../middleware/auth.js';
 import {
-  parseSystemEventsFilters, getRecentSystemEvents, subscribeSystemEvents
+  parseSystemEventsFilters, flushSystemEventsQueue, getRecentSystemEvents, subscribeSystemEvents
 } from '../../services/system-events.js';
 import { getRecentRuntimeLogs, subscribeRuntimeLogs, getRuntimeLogFilePath } from '../../services/runtime-logs.js';
 import { markStreamingResponse } from '../../services/perf-metrics.js';
@@ -11,7 +12,9 @@ import { getIndexStatus } from '../../inpx.js';
 import { SYSTEM_EVENTS_MAX_COUNT } from '../../constants.js';
 
 export function registerAdminMonitoringRoutes(app, { getOperationsSnapshot, getServiceValidation }) {
-  app.get('/monitoring/snapshot', requireAdminApi, (req, res) => {
+  app.get('/monitoring/snapshot', requireAdminApi, asyncHandler(async (req, res) => {
+    await flushSystemEventsQueue();
+    if (res.destroyed) return;
     const indexStatus = getIndexStatus();
     const validation = getServiceValidation();
     const ready = {
@@ -25,26 +28,32 @@ export function registerAdminMonitoringRoutes(app, { getOperationsSnapshot, getS
       health: { ok: true, service: 'inpx-library', time: new Date().toISOString() },
       ready, indexStatus, operations: getOperationsSnapshot(), events: getRecentSystemEvents()
     });
-  });
+  }));
 
-  app.get('/api/operations', requireAdminApi, (req, res) => {
+  app.get('/api/operations', requireAdminApi, asyncHandler(async (req, res) => {
+    await flushSystemEventsQueue();
+    if (res.destroyed) return;
     res.json({
       indexStatus: getIndexStatus(),
       operations: getOperationsSnapshot(),
       events: getRecentSystemEvents()
     });
-  });
+  }));
 
-  app.get('/api/admin/system-events', requireAdminApi, (req, res) => {
+  app.get('/api/admin/system-events', requireAdminApi, asyncHandler(async (req, res) => {
+    await flushSystemEventsQueue();
+    if (res.destroyed) return;
     const filters = parseSystemEventsFilters(req.query);
     const result = getRecentSystemEvents({
       page: 1, pageSize: SYSTEM_EVENTS_MAX_COUNT,
       level: filters.level, category: filters.category
     });
     res.json({ ok: true, events: result.items, total: result.total });
-  });
+  }));
 
-  app.get('/api/admin/system-events/stream', requireAdminApi, (req, res) => {
+  app.get('/api/admin/system-events/stream', requireAdminApi, asyncHandler(async (req, res) => {
+    await flushSystemEventsQueue();
+    if (res.destroyed) return;
     const filters = parseSystemEventsFilters(req.query);
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -83,7 +92,7 @@ export function registerAdminMonitoringRoutes(app, { getOperationsSnapshot, getS
     heartbeat = setInterval(() => {
       sse.write(': ping\n\n');
     }, 15000);
-  });
+  }));
 
   app.get('/api/admin/runtime-logs', requireAdminApi, (req, res) => {
     const limit = Math.max(50, Math.min(5000, Math.floor(Number(req.query.limit) || 500)));

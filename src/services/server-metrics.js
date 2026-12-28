@@ -1,57 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 
-export function readCgroupMemoryLimitBytes() {
-  try {
-    const v2 = fs.readFileSync('/sys/fs/cgroup/memory.max', 'utf8').trim();
-    if (v2 !== 'max') {
-      const n = Number(v2);
-      if (Number.isFinite(n) && n > 0 && n < Number.MAX_SAFE_INTEGER) return n;
-    }
-  } catch {}
-  try {
-    const v1 = fs.readFileSync('/sys/fs/cgroup/memory/memory.limit_in_bytes', 'utf8').trim();
-    const n = Number(v1);
-    if (Number.isFinite(n) && n > 0 && n < Number.MAX_SAFE_INTEGER) return n;
-  } catch {}
-  return null;
-}
-
-export function readCgroupCpuCount() {
-  try {
-    const v2 = fs.readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim();
-    const parts = v2.split(/\s+/);
-    if (parts.length === 2) {
-      const quota = parts[0] === 'max' ? Infinity : Number(parts[0]);
-      const period = Number(parts[1]);
-      if (Number.isFinite(quota) && Number.isFinite(period) && period > 0 && quota > 0 && quota !== Infinity) {
-        return Math.max(1, quota / period);
-      }
-    }
-  } catch {}
-  try {
-    const quota = Number(fs.readFileSync('/sys/fs/cgroup/cpu/cpu.cfs_quota_us', 'utf8').trim());
-    const period = Number(fs.readFileSync('/sys/fs/cgroup/cpu/cpu.cfs_period_us', 'utf8').trim());
-    if (Number.isFinite(quota) && Number.isFinite(period) && period > 0 && quota > 0) {
-      return Math.max(1, quota / period);
-    }
-  } catch {}
-  return null;
-}
-
-/** Лимит памяти для контейнера (cgroup) или fallback на os.totalmem(). */
-export function getSystemMemoryLimitMB() {
-  const cgroup = readCgroupMemoryLimitBytes();
-  if (cgroup) return Math.round(cgroup / 1024 / 1024);
-  return Math.round(os.totalmem() / 1024 / 1024);
-}
-
-/** Количество CPU для контейнера (cgroup) или fallback на os.cpus().length. */
-export function getCpuCount() {
-  return readCgroupCpuCount() ?? Math.max(1, Array.isArray(os.cpus()) ? os.cpus().length : 1);
-}
+import { memoryMB, cpuQuota } from './resources.js';
+export { readCgroupMemoryLimitBytes, readCgroupCpuCount } from './resources.js';
+export function getSystemMemoryLimitMB() { return memoryMB; }
+export function getCpuCount() { return cpuQuota; }
 
 let lastCpuSampleUsage = process.cpuUsage();
 let lastCpuSampleAtMs = Date.now();

@@ -226,7 +226,9 @@ export async function warmSmartShelfTotals(username, { home = false, pageSize = 
       }
     }
     await Promise.all(jobs);
-  } catch { /* the sync count still works */ }
+  } catch (error) {
+    if (error.code === 'SERVER_BUSY' || error.queryFailed) throw error;
+  }
 }
 
 /** Warms total and requested page for a single smart shelf on the query worker (used by OPDS). */
@@ -243,5 +245,7 @@ export async function warmSmartShelfPage(shelf, { page = 1, pageSize = 100, lang
       warmBrowseTotal(args),
       warmBrowsePage({ ...args, sort: f.sort, order: f.order, page, pageSize })
     ]);
-  } catch { /* the sync fallback still works */ }
+  } catch (error) {
+    if (error.code === 'SERVER_BUSY' || error.queryFailed) throw error;
+  }
 }

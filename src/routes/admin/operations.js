@@ -9,7 +9,7 @@ import { ApiErrorCode, apiFail } from '../../api-errors.js';
 import { requireAdminWeb, requireAdminApi, clearSessionUserCache } from '../../middleware/auth.js';
 import { clearPageDataCache } from '../../services/cache.js';
 import {
-  logSystemEvent, getRecentSystemEvents, retainRecentSystemEvents, clearSystemEventsTable
+  logSystemEvent, flushSystemEventsQueue, getRecentSystemEvents, retainRecentSystemEvents, clearSystemEventsTable
 } from '../../services/system-events.js';
 import {
   getUpdateState, isUpdateTimedOut, readUpdateLog, appendUpdateLog,
@@ -565,13 +565,18 @@ export function registerAdminOperationsRoutes(app, {
     });
   }));
 
-  app.post('/api/operations/events-retain', requireAdminApi, (req, res) => {
+  app.post('/api/operations/events-retain', requireAdminApi, asyncHandler(async (req, res) => {
+    await flushSystemEventsQueue();
+    if (res.destroyed) return;
     const deleted = retainRecentSystemEvents(SYSTEM_EVENTS_RETAIN_COUNT);
     logSystemEvent('info', 'operations', 'system events retained', { user: req.user.username, deleted, kept: SYSTEM_EVENTS_RETAIN_COUNT });
+    await flushSystemEventsQueue();
     res.json({ ok: true, deleted, kept: SYSTEM_EVENTS_RETAIN_COUNT, operations: getOperationsSnapshot(), events: getRecentSystemEvents() });
-  });
+  }));
 
-  app.post('/admin/events/clear', requireAdminWeb, (req, res) => {
+  app.post('/admin/events/clear', requireAdminWeb, asyncHandler(async (req, res) => {
+    await flushSystemEventsQueue();
+    if (res.destroyed) return;
     try {
       const deleted = clearSystemEventsTable();
       logSystemEvent('info', 'operations', 'system events cleared', { user: req.user.username, deleted });
@@ -579,5 +584,5 @@ export function registerAdminOperationsRoutes(app, {
     } catch (error) {
       res.redirect('/admin/events?flash=' + encodeURIComponent(error.message));
     }
-  });
+  }));
 }

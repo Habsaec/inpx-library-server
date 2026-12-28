@@ -77,12 +77,14 @@ import {
   createSettingsBroadcastScheduler,
   installClusterIpcListener
 } from './services/cluster-ipc.js';
+import { setBackgroundPressure, runBackgroundTask } from './services/background-tasks.js';
 import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests } from './services/perf-metrics.js';
 import { getCachedPageData, clearPageDataCache, invalidateUserPageCaches } from './services/cache.js';
 import { cacheRegistry } from './services/cache-registry.js';
 import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset, bundledAssetUrl } from './services/ui-customization.js';
 import { versionManifestIcons } from './services/pwa-manifest.js';
 import { logSystemEvent } from './services/system-events.js';
+import { releasePreviousIndexOwner } from './inpx-index-control.js';
 import { drainDbWriteQueue } from './services/db-write-queue.js';
 
 import { mirrorIndexingLogsToDataFile } from './services/file-log.js';
@@ -118,8 +120,7 @@ import { runDbMaintenance, stopDbMaintenance, shouldRunDbMaintenanceInThisProces
 import {
   backfillCatalogSearchFields,
   refreshGenreSearchNames,
-  mergeSeriesCatalogByKey,
-  mergeSeriesQualifierDuplicates,
+  isIndexActive,
   ensureLanguageTotals,
   prewarmBrowseTotals,
   getConfiguredInpxFile,
@@ -317,8 +318,10 @@ function getCachedStats() {
 
 let bootSchemaIndexesReady = Promise.resolve();
 
+setBackgroundPressure(() => hasActiveRequests() || isIndexActive() || isBackgroundMaintenanceBusy());
+
 function warmSharedPageCaches() {
-  if (getIndexStatus().active) {
+  if (isIndexActive()) {
     return;
   }
   // Heavy COUNT(*) / home pool queries — never run inside the listen callback.
@@ -337,7 +340,7 @@ function warmSharedPageCaches() {
         return;
       }
       try {
-        await runDbMaintenance('stats');
+        await runBackgroundTask('stats', () => runDbMaintenance('stats'));
         warm(() => getCachedStats(), 'stats');
       } catch (error) {
         console.error('Failed to warm stats cache', error);
@@ -492,7 +495,7 @@ function scheduleDbBreakdownRefresh() {
 /** Запускает dbstat в worker'е, только если сервер простаивает; дашборд тем временем видит кэш. */
 function requestDbBreakdownRefresh() {
   if (_dbBreakdownRefresh) return;
-  const busy = hasActiveRequests() || getIndexStatus().active || isBackgroundMaintenanceBusy();
+  const busy = hasActiveRequests() || isIndexActive() || isBackgroundMaintenanceBusy();
   if (!shouldRefreshDbBreakdown({
     fresh: isDbBreakdownFresh(),
     busy,
@@ -990,6 +993,7 @@ app.use((error, req, res, next) => {
 
 async function bootstrap() {
   initDb();
+  releasePreviousIndexOwner();
   migrateAppearanceSettings();
   try {
     const mem = applyDbMemorySettings();
@@ -1035,27 +1039,10 @@ async function bootstrap() {
   setFb2WebpMode(getSetting('fb2_webp_images'));
   setDefaultLocale(getSetting('default_locale'));
 
-  /* Проверка путей источников при старте — предупреждение, если не найдены */
-  const libRoot = getLibraryRoot();
-  if (libRoot && !fs.existsSync(libRoot)) {
-    console.warn(`[WARN] Library root not found: ${libRoot}. Update the path in admin panel → Sources or set LIBRARY_ROOT / INPX_FILE.`);
-    logSystemEvent('warn', 'server', 'library root not found at startup', { libraryRoot: libRoot });
-  }
-  try {
-    const sources = getSources();
-    for (const s of sources) {
-      if (s.path && !fs.existsSync(s.path)) {
-        console.warn(`[WARN] Source path not found: ${s.name} → ${s.path}`);
-        logSystemEvent('warn', 'server', 'source path not found at startup', { sourceId: s.id, sourceName: s.name, path: s.path });
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-
   // HTTP handlers share the event loop. Leave long lock waits to background connections.
   db.pragma('busy_timeout = 50');
   const httpServer = app.listen(config.port, () => {
+    checkStartupPaths().catch(error => console.warn('[startup] source paths:', error.message));
     console.log(`INPX Library Server listening on http://localhost:${config.port}`);
     console.log(`Library root: ${getLibraryRoot()}`);
     logSystemEvent('info', 'server', 'server started', { port: config.port, libraryRoot: getLibraryRoot() });
@@ -1136,13 +1123,7 @@ async function bootstrap() {
     setTimeout(() => { prewarmBrowseTotals().catch(() => {}); }, 8000).unref?.();
     // pools of the users who opened recommendations recently, so the site / OPDS open them at once
     scheduleRecommendationPrewarm(120_000);
-    mergeSeriesCatalogByKey().then(() => {
-      if (!runSeriesQualifierMergeDetached()) {
-        mergeSeriesQualifierDuplicates().catch((error) => console.error('[startup] series merge:', error.message));
-      }
-    }).catch((error) => {
-      console.error('[startup] series merge:', error.message);
-    });
+    runSeriesQualifierMergeDetached();
 
     if (isBackfillEnabled()) {
       try {
@@ -1244,3 +1225,24 @@ bootstrap().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
+
+async function checkStartupPaths() {
+  const accessible = path => fs.promises.access(path).then(() => true, () => false);
+  /* Проверка путей источников при старте — предупреждение, если не найдены */
+  const libRoot = getLibraryRoot();
+  if (libRoot && !await accessible(libRoot)) {
+    console.warn(`[WARN] Library root not found: ${libRoot}. Update the path in admin panel → Sources or set LIBRARY_ROOT / INPX_FILE.`);
+    logSystemEvent('warn', 'server', 'library root not found at startup', { libraryRoot: libRoot });
+  }
+  try {
+    const sources = getSources();
+    for (const s of sources) {
+      if (s.path && !await accessible(s.path)) {
+        console.warn(`[WARN] Source path not found: ${s.name} → ${s.path}`);
+        logSystemEvent('warn', 'server', 'source path not found at startup', { sourceId: s.id, sourceName: s.name, path: s.path });
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}

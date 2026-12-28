@@ -1,6 +1,6 @@
 import { attachEditionCounts, editionKey } from './editions.js';
 import { db, isActiveBooksProjectionFresh } from './db.js';
-import { queryAsync } from './services/query-pool.js';
+import { queryAsync, withQueryContext } from './services/query-pool.js';
 import { languageFilterClause } from './user-content-langs.js';
 import { t } from './i18n.js';
 import { parseEnvTimeoutMs } from './utils/async-timeout.js';
@@ -160,9 +160,12 @@ export function createInpxFacetsStore({
   /** Параллельные запросы к одному ключу ждут один проход БД (см. *Coalesced). */
   const authorGroupedInflight = new Map();
   const facetBooksInflight = new Map();
+  let facetRevision = 0;
 
   warmBrowseTotal?.onUserInvalidate?.((username) => {
+    facetRevision++;
     const suffix = `|r:${username}`;
+    for (const key of facetBooksInflight.keys()) if (key.endsWith(suffix)) facetBooksInflight.delete(key);
     for (const key of [...facetDedupTotalCache.keys()]) {
       if (key.endsWith(suffix)) facetDedupTotalCache.delete(key);
     }
@@ -204,6 +207,8 @@ export function createInpxFacetsStore({
   }
 
   function clearCaches() {
+    facetRevision++;
+    facetBooksInflight.clear();
     facetBooksCache.clear();
     facetDedupTotalCache.clear();
     facetSummaryCache.clear();
@@ -514,6 +519,7 @@ export function createInpxFacetsStore({
     lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null, genre = '', hideReadUser = '',
     filterKey = ''
   }) {
+    const revision = facetRevision;
     const offset = (page - 1) * pageSize;
     const extra = buildFacetExtraWhere({ lang, langs, format, year, minRate, hasSeries, genre, hideReadUser });
     const rankOrder = "COALESCE(s.flibusta_sidecar, 0) DESC, COALESCE(NULLIF(b.date, ''), b.imported_at) DESC, b.imported_at DESC, b.id DESC";
@@ -558,10 +564,10 @@ export function createInpxFacetsStore({
       const row = await queryAsync(totalSql, whereParams, {
         mode: 'get',
         lane: 'heavy',
-        fallback: () => db.prepare(totalSql).get(...whereParams)
+        requestBound: true
       });
       total = Number(row?.count) || 0;
-      writeTimedCache(facetDedupTotalCache, totalKey, total, FACET_DEDUP_TOTAL_TTL_MS, 400);
+      if (revision === facetRevision) writeTimedCache(facetDedupTotalCache, totalKey, total, FACET_DEDUP_TOTAL_TTL_MS, 400);
     }
     if (total === 0 || offset >= total) {
       return { total, items: [] };
@@ -582,7 +588,7 @@ export function createInpxFacetsStore({
     const rawRows = await queryAsync(itemsSql, itemsParams, {
       mode: 'all',
       lane: 'interactive',
-      fallback: () => db.prepare(itemsSql).all(...itemsParams)
+      requestBound: true
     });
     const items = (rawRows || []).map((row) => {
       const book = mapBookListRow(row);
@@ -617,6 +623,7 @@ export function createInpxFacetsStore({
     facet, value, page = 1, pageSize = 24, sort = 'title', order = '', author = '', groupEditions = false,
     lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null, genre = '', hideReadUser = ''
   } = {}) {
+    const revision = facetRevision;
     let v = String(value || '');
     if (facet === 'series') {
       v = resolveSeriesCatalogName(v);
@@ -638,7 +645,7 @@ export function createInpxFacetsStore({
         lang: v, langs: langList, format, year, minRate, hasSeries: seriesFlag, hideReadUser
       });
       const out = { total: result.total, items: result.items };
-      writeTimedCache(facetBooksCache, cacheKey, out, FACET_CACHE_TTL_MS, 120);
+      if (revision === facetRevision) writeTimedCache(facetBooksCache, cacheKey, out, FACET_CACHE_TTL_MS, 120);
       return out;
     }
 
@@ -652,7 +659,7 @@ export function createInpxFacetsStore({
         lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, hideReadUser
       });
       const out = { total: result.total, items: result.items };
-      writeTimedCache(facetBooksCache, cacheKey, out, FACET_CACHE_TTL_MS, 120);
+      if (revision === facetRevision) writeTimedCache(facetBooksCache, cacheKey, out, FACET_CACHE_TTL_MS, 120);
       return out;
     }
 
@@ -662,7 +669,7 @@ export function createInpxFacetsStore({
         lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, genre: genreKey, hideReadUser, groupEditions,
         filterKey
       });
-      writeTimedCache(facetBooksCache, cacheKey, result, FACET_CACHE_TTL_MS, 120);
+      if (revision === facetRevision) writeTimedCache(facetBooksCache, cacheKey, result, FACET_CACHE_TTL_MS, 120);
       return result;
     }
 
@@ -694,11 +701,12 @@ export function createInpxFacetsStore({
     if (cached) return cached;
     let shared = facetBooksInflight.get(cacheKey);
     if (!shared) {
-      shared = getFacetPageAsync({
+      // A shared read cannot belong to the first HTTP client.
+      shared = withQueryContext({}, () => getFacetPageAsync({
         facet, value: v, page, pageSize, sort, order, author,
         lang, langs: langList, format, year, minRate, hasSeries: seriesFlag, genre: genreKey, hideReadUser, groupEditions
-      }).finally(() => {
-        facetBooksInflight.delete(cacheKey);
+      })).finally(() => {
+        if (facetBooksInflight.get(cacheKey) === shared) facetBooksInflight.delete(cacheKey);
       });
       facetBooksInflight.set(cacheKey, shared);
     }

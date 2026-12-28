@@ -125,24 +125,22 @@ export function createInpxOpdsStore({
   /** Fills the title-prefix memo for `opdsQuery('title', prefix, 0, genre)` on the query worker (follows the same deepening). */
   async function warmOpdsTitleQuery(prefix = '', genre = '') {
     const cacheVersion = _opdsCacheVersion;
-    try {
-      const prefixKey = prefix ? createSortKey(prefix) : '';
-      let depth = prefixKey.length + 1;
-      for (let step = 0; step < 6; step += 1) {
-        const key = `${depth}|${prefixKey}|${genre}`;
-        let rows = _opdsTitleRowsMemo.get(key)?.rows;
-        if (!rows || Date.now() - _opdsTitleRowsMemo.get(key).at >= OPDS_QUERY_MEMO_TTL_MS) {
-          const { sql, params } = opdsTitleRowsSql(prefixKey, depth, genre);
-          rows = await queryAsync(sql, params, { lane: 'heavy' });
-          if (cacheVersion !== _opdsCacheVersion) return;
-          if (_opdsTitleRowsMemo.size >= 400) _opdsTitleRowsMemo.delete(_opdsTitleRowsMemo.keys().next().value);
-          _opdsTitleRowsMemo.set(key, { rows, at: Date.now() });
-        }
-        const total = rows.reduce((sum, r) => sum + r.cnt, 0);
-        if (total <= 50 || !(prefixKey && rows.length < 10 && depth < 6)) return;
-        depth += 1;
+    const prefixKey = prefix ? createSortKey(prefix) : '';
+    let depth = prefixKey.length + 1;
+    for (let step = 0; step < 6; step += 1) {
+      const key = `${depth}|${prefixKey}|${genre}`;
+      let rows = _opdsTitleRowsMemo.get(key)?.rows;
+      if (!rows || Date.now() - _opdsTitleRowsMemo.get(key).at >= OPDS_QUERY_MEMO_TTL_MS) {
+        const { sql, params } = opdsTitleRowsSql(prefixKey, depth, genre);
+        rows = await queryAsync(sql, params, { lane: 'heavy', requestBound: true });
+        if (cacheVersion !== _opdsCacheVersion) return;
+        if (_opdsTitleRowsMemo.size >= 400) _opdsTitleRowsMemo.delete(_opdsTitleRowsMemo.keys().next().value);
+        _opdsTitleRowsMemo.set(key, { rows, at: Date.now() });
       }
-    } catch { /* the sync path still works */ }
+      const total = rows.reduce((sum, r) => sum + r.cnt, 0);
+      if (total <= 50 || !(prefixKey && rows.length < 10 && depth < 6)) return;
+      depth += 1;
+    }
   }
 
   function opdsTitleSearch(prefix, genre = '') {
@@ -350,34 +348,32 @@ export function createInpxOpdsStore({
     const hit = _opdsQueryMemo.get(memoKey);
     if (hit && Date.now() - hit.at < OPDS_QUERY_MEMO_TTL_MS) return;
     const cacheVersion = _opdsCacheVersion;
-    try {
-      const prefixKey = prefix ? createSortKey(prefix) : '';
-      let depth = prefixKey.length + 1;
-      for (let step = 0; step < 6; step += 1) {
-        const query = opdsFacetGenreRowsSql(facet, prefixKey, depth, genre);
-        if (!query) return;
-        const rows = await queryAsync(query.sql, query.params, { lane: 'heavy' });
+    const prefixKey = prefix ? createSortKey(prefix) : '';
+    let depth = prefixKey.length + 1;
+    for (let step = 0; step < 6; step += 1) {
+      const query = opdsFacetGenreRowsSql(facet, prefixKey, depth, genre);
+      if (!query) return;
+      const rows = await queryAsync(query.sql, query.params, { lane: 'heavy', requestBound: true });
+      if (cacheVersion !== _opdsCacheVersion) return;
+      let totalCount = 0;
+      for (const r of rows) totalCount += r.cnt;
+      let items;
+      if (totalCount <= 50) {
+        const facetQuery = opdsSearchFacetSql(facet, prefixKey, genre);
+        if (!facetQuery) return;
+        const detailRows = await queryAsync(facetQuery.sql, facetQuery.params, { lane: 'interactive', requestBound: true });
         if (cacheVersion !== _opdsCacheVersion) return;
-        let totalCount = 0;
-        for (const r of rows) totalCount += r.cnt;
-        let items;
-        if (totalCount <= 50) {
-          const facetQuery = opdsSearchFacetSql(facet, prefixKey, genre);
-          if (!facetQuery) return;
-          const detailRows = await queryAsync(facetQuery.sql, facetQuery.params, { lane: 'interactive' });
-          if (cacheVersion !== _opdsCacheVersion) return;
-          items = mapOpdsSearchFacetRows(facet, detailRows, genre);
-        } else if (prefixKey && rows.length < 10 && depth < 6) {
-          depth += 1;
-          continue;
-        } else {
-          items = mapOpdsFacetPrefixRows(rows);
-        }
-        if (_opdsQueryMemo.size >= 400) _opdsQueryMemo.delete(_opdsQueryMemo.keys().next().value);
-        _opdsQueryMemo.set(memoKey, { rows: items, at: Date.now() });
-        return;
+        items = mapOpdsSearchFacetRows(facet, detailRows, genre);
+      } else if (prefixKey && rows.length < 10 && depth < 6) {
+        depth += 1;
+        continue;
+      } else {
+        items = mapOpdsFacetPrefixRows(rows);
       }
-    } catch { /* the sync path still works */ }
+      if (_opdsQueryMemo.size >= 400) _opdsQueryMemo.delete(_opdsQueryMemo.keys().next().value);
+      _opdsQueryMemo.set(memoKey, { rows: items, at: Date.now() });
+      return;
+    }
   }
 
   function opdsQueryUncached(facet, prefix = '', depth = 0, genre = '') {
@@ -471,7 +467,7 @@ export function createInpxOpdsStore({
       }
     }
     const whereSql = where.join(' AND ');
-    const run = (sql, p) => queryAsync(sql, p, { lane: 'interactive', fallback: () => db.prepare(sql).all(...p) });
+    const run = (sql, p) => queryAsync(sql, p, { lane: 'interactive', requestBound: true });
 
     let groups = [];
     let total = 0;

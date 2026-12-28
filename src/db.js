@@ -1725,11 +1725,6 @@ async function writeLibraryStatsSnapshotOffThread() {
     await runDbMaintenance('stats');
   } catch (err) {
     console.warn('[index] catalog: stats worker failed:', err.message);
-    try {
-      writeLibraryStatsSnapshot();
-    } catch (fallbackErr) {
-      console.warn('[index] catalog: stats snapshot failed:', fallbackErr.message);
-    }
   }
 }
 
@@ -1739,7 +1734,7 @@ export async function refreshCatalogBookCounts({ onProgress } = {}) {
   const t0 = Date.now();
 
   /* Основной путь — worker_threads: event loop свободен, HTTP отвечает во время пересчёта.
-     Inline-вариант ниже остаётся как fallback (например, если worker не смог открыть БД). */
+     Inline-вариант включается только явно. */
   if (process.env.CATALOG_COUNTS_INLINE !== '1') {
     try {
       const timings = await runCatalogCountsWorker(onProgress);
@@ -1748,7 +1743,8 @@ export async function refreshCatalogBookCounts({ onProgress } = {}) {
       await writeLibraryStatsSnapshotOffThread();
       return;
     } catch (err) {
-      console.warn('[index] catalog: worker failed, inline fallback:', err.message);
+      console.warn('[index] catalog: worker failed:', err.message);
+      throw err;
     }
   }
 

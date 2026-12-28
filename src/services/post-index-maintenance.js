@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { config } from '../config.js';
-import { db, analyzeDatabaseYielding } from '../db.js';
+import { runBackgroundTask } from './background-tasks.js';
 import {
   backfillCatalogSearchFields,
   mergeSeriesQualifierDuplicates,
-  getIndexStatus
+  isIndexActive
 } from '../inpx.js';
 import { clearPageDataCache } from './cache.js';
 import { runDbMaintenance, shouldRunDbMaintenanceInThisProcess } from './db-maintenance.js';
@@ -67,27 +67,23 @@ export function schedulePostIndexMaintenance({ warmSharedPageCaches } = {}) {
     const a0 = Date.now();
     (async () => {
       try {
-        await runDbMaintenance('checkpoint');
+        await runBackgroundTask('checkpoint', () => runDbMaintenance('checkpoint'), 2000);
       } catch (err) {
         console.error('[index] post-index wal_checkpoint:', err.message);
         logSystemEvent('warn', 'index', 'post-index WAL checkpoint failed', { error: err.message });
-        try { db.pragma('wal_checkpoint(PASSIVE)'); } catch (fallbackErr) {
-          console.error('[index] post-index wal_checkpoint fallback:', fallbackErr.message);
-        }
       }
-      appendIndexDiaryLine('ANALYZE после индексации (отдельный поток)…');
       console.log('[analyze] post-index ANALYZE (worker)…');
       try {
-        await runDbMaintenance('analyze');
-      } catch (err) {
-        console.warn('[analyze] worker failed, inline fallback:', err.message);
-        await analyzeDatabaseYielding();
+        await runBackgroundTask('analyze', () => runDbMaintenance('analyze'), 2000);
+        const sec = ((Date.now() - a0) / 1000).toFixed(1);
+        console.log(`[analyze] post-index готово за ${sec} с`);
+        appendIndexDiaryLine(`ANALYZE готово за ${Date.now() - a0} ms`);
+        logSystemEvent('info', 'index', 'post-index ANALYZE completed', { seconds: Number(sec) });
+      } catch (error) {
+        logSystemEvent('error', 'index', 'post-index ANALYZE failed', { error: error.message });
+      } finally {
+        postIndexMaintenanceRunning = false;
       }
-      postIndexMaintenanceRunning = false;
-      const sec = ((Date.now() - a0) / 1000).toFixed(1);
-      console.log(`[analyze] post-index готово за ${sec} с`);
-      appendIndexDiaryLine(`ANALYZE готово за ${Date.now() - a0} ms`);
-      logSystemEvent('info', 'index', 'post-index ANALYZE completed', { seconds: Number(sec) });
       clearPageDataCache();
       warmSharedPageCaches?.();
       import('../inpx.js').then((m) => {
@@ -112,8 +108,7 @@ export function schedulePostIndexMaintenance({ warmSharedPageCaches } = {}) {
       }
     })().catch((err) => {
       postIndexMaintenanceRunning = false;
-      console.error('[analyze] post-index error:', err.message);
-      logSystemEvent('error', 'index', 'post-index ANALYZE failed', { error: err.message });
+      logSystemEvent('error', 'index', 'post-index maintenance failed', { error: err.message });
     });
   }, delayMs);
 }
@@ -145,11 +140,11 @@ export async function mergeSeriesQualifiersAfterIndex() {
 export function scheduleDeferredOptimize() {
   const delayMs = 45_000;
   const t = setTimeout(() => {
-    if (getIndexStatus().active) {
+    if (isIndexActive()) {
       scheduleDeferredOptimize();
       return;
     }
-    runDbMaintenance('optimize').catch((err) => {
+    runBackgroundTask('optimize', () => runDbMaintenance('optimize'), 2000).catch((err) => {
       console.warn('[db] deferred optimize:', err.message);
     });
   }, delayMs);
@@ -159,20 +154,20 @@ export function scheduleDeferredOptimize() {
 /**
  * Периодический PASSIVE checkpoint в отдельном потоке; TRUNCATE только если читателей нет.
  * На медленном диске checkpoint занимает 0.5–3.5 с и держит writer-lock SQLite, из-за чего
- * коммит system_events в main thread может ждать его секундами. Поэтому под HTTP-нагрузкой
+ * записи пользователей могут ждать освобождения БД. Поэтому под HTTP-нагрузкой
  * тик переносится: фоновая уборка WAL не конкурирует с запросами пользователей.
  */
 export function schedulePeriodicWalCheckpoint(delayMs = 2 * 60 * 1000) {
   const t = setTimeout(() => {
     let nextDelay = 2 * 60 * 1000;
     (async () => {
-      if (!shouldRunDbMaintenanceInThisProcess() || getIndexStatus().active) return;
+      if (!shouldRunDbMaintenanceInThisProcess() || isIndexActive()) return;
       if (hasActiveRequests()) {
         nextDelay = 30_000; // повторим, когда запросы закончатся
         return;
       }
       try {
-        const result = await runDbMaintenance('checkpoint');
+        const result = await runBackgroundTask('checkpoint', () => runDbMaintenance('checkpoint'), 2000);
         if ((result.ms || 0) >= 500) {
           console.log(`[db] WAL checkpoint ${result.ms}ms (worker)`);
         }

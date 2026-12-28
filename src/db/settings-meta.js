@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import os from 'node:os';
+import { workerMemoryMB } from '../services/cache-registry.js';
 import { config } from '../config.js';
 
 const LIBRARY_STATS_META_KEY = 'library_stats_snapshot';
@@ -383,7 +383,7 @@ export function createSettingsMetaStore({
 
   /** Current values, where they come from, and the recommendation for the admin card. */
   function getDbMemoryInfo() {
-    const totalMemMb = Math.round(os.totalmem() / (1024 * 1024));
+    const totalMemMb = workerMemoryMB;
     let dbSizeMb = 0;
     try { dbSizeMb = Math.round(fs.statSync(config.dbPath).size / (1024 * 1024)); } catch { /* ignore */ }
     const custom = getSetting('db_cache_mb') !== '' || getSetting('db_mmap_mb') !== '';

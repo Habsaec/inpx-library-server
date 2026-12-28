@@ -2,7 +2,8 @@
  * System event logging and querying.
  */
 import { db } from '../db.js';
-import { SYSTEM_EVENTS_MAX_COUNT, SYSTEM_EVENTS_RETAIN_COUNT } from '../constants.js';
+import { writeLogBatch } from './log-writer.js';
+import { SYSTEM_EVENTS_RETAIN_COUNT } from '../constants.js';
 import { config } from '../config.js';
 import { emitRuntimeLog } from './runtime-logs.js';
 import { createBatchedWriteQueue } from './db-write-queue.js';
@@ -107,34 +108,12 @@ export function logSystemEvent(level, category, message, details = '') {
 let _forceAsyncSystemEvents = false;
 
 function flushSystemEventsBatch(batch) {
-  const insertStmt = db.prepare(`
-    INSERT INTO system_events(level, category, message, details)
-    VALUES(?, ?, ?, ?)
-  `);
-  const pruneStmt = db.prepare(`
-    DELETE FROM system_events
-    WHERE id NOT IN (
-      SELECT id FROM system_events ORDER BY id DESC LIMIT ?
-    )
-  `);
-  const inserted = [];
-  db.transaction((rows) => {
-    for (const row of rows) {
-      const result = insertStmt.run(row.level, row.category, row.message, row.detailsJson);
-      inserted.push({
-        id: Number(result.lastInsertRowid || 0),
-        level: row.level,
-        category: row.category,
-        message: row.message,
-        details: row.detailsJson,
-        createdAt: row.createdAt,
-      });
-    }
-    pruneStmt.run(SYSTEM_EVENTS_MAX_COUNT);
-  })(batch);
-  for (const event of inserted) {
-    publishSystemEvent(event);
+  function publish(inserted) {
+    for (const event of inserted) publishSystemEvent(event);
   }
+  const result = writeLogBatch(db, 'events', batch, _forceAsyncSystemEvents);
+  if (result instanceof Promise) return result.then(publish);
+  publish(result);
 }
 
 const systemEventsQueue = createBatchedWriteQueue(flushSystemEventsBatch, {
@@ -159,6 +138,10 @@ export function setSystemEventsAsyncMode(enabled) {
   _forceAsyncSystemEvents = Boolean(enabled);
 }
 
+function flushTestEvents() {
+  if (process.env.INPX_TEST_RUN === '1' && !_forceAsyncSystemEvents && !db.inTransaction) systemEventsQueue.flushSync();
+}
+
 function persistSystemEvent(level, category, message, details) {
   systemEventsQueue.enqueue({
     level,
@@ -167,13 +150,11 @@ function persistSystemEvent(level, category, message, details) {
     detailsJson: details ? JSON.stringify(details) : null,
     createdAt: new Date().toISOString(),
   });
-  if (process.env.INPX_TEST_RUN === '1' && !_forceAsyncSystemEvents && !db.inTransaction) {
-    systemEventsQueue.flushSync();
-  }
+  flushTestEvents();
 }
 
 export function getSystemEventCategories() {
-  if (!db.inTransaction) systemEventsQueue.flushSync();
+  flushTestEvents();
   return db.prepare(`
     SELECT DISTINCT category
     FROM system_events
@@ -197,7 +178,7 @@ export function parseSystemEventsFilters(query = {}) {
 }
 
 export function getRecentSystemEvents({ page = 1, pageSize = 30, level = '', category = '' } = {}) {
-  if (!db.inTransaction) systemEventsQueue.flushSync();
+  flushTestEvents();
   const conditions = [];
   const params = [];
 
@@ -233,7 +214,7 @@ export function getRecentSystemEvents({ page = 1, pageSize = 30, level = '', cat
 }
 
 export function retainRecentSystemEvents(limit = SYSTEM_EVENTS_RETAIN_COUNT) {
-  if (!db.inTransaction) systemEventsQueue.flushSync();
+  flushTestEvents();
   return db.prepare(`
     DELETE FROM system_events
     WHERE id NOT IN (
@@ -243,6 +224,6 @@ export function retainRecentSystemEvents(limit = SYSTEM_EVENTS_RETAIN_COUNT) {
 }
 
 export function clearSystemEventsTable() {
-  if (!db.inTransaction) systemEventsQueue.flushSync();
+  flushTestEvents();
   return db.prepare('DELETE FROM system_events').run().changes;
 }

@@ -10,7 +10,7 @@ import { clearPageDataCache } from '../services/cache.js';
 import { clearCoverThumbMemoryCache, clearCoverThumbDiskCache } from '../services/cover.js';
 import { resolvePublicBaseUrl } from '../services/password-reset.js';
 import {
-  logSystemEvent, getSystemEventCategories, parseSystemEventsFilters, getRecentSystemEvents
+  logSystemEvent, getSystemEventCategories, parseSystemEventsFilters, flushSystemEventsQueue, getRecentSystemEvents
 } from '../services/system-events.js';
 import { restartScanScheduler, getScheduleConfig, getNextRunAt, parseScheduleForm } from '../services/scheduler.js';
 import { reconcileFolderWatchers } from '../services/folder-watcher.js';
@@ -18,13 +18,13 @@ import {
   setSetting, getSetting, isGuestReadingEnabled, guestSamplesOnly, encryptValue, decryptValue, getSources,
   getSmtpSettings, hasAdminUser, listUsers, countAdminUsers,
   getAdminUserActivity,
-  getUserActivityLog,
+  getUserActivityLog, flushUserActivityLog,
   isPasswordResetEnabled, getPublicBaseUrlSetting, setPasswordResetSettings,
   getOidcSettings, setOidcSettings,
   getScheduleLog, getDbMemoryInfo, saveDbMemorySettings
 } from '../db.js';
 import {
-  getBookById, getIndexStatus, getConfiguredInpxFile, setConfiguredInpxFile, findInpxFiles,
+  getBookById, getIndexStatus, getConfiguredInpxFile, setConfiguredInpxFile,
   getSourceRoot, getAuthorFlibustaSourceId, startBackgroundIndexing, splitAuthorValues
 } from '../inpx.js';
 import {
@@ -34,7 +34,8 @@ import {
   readFlibustaAuthorPortraitForAuthorName, readFlibustaAuthorBioHtml,
   listFlibustaIllustrationsForBook
 } from '../flibusta-sidecar.js';
-import { probeCalibreLibrary } from '../calibre.js';
+import { Worker } from 'node:worker_threads';
+import { createTaskLimiter, isServerBusyError } from '../services/heavy-task-limiter.js';
 import { clearOidcDiscoveryCache } from '../services/oidc.js';
 import { SYSTEM_EVENTS_MAX_COUNT, SYSTEM_EVENTS_RETAIN_COUNT, SAFE_ADMIN_REDIRECTS } from '../constants.js';
 import {
@@ -316,8 +317,11 @@ export function registerAdminRoutes(app, deps) {
     }
     const resolvedPath = path.resolve(probePath);
     try {
-      if (!fs.existsSync(resolvedPath)) return res.json({ ok: true, exists: false });
-      const stat = fs.statSync(resolvedPath);
+      const stat = await fs.promises.stat(resolvedPath).catch(error => {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+        throw error;
+      });
+      if (!stat) return res.json({ ok: true, exists: false });
       if (stat.isFile() && resolvedPath.toLowerCase().endsWith('.inpx')) {
         return res.json({ ok: true, exists: true, isFile: true, isInpx: true, inpxFiles: [path.basename(resolvedPath)] });
       }
@@ -333,19 +337,18 @@ export function registerAdminRoutes(app, deps) {
       if (!stat.isDirectory()) {
         return res.json({ ok: false, code: ApiErrorCode.PROBE_PATH_INVALID, error: t('admin.probe.pathInvalid') });
       }
-      fs.readdirSync(resolvedPath);
-      // Additive: Calibre-библиотека (metadata.db в корне) + число книг в ней.
-      const calibre = probeCalibreLibrary(resolvedPath);
+      const { calibre, inpxFiles } = await probeLimiter.run(() => probeDirectory(resolvedPath));
       return res.json({
         ok: true,
         exists: true,
         isFile: false,
         isInpx: false,
-        inpxFiles: findInpxFiles(resolvedPath, { maxDepth: 2 }),
+        inpxFiles,
         isCalibre: Boolean(calibre),
         calibreBooks: calibre ? calibre.books : null
       });
-    } catch {
+    } catch (error) {
+      if (isServerBusyError(error)) throw error;
       return res.json({ ok: false, code: ApiErrorCode.PROBE_PATH_UNREADABLE, error: t('admin.probe.pathUnreadable') });
     }
   }));
@@ -491,7 +494,9 @@ export function registerAdminRoutes(app, deps) {
     }
   });
 
-  app.get('/admin/users', requireAdminWeb, (req, res) => {
+  app.get('/admin/users', requireAdminWeb, asyncHandler(async (req, res) => {
+    await flushUserActivityLog();
+    if (res.destroyed) return;
     const stats = getCachedStats();
     const registrationInviteToken = String(getSetting('registration_invite_token') || '').trim();
     const registrationInviteUrl = buildRegistrationInviteUrl(req, registrationInviteToken);
@@ -567,7 +572,7 @@ export function registerAdminRoutes(app, deps) {
       oidc: getOidcSettings(),
       csrfToken: req.csrfToken || ''
     }));
-  });
+  }));
 
   app.post('/admin/settings/oidc', requireAdminWeb, (req, res) => {
     try {
@@ -661,7 +666,9 @@ export function registerAdminRoutes(app, deps) {
 
   setDebugLoggingEnabled(getSetting('debug_logging') === '1');
 
-  app.get('/admin/events', requireAdminWeb, (req, res) => {
+  app.get('/admin/events', requireAdminWeb, asyncHandler(async (req, res) => {
+    await flushSystemEventsQueue();
+    if (res.destroyed) return;
     const stats = getCachedStats();
     const filters = parseSystemEventsFilters(req.query);
     const result = getRecentSystemEvents({
@@ -676,7 +683,7 @@ export function registerAdminRoutes(app, deps) {
       debugLogging: isDebugLoggingEnabled(),
       flash: String(req.query.flash || ''), csrfToken: req.csrfToken || ''
     }));
-  });
+  }));
 
   app.get('/admin/help', requireAdminWeb, (req, res) => {
     const locale = getLocale();
@@ -716,7 +723,9 @@ export function registerAdminRoutes(app, deps) {
     res.redirect('/admin/events?flash=' + encodeURIComponent(t(enabled ? 'admin.diagnostics.debugEnabled' : 'admin.diagnostics.debugDisabled')));
   });
 
-  app.get('/admin/diagnostics/download', requireAdminWeb, (req, res) => {
+  app.get('/admin/diagnostics/download', requireAdminWeb, asyncHandler(async (req, res) => {
+    await flushSystemEventsQueue();
+    if (res.destroyed) return;
     const stats = getCachedStats();
     const ops = getOperationsSnapshot();
     const eventsResult = getRecentSystemEvents({ page: 1, pageSize: 100 });
@@ -732,7 +741,7 @@ export function registerAdminRoutes(app, deps) {
     res.setHeader('Content-Disposition', `attachment; filename="inpx-diagnostics-${stamp}.txt"`);
     res.type('text/plain; charset=utf-8');
     res.send(report);
-  });
+  }));
 
   app.post('/admin/settings/site-name', requireAdminWeb, (req, res) => {
     const rawRedirectTo = String(req.body.redirectTo || '/admin');
@@ -793,5 +802,17 @@ export function registerAdminRoutes(app, deps) {
     getCachedStats,
     renderAdminContent,
     broadcastSettingsChanged: deps.broadcastSettingsChanged
+  });
+}
+
+const probeLimiter = createTaskLimiter({ name: 'probe', max: 1, maxQueue: 8, timeoutMs: 30_000 });
+
+// A recursive NAS scan and opening Calibre metadata.db can both block for seconds.
+function probeDirectory(dir) {
+  return new Promise((resolve, reject) => {
+    const thread = new Worker(new URL('../services/source-probe-worker.js', import.meta.url), { workerData: dir });
+    thread.once('message', resolve);
+    thread.once('error', reject);
+    thread.once('exit', () => reject(new Error('Source probe stopped without a result')));
   });
 }

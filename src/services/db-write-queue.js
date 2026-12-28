@@ -12,6 +12,9 @@
 
 const SQLITE_BUSY_RE = /^SQLITE_BUSY(?:_|$)/;
 
+const retryStats = { waiting: 0, retries: 0, exhausted: 0 };
+export function getWriteRetryStats() { return { ...retryStats }; }
+
 const registeredQueues = new Set();
 
 export function isSqliteBusyError(error) {
@@ -20,8 +23,7 @@ export function isSqliteBusyError(error) {
 
 function sleep(ms) {
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    timer.unref?.();
+    setTimeout(resolve, ms);
   });
 }
 
@@ -47,14 +49,18 @@ export async function runWriteWithRetry(
     try {
       return await fn();
     } catch (error) {
-      if (!isSqliteBusyError(error) || attempt >= limit) {
+      if (!isSqliteBusyError(error)) throw error;
+      if (attempt >= limit) {
+        retryStats.exhausted++;
         throw error;
       }
       const exp = Math.min(cap, base * (2 ** (attempt - 1)));
       const delay = jitter && exp > 0
         ? Math.min(cap, Math.max(1, Math.round(exp * (0.75 + Math.random() * 0.5))))
         : exp;
-      await sleep(delay);
+      retryStats.retries++;
+      retryStats.waiting++;
+      try { await sleep(delay); } finally { retryStats.waiting--; }
     }
   }
 }

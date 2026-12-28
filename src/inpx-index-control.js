@@ -19,6 +19,19 @@ export function isProcessAlive(pid) {
   }
 }
 
+// Called once by the HTTP process before any local indexer can start. Docker
+// commonly gives the new process the same PID (1) as the killed owner.
+export function releasePreviousIndexOwner() {
+  if (getMeta('index_active') !== '1' || getMeta('index_pid') !== String(process.pid)) return false;
+  return db.transaction(() => {
+    if (getMeta('index_active') !== '1' || getMeta('index_pid') !== String(process.pid)) return false;
+    for (const key of ['index_active', 'index_pid', 'index_heartbeat', 'index_progress', 'index_pause_requested', 'index_cancel_requested']) {
+      setMeta(key, '');
+    }
+    return true;
+  }).immediate();
+}
+
 export function isIndexLockStale(heartbeat, lockPid) {
   if (!heartbeat) return true;
   const age = Date.now() - new Date(heartbeat).getTime();
@@ -140,7 +153,7 @@ export function createInpxIndexControl({ indexState }) {
   }
 
   /** Атомарно захватить cluster-lock индексации (meta-таблица). */
-  function tryClaimClusterIndexLock() {
+  function tryClaimClusterIndexLock(force = false) {
     const now = new Date().toISOString();
     const myPid = String(process.pid);
     const claimed = db.transaction(() => {
@@ -148,6 +161,11 @@ export function createInpxIndexControl({ indexState }) {
       if (getMeta('index_active') === '1') {
         const lockPid = getMeta('index_pid');
         if (lockPid && lockPid !== myPid && !isIndexLockStale(getMeta('index_heartbeat'), lockPid)) return false;
+      }
+      // A busy writer must leave neither a partial reset nor an orphaned lease.
+      if (force) {
+        setMeta('catalog_normalization_v1', '');
+        setMeta('yo_normalization_v1', '');
       }
       setMeta('index_active', '1');
       setMeta('index_pid', myPid);

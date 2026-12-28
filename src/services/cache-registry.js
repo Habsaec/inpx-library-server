@@ -1,10 +1,10 @@
 /**
  * Lightweight zero-dependency registry for in-memory caches and cluster RAM budget scaling.
  *
- * Leaf module (imports only `node:os`) so any service, middleware, route or constant module
+ * Leaf module (uses only startup resource limits) so any service, middleware, route or constant module
  * can register its cache without introducing circular dependencies.
  */
-import os from 'node:os';
+import { cpuSlots, memoryMB } from './resources.js';
 
 /**
  * Resolve the effective number of cluster workers for cache budget scaling.
@@ -18,7 +18,7 @@ import os from 'node:os';
  */
 export function resolveClusterWorkerCount(
   env = process.env,
-  cpuCount = (Array.isArray(os.cpus()) ? os.cpus().length : 4)
+  cpuCount = cpuSlots
 ) {
   const cpus = Math.max(1, Number.isFinite(Number(cpuCount)) && Number(cpuCount) > 0 ? Math.trunc(Number(cpuCount)) : 4);
   const explicit = Number.parseInt(String(env?.INPX_CLUSTER_WORKERS ?? '').trim(), 10);
@@ -254,3 +254,8 @@ export function invalidateCacheUser(username, options) {
 export function getCacheRegistryStats() {
   return cacheRegistry.getStats();
 }
+
+// Startup budgets are per HTTP process. Explicit limits on individual services still win.
+export const workerMemoryMB = Math.floor(memoryMB / resolveClusterWorkerCount());
+export const workerSlots = Math.max(1, Math.min(Math.floor(cpuSlots / resolveClusterWorkerCount()),
+  Math.floor(workerMemoryMB / 512)));

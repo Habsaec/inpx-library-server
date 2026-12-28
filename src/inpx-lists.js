@@ -878,9 +878,6 @@ export function createInpxListsStore({
    */
   async function listEntitiesByGenreAsync(kind, { genre, page = 1, pageSize = 50, sort = 'name', order = '', langs = null }) {
     const value = String(genre || '').trim();
-    const sync = () => (kind === 'series'
-      ? listSeriesByGenre({ genre, page, pageSize, sort, order, langs })
-      : listAuthorsByGenre({ genre, page, pageSize, sort, order, langs }));
     if (!value) return { total: 0, items: [] };
     const offset = (page - 1) * pageSize;
     const langClause = languageFilterClause('b.lang', '', langs);
@@ -901,20 +898,16 @@ export function createInpxListsStore({
       JOIN ${link} ON ${linkCond}
       JOIN ${entity}
       WHERE g.name = ? ${langSql}`;
-    try {
-      const [totalRow, items] = await Promise.all([
-        queryAsync(`SELECT COUNT(DISTINCT ${alias}.id) AS count ${from}`, [value, ...langParams], { mode: 'get', lane: 'heavy' }),
-        queryAsync(`
-          SELECT ${alias}.name AS name, COALESCE(${alias}.display_name, ${alias}.name) AS displayName, COUNT(DISTINCT b.id) AS bookCount
-          ${from}
-          GROUP BY ${alias}.id, ${alias}.name, ${alias}.display_name, ${alias}.sort_name
-          ORDER BY ${orderBy}
-          LIMIT ? OFFSET ?`, [value, ...langParams, pageSize, offset], { lane: 'heavy' })
-      ]);
-      return { total: Number(totalRow?.count) || 0, items };
-    } catch {
-      return sync();
-    }
+    const [totalRow, items] = await Promise.all([
+      queryAsync(`SELECT COUNT(DISTINCT ${alias}.id) AS count ${from}`, [value, ...langParams], { mode: 'get', lane: 'heavy', requestBound: true }),
+      queryAsync(`
+        SELECT ${alias}.name AS name, COALESCE(${alias}.display_name, ${alias}.name) AS displayName, COUNT(DISTINCT b.id) AS bookCount
+        ${from}
+        GROUP BY ${alias}.id, ${alias}.name, ${alias}.display_name, ${alias}.sort_name
+        ORDER BY ${orderBy}
+        LIMIT ? OFFSET ?`, [value, ...langParams, pageSize, offset], { lane: 'heavy', requestBound: true })
+    ]);
+    return { total: Number(totalRow?.count) || 0, items };
   }
 
   function listAuthorsByGenre({ genre, page = 1, pageSize = 50, sort = 'name', order = '', langs = null }) {
@@ -1072,15 +1065,11 @@ export function createInpxListsStore({
     if (pref && (pref.where === '0' || !pref.params.includes(value.toLowerCase()))) return { total: 0, items: [] };
     if (!catalogLangCountsReady()) return sync();
     const q = languageEntityQueries(kind === 'series' ? 2 : 1, { lang: value, page, pageSize, sort, order });
-    try {
-      const [totalRow, items] = await Promise.all([
-        queryAsync(q.totalSql, q.totalParams, { mode: 'get', lane: 'heavy' }),
-        queryAsync(q.itemsSql, q.itemsParams, { lane: 'heavy' })
-      ]);
-      return { total: Number(totalRow?.count) || 0, items };
-    } catch {
-      return sync();
-    }
+    const [totalRow, items] = await Promise.all([
+      queryAsync(q.totalSql, q.totalParams, { mode: 'get', lane: 'heavy', requestBound: true }),
+      queryAsync(q.itemsSql, q.itemsParams, { lane: 'heavy', requestBound: true })
+    ]);
+    return { total: Number(totalRow?.count) || 0, items };
   }
 
   function listAuthorsByLanguage({ lang, page = 1, pageSize = 50, sort = 'name', order = '', langs = null }) {

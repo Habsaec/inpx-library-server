@@ -210,14 +210,13 @@ export function createInpxCatalogMaintenanceStore({
         FROM book_series bs JOIN book_authors ba ON ba.book_id = bs.book_id JOIN authors a ON a.id = ba.author_id
         WHERE bs.series_id = ? LIMIT 600
       `;
-      const surnamesStmt = db.prepare(surnamesSql);
       /* Read on the query worker (a big base series is thousands of random page reads); a base such as «Рассказы»
          is shared by hundreds of suffixed rows, so its surnames are read once per pass. */
       const surnamesMemo = new Map();
       const surnamesOf = (seriesId) => {
         let job = surnamesMemo.get(seriesId);
         if (!job) {
-          job = queryAsync(surnamesSql, [seriesId], { lane: 'heavy', fallback: () => surnamesStmt.all(seriesId) })
+          job = queryAsync(surnamesSql, [seriesId], { lane: 'heavy', priority: 'background' })
             .then((rows) => rows.map((r) => seriesCatalogKey(r.surname)));
           surnamesMemo.set(seriesId, job);
         }

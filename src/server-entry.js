@@ -1,4 +1,4 @@
-import os from 'node:os';
+import { memoryMB, cpuSlots } from './services/resources.js';
 import cluster from 'node:cluster';
 import { installAsyncStdout } from './utils/async-stdout.js';
 
@@ -21,8 +21,8 @@ process.on('unhandledRejection', (reason) => {
 // Important: UV_THREADPOOL_SIZE must be set before importing heavy modules
 // that use fs/zlib work queues (archive extraction, conversions).
 if (!process.env.UV_THREADPOOL_SIZE) {
-  const cpuCount = Array.isArray(os.cpus()) ? os.cpus().length : 4;
-  const totalMemMb = Math.round(os.totalmem() / (1024 * 1024));
+  const cpuCount = cpuSlots;
+  const totalMemMb = memoryMB;
   const envProfile = (process.env.PERF_PROFILE || '').trim().toLowerCase();
   const isEmbedded = envProfile === 'embedded' || (envProfile !== 'default' && totalMemMb <= 2048);
   const tuned = isEmbedded
@@ -38,7 +38,7 @@ installAsyncStdout();
 
 /* ── Cluster-режим: CLUSTER_WORKERS=N форкает N воркеров ── */
 const requestedWorkers = Number(process.env.CLUSTER_WORKERS) || 0;
-const cpuCount = Array.isArray(os.cpus()) ? os.cpus().length : 4;
+const cpuCount = cpuSlots;
 const numWorkers = requestedWorkers > 0 ? Math.min(requestedWorkers, cpuCount) : 0;
 
 if (numWorkers > 1 && cluster.isPrimary) {

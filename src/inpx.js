@@ -119,7 +119,7 @@ import {
 export { clearWarmSearchBooksPages, resolveSearchRouteField, warmupSearchFts };
 import { config } from './config.js';
 import { PAGE_CACHE_TTL_MS } from './constants.js';
-import { formatGenreLabel, formatGenreList, formatGenreListEn, withGenreNameEn, genreLabelEn, capitalizeAuthorNamePart } from './genre-map.js';
+import { getGenreGroups, formatGenreLabel, formatGenreList, formatGenreListEn, withGenreNameEn, genreLabelEn, capitalizeAuthorNamePart } from './genre-map.js';
 import { getAvailableDownloadFormats, FORMAT_LABELS } from './download-formats.js';
 import { t, getLocale } from './i18n.js';
 import { appendIndexDiaryLine } from './services/file-log.js';
@@ -241,7 +241,7 @@ function scheduleBrowsePrewarm() {
   if (_prewarmTimer) return;
   _prewarmTimer = setTimeout(() => {
     _prewarmTimer = null;
-    if (getIndexStatus().active) return; // the post-index hook warms after the pass
+    if (isIndexActive()) return; // the post-index hook warms after the pass
     prewarmBrowseTotals().catch(() => {});
   }, 4000);
   _prewarmTimer.unref?.();
@@ -250,9 +250,6 @@ function scheduleBrowsePrewarm() {
 /* ── Reset cached prepared statements when active_books VIEW is rebuilt ── */
 function resetInpxPreparedStatements() {
   _bookHydrationStore.resetPreparedStatements();
-  _searchStore.clearBrowseTotalMemo();
-  scheduleBrowsePrewarm();
-  _opdsStore.clearCaches();
   _listsStore.resetStatements();
   _duplicatesStore.resetStatements();
   _libraryViewsStore.resetStatements();
@@ -301,7 +298,7 @@ export function getRuntimeQueryCacheGeneration() {
   return runtimeQueryCacheGeneration;
 }
 
-function clearRuntimeQueryCaches() {
+function clearRuntimeQueryCaches({ archives = true } = {}) {
   runtimeQueryCacheGeneration += 1;
   _searchStore.clearRuntimeCaches();
   _listsStore.clearAuthorsTotalMemo();
@@ -310,7 +307,7 @@ function clearRuntimeQueryCaches() {
   _libraryViewsStore.clearRecentCutoffMemo();
   _followingStore.clearCaches();
   _facetsStore.clearCaches();
-  clearArchiveStemLookupCache();
+  if (archives) clearArchiveStemLookupCache();
   _duplicatesStore.clearCache();
 }
 
@@ -326,8 +323,8 @@ export function markLibraryDedupProjectionStale() {
 
 /** Сбросить кеши, связанные с дедупликацией (вызывается после soft-delete / auto-clean). */
 export function invalidateDuplicatesCache() {
-  // Suppression changes catalog visibility, including OPDS and warmed result pages.
-  clearRuntimeQueryCaches();
+  // Suppression changes visibility but never moves archive files.
+  clearRuntimeQueryCaches({ archives: false });
 }
 
 /**
@@ -736,6 +733,10 @@ export function parseLine(line, archiveName, sourceId = null, fieldMap = null) {
   };
 }
 
+export function isIndexActive() {
+  return indexState.active || isClusterIndexActive();
+}
+
 export function getIndexStatus() {
   // A single-source pass records its timestamp on the source, not in global
   // index metadata. Preserve that readiness across process restarts.
@@ -809,7 +810,7 @@ export function startBackgroundIndexing(force = false, incremental = true) {
     logSystemEvent('warn', 'index', 'global reindex skipped: already running', {});
     return false;
   }
-  if (!tryClaimClusterIndexLock()) {
+  if (!tryClaimClusterIndexLock(force)) {
     console.warn('[index] reindex skipped: another cluster worker is indexing');
     logSystemEvent('warn', 'index', 'reindex skipped: another cluster worker is indexing', {});
     return false;
@@ -822,11 +823,6 @@ export function startBackgroundIndexing(force = false, incremental = true) {
   indexState.newBooksCount = 0;
   indexState.lastRunUnchanged = false;
   beginIndexControlState('all', null);
-
-  if (force) {
-    setMeta('catalog_normalization_v1', '');
-    setMeta('yo_normalization_v1', '');
-  }
 
   const useIncremental = !force && incremental;
   const enabledList = getEnabledSources();
@@ -889,7 +885,7 @@ export function startSourceIndexing(sourceId, force = false) {
     logSystemEvent('warn', 'index', 'source reindex skipped: global indexer already running', { sourceId });
     return false;
   }
-  if (!tryClaimClusterIndexLock()) {
+  if (!tryClaimClusterIndexLock(force)) {
     console.warn('[index] source reindex skipped: another cluster worker is indexing');
     logSystemEvent('warn', 'index', 'source reindex skipped: another cluster worker is indexing', { sourceId });
     return false;
@@ -902,11 +898,6 @@ export function startSourceIndexing(sourceId, force = false) {
   indexState.newBooksCount = 0;
   indexState.lastRunUnchanged = false;
   beginIndexControlState('source', Number(sourceId) || null);
-
-  if (force) {
-    setMeta('catalog_normalization_v1', '');
-    setMeta('yo_normalization_v1', '');
-  }
 
   const srcRow = getSourceById(sourceId);
   logSystemEvent('info', 'index', 'single source index started', {
@@ -2266,6 +2257,8 @@ export const {
   getGenreGroupBookCountsAsync,
   getSeriesBooksOpds
 } = _opdsStore;
+
+registerBrowsePrewarmHook(() => getGenreGroupBookCountsAsync(getGenreGroups()), 'opds-genres');
 
 import { createInpxPersonalStore } from './inpx-personal.js';
 

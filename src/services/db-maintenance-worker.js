@@ -133,7 +133,7 @@ function createIndexes(db, statements) {
       const after = countIndexes();
       if (after > before) created += after - before;
     } catch (err) {
-      errors.push({ sql: String(sql).slice(0, 160), error: err?.message || String(err) });
+      errors.push({ code: err?.code, sql: String(sql).slice(0, 160), error: err?.message || String(err) });
     }
   }
   return { ms: Date.now() - t0, created, errors };

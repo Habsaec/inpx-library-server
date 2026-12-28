@@ -26,6 +26,7 @@ import {
 } from '../../inpx.js';
 import { clearArchiveReadCaches } from '../../archives.js';
 import { forgetCalibreSource, isCalibreLibraryDir } from '../../calibre.js';
+import { runWriteWithRetry, isSqliteBusyError } from '../../services/db-write-queue.js';
 import { asyncHandler } from '../../utils/async-handler.js';
 
 function readFolderAttention(sourceId) {
@@ -104,19 +105,19 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
       const calibreTags = req.body.calibre_tags !== undefined ? String(req.body.calibre_tags) : undefined;
       const folderSeries = req.body.folder_series_form !== undefined ? String(req.body.folder_series) === '1' : undefined;
       updateSource(id, { name, enabled, calibreTags, folderSeries });
-      reconcileFolderWatchers();
-      if (enabled !== undefined) {
-        await refreshCatalogBookCounts();
-      }
       clearArchiveReadCaches();
       clearPageDataCache();
       invalidateReadCache();
       markLibraryDedupProjectionStale();
       /* Recommendation pools are a separate cache (10 min fresh + stale-while-revalidate) and the
-         catalog counts refresh above does not touch them when the active-books projection is fresh.
+         catalog counts refresh does not touch them when the active-books projection is fresh.
          A disabled source's books must disappear from home/Android/OPDS recommendations at once. */
       invalidateAllRecommendations();
       try { broadcastSettingsChanged?.(); } catch { /* peers also drop their pools on settings-changed */ }
+      reconcileFolderWatchers();
+      if (enabled !== undefined) {
+        await refreshCatalogBookCounts();
+      }
       logSystemEvent('info', 'settings', 'source updated', { actor: req.user.username, sourceId: id, calibreTags, folderSeries });
       const flashKey = calibreTags !== undefined
         ? 'admin.sources.calibreTagsSaved'
@@ -151,7 +152,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
     }
   });
 
-  app.get('/api/admin/sources/:id/check-path', requireAdminApi, (req, res) => {
+  app.get('/api/admin/sources/:id/check-path', requireAdminApi, asyncHandler(async (req, res) => {
     try {
       const id = Number(req.params.id);
       const source = getSourceById(id);
@@ -164,15 +165,11 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
       let isFile = false;
       let fileCount = 0;
       try {
-        if (fs.existsSync(resolvedPath)) {
-          const stat = fs.statSync(resolvedPath);
-          exists = true;
-          isDirectory = stat.isDirectory();
-          isFile = stat.isFile();
-          if (isDirectory) {
-            fileCount = fs.readdirSync(resolvedPath).length;
-          }
-        }
+        const stat = await fs.promises.stat(resolvedPath);
+        exists = true;
+        isDirectory = stat.isDirectory();
+        isFile = stat.isFile();
+        if (isDirectory) fileCount = (await fs.promises.readdir(resolvedPath)).length;
       } catch {
         /* ignore */
       }
@@ -180,7 +177,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
     } catch (error) {
       return apiFail(res, 500, ApiErrorCode.INTERNAL, translateKnownErrorMessage(error.message));
     }
-  });
+  }));
 
   app.post('/api/admin/sources/:id/delete', requireAdminApi, asyncHandler(async (req, res) => {
     const id = Number(req.params.id);
@@ -284,7 +281,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
     }
   });
 
-  app.post('/admin/sources/:id/reindex', requireAdminWeb, (req, res) => {
+  app.post('/admin/sources/:id/reindex', requireAdminWeb, asyncHandler(async (req, res) => {
     try {
       const id = Number(req.params.id);
       const source = getSourceById(id);
@@ -301,7 +298,10 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
         return res.redirect('/admin/sources?flash=' + encodeURIComponent('Sidecar rebuild is in progress'));
       }
       const force = req.body.mode === 'full';
-      const started = startSourceIndexing(id, force);
+      const started = await runWriteWithRetry(() => {
+        if (operationsState.sourceDeleteRunning || operationsState.sidecarRunning || !getSourceById(id)) return false;
+        return startSourceIndexing(id, force);
+      });
       if (!started) {
         return res.redirect('/admin/sources?flash=' + encodeURIComponent(t('admin.reindexAlreadyRunning')));
       }
@@ -310,12 +310,13 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
       if (req.headers.accept?.includes('application/json')) return res.json({ ok: true, sourceId: id, mode: force ? 'full' : 'incremental' });
       res.redirect('/admin/sources?flash=' + encodeURIComponent(tp('admin.sources.flashReindex', { name: source.name })));
     } catch (error) {
+      if (isSqliteBusyError(error)) throw error;
       if (req.headers.accept?.includes('application/json')) {
         return apiFail(res, 500, ApiErrorCode.INTERNAL, translateKnownErrorMessage(error.message));
       }
       res.redirect('/admin/sources?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
     }
-  });
+  }));
 
   app.get('/admin/sources/cover-tools-status', requireAdminWeb, asyncHandler(async (req, res) => {
     const status = await refreshCoverToolsStatus();

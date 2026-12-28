@@ -1,3 +1,4 @@
+import { writeLogBatch } from '../services/log-writer.js';
 import { createBatchedWriteQueue } from '../services/db-write-queue.js';
 
 /**
@@ -6,49 +7,17 @@ import { createBatchedWriteQueue } from '../services/db-write-queue.js';
  * Append-only and bounded per account. Book titles are snapshotted so the history stays readable
  * after reindexing or deleting a source. This is not the security audit log — system_events owns that.
  */
-export const USER_ACTIVITY_MAX_PER_USER = 500;
+export { USER_ACTIVITY_MAX_PER_USER } from '../services/log-writer.js';
 export const USER_ACTIVITY_PAGE_SIZE = 50;
 
 export function createUserActivityStore({ db, registerQueue = true } = {}) {
   let _stmtAccount = null;
-  let _stmtInsert = null;
-  let _stmtPrune = null;
-  let _stmtBookTitle = null;
   let _stmtCount = null;
   let _stmtList = null;
   let _forceAsync = false;
 
   function flushBatch(batch) {
-    _stmtInsert ??= db.prepare(`
-      INSERT INTO user_activity_log (username, action, book_id, book_title, details)
-      SELECT ?, ?, ?, ?, ?
-      WHERE EXISTS (SELECT 1 FROM users WHERE username = ? AND activity_id = ?)
-    `);
-    _stmtPrune ??= db.prepare(`
-      DELETE FROM user_activity_log
-      WHERE username = ?
-        AND id IN (
-          SELECT id FROM user_activity_log
-          WHERE username = ?
-          ORDER BY id DESC
-          LIMIT -1 OFFSET ?
-        )
-    `);
-    const touchedUsers = new Set();
-    db.transaction((rows) => {
-      for (const row of rows) {
-        let bookTitle = row.bookTitle;
-        if (row.book && !bookTitle) {
-          _stmtBookTitle ??= db.prepare('SELECT title FROM books WHERE id = ?');
-          bookTitle = String(_stmtBookTitle.get(row.book)?.title || '').slice(0, 500);
-        }
-        const inserted = _stmtInsert.run(row.user, row.kind, row.book || null, bookTitle, row.detailsText, row.user, row.activityId).changes > 0;
-        if (inserted) touchedUsers.add(row.user);
-      }
-      for (const user of touchedUsers) {
-        _stmtPrune.run(user, user, USER_ACTIVITY_MAX_PER_USER);
-      }
-    })(batch);
+    return writeLogBatch(db, 'activity', batch, _forceAsync);
   }
 
   const queue = createBatchedWriteQueue(flushBatch, {
@@ -108,7 +77,7 @@ export function createUserActivityStore({ db, registerQueue = true } = {}) {
 
   /** Newest-first page of actions for one account (admin only). */
   function getUserActivityLog(username, { page = 1, pageSize = USER_ACTIVITY_PAGE_SIZE } = {}) {
-    if (!db.inTransaction) queue.flushSync();
+    if ((db.memory || (process.env.INPX_TEST_RUN === '1' && !_forceAsync)) && !db.inTransaction) queue.flushSync();
     const name = String(username || '').trim();
     const size = Math.max(1, Math.min(100, Math.trunc(Number(pageSize)) || USER_ACTIVITY_PAGE_SIZE));
     if (!name) return { total: 0, page: 1, pages: 0, pageSize: size, items: [] };
@@ -136,9 +105,6 @@ export function createUserActivityStore({ db, registerQueue = true } = {}) {
 
   function resetStatements() {
     _stmtAccount = null;
-    _stmtInsert = null;
-    _stmtPrune = null;
-    _stmtBookTitle = null;
     _stmtCount = null;
     _stmtList = null;
   }

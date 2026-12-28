@@ -20,6 +20,7 @@ import {
   hasMovedFolderBookRefs,
   reattachMovedFolderUserData,
   finalizeMovedFolderRefsForSource,
+  getBooksFtsStatus,
   dropBooksFtsTriggers,
   ensureBooksFtsTriggers,
   rebuildBooksFtsFromContent,
@@ -1084,11 +1085,20 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   // Доля изменений считается от всей библиотеки, а не от числа файлов источника. Иначе небольшое пополнение
   // (например, 135 книг в источнике, который был пуст) = 100% и включает bulk-режим: полная пересборка FTS и
   // всех индексов по всей БД — минуты эксклюзивной работы ради нескольких десятков книг.
-  const libraryRows = incremental ? (db.prepare('SELECT MAX(rowid) AS n FROM books').get()?.n || 0) : 0;
-  const { ftsBulkMode, useFastSqlite, incrementalBulk } = resolveIndexImportMode({
+  // A full pass removes every old book with foreign keys off: snapshot their ids to drop the
+  // derived cover thumbnails / tones that would otherwise survive the delete (FK cascade is off).
+  const previousFullBookIds = !incremental
+    ? db.prepare('SELECT id FROM books WHERE source_id = ?').all(source.id).map((r) => r.id)
+    : [];
+  const libraryRows = db.prepare('SELECT MAX(rowid) AS n FROM books').get()?.n || 0;
+  // A full folder replacement still deletes and reinserts every source row.
+  // Count both sides before deciding whether to rebuild indexes for ALL sources.
+  const { ftsBulkMode, useFastSqlite } = resolveIndexImportMode({
     incremental,
     toProcess: workUnits,
-    total: Math.max(allFiles.length, libraryRows)
+    total: Math.max(allFiles.length, libraryRows),
+    replacedRows: !incremental && libraryRows && getBooksFtsStatus().status === 'ok'
+      ? previousFullBookIds.length : undefined
   });
   console.log(
     `[folder-index] import plan source_id=${source.id}: process=${filesToProcess.length}/${allFiles.length} ftsBulk=${ftsBulkMode}`
@@ -1113,11 +1123,6 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   const existingCreatedAt = !incremental
     ? new Map(db.prepare('SELECT id, created_at FROM books WHERE source_id = ? AND created_at IS NOT NULL').all(source.id).map((r) => [r.id, r.created_at]))
     : null;
-  // A full pass removes every old book with foreign keys off: snapshot their ids to drop the
-  // derived cover thumbnails / tones that would otherwise survive the delete (FK cascade is off).
-  const previousFullBookIds = !incremental
-    ? db.prepare('SELECT id FROM books WHERE source_id = ?').all(source.id).map((r) => r.id)
-    : [];
   const previousFullBookIdSet = new Set(previousFullBookIds);
   if (!incremental) {
     // Полный проход тоже теряет старые id при переименовании/переносе: сначала запоминаем

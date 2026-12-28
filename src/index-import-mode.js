@@ -16,10 +16,10 @@ function readBoundedRatio(envName, fallback) {
 }
 
 /**
- * @param {{ incremental?: boolean, toProcess?: number, total?: number }} opts
+ * @param {{ incremental?: boolean, toProcess?: number, total?: number, replacedRows?: number }} opts
  * @returns {{ ftsBulkMode: boolean, useFastSqlite: boolean, incrementalBulk: boolean }}
  */
-export function resolveIndexImportMode({ incremental = false, toProcess = 0, total = 0 } = {}) {
+export function resolveIndexImportMode({ incremental = false, toProcess = 0, total = 0, replacedRows } = {}) {
   const n = Math.max(0, Math.floor(Number(toProcess) || 0));
   const t = Math.max(0, Math.floor(Number(total) || 0));
 
@@ -27,18 +27,19 @@ export function resolveIndexImportMode({ incremental = false, toProcess = 0, tot
     return { ftsBulkMode: false, useFastSqlite: false, incrementalBulk: false };
   }
 
-  if (!incremental) {
+  if (!incremental && replacedRows === undefined) {
     return { ftsBulkMode: true, useFastSqlite: true, incrementalBulk: false };
   }
 
   const minRatio = readBoundedRatio('INDEX_INCREMENTAL_BULK_RATIO', 0.12);
   const minItems = readBoundedInt('INDEX_INCREMENTAL_BULK_MIN', 2, 1, 10_000);
-  const ratio = t > 0 ? n / t : 0;
-  const incrementalBulk = n >= minItems && ratio >= minRatio;
+  const affected = n + (incremental ? 0 : replacedRows);
+  const ratio = t > 0 ? affected / t : 0;
+  const bulk = incremental ? n >= minItems && ratio >= minRatio : !t || ratio >= minRatio;
 
   return {
-    ftsBulkMode: incrementalBulk,
+    ftsBulkMode: bulk,
     useFastSqlite: true,
-    incrementalBulk
+    incrementalBulk: incremental && bulk
   };
 }

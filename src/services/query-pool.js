@@ -1,14 +1,8 @@
-/**
- * Main-thread side of `query-worker.js`: `queryAsync(sql, params)` → Promise of the rows.
- * Falls back to `fallback()` (the same query on the main connection) when the worker cannot be used, so a
- * failing thread never turns into an error page — only into the old, slower behaviour.
- *
- * Hosts with >= 4 GiB RAM get a 2-lane worker pool (`interactive` vs `heavy`) and bounded `mmapMb`
- * so multi-second aggregates (genre groups, entity-by-genre, full-catalog counts) do not HoL-block
- * fast interactive queries (suggest counts, alpha index, browse page warm-ups). Hosts below 4 GiB
- * stay on a single worker with `mmapMb = 0` to preserve NAS / Raspberry Pi memory budgets.
- */
-import os from 'node:os';
+/** One active SQL per lane. Keep waiting work here so it can be cancelled or reprioritized. */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { serverBusyError } from './heavy-task-limiter.js';
+import { resolveClusterWorkerCount } from './cache-registry.js';
+import { memoryBytes } from './resources.js';
 import { Worker } from 'node:worker_threads';
 import { config } from '../config.js';
 
@@ -26,8 +20,8 @@ const HEAVY_SQL_RE = /\bWITH\s+pairs\s+AS\s+MATERIALIZED\b|\b(?:FROM|JOIN)\s+boo
 
 const workers = new Map(); // laneKey ('interactive' | 'heavy') -> Worker
 let seq = 0;
-const pending = new Map();
-let disabled = false;
+
+
 let _configuredMmapMb = null;
 const dispatchedByLane = { interactive: 0, heavy: 0 };
 
@@ -41,9 +35,9 @@ export function setQueryWorkerMmapMb(mmapMb) {
  * Resolve worker count, page cache, and mmap budget for the given host RAM.
  * Strictly gates both the 2nd worker lane and default `mmapMb` on `totalMemBytes >= 4 GiB`.
  */
-export function resolveQueryPoolConfig(totalMemBytes = os.totalmem()) {
+export function resolveQueryPoolConfig(totalMemBytes = memoryBytes / resolveClusterWorkerCount()) {
   const has4GiB = Number(totalMemBytes) >= TWO_LANE_MIN_RAM_BYTES;
-  const cacheMb = Math.max(8, Number(process.env.QUERY_WORKER_CACHE_MB) || 64);
+  const cacheMb = Math.max(8, Number(process.env.QUERY_WORKER_CACHE_MB) || Math.min(64, Math.floor(totalMemBytes / 2 ** 25)));
   const envMmap = process.env.QUERY_WORKER_MMAP_MB;
   let mmapMb = 0;
   if (envMmap !== undefined && String(envMmap).trim() !== '') {
@@ -66,124 +60,165 @@ export function resolveQueryLane(sql, lane = '') {
   return 'interactive';
 }
 
+const context = new AsyncLocalStorage();
+export const withQueryContext = (options, task) => context.run(options, task);
+export const currentQueryContext = () => context.getStore();
+const MAX_PENDING = 128;
+const priorities = { critical: 0, interactive: 1, normal: 2, heavy: 3, background: 4 };
+const stats = { rejected: 0, cancelled: 0, timeouts: 0, merged: 0, fallbacks: 0, failures: 0, completed: 0,
+  maxWaitMs: 0, maxSqlMs: 0, totalWaitMs: 0, totalSqlMs: 0 };
+const lanes = new Map();
+
 export function getQueryPoolStats() {
   return {
-    ...resolveQueryPoolConfig(),
+    ...resolveQueryPoolConfig(), ...stats,
     activeLanes: [...workers.keys()],
-    pendingCount: pending.size,
+    pendingCount: [...lanes.values()].reduce((n, lane) => n + lane.queue.length + Number(!!lane.active), 0),
     dispatchedByLane: { ...dispatchedByLane }
   };
 }
 
-function rejectPendingFor(workerRef, error) {
-  for (const [id, entry] of pending) {
-    if (entry.worker !== workerRef) continue;
-    pending.delete(id);
-    const { reject, timer } = entry;
-    clearTimeout(timer);
-    reject(error);
+function finish(lane, job, error, result, elapsed = 0) {
+  clearTimeout(job.timer);
+  job.signal?.removeEventListener('abort', job.cancel);
+  if (lane.active === job) lane.active = null;
+  else {
+    const index = lane.queue.indexOf(job);
+    if (index >= 0) lane.queue.splice(index, 1);
   }
+  if (error) job.reject(error);
+  else {
+    stats.completed++;
+    stats.totalSqlMs += elapsed;
+    stats.maxSqlMs = Math.max(stats.maxSqlMs, elapsed);
+    job.resolve(result);
+  }
+  dispatch(lane);
 }
 
-function retireWorker(laneKey, workerRef, error) {
-  if (!workerRef) return;
-  if (workers.get(laneKey) === workerRef) workers.delete(laneKey);
-  void workerRef.terminate().catch(() => {});
-  rejectPendingFor(workerRef, error);
+function ensureWorker(lane) {
+  const { key } = lane;
+  if (workers.has(key)) return workers.get(key);
+  const { cacheMb, mmapMb } = resolveQueryPoolConfig();
+  const thread = new Worker(WORKER_FILE, {
+    workerData: { dbPath: config.dbPath, cacheMb, mmapMb, lane: key }
+  });
+  workers.set(key, thread);
+  function failed() {
+    if (workers.get(key) !== thread) return;
+    workers.delete(key);
+    stats.failures++;
+    if (lane.active) finish(lane, lane.active, serverBusyError('query worker unavailable'));
+  }
+  thread.on('message', (msg) => {
+    if (workers.get(key) !== thread || lane.active?.id !== msg.id) return;
+    if (!msg.ok) stats.failures++;
+    finish(lane, lane.active, msg.ok ? null : Object.assign(new Error(msg.message || 'query failed'), { queryFailed: true }), msg.result, msg.elapsed);
+  });
+  thread.on('error', failed);
+  thread.on('exit', failed);
+  thread.unref();
+  return thread;
 }
 
-function ensureWorker(requestedLane = 'interactive') {
-  if (disabled) return null;
-  const poolCfg = resolveQueryPoolConfig();
-  const laneKey = poolCfg.lanes >= 2 && requestedLane === 'heavy' ? 'heavy' : 'interactive';
-  const existing = workers.get(laneKey);
-  if (existing) return { worker: existing, laneKey };
-  let next;
+function dispatch(lane) {
+  if (lane.stopping || lane.active || !lane.queue.length) return;
+  const now = Date.now();
+  // Age by one priority level per second. FIFO breaks ties.
+  const score = job => job.priority - Math.floor((now - job.start) / 1000);
+  const job = lane.queue.reduce((best, item) => score(item) < score(best) ? item : best);
+  lane.queue.splice(lane.queue.indexOf(job), 1);
+  lane.active = job;
+  job.signal?.removeEventListener('abort', job.cancel);
+  stats.maxWaitMs = Math.max(stats.maxWaitMs, now - job.start);
+  stats.totalWaitMs += now - job.start;
   try {
-    next = new Worker(WORKER_FILE, {
-      workerData: {
-        dbPath: config.dbPath,
-        cacheMb: poolCfg.cacheMb,
-        mmapMb: poolCfg.mmapMb,
-        lane: laneKey
-      }
-    });
-  } catch {
-    disabled = true;
-    return null;
+    const { id, sql, params, mode } = job;
+    ensureWorker(lane).postMessage({ id, sql, params, mode });
+    dispatchedByLane[job.requested]++;
+  } catch (error) {
+    stats.failures++;
+    finish(lane, job, error);
   }
-  workers.set(laneKey, next);
-  next.on('message', (msg) => {
-    const entry = pending.get(msg.id);
-    if (!entry || entry.worker !== next) return;
-    pending.delete(msg.id);
-    clearTimeout(entry.timer);
-    if (msg.ok) entry.resolve(msg.result);
-    else entry.reject(new Error(msg.message || 'query failed'));
-  });
-  next.on('error', (error) => {
-    if (workers.get(laneKey) === next) workers.delete(laneKey);
-    rejectPendingFor(next, error);
-  });
-  next.on('exit', () => {
-    if (workers.get(laneKey) === next) workers.delete(laneKey);
-    rejectPendingFor(next, new Error('query worker exited'));
-  });
-  // Must come after the listeners: adding a 'message' listener starts (and refs) the port again,
-  // so an earlier unref() would be undone and an idle worker would keep the process alive.
-  next.unref?.();
-  return { worker: next, laneKey };
 }
 
-/**
- * @param {string} sql
- * @param {any[]} params
- * @param {{ mode?: 'all'|'get', timeoutMs?: number, fallback?: () => any, lane?: 'interactive'|'heavy' }} opts
- */
-export function queryAsync(sql, params = [], { mode = 'all', timeoutMs = DEFAULT_TIMEOUT_MS, fallback = null, lane = '' } = {}) {
-  const requestedLane = resolveQueryLane(sql, lane);
-  const handle = ensureWorker(requestedLane);
-  if (!handle) return Promise.resolve(fallback ? fallback() : Promise.reject(new Error('query worker unavailable')));
-  const { worker: w, laneKey } = handle;
-  return new Promise((resolve, reject) => {
-    const id = ++seq;
-    const timer = setTimeout(() => {
-      if (!pending.has(id)) return;
-      /* The timed-out SQL is still running synchronously in the worker: its message loop cannot
-         handle anything else, so every later query on that lane would queue behind it until its own timeout.
-         Retire this worker (rejecting only requests sent to it) and let the next call start a fresh one. */
-      if (workers.get(laneKey) === w) retireWorker(laneKey, w, new Error('query timeout'));
-      else {
-        const entry = pending.get(id);
-        if (!entry) return;
-        pending.delete(id);
-        clearTimeout(entry.timer);
-        entry.reject(new Error('query timeout'));
-      }
-    }, timeoutMs);
-    pending.set(id, { resolve, reject, timer, worker: w });
-    dispatchedByLane[requestedLane] += 1;
-    try {
-      w.postMessage({ id, sql, params, mode });
-    } catch (error) {
-      pending.delete(id);
-      clearTimeout(timer);
-      reject(error);
+export function queryAsync(sql, params = [], options = {}) {
+  const result = enqueueQuery(sql, params, options);
+  if (!options.fallback) return result;
+  return result.catch(error => {
+    if (error.queryFailed) {
+      stats.fallbacks++;
+      return options.fallback(error);
     }
-  }).catch((error) => {
-    if (fallback) return fallback();
     throw error;
   });
 }
 
-export function stopQueryWorker() {
-  disabled = false;
-  dispatchedByLane.interactive = 0;
-  dispatchedByLane.heavy = 0;
-  const active = [...workers.values()];
-  workers.clear();
-  for (const w of active) {
-    void w.terminate().catch(() => {});
-    rejectPendingFor(w, new Error('query worker stopped'));
+function enqueueQuery(sql, params, {
+  mode = 'all', timeoutMs = DEFAULT_TIMEOUT_MS, lane = '', priority, signal, requestBound = false
+} = {}) {
+  const requested = resolveQueryLane(sql, lane);
+  const key = resolveQueryPoolConfig().lanes === 1 ? 'interactive' : requested;
+  if (!lanes.has(key)) lanes.set(key, { key, active: null, queue: [] });
+  const state = lanes.get(key);
+  const scope = context.getStore();
+  if (requestBound) signal ??= scope?.signal;
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const rank = priorities[priority ?? scope?.priority] ?? priorities[requested];
+  // Only coalesce work that has not started yet. An already running read may predate a write.
+  if (!signal && Array.isArray(params) && params.length <= 64 && !/\brandom(?:blob)?\s*\(/i.test(sql)) {
+    const shared = state.queue.find(j => !j.signal && j.subscribers < 16 && j.sql === sql && j.mode === mode &&
+      j.timeoutMs === timeoutMs && j.params.length === params.length && params.every((v, i) => v === j.params[i]));
+    if (shared) {
+      shared.subscribers++;
+      stats.merged++;
+      shared.priority = Math.min(shared.priority, rank);
+      return shared.promise.then(value => structuredClone(value));
+    }
   }
+  if (state.queue.length >= MAX_PENDING) {
+    stats.rejected++;
+    return Promise.reject(serverBusyError('query queue is full'));
+  }
+  const job = { subscribers: 1, id: ++seq, sql, params, requested, mode, signal, timeoutMs, priority: rank, start: Date.now() };
+  job.promise = new Promise((resolve, reject) => {
+    job.resolve = resolve;
+    job.reject = reject;
+  });
+  job.cancel = () => {
+    stats.cancelled++;
+    finish(state, job, signal.reason);
+  };
+  signal?.addEventListener('abort', job.cancel, { once: true });
+  job.timer = setTimeout(() => {
+    stats.timeouts++;
+    if (state.active === job) {
+      const thread = workers.get(key);
+      workers.delete(key);
+      // A native SQLite call can outlive terminate(). Don't oversubscribe this lane.
+      state.stopping = true;
+      void thread.terminate().catch(() => {}).finally(() => {
+        state.stopping = false;
+        dispatch(state);
+      });
+    }
+    finish(state, job, serverBusyError('query timeout'));
+  }, timeoutMs);
+  state.queue.push(job);
+  dispatch(state);
+  // Keep the shared result private. The first caller may mutate rows before
+  // a later subscriber's promise handler has had a chance to clone them.
+  return job.promise.then(value => job.subscribers > 1 ? structuredClone(value) : value);
+}
+
+export function stopQueryWorker() {
+  for (const lane of lanes.values()) {
+    const waiting = lane.queue.splice(0);
+    if (lane.active) waiting.push(lane.active);
+    for (const job of waiting) finish(lane, job, new Error('query worker stopped'));
+  }
+  lanes.clear();
+  for (const thread of workers.values()) void thread.terminate().catch(() => {});
+  workers.clear();
+  dispatchedByLane.interactive = dispatchedByLane.heavy = 0;
 }

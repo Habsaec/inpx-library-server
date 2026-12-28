@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import os from 'node:os';
+import { workerSlots } from './services/cache-registry.js';
 import { spawn } from 'node:child_process';
 import { config } from './config.js';
 import { getSetting } from './db.js';
@@ -188,8 +188,8 @@ cleanupStaleTempSessions();
 setInterval(cleanupConversionCache, CONVERSION_CACHE_CLEANUP_INTERVAL_MS).unref();
 setInterval(cleanupStaleTempSessions, CONVERSION_CACHE_CLEANUP_INTERVAL_MS).unref();
 const DEFAULT_MAX_CONVERTERS = (() => {
-  const cpuCount = Array.isArray(os.cpus()) ? os.cpus().length : 4;
-  return Math.max(2, Math.min(6, Math.floor(cpuCount / 2) || 2));
+  const cpuCount = workerSlots;
+  return Math.max(1, Math.min(6, Math.floor(cpuCount / 2)));
 })();
 const MAX_CONVERTERS = Math.max(1, Math.min(8, Number(process.env.FB2CNG_MAX_PARALLEL) || DEFAULT_MAX_CONVERTERS));
 

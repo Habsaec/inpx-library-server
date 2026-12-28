@@ -21,6 +21,7 @@ const statements = new Map();
 
 parentPort.on('message', (msg) => {
   const { id, sql, params = [], mode = 'all' } = msg;
+  const start = performance.now();
   try {
     let stmt = statements.get(sql);
     if (!stmt) {
@@ -29,7 +30,7 @@ parentPort.on('message', (msg) => {
       statements.set(sql, stmt);
     }
     const result = mode === 'get' ? stmt.get(...params) : stmt.all(...params);
-    parentPort.postMessage({ id, ok: true, result });
+    parentPort.postMessage({ id, ok: true, result, elapsed: performance.now() - start });
   } catch (error) {
     parentPort.postMessage({ id, ok: false, message: error.message });
   }

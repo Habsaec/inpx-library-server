@@ -141,3 +141,7 @@ table), not by reading CSS alone.
 The diagnostics download counts all configured sources, including disabled ones, at export time. The runtime log tail keeps a complete first line when the byte limit falls exactly on its start.
 
 Keep responsive grid overrides after base rules in the admin CSS bundle. The monitor uses one column through 768px. Use `.admin-card-toolbar` for the theme list heading and create action so the subtitle clears the button. On narrow browse pages the sort controls occupy their own row after the quick filter.
+
+Admin event and activity views await the corresponding log flush. Performance metrics for administrators are served by GET /health/perf. Timings are process-local and restart with the server.
+
+Events renders four responsive charts from the admin-only performance snapshot. The current process keeps 30 samples spaced 10 seconds apart. Each line uses its own scale. SQL duration and queue wait are cumulative averages. Hidden tabs skip polling.

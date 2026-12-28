@@ -43,3 +43,5 @@ The OPDS route smoke test uses a real FB2 in its temporary source directory. The
 - Suppressing or restoring books clears the catalog query caches, including title, author and series navigation for OPDS 1 and 2 and the alphabet index. Worker results started before invalidation must not repopulate these caches. Regression test in `test/opds-routes-smoke.test.js`.
 
 - Guest samples mode (`anonymous_samples_only=1`, see `auth.md`): when `allow_anonymous_opds=1` is enabled, OPDS 1.x and 2.0 catalog feeds remain browseable anonymously (catalog metadata and annotations only, no book text), while acquisition links (`/download/:id?opds=1&format=...`) are blocked at `requireDownloadAuth` with `401` + `WWW-Authenticate: Basic` so OPDS clients prompt for sign-in before downloading full files. Server only — Android does not use OPDS and is authenticated-only.
+
+Both OPDS versions share the distinct-book genre group counts prewarmed by the catalog scheduler. Prefix worker overload must propagate without repeating the scan on the HTTP connection. Feed URLs and page numbers are unchanged.

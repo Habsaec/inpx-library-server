@@ -1,10 +1,11 @@
 import '../src/load-env.js';
 import { db } from '../src/db.js';
-import { mergeSeriesQualifierDuplicates } from '../src/inpx.js';
+import { mergeSeriesCatalogByKey, mergeSeriesQualifierDuplicates } from '../src/inpx.js';
 
 let exitCode = 0;
 try {
   // The server already initialized the schema. The merge refreshes catalog counts itself.
+  await mergeSeriesCatalogByKey();
   const merged = await mergeSeriesQualifierDuplicates();
   console.log(JSON.stringify({ merged }));
   db.close();

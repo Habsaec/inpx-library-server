@@ -1,3 +1,4 @@
+import { runBackgroundTask } from './services/background-tasks.js';
 import {
   db,
   getMeta,
@@ -135,7 +136,9 @@ export function createInpxSearchStore({
   getRuntimeQueryCacheGeneration,
   warmFollowingWindow
 }) {
+const pageAnchors = new Map();
 function clearBrowseTotalMemo() {
+  pageAnchors.clear();
   _browseTotalMemo.clear();
   _browseTotalInflight.clear();
   _unfilteredExcessDelta = null;
@@ -309,7 +312,49 @@ function invalidateBrowseTotalMemoForUser(username) {
    * Callers must still apply the search / filter WHERE to these ids (deleted, languages…).
    * @returns {{ ids: string[], capped: boolean, partial: boolean }}
    */
-  function collectLikeFallbackBookIds({ sqlSearch, authorMatch, operator, cap = 10_001 }) {
+  // The sync API and the HTTP worker path consume the same bounded search plan.
+  function runLocalPlan(plan) {
+    let step = plan.next();
+    while (!step.done) {
+      if (!step.value) {
+        step = plan.next();
+        continue;
+      }
+      const { sql, params, mode = 'all' } = step.value;
+      let rows;
+      try { rows = db.prepare(sql)[mode](...params); }
+      catch (error) {
+        if (!step.value.optionalMatch || error.code !== 'SQLITE_ERROR') throw error;
+        rows = [];
+      }
+      step = plan.next(rows);
+    }
+    return step.value;
+  }
+
+  async function runWorkerPlan(plan) {
+    let step = plan.next();
+    while (!step.done) {
+      if (!step.value) {
+        await new Promise(resolve => setImmediate(resolve));
+        step = plan.next();
+        continue;
+      }
+      const { sql, params, mode = 'all' } = step.value;
+      const rows = await queryAsync(sql, params, {
+        mode, lane: 'heavy', requestBound: true,
+        fallback: step.value.optionalMatch ? () => [] : undefined
+      });
+      step = plan.next(rows);
+    }
+    return step.value;
+  }
+
+  function collectLikeFallbackBookIds(options) {
+    return runLocalPlan(likeCandidates(options));
+  }
+
+  function* likeCandidates({ sqlSearch, authorMatch, operator, cap = 10_001 }) {
     const ids = new Set();
     const addRows = (rows) => {
       for (const row of rows) {
@@ -327,28 +372,24 @@ function invalidateBrowseTotalMemoForUser(username) {
         .map((token) => (ftsColumns ? `${ftsColumns}:"${token}"*` : `"${token}"*`))
         .join(' AND ');
       if (match) {
-        try {
-          addRows(db.prepare('SELECT id FROM books_fts WHERE books_fts MATCH ? LIMIT ?').all(match, cap));
-        } catch {
-          /* bad MATCH syntax — the scan below still runs */
-        }
+        addRows(yield { optionalMatch: true, sql: 'SELECT id FROM books_fts WHERE books_fts MATCH ? LIMIT ?', params: [match, cap] });
       }
     }
     if (ids.size < cap && authorMatch?.candidateSql) {
-      addRows(db.prepare(`${authorMatch.candidateSql} LIMIT ?`).all(...authorMatch.params, cap - ids.size));
+      addRows(yield { sql: `${authorMatch.candidateSql} LIMIT ?`, params: [...authorMatch.params, cap - ids.size] });
     }
 
     let partial = false;
     if (ids.size < cap && sqlSearch) {
       const maxRowid = Number(db.prepare('SELECT MAX(rowid) AS m FROM books').get()?.m) || 0;
-      const scan = db.prepare(likeScanSql(sqlSearch));
+      const sql = likeScanSql(sqlSearch);
       const deadline = Date.now() + searchLikeScanBudgetMs();
       for (let from = 0; from < maxRowid; from += SEARCH_LIKE_SCAN_CHUNK) {
         if (Date.now() >= deadline) {
           partial = true;
           break;
         }
-        const rows = scan.all(from, from + SEARCH_LIKE_SCAN_CHUNK, ...sqlSearch.params, cap - ids.size);
+        const rows = yield { sql, params: [from, from + SEARCH_LIKE_SCAN_CHUNK, ...sqlSearch.params, cap - ids.size] };
         if (!addRows(rows)) break;
       }
     }
@@ -365,25 +406,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     if (isBooksFtsUsable()) return null;
     const sqlSearch = buildBookSearchSql(field, needle, { includeAuthors: true });
     if (!sqlSearch) return { ids: [] };
-    return asyncScan ? scanShortPrefixesAsync(sqlSearch) : collectLikeFallbackBookIds({ sqlSearch });
-  }
-
-  async function scanShortPrefixesAsync(sqlSearch) {
-    const ids = [];
-    const cap = 10_001;
-    const maxRowid = Number(db.prepare('SELECT MAX(rowid) AS m FROM books').get()?.m) || 0;
-    const sql = likeScanSql(sqlSearch);
-    const deadline = Date.now() + searchLikeScanBudgetMs();
-    for (let from = 0; from < maxRowid; from += SEARCH_LIKE_SCAN_CHUNK) {
-      if (Date.now() >= deadline) return { ids, partial: true };
-      const params = [from, from + SEARCH_LIKE_SCAN_CHUNK, ...sqlSearch.params, cap - ids.length];
-      const rows = await queryAsync(sql, params, {
-        mode: 'all', lane: 'heavy', fallback: () => db.prepare(sql).all(...params)
-      });
-      for (const row of rows) ids.push(row.id);
-      if (ids.length >= cap) return { ids, partial: true };
-    }
-    return { ids };
+    return asyncScan ? runWorkerPlan(likeCandidates({ sqlSearch })) : collectLikeFallbackBookIds({ sqlSearch });
   }
 
   /* Catalog SQL filter builders live in src/inpx-filters.js */
@@ -632,9 +655,13 @@ function invalidateBrowseTotalMemoForUser(username) {
   // Iterate narrow ranked hits, keeping the first matching edition in the chosen order.
   // Stop as soon as the requested page is full; only those books need metadata.
   function rankedEditions(sql, params, offset, pageSize) {
+    return selectRankedEditions(db.prepare(sql).iterate(...params), offset, pageSize);
+  }
+
+  function selectRankedEditions(rows, offset, pageSize) {
     const seen = new Set();
     const ids = [];
-    for (const row of db.prepare(sql).iterate(...params)) {
+    for (const row of rows) {
       if (seen.has(row.workKey)) continue;
       seen.add(row.workKey);
       if (seen.size > offset) ids.push(row.id);
@@ -1051,6 +1078,30 @@ function invalidateBrowseTotalMemoForUser(username) {
     return Number(n) > 1;
   }
 
+  function prepareBookSearch(rawQuery, { page, pageSize, genre, genreMode, lang, langs, format, year, minRate, hasSeries, hideReadUser, onlyIds, letter, totalMode }) {
+    const query = prepareSearchQueryInput(rawQuery);
+    const offset = (page - 1) * pageSize;
+    const genreFilter = buildGenreFilterSql(genre, genreMode);
+    const baseExtraFilters = buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser });
+    const boundedOnlyIds = Array.isArray(onlyIds)
+      ? [...new Set(onlyIds.map((id) => String(id || '')).filter(Boolean))]
+      : null;
+    const extraFilters = [...baseExtraFilters];
+    if (boundedOnlyIds) {
+      if (!boundedOnlyIds.length) return null;
+      extraFilters.push({
+        where: 'active_books.id IN (SELECT value FROM json_each(?))',
+        params: [JSON.stringify(boundedOnlyIds)]
+      });
+    }
+    const parsedQuery = parseSearchOperator(query);
+    const letterNorm = String(letter || '').trim().toLowerCase();
+    const countCap = 10_001;
+    const mode = ['exact', 'capped', 'omit'].includes(totalMode) ? totalMode : 'exact';
+
+    return { query, offset, genreFilter, baseExtraFilters, boundedOnlyIds, extraFilters, parsedQuery, letterNorm, countCap, mode };
+  }
+
   function searchBooks({
     query = '', page = 1, pageSize = 24, field = 'all', sort = 'title', order = '',
     genre = '', letter = '', lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null,
@@ -1065,26 +1116,11 @@ function invalidateBrowseTotalMemoForUser(username) {
     /** Internal: prevent recursive typo-correction loops */
     allowTypoRetry = true
   } = {}) {
-    query = prepareSearchQueryInput(query);
-    const offset = (page - 1) * pageSize;
+    const input = prepareBookSearch(query, { page, pageSize, genre, genreMode, lang, langs, format, year, minRate, hasSeries, hideReadUser, onlyIds, letter, totalMode });
+    if (!input) return { total: 0, items: [] };
+    query = input.query;
+    const { offset, genreFilter, baseExtraFilters, boundedOnlyIds, extraFilters, parsedQuery, letterNorm, countCap, mode } = input;
     const orderBy = resolveSort(sort, order);
-    const genreFilter = buildGenreFilterSql(genre, genreMode);
-    const baseExtraFilters = buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser });
-    const boundedOnlyIds = Array.isArray(onlyIds)
-      ? [...new Set(onlyIds.map((id) => String(id || '')).filter(Boolean))]
-      : null;
-    const extraFilters = [...baseExtraFilters];
-    if (boundedOnlyIds) {
-      if (!boundedOnlyIds.length) return { total: 0, items: [] };
-      extraFilters.push({
-        where: 'active_books.id IN (SELECT value FROM json_each(?))',
-        params: [JSON.stringify(boundedOnlyIds)]
-      });
-    }
-    const parsedQuery = parseSearchOperator(query);
-    const letterNorm = String(letter || '').trim().toLowerCase();
-    const countCap = 10_001;
-    const mode = ['exact', 'capped', 'omit'].includes(totalMode) ? totalMode : 'exact';
 
     const resolveSqlTotal = (exactSql, exactParams, sampleSql, sampleParams, onExactRow = null) => {
       if (mode === 'omit') return { total: 0, capped: false, omitted: true };
@@ -1141,14 +1177,8 @@ function invalidateBrowseTotalMemoForUser(username) {
          old entry is only a little stale (read marks of «скрыть прочитанное»), while a sync recount cost 0.2–0.4 s. */
       const memoStale = Boolean(memoHit) && (Date.now() - memoHit.at) >= PAGE_CACHE_TTL_MS;
       if (memoStale && !_browseTotalInflight.has(memoKey)) {
-        const job = queryAsync(countSql, countParams, { mode: 'get', lane: 'heavy' })
-          .then((row) => {
-            countQuery.recordRow?.(row);
-            if (_browseTotalInflight.get(memoKey) === job) _browseTotalMemo.set(memoKey, { total: Number(row?.count) || 0, at: Date.now() });
-          })
-          .catch(() => {})
-          .finally(() => { if (_browseTotalInflight.get(memoKey) === job) _browseTotalInflight.delete(memoKey); });
-        _browseTotalInflight.set(memoKey, job);
+        const job = requestBrowseTotal(memoKey, countQuery, 'heavy');
+        void job.catch(() => {});
       }
       const { total } = memoHit
         ? memoHit
@@ -1217,39 +1247,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     }
 
     if (parsedQuery.operator === '~') {
-      // Regex can't be pushed to SQLite, so we scan a limited window of rows
-      // and filter in JS. 5000 is an intentional trade-off between coverage
-      // and memory pressure — raising it increases peak RSS linearly.
-      const REGEX_SCAN_LIMIT = 5000;
-      const filterParts = [];
-      const filterParams = [];
-      appendBookFilterSql(filterParts, filterParams, genreFilter, extraFilters);
-      const items = db.prepare(`
-        SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang,
-               ${groupEditions ? editionKey('active_books') + ' AS workKey,' : ''}
-               lib_rate AS libRate, archive_name AS archiveName, keywords,
-               title_search AS titleSearch,
-               authors_search AS authorsSearch,
-               series_search AS seriesSearch,
-               genres_search AS genresSearch,
-               keywords_search AS keywordsSearch
-        FROM active_books
-        ${filterParts.length ? `WHERE ${filterParts.join(' AND ')}` : ''}
-        ORDER BY ${orderBy}
-        LIMIT ${REGEX_SCAN_LIMIT}
-      `).all(...filterParams)
-        .map(mapBookListRow)
-        .filter((book) => matchesBookSearchField(book, field, query));
-
-      if (groupEditions) {
-        const works = new Map();
-        for (const { workKey, ...book } of items) if (!works.has(workKey)) works.set(workKey, book);
-        const pageItems = [...works.values()].slice(offset, offset + pageSize);
-        attachSeriesListsToBooks(pageItems);
-        return { total: works.size, items: pageItems };
-      }
-      attachSeriesListsToBooks(items);
-      return { total: items.length, items: items.slice(offset, offset + pageSize) };
+      return runLocalPlan(regexPage(input, { field, pageSize, groupEditions, orderBy }));
     }
 
     /* ── 1–2 char prefix search: FTS5 token-prefix MATCH without bm25 (range fallback if FTS dirty) ── */
@@ -1447,6 +1445,52 @@ function invalidateBrowseTotalMemoForUser(username) {
       }
     }
 
+    return runLocalPlan(likePage(input, { field, sort, pageSize, groupEditions, onlyIds, orderBy }));
+  }
+
+  function* regexPage({ query, genreFilter, extraFilters, offset }, { field, pageSize, groupEditions, orderBy }) {
+    // Regex can't be pushed to SQLite, so we scan a limited window of rows
+    // and filter in JS. 5000 is an intentional trade-off between coverage
+    // and memory pressure — raising it increases peak RSS linearly.
+    const REGEX_SCAN_LIMIT = 5000;
+    const filterParts = [];
+    const filterParams = [];
+    appendBookFilterSql(filterParts, filterParams, genreFilter, extraFilters);
+    const rows = yield { sql: `
+      SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang,
+             ${groupEditions ? editionKey('active_books') + ' AS workKey,' : ''}
+             lib_rate AS libRate, archive_name AS archiveName, keywords,
+             title_search AS titleSearch,
+             authors_search AS authorsSearch,
+             series_search AS seriesSearch,
+             genres_search AS genresSearch,
+             keywords_search AS keywordsSearch
+      FROM active_books
+      ${filterParts.length ? `WHERE ${filterParts.join(' AND ')}` : ''}
+      ORDER BY ${orderBy}
+      LIMIT ${REGEX_SCAN_LIMIT}
+    `, params: filterParams };
+    const items = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (i && i % 64 === 0) yield;
+      const book = mapBookListRow(rows[i]);
+      if (matchesBookSearchField(book, field, query)) items.push(book);
+    }
+
+    if (groupEditions) {
+      const works = new Map();
+      for (const { workKey, ...book } of items) if (!works.has(workKey)) works.set(workKey, book);
+      const pageItems = [...works.values()].slice(offset, offset + pageSize);
+      attachSeriesListsToBooks(pageItems);
+      return { total: works.size, items: pageItems };
+    }
+    const pageItems = items.slice(offset, offset + pageSize);
+    attachSeriesListsToBooks(pageItems);
+    return { total: items.length, items: pageItems };
+  }
+
+  function* likePage({ query, parsedQuery, genreFilter, extraFilters, mode, countCap, offset },
+    { field, sort, pageSize, groupEditions, onlyIds, orderBy }) {
     /* ── Fallback: LIKE (FTS dirty/unavailable, explicit `*`, or legacy flag) ── */
     const authorMatch = (field === 'all' || field === 'authors') ? buildAuthorWhereForBooks(query) : null;
     const sqlSearch = buildBookSearchSql(field, query);
@@ -1474,7 +1518,7 @@ function invalidateBrowseTotalMemoForUser(username) {
             capped: false,
             partial: false
           }
-        : collectLikeFallbackBookIds({
+        : yield* likeCandidates({
           sqlSearch, authorMatch, operator: parsedQuery.operator, cap: countCap
         });
       const partialFlag = candidates.partial ? { partial: true } : {};
@@ -1485,14 +1529,13 @@ function invalidateBrowseTotalMemoForUser(username) {
       appendBookFilterSql(fullWhereParts, fullWhereParams, genreFilter, extraFilters);
       const combinedWhere = fullWhereParts.map((p) => `(${p})`).join(' AND ');
 
-      const counted = resolveSqlTotal(
-        `SELECT COUNT(*) AS count FROM active_books WHERE ${combinedWhere}`,
-        fullWhereParams,
-        `SELECT 1 FROM active_books WHERE ${combinedWhere}`,
-        fullWhereParams
-      );
-      const total = counted.total;
-      const capped = counted.capped || candidates.capped;
+      const distinct = groupEditions ? 'DISTINCT ' + editionKey('active_books') : '1';
+      const limit = mode === 'capped' ? ' LIMIT ' + countCap : '';
+      const total = mode === 'omit' ? 0 : (yield {
+        sql: `SELECT COUNT(*) AS count FROM (SELECT ${distinct} FROM active_books WHERE ${combinedWhere}${limit})`,
+        params: fullWhereParams, mode: 'get'
+      }).count;
+      const capped = candidates.capped || (mode === 'capped' && total >= countCap);
 
       const titleRankParts = [];
       const titleRankParams = [];
@@ -1542,20 +1585,21 @@ function invalidateBrowseTotalMemoForUser(username) {
           ? `${orderBy}, ${rankSQL} ASC`
           : `${rankSQL} ASC, ${orderBy}`;
       if (groupEditions && pageSize > 0) {
-        const items = rankedEditions(`SELECT id, ${editionKey('active_books')} AS workKey
+        const rows = yield { sql: `SELECT id, ${editionKey('active_books')} AS workKey
           FROM active_books WHERE ${combinedWhere} ORDER BY ${rankedOrderBy}`,
-          [...fullWhereParams, ...allRankParams], offset, pageSize);
-        return { total, items, capped, ...partialFlag };
+          params: [...fullWhereParams, ...allRankParams] };
+        const items = selectRankedEditions(rows, offset, pageSize);
+        return { total: mode === 'omit' ? items.length : total, items, capped, ...partialFlag };
       }
       const items = pageSize > 0
-        ? finalizeSearchBookPage(db.prepare(`
+        ? finalizeSearchBookPage((yield { sql: `
         SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang,
                lib_rate AS libRate, archive_name AS archiveName, date AS bookDate
         FROM active_books
         WHERE ${combinedWhere}
         ORDER BY ${rankedOrderBy}
         LIMIT ? OFFSET ?
-      `).all(...fullWhereParams, ...allRankParams, pageSize, offset).map(mapBookListRow), pageSize)
+      `, params: [...fullWhereParams, ...allRankParams, pageSize, offset] }).map(mapBookListRow), pageSize)
         : [];
 
       attachSeriesListsToBooks(items);
@@ -1616,7 +1660,7 @@ function invalidateBrowseTotalMemoForUser(username) {
       GROUP BY g.id
       ORDER BY bookCount DESC, displayName ASC
       LIMIT ?`;
-    const rows = await queryAsync(sql, [...params, lim], { lane: 'heavy', fallback: () => db.prepare(sql).all(...params, lim) });
+    const rows = await queryAsync(sql, [...params, lim], { lane: 'heavy', requestBound: true });
     return searchGenresFinalize(searchGenresMapRows(rows));
   }
 
@@ -1971,6 +2015,27 @@ function invalidateBrowseTotalMemoForUser(username) {
   /* Browse filter/clause & tail-flip helpers moved to src/inpx-search-filters.js. */
   const _browseTotalInflight = new Map();
 
+  function requestBrowseTotal(key, query, lane, priority) {
+    const pending = _browseTotalInflight.get(key);
+    if (pending) return pending;
+    const generation = getRuntimeQueryCacheGeneration();
+    const job = queryAsync(query.sql, query.params, { mode: 'get', lane, priority })
+      .then(row => {
+        const total = Number(row?.count) || 0;
+        if (_browseTotalInflight.get(key) === job && getRuntimeQueryCacheGeneration() === generation) {
+          query.recordRow?.(row);
+          if (!_browseTotalMemo.has(key) && _browseTotalMemo.size >= 64) {
+            _browseTotalMemo.delete(_browseTotalMemo.keys().next().value);
+          }
+          _browseTotalMemo.set(key, { total, at: Date.now() });
+        }
+        return total;
+      })
+      .finally(() => { if (_browseTotalInflight.get(key) === job) _browseTotalInflight.delete(key); });
+    _browseTotalInflight.set(key, job);
+    return job;
+  }
+
   /** ORDER BY of a plain browse page (see the sidecar note in `searchBooks`). */
   function browseListOrderBy(sort, order) {
     return sort === 'recent' && enabledSourcesHaveMixedSidecarFlag()
@@ -1978,10 +2043,65 @@ function invalidateBrowseTotalMemoForUser(username) {
       : resolveBookAliasSort(sort, 'b', order);
   }
 
+  // Check both local and external writes before reusing a position across requests.
+  function browseVersion() {
+    return [getRuntimeQueryCacheGeneration(), db.pragma('data_version', { simple: true }),
+      db.prepare('SELECT total_changes() AS n').get().n].join('/');
+  }
+
+  async function readBrowsePage(options, sequential) {
+    const query = browsePageQuery(options);
+    const memo = takeBrowsePageMemo(query.key);
+    if (memo) return memo;
+    const run = q => queryAsync(q.sql, q.params, { lane: 'interactive', requestBound: true });
+    const { pageSize, offset, pageWhere, pageParams, listOrderBy } = options;
+    if (!sequential || pageSize > 200 || pageParams.length > 32) return run(query);
+
+    // Only the server-generated ORDER BY reaches here. Split at direction markers,
+    // never at commas within COALESCE. Include the id tie-breaker in the cursor.
+    const terms = listOrderBy.split(/(?<= ASC| DESC), /).map(term => {
+      const match = term.match(/^(.+) (ASC|DESC)$/);
+      return match && { column: match[1], desc: match[2] === 'DESC' };
+    });
+    if (terms.some(term => !term) || terms.at(-1).column !== 'b.id') return run(query);
+    const selectKeys = terms.map(({ column }, i) => column + ' AS seek' + i).join(', ') + ',';
+    const version = browseVersion();
+    const key = JSON.stringify([query.sql, pageParams, pageSize, offset]);
+    const anchor = pageAnchors.get(key);
+    const seek = anchor?.version === version;
+    let cursor = {};
+    if (seek) {
+      // For each equal prefix, advance by the next sort field. SQLite puts
+      // NULL first in ASC and last in DESC. A leading range keeps the index seek.
+      const params = [...pageParams];
+      const { column, desc } = terms[0];
+      const range = desc ? '(' + column + ' <= ? OR ' + column + ' IS NULL)' : column + ' >= ?';
+      params.push(anchor.values[0]);
+      function after(i) {
+        const { column, desc } = terms[i];
+        const cmp = desc ? '(' + column + ' < ? OR ' + column + ' IS NULL)' : column + ' > ?';
+        params.push(anchor.values[i]);
+        if (i === terms.length - 1) return cmp;
+        params.push(anchor.values[i]);
+        return '(' + cmp + ' OR (' + column + ' = ? AND ' + after(i + 1) + '))';
+      }
+      cursor = { offset: 0, pageWhere: pageWhere + (pageWhere ? ' AND ' : ' WHERE ') + range + ' AND ' + after(0), pageParams: params };
+    }
+    const rows = await run(browsePageQuery({ ...options, ...cursor, selectKeys }));
+    if (version !== browseVersion() && seek) return run(query);
+    const values = terms.map((_, i) => rows.at(-1)?.['seek' + i]);
+    if (rows.length === pageSize && values.every(value => value != null)) {
+      if (pageAnchors.size >= 64) pageAnchors.delete(pageAnchors.keys().next().value);
+      pageAnchors.set(JSON.stringify([query.sql, pageParams, pageSize, offset + pageSize]), { version, values });
+    }
+    for (const row of rows) for (let i = 0; i < terms.length; i++) delete row['seek' + i];
+    return rows;
+  }
+
   /** SQL + params of one plain browse page; `key` names the result in `_browsePageMemo`. */
-  function browsePageQuery({ pageFrom, pageWhere, pageParams, listOrderBy, lang, langs, pageSize, offset }) {
+  function browsePageQuery({ pageFrom, pageWhere, pageParams, listOrderBy, lang, langs, pageSize, offset, selectKeys = '' }) {
     const sql = `
-        SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
+        SELECT ${selectKeys} b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
         FROM ${pageFrom}
         LEFT JOIN sources s ON s.id = b.source_id
         ${langFilterIsBroad(lang, langs) ? pageWhere.replace(/\bb\.lang\b/g, '+b.lang') : pageWhere}
@@ -2091,12 +2211,13 @@ function invalidateBrowseTotalMemoForUser(username) {
           if (_ftsSearchMemo.size >= 32) _ftsSearchMemo.delete(_ftsSearchMemo.keys().next().value);
           _ftsSearchMemo.set(key, { total, capped, rows, at: Date.now() });
         })()
-          .catch(() => {})
           .finally(() => { if (_ftsSearchInflight.get(key) === job) _ftsSearchInflight.delete(key); });
         _ftsSearchInflight.set(key, job);
       }
       await job;
-    } catch { /* the sync path in searchBooks still works */ }
+    } catch (error) {
+      if (error.code === 'SERVER_BUSY' || error.queryFailed) throw error;
+    }
   }
 
   /**
@@ -2150,12 +2271,13 @@ function invalidateBrowseTotalMemoForUser(username) {
             if (_browsePageMemo.size >= 32) _browsePageMemo.delete(_browsePageMemo.keys().next().value);
             _browsePageMemo.set(pageQuery.key, { rows, at: Date.now() });
           })
-          .catch(() => {})
           .finally(() => { if (_browsePageInflight.get(pageQuery.key) === job) _browsePageInflight.delete(pageQuery.key); });
         _browsePageInflight.set(pageQuery.key, job);
       }
       await job;
-    } catch { /* the sync path in searchCatalog still works */ }
+    } catch (error) {
+      if (error.code === 'SERVER_BUSY' || error.queryFailed) throw error;
+    }
   }
 
   /**
@@ -2170,20 +2292,23 @@ function invalidateBrowseTotalMemoForUser(username) {
    */
   const _prewarmHooks = [];
   /** Other modules (smart shelves) add their own warm-ups, run with `prewarmBrowseTotals`. */
-  function registerBrowsePrewarmHook(fn) { _prewarmHooks.push(fn); }
+  function registerBrowsePrewarmHook(fn, name = 'shelves') { _prewarmHooks.push({ fn, name }); }
 
   async function prewarmBrowseTotals() {
+    const warm = args => runBackgroundTask('browse:' + JSON.stringify(args), () => warmBrowseTotal(args));
     try {
+      await warm({ groupEditions: true });
       const seen = new Set();
       for (const row of db.prepare("SELECT username FROM users WHERE content_langs IS NOT NULL AND TRIM(content_langs) != '' LIMIT 50").all()) {
         const filter = resolveContentLangFilter(row.username, '');
         const key = JSON.stringify(filter);
         if (seen.has(key) || (!filter.lang && !(filter.langs && filter.langs.length))) continue;
         seen.add(key);
-        await warmBrowseTotal({ lang: filter.lang, langs: filter.langs });
+        await warm({ lang: filter.lang, langs: filter.langs, groupEditions: true });
+        await warm({ lang: filter.lang, langs: filter.langs });
       }
-      await warmFollowingWindow();
-      for (const hook of _prewarmHooks) { try { await hook(); } catch { /* best effort */ } }
+      await runBackgroundTask('following', warmFollowingWindow);
+      for (const { fn, name } of _prewarmHooks) { try { await runBackgroundTask(name, fn); } catch { /* best effort */ } }
     } catch { /* best effort */ }
   }
 
@@ -2211,19 +2336,12 @@ function invalidateBrowseTotalMemoForUser(username) {
         const driven = genreDrivenBrowse(genre, genreMode, projectionFresh, String(letter || '').trim().toLowerCase(),
           buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser }), GENRE_DRIVEN_DEEP_OFFSET);
         const count = browseCountQuery(groupEditions, projectionFresh, from, whereSql, params, driven);
-        job = queryAsync(count.sql, count.params, { mode: 'get', lane: 'heavy' })
-          .then((row) => {
-            count.recordRow?.(row);
-            if (_browseTotalInflight.get(key) !== job) return;
-            if (_browseTotalMemo.size >= 64) _browseTotalMemo.delete(_browseTotalMemo.keys().next().value);
-            _browseTotalMemo.set(key, { total: Number(row?.count) || 0, at: Date.now() });
-          })
-          .catch(() => {})
-          .finally(() => { if (_browseTotalInflight.get(key) === job) _browseTotalInflight.delete(key); });
-        _browseTotalInflight.set(key, job);
+        job = requestBrowseTotal(key, count, 'heavy');
       }
       await job;
-    } catch { /* the sync path in searchCatalog still works */ }
+    } catch (error) {
+      if (error.code === 'SERVER_BUSY' || error.queryFailed) throw error;
+    }
   }
 
   function searchCatalog({
@@ -2353,25 +2471,9 @@ function invalidateBrowseTotalMemoForUser(username) {
       onlyIds = null
     } = args;
 
-    const query = prepareSearchQueryInput(rawQuery);
-    const offset = (page - 1) * pageSize;
-    const genreFilter = buildGenreFilterSql(genre, genreMode);
-    const baseExtraFilters = buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser });
-    const boundedOnlyIds = Array.isArray(onlyIds)
-      ? [...new Set(onlyIds.map((id) => String(id || '')).filter(Boolean))]
-      : null;
-    const extraFilters = [...baseExtraFilters];
-    if (boundedOnlyIds) {
-      if (!boundedOnlyIds.length) return { total: 0, items: [] };
-      extraFilters.push({
-        where: 'active_books.id IN (SELECT value FROM json_each(?))',
-        params: [JSON.stringify(boundedOnlyIds)]
-      });
-    }
-    const parsedQuery = parseSearchOperator(query);
-    const letterNorm = String(letter || '').trim().toLowerCase();
-    const countCap = 10_001;
-    const mode = ['exact', 'capped', 'omit'].includes(totalMode) ? totalMode : 'exact';
+    const input = prepareBookSearch(rawQuery, { page, pageSize, genre, genreMode, lang, langs, format, year, minRate, hasSeries, hideReadUser, onlyIds, letter, totalMode });
+    if (!input) return { total: 0, items: [] };
+    const { query, offset, genreFilter, baseExtraFilters, boundedOnlyIds, extraFilters, parsedQuery, letterNorm, countCap, mode } = input;
 
     /* ── 1. Plain catalog browse (no text query) ── */
     if (!query.trim()) {
@@ -2397,7 +2499,6 @@ function invalidateBrowseTotalMemoForUser(username) {
       const countQuery = browseCountQuery(
         groupEditions, projectionFresh, browseFrom, whereSql, gfParams, drivenCount
       );
-      const { sql: countSql, params: countParams } = countQuery;
       const countLane = (!groupEditions && !whereSql && projectionFresh) ? 'interactive' : 'heavy';
       const memoStale = Boolean(memoHit) && (Date.now() - memoHit.at) >= PAGE_CACHE_TTL_MS;
 
@@ -2407,17 +2508,8 @@ function invalidateBrowseTotalMemoForUser(username) {
       } else if (memoHit) {
         total = memoHit.total;
         if (memoStale && !_browseTotalInflight.has(memoKey)) {
-          const gen = getRuntimeQueryCacheGeneration();
-          const job = queryAsync(countSql, countParams, { mode: 'get', lane: countLane })
-            .then((row) => {
-              countQuery.recordRow?.(row);
-              if (getRuntimeQueryCacheGeneration() === gen && _browseTotalInflight.get(memoKey) === job) {
-                _browseTotalMemo.set(memoKey, { total: Number(row?.count) || 0, at: Date.now() });
-              }
-            })
-            .catch(() => {})
-            .finally(() => { if (_browseTotalInflight.get(memoKey) === job) _browseTotalInflight.delete(memoKey); });
-          _browseTotalInflight.set(memoKey, job);
+          const job = requestBrowseTotal(memoKey, countQuery, countLane);
+          void job.catch(() => {});
         }
       } else if (mode === 'capped') {
         const sampleSql = `SELECT COUNT(*) AS count FROM (SELECT 1 FROM ${countFrom} LEFT JOIN sources s ON s.id = b.source_id ${countWhere} LIMIT ?)`;
@@ -2425,31 +2517,11 @@ function invalidateBrowseTotalMemoForUser(username) {
         const row = await queryAsync(sampleSql, sampleParams, {
           mode: 'get',
           lane: countLane,
-          fallback: () => db.prepare(sampleSql).get(...sampleParams)
+          requestBound: true
         });
         total = Number(row?.count) || 0;
       } else {
-        let job = _browseTotalInflight.get(memoKey);
-        if (!job) {
-          const gen = getRuntimeQueryCacheGeneration();
-          job = queryAsync(countSql, countParams, {
-            mode: 'get',
-            lane: countLane,
-            fallback: () => db.prepare(countSql).get(...countParams)
-          })
-            .then((row) => {
-              countQuery.recordRow?.(row);
-              const n = Number(row?.count) || 0;
-              if (getRuntimeQueryCacheGeneration() === gen && _browseTotalInflight.get(memoKey) === job) {
-                if (_browseTotalMemo.size >= 64) _browseTotalMemo.delete(_browseTotalMemo.keys().next().value);
-                _browseTotalMemo.set(memoKey, { total: n, at: Date.now() });
-              }
-              return n;
-            })
-            .finally(() => { if (_browseTotalInflight.get(memoKey) === job) _browseTotalInflight.delete(memoKey); });
-          _browseTotalInflight.set(memoKey, job);
-        }
-        total = await job;
+        total = await requestBrowseTotal(memoKey, countQuery, countLane, 'normal');
       }
 
       const tBrowseItems = Date.now();
@@ -2459,7 +2531,7 @@ function invalidateBrowseTotalMemoForUser(username) {
       if (flip.empty || !(pageSize > 0)) {
         items = [];
       } else {
-        const pageQuery = browsePageQuery({
+        const rawRows = await readBrowsePage({
           pageFrom,
           listOrderBy: flip.reversed ? reverseOrderSql(listOrderBy) : listOrderBy,
           lang, langs,
@@ -2467,13 +2539,7 @@ function invalidateBrowseTotalMemoForUser(username) {
           offset: flip.offset,
           pageWhere: groupEditions ? `${pageWhere} ${pageWhere ? 'AND' : 'WHERE'} ${editionLeader(projectionFresh, whereSql)}` : pageWhere,
           pageParams: groupEditions ? [...pageParams, ...gfParams] : pageParams
-        });
-        const memoRows = takeBrowsePageMemo(pageQuery.key);
-        const rawRows = memoRows || await queryAsync(pageQuery.sql, pageQuery.params, {
-          mode: 'all',
-          lane: 'interactive',
-          fallback: () => db.prepare(pageQuery.sql).all(...pageQuery.params)
-        });
+        }, !flip.reversed && !hideReadUser && !boundedOnlyIds);
         items = (flip.reversed ? rawRows.slice().reverse() : rawRows).map(mapBookListRow);
         attachSeriesListsToBooks(items);
       }
@@ -2509,7 +2575,26 @@ function invalidateBrowseTotalMemoForUser(username) {
     }
 
     if (parsedQuery.operator === '~') {
-      return searchBooks(args);
+      return runWorkerPlan(regexPage(input, { field, pageSize, groupEditions, orderBy: resolveSort(sort, order) }));
+    }
+
+    // All FTS plans use identical count, pagination, hydration and cancellation semantics.
+    // null means no FTS match, allowing the caller to try the next search strategy.
+    async function executePage(plan, lane, whereSql, whereParams) {
+      const read = (sql, params, mode) => queryAsync(sql, params, { mode, lane, requestBound: true });
+      let total = 0;
+      if (mode !== 'omit') {
+        total = Number((await read(plan.totalSql, plan.totalParams, 'get'))?.count) || 0;
+        if (!total && whereSql) return null;
+      } else if (whereSql) {
+        const peek = `SELECT 1 FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql} LIMIT 1`;
+        if (!await read(peek, whereParams, 'get')) return null;
+      }
+      const rows = pageSize > 0 && (mode === 'omit' || offset < total)
+        ? await read(plan.pageSql, plan.pageParams, 'all') : [];
+      const items = hydrateDirectPageRows(rows, { groupEditions, pageSize });
+      if (mode === 'omit') total = items.length;
+      return mode === 'capped' && total >= countCap ? { total, items, capped: true } : { total, items };
     }
 
     /* ── 2. 1–2 char prefix search: FTS5 token-prefix MATCH on the heavy worker lane ── */
@@ -2532,28 +2617,7 @@ function invalidateBrowseTotalMemoForUser(username) {
         resolveBookAliasSort,
         useFts: !fallback, extraIds: fallback?.ids
       });
-      let total = 0;
-      let capped = false;
-      if (mode !== 'omit') {
-        const totalRow = await queryAsync(plan.totalSql, plan.totalParams, {
-          mode: 'get',
-          lane: 'heavy',
-          fallback: () => db.prepare(plan.totalSql).get(...plan.totalParams)
-        });
-        total = Number(totalRow?.count) || 0;
-        capped = mode === 'capped' && total >= countCap;
-        if (total === 0) return { total: 0, items: [], ...partial };
-      }
-      const rows = pageSize > 0 && (mode === 'omit' || offset < total)
-        ? await queryAsync(plan.pageSql, plan.pageParams, {
-            mode: 'all',
-            lane: 'heavy',
-            fallback: () => db.prepare(plan.pageSql).all(...plan.pageParams)
-          })
-        : [];
-      const items = hydrateDirectPageRows(rows, { groupEditions, pageSize });
-      const outTotal = mode === 'omit' ? items.length : total;
-      return { total: outTotal, items, ...(capped ? { capped: true } : {}), ...partial };
+      return { ...await executePage(plan, 'heavy'), ...partial };
     }
 
     /* ── 3. Author + title split: "Садовников Пешком над облаками" ── */
@@ -2575,38 +2639,8 @@ function invalidateBrowseTotalMemoForUser(username) {
             groupEditions, mode, countCap, sort, order, pageSize, offset,
             resolveBookAliasSort
           });
-          let total = 0;
-          let capped = false;
-          let ftsHit = false;
-          if (mode === 'omit') {
-            const peekSql = `SELECT 1 FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql} LIMIT 1`;
-            ftsHit = Boolean(await queryAsync(peekSql, whereParams, {
-              mode: 'get',
-              lane: 'interactive',
-              fallback: () => db.prepare(peekSql).get(...whereParams)
-            }));
-          } else {
-            const totalRow = await queryAsync(plan.totalSql, plan.totalParams, {
-              mode: 'get',
-              lane: 'interactive',
-              fallback: () => db.prepare(plan.totalSql).get(...plan.totalParams)
-            });
-            total = Number(totalRow?.count) || 0;
-            capped = mode === 'capped' && total >= countCap;
-            ftsHit = total > 0;
-          }
-          if (ftsHit) {
-            const rows = pageSize > 0 && (mode === 'omit' || offset < total)
-              ? await queryAsync(plan.pageSql, plan.pageParams, {
-                  mode: 'all',
-                  lane: 'interactive',
-                  fallback: () => db.prepare(plan.pageSql).all(...plan.pageParams)
-                })
-              : [];
-            const items = hydrateDirectPageRows(rows, { groupEditions, pageSize });
-            const outTotal = mode === 'omit' ? items.length : total;
-            return capped ? { total: outTotal, items, capped: true } : { total: outTotal, items };
-          }
+          const result = await executePage(plan, 'interactive', whereSql, whereParams);
+          if (result) return result;
         }
       }
     }
@@ -2628,39 +2662,8 @@ function invalidateBrowseTotalMemoForUser(username) {
         resolveBookAliasSort
       });
 
-      let total = 0;
-      let capped = false;
-      let ftsHit = false;
-      if (mode === 'omit') {
-        const peekSql = `SELECT 1 FROM books_fts JOIN active_books b ON b.id = books_fts.id WHERE ${whereSql} LIMIT 1`;
-        ftsHit = Boolean(await queryAsync(peekSql, whereParams, {
-          mode: 'get',
-          lane: ftsLane,
-          fallback: () => db.prepare(peekSql).get(...whereParams)
-        }));
-      } else {
-        const totalRow = await queryAsync(plan.totalSql, plan.totalParams, {
-          mode: 'get',
-          lane: ftsLane,
-          fallback: () => db.prepare(plan.totalSql).get(...plan.totalParams)
-        });
-        total = Number(totalRow?.count) || 0;
-        capped = mode === 'capped' && total >= countCap;
-        ftsHit = total > 0;
-      }
-
-      if (ftsHit) {
-        const rows = pageSize > 0 && (mode === 'omit' || offset < total)
-          ? await queryAsync(plan.pageSql, plan.pageParams, {
-              mode: 'all',
-              lane: ftsLane,
-              fallback: () => db.prepare(plan.pageSql).all(...plan.pageParams)
-            })
-          : [];
-        const items = hydrateDirectPageRows(rows, { groupEditions, pageSize });
-        const outTotal = mode === 'omit' ? items.length : total;
-        return capped ? { total: outTotal, items, capped: true } : { total: outTotal, items };
-      }
+      const result = await executePage(plan, ftsLane, whereSql, whereParams);
+      if (result) return result;
 
       if (!BOOKS_FTS_ZERO_MATCH_LIKE_FALLBACK) {
         return { total: 0, items: [] };
@@ -2668,7 +2671,7 @@ function invalidateBrowseTotalMemoForUser(username) {
     }
 
     /* ── 5. LIKE fallback (`*`, dirty/unusable FTS, or legacy flag) ── */
-    return searchBooks(args);
+    return runWorkerPlan(likePage(input, { field, sort, pageSize, groupEditions, onlyIds, orderBy: resolveSort(sort, order) }));
   }
 
   /**

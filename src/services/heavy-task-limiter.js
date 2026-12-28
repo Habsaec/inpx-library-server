@@ -1,3 +1,4 @@
+import { workerSlots } from './cache-registry.js';
 /**
  * Admission control for heavy work (book extraction / conversion): at most `max` tasks run,
  * up to `maxQueue` wait (each at most `timeoutMs`), the rest are refused at once with a
@@ -85,9 +86,10 @@ export function createTaskLimiter({ name, max, maxQueue, timeoutMs }) {
  * several 7z runs (book, sidecar images, cover). Keeping this below SEVEN_Z_MAX_CONCURRENT (6)
  * leaves 7z slots for catalog covers and the reader while a download wave is queued.
  */
+const slots = workerSlots;
 export const downloadLimiter = createTaskLimiter({
   name: 'downloads',
-  max: envInt('DOWNLOAD_MAX_CONCURRENT', 4, 1, 64),
+  max: envInt('DOWNLOAD_MAX_CONCURRENT', Math.min(slots, 4), 1, 64),
   maxQueue: envInt('DOWNLOAD_MAX_QUEUE', 100, 0, 10_000),
   timeoutMs: envInt('DOWNLOAD_QUEUE_TIMEOUT_MS', 120_000, 1_000, 3_600_000)
 });
@@ -98,7 +100,7 @@ export const downloadLimiter = createTaskLimiter({
  */
 export const coverRenderLimiter = createTaskLimiter({
   name: 'cover-render',
-  max: envInt('COVER_RENDER_MAX_CONCURRENT', 2, 1, 16),
+  max: envInt('COVER_RENDER_MAX_CONCURRENT', Math.min(slots, 2), 1, 16),
   maxQueue: envInt('COVER_RENDER_MAX_QUEUE', 16, 0, 1_000),
   timeoutMs: envInt('COVER_RENDER_QUEUE_TIMEOUT_MS', 15_000, 1_000, 120_000)
 });
@@ -109,7 +111,7 @@ export const coverRenderLimiter = createTaskLimiter({
  */
 export const sampleLimiter = createTaskLimiter({
   name: 'samples',
-  max: envInt('SAMPLE_MAX_CONCURRENT', 2, 1, 16),
+  max: envInt('SAMPLE_MAX_CONCURRENT', Math.min(slots, 2), 1, 16),
   maxQueue: envInt('SAMPLE_MAX_QUEUE', 20, 0, 1_000),
   timeoutMs: envInt('SAMPLE_QUEUE_TIMEOUT_MS', 30_000, 1_000, 300_000)
 });

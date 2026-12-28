@@ -1508,6 +1508,13 @@ export const ADMIN_HELP_CONTENT_EN = {
           intro: 'Helpful for deeper troubleshooting or sharing details when asking for support.',
           options: [
             {
+              id: 'performance',
+              name: 'Performance',
+              level: 'advanced',
+              description: 'Charts show load and memory for the current process over the last five minutes. Each chart has its own scale. SQL averages cover the lifetime of the process. Restarting clears the history.',
+              keywords: 'performance latency memory queue charts SQL'
+            },
+            {
               id: 'diagnostics-download',
               name: '"Download diagnostics" button',
               level: 'advanced',

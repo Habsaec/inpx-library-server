@@ -910,12 +910,55 @@ async function pollOperationsDashboard() {
   refresh();
 }
 
+function watchAdminPerformance(root) {
+  if (!root) return;
+  const note = root.querySelector('[data-perf-note]');
+  const caption = note.textContent;
+  let timer;
+  let stopped = false;
+  async function refresh() {
+    if (stopped) return;
+    try {
+      if (document.hidden) return;
+      const response = await fetch('/health/perf', { cache: 'no-store', signal: AbortSignal.timeout(9000) });
+      if (!response.ok) throw new Error('Performance snapshot unavailable');
+      const { perf } = await response.json();
+      const { queries, resources, writes, caches } = perf;
+      const count = Math.max(1, queries.completed);
+      const now = perf.sampledAt || Date.now();
+      const point = { now, lag: perf.lastEventLoopLagMs, sql: queries.totalSqlMs / count,
+        wait: queries.totalWaitMs / count, ram: resources.rss / 1048576 };
+      const samples = (perf.history || []).filter(sample => sample.now >= now - 300000 && sample.now < now);
+      samples.push(point);
+      for (const chart of root.querySelectorAll('[data-chart]')) {
+        const key = chart.dataset.chart;
+        chart.querySelector('[data-value]').textContent = point[key].toLocaleString(undefined, { maximumFractionDigits: 1 });
+        const scale = 44 / Math.max(1, ...samples.map(sample => sample[key]));
+        const points = samples.map(sample => (298 - (now - sample.now) * 296 / 300000) + ',' + (46 - sample[key] * scale));
+        if (points.length === 1) points.push(points[0]);
+        chart.querySelector('polyline').setAttribute('points', points.join(' '));
+      }
+      const totals = { pending: queries.pendingCount, retries: writes.retry.retries, entries: caches.totalEntries };
+      for (const el of root.querySelectorAll('[data-total]')) el.textContent = totals[el.dataset.total].toLocaleString();
+      note.textContent = caption;
+    } catch {
+      note.textContent = root.dataset.error;
+    } finally {
+      if (!stopped) timer = setTimeout(refresh, 10000);
+    }
+  }
+  window.addEventListener('pagehide', () => { stopped = true; clearTimeout(timer); });
+  window.addEventListener('pageshow', () => { if (stopped) { stopped = false; refresh(); } });
+  refresh();
+}
+
 async function pollAdminEventsPage() {
   const pageRoot = document.querySelector('[data-admin-events-page]');
   if (!pageRoot) {
     return;
   }
 
+  watchAdminPerformance(document.querySelector('[data-admin-perf]'));
   const eventsList = document.querySelector('[data-events-list]');
   const totalEl = document.querySelector('[data-admin-events-total]');
   let latestEvents = [];

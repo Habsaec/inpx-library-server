@@ -1,3 +1,8 @@
+import { backgroundStats } from './background-tasks.js';
+import { getQueryPoolStats, withQueryContext } from './query-pool.js';
+import { getDbWriteQueueStats, getWriteRetryStats } from './db-write-queue.js';
+import { logWriterStats } from './log-writer.js';
+import { memoryMB, cpuQuota, cpuSlots } from './resources.js';
 /**
  * Lightweight in-memory runtime performance metrics.
  */
@@ -98,12 +103,20 @@ export function createPerfMetricsMiddleware() {
     };
 
     res.on('finish', finalize);
-    res.on('close', finalize);
-
-    next();
+    const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) controller.abort();
+      finalize();
+    });
+    const path = req.path || '';
+    const priority = /\/(?:position|bookmarks|annotations|login)(?:\/|$)/.test(path) ? 'critical'
+      : /^\/(?:api\/)?books?\//.test(path) ? 'interactive'
+      : /\/(?:search|authors|series|facets)(?:\/|$)/.test(path) || req.query?.q ? 'normal' : undefined;
+    withQueryContext({ signal: controller.signal, priority }, next);
   };
 }
 
+const history = [];
 function sampleEventLoopLag() {
   const started = process.hrtime.bigint();
   setTimeout(() => {
@@ -111,6 +124,12 @@ function sampleEventLoopLag() {
     const lagMs = Math.max(0, elapsedMs - 10);
     lastEventLoopLagMs = Number(lagMs.toFixed(2));
     pushBounded(eventLoopLagSamples, lagMs, EVENT_LOOP_SAMPLE_LIMIT);
+    const queries = getQueryPoolStats();
+    const count = Math.max(1, queries.completed);
+    pushBounded(history, {
+      now: Date.now(), lag: lastEventLoopLagMs, sql: queries.totalSqlMs / count,
+      wait: queries.totalWaitMs / count, ram: process.memoryUsage.rss() / 1048576
+    }, 30);
   }, 10).unref();
 }
 
@@ -133,9 +152,14 @@ export function getPerfSnapshot() {
     totalRequests,
     inFlight,
     routeCount: routeStats.size,
+    sampledAt: Date.now(), history: history.slice(),
     lastEventLoopLagMs,
     eventLoopLagP95Ms: quantile(eventLoopLagSamples, 0.95),
     hottestRoutes: routes.slice(0, 15),
+    resources: { memoryMB, cpuQuota, cpuSlots, ...process.memoryUsage() },
+    queries: getQueryPoolStats(),
+    background: backgroundStats(),
+    writes: { ...logWriterStats(), retry: getWriteRetryStats(), queues: getDbWriteQueueStats() },
     caches: cacheRegistry.getStats()
   };
 }

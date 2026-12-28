@@ -85,11 +85,11 @@ export function registerHealthRoutes(app, deps) {
           for (const source of sources) {
             try {
               const root = getSourceRoot(source.id);
-              if (!root || !fs.existsSync(root)) {
+              if (!root || !await fs.promises.access(root).then(() => true, () => false)) {
                 sourceResults.errors.push({ id: source.id, name: source.name, error: 'Source directory not found' });
                 continue;
               }
-              const entries = fs.readdirSync(root);
+              const entries = await fs.promises.readdir(root);
               for (const entry of entries) {
                 if (/\.(zip|7z)$/i.test(entry)) {
                   archivePaths.add(path.join(root, entry));

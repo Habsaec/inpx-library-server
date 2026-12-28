@@ -1,7 +1,7 @@
 import './load-env.js';
 import path from 'node:path';
 import fs from 'node:fs';
-import os from 'node:os';
+import { workerMemoryMB } from './services/cache-registry.js';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
@@ -200,7 +200,7 @@ export const config = {
 };
 
 function resolvePerfProfile() {
-  const totalMemMb = Math.round(os.totalmem() / (1024 * 1024));
+  const totalMemMb = workerMemoryMB;
   const envProfile = (process.env.PERF_PROFILE || '').trim().toLowerCase();
   let isEmbedded;
   let profileLabel;

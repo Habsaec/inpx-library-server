@@ -532,3 +532,10 @@ test('contract: both HTML readers gate cold details before extraction', () => {
     assert.ok(guard >= 0 && guard < reader.handlerCode.indexOf('getDetails('), route);
   }
 });
+
+test('catalog workers never retry SQL synchronously on the HTTP thread', () => {
+  const dir = path.join(ROOT, 'src');
+  for (const name of fs.readdirSync(dir).filter(n => /^inpx(-.*)?\.js$/.test(n))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, name), 'utf8'), /fallback:\s*\([^)]*\)\s*=>\s*db\.prepare/, name);
+  }
+});
