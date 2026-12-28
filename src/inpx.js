@@ -1474,7 +1474,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       ext, date, lang, keywords, lib_rate, source_id, created_at
     ) VALUES (
       @id, @title, @authors, @genres, @series, @seriesNo, @titleSort, @authorSort,
-      @seriesSort, @seriesIndex, @titleSearch, @authorsSearch, @seriesSearch,
+      @seriesSort, @seriesIndex, @titleSearch || COALESCE((SELECT search_suffix FROM book_works WHERE book_id = @id), ''), @authorsSearch, @seriesSearch,
       @genresSearch, @keywordsSearch, @fileName, @archiveName, @size, @libId, @deleted,
       @ext, @date, @lang, @keywords, @libRate, @sourceId,
       COALESCE((SELECT created_at FROM ${durableDates
@@ -2098,6 +2098,11 @@ const _bookHydrationStore = createInpxBookHydrationStore({
   buildAuthorsSearchField,
   clearRuntimeQueryCaches
 });
+
+export function getBookWorkTitles(bookId) {
+  const row = db.prepare('SELECT titles FROM book_works WHERE book_id = ?').get(bookId);
+  return row ? JSON.parse(row.titles) : [];
+}
 
 export const {
   getBookById,

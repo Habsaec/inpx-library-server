@@ -1,3 +1,4 @@
+import { formatAuthorLabel } from '../../genre-map.js';
 import { bookEditions } from '../../editions.js';
 import { t } from '../../i18n.js';
 import { requireBrowseAuth, requireWebAuth, requireAdminWeb } from '../../middleware/auth.js';
@@ -15,7 +16,7 @@ import {
 import { effectiveContentLangs } from '../../user-content-langs.js';
 import { parseNotesFilter } from '../../services/reader-notes.js';
 import {
-  getBookById, getBookDuplicateCandidates, getFavoriteAuthors, getFavoriteSeries,
+  getBookWorkTitles, getBookById, getBookDuplicateCandidates, getFavoriteAuthors, getFavoriteSeries,
   getIndexStatus, getBookmarksPage, getReadBooksPage, updateBookMetadata,
   isBookmarked, isBookRead, isWantToRead, getFollowingNewCount, getBookInProgressPercent,
   splitAuthorValues
@@ -53,7 +54,7 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
 
       res.send(
         renderBook({
-          book, editions: bookEditions(book.id), details, bookmarked, isRead, wantToRead, myRating, readProgress, user, telegramSendAvailable,
+          book: { ...book, workTitles: getBookWorkTitles(book.id) }, editions: bookEditions(book.id), details, bookmarked, isRead, wantToRead, myRating, readProgress, user, telegramSendAvailable,
           stats: getCachedStats(),
           indexStatus: getIndexStatus(),
           similarBooks, csrfToken: req.csrfToken || '',
@@ -78,12 +79,19 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
       return res.redirect(`${bookPagePath(bookId)}?flash=` + encodeURIComponent(t('book.edit.titleRequired')));
     }
     try {
+      const values = value => [value ?? ''].flat().map(item => String(item).trim());
+      const originals = values(req.body.originalAuthor);
+      const names = values(authors).map((name, index) => {
+        const original = originals[index];
+        return original && formatAuthorLabel(original) === name ? original : name;
+      });
       const ok = updateBookMetadata(bookId, {
         title: String(title).trim(),
-        authors: String(authors || '').trim(),
-        series: String(series || '').trim(),
-        seriesNo: String(seriesNo || '').trim(),
-        genres: String(genres || '').trim(),
+        workTitles: req.body.workTitles,
+        authors: [...new Set(names.filter(Boolean))].join(':'),
+        series: values(series),
+        seriesNo: values(seriesNo),
+        genres: [...new Set(values(genres).filter(Boolean))].join(':'),
         lang: String(lang || '').trim(),
         date: String(date || '').trim(),
         keywords: String(keywords || '').trim(),

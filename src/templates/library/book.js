@@ -1,6 +1,8 @@
 /**
  * Book detail and favorites templates.
  */
+import { GENRE_LABELS } from '../../genre-map.js';
+import { seriesCatalogKey } from '../../catalog-normalize.js';
 import {
   escapeHtml, coverAlt, sanitizeHtml, csrfHiddenField, pageShell,
   renderBookGrid, renderFavoriteBookGrid,
@@ -21,6 +23,65 @@ function renderMyRating(bookId, rating = 0) {
   return `<div class="book-my-rating" ${bookIdDataAttr(bookId)} data-my-rating="${value}" role="group" aria-label="${escapeHtml(t('book.myRating'))}">
             <span class="book-my-rating-label">${escapeHtml(t('book.myRating'))}</span>${stars}
           </div>`;
+}
+
+function renderWorkTitles(titles = []) {
+  if (!titles.length) return '';
+  const names = titles.map(escapeHtml);
+  const first = `<strong>${escapeHtml(t('book.works'))}</strong> ${names.slice(0, 3).join(' · ')}`;
+  if (names.length <= 3) return `<div class="book-works">${first}</div>`;
+  return `<details class="book-works"><summary>${first} <span class="muted">${escapeHtml(tp('book.moreItems', { n: names.length - 3 }))}<span class="author-inline-arrow"></span></span></summary>
+    ${names.slice(3).join(' · ')}</details>`;
+}
+
+function editorList(field, values, labelKey, addKey, removeKey) {
+  const label = escapeHtml(t(labelKey));
+  const placeholder = field === 'workTitles' ? escapeHtml(t('book.workTitle')) : label;
+  const number = escapeHtml(t('book.edit.labelSeriesNo'));
+  const row = (value) => {
+    const name = field === 'series' ? value.name : value;
+    return `<div class="book-edit-row${field === 'series' ? ' book-series-row' : ''}">
+      <input type="text" name="${field}" aria-label="${placeholder}" placeholder="${placeholder}" value="${escapeHtml(field === 'authors' ? formatAuthorLabel(name) : name)}">
+      ${field === 'authors' ? `<input type="hidden" name="originalAuthor" value="${escapeHtml(name)}">` : ''}
+      ${field === 'series' ? `<input type="text" name="seriesNo" aria-label="${number}" placeholder="${number}" value="${escapeHtml(value.seriesNo ?? '')}">` : ''}
+      <button class="button" type="button" data-edit-remove aria-label="${escapeHtml(t(removeKey))}">×</button>
+    </div>`;
+  };
+  return `<div class="book-edit-field book-list-editor" role="group" aria-labelledby="${field}-label">
+    <label id="${field}-label">${label}</label>
+    ${field === 'workTitles' ? '<input type="hidden" name="workTitles" value="">' : ''}
+    <div data-edit-rows>${values.map(row).join('')}</div>
+    <template>${row(field === 'series' ? { name: '' } : '', 0)}</template>
+    <button type="button" class="button" data-edit-add="${field}">+ ${escapeHtml(t(addKey))}</button>
+    ${field === 'workTitles' ? `<span class="book-edit-hint">${escapeHtml(t('book.workHint'))}</span>` : ''}
+  </div>`;
+}
+
+function editSeries(book) {
+  const rows = new Map();
+  if (book.series) rows.set(seriesCatalogKey(book.series), { name: book.series, seriesNo: book.seriesNo });
+  for (const item of book.seriesList || []) {
+    const name = item.displayName || item.name;
+    const key = seriesCatalogKey(name);
+    if (!rows.has(key)) rows.set(key, { name, seriesNo: item.seriesNo });
+  }
+  return [...rows.values()];
+}
+
+function genreEditor(genres) {
+  const remove = escapeHtml(t('book.edit.removeGenre'));
+  const chip = (code) => `<button class="button" type="button" data-genre-chip title="${remove}">
+    <input type="hidden" name="genres" value="${escapeHtml(code)}"><span>${escapeHtml(formatGenreLabel(code))}</span> ×</button>`;
+  return `<div class="book-edit-field book-genre-editor">
+    <label for="edit-genres">${escapeHtml(t('book.edit.labelGenres'))}</label>
+    <div data-genre-chips>${genres.map(chip).join('')}</div>
+    <template>${chip('')}</template>
+    <div class="book-edit-row">
+      <input id="edit-genres" type="search" autocomplete="off" placeholder="${escapeHtml(t('book.edit.genreSearch'))}">
+      <button class="button" type="button" data-add-genre aria-label="${escapeHtml(t('book.edit.addGenre'))}">+</button>
+    </div>
+    <div data-genre-options="${escapeHtml(JSON.stringify(Object.keys(GENRE_LABELS).map(code => [code, formatGenreLabel(code)])))}" hidden></div>
+  </div>`;
 }
 
 function renderEditions(book, editions) {
@@ -127,6 +188,7 @@ export function renderBook({
           <h1 class="book-detail-title">${escapeHtml(book.title)}${Number(book.deleted) ? ` <span class="deleted-badge deleted-badge--inline" title="${escapeHtml(t('book.deletedHint'))}">${escapeHtml(t('book.deletedBadge'))}</span>` : ''}</h1>
           ${Number(book.deleted) ? `<p class="muted book-deleted-note">${escapeHtml(t('book.deletedHint'))}</p>` : ''}
           <div class="author">${book.authors ? renderAuthorLinks(book.authorsList, { limit: 3, bookAuthors: book.authors, inlineExpand: true }) : escapeHtml(t('book.authorUnknown'))}</div>
+          ${renderWorkTitles(book.workTitles)}
           ${summaryBits.length || publishInfoLazy ? `<div class="book-detail-summary"${publishInfoLazy ? ` data-publish-info-for="${encodeURIComponent(String(book.id))}" data-publish-year-hint="${escapeHtml(t('book.publishYearHint'))}"` : ''}>${summaryBits.join('<span class="book-detail-sep">·</span>')}</div>` : ''}
           ${renderEditions(book, editions)}
           ${isAuthenticated ? renderMyRating(book.id, myRating) : ''}
@@ -172,30 +234,18 @@ export function renderBook({
         <form class="book-edit-form" action="${bookPagePath(book.id, '/edit')}" method="post">
           ${csrfHiddenField(csrfToken)}
           <div class="book-edit-grid">
-            <div class="book-edit-field">
+            <div class="book-edit-field book-edit-wide">
               <label for="edit-title">${escapeHtml(t('book.edit.labelTitle'))}</label>
               <input type="text" id="edit-title" name="title" value="${escapeHtml(book.title)}" required>
             </div>
-            <div class="book-edit-field">
-              <label for="edit-authors">${escapeHtml(t('book.edit.labelAuthors'))}</label>
-              <input type="text" id="edit-authors" name="authors" value="${escapeHtml(book.authors || '')}">
-              <span class="book-edit-hint">${escapeHtml(t('book.edit.authorsHint'))}</span>
-            </div>
-            <div class="book-edit-field">
-              <label for="edit-series">${escapeHtml(t('book.edit.labelSeries'))}</label>
-              <input type="text" id="edit-series" name="series" value="${escapeHtml(book.series || '')}">
-            </div>
-            <div class="book-edit-field">
-              <label for="edit-series-no">${escapeHtml(t('book.edit.labelSeriesNo'))}</label>
-              <input type="text" id="edit-series-no" name="seriesNo" value="${escapeHtml(book.seriesNo || '')}" class="book-edit-short">
-            </div>
-            <div class="book-edit-field">
-              <label for="edit-genres">${escapeHtml(t('book.edit.labelGenres'))}</label>
-              <input type="text" id="edit-genres" name="genres" value="${escapeHtml(book.genres || '')}">
-            </div>
+            ${editorList('workTitles', book.workTitles || [], 'book.works', 'book.addWork', 'book.removeWork')}
+            ${editorList('authors', book.authorsList || [], 'book.edit.labelAuthors', 'book.edit.addAuthor', 'book.edit.removeAuthor')}
+            ${editorList('series', editSeries(book), 'book.edit.labelSeries', 'book.edit.addSeries', 'book.edit.removeSeries')}
+            ${genreEditor(parseGenreCodes(book.genres))}
             <div class="book-edit-field">
               <label for="edit-lang">${escapeHtml(t('book.edit.labelLang'))}</label>
-              <input type="text" id="edit-lang" name="lang" value="${escapeHtml(book.lang || '')}" class="book-edit-short">
+              <input type="text" id="edit-lang" list="book-language-codes" name="lang" value="${escapeHtml(book.lang || '')}" class="book-edit-short">
+              <datalist id="book-language-codes">${['ru','en','uk','be','de','fr','es','it','pl','pt','zh','ja'].map(code => `<option value="${code}"></option>`).join('')}</datalist>
             </div>
             <div class="book-edit-field">
               <label for="edit-date">${escapeHtml(t('book.edit.labelDate'))}</label>

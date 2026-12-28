@@ -17,7 +17,7 @@ import {
   getAuthorFlibustaSourceId,
   getSourceRoot,
   getBooksByFacetCoalesced,
-  getBookById, getBooksByIds,
+  getBookWorkTitles, getBookById, getBooksByIds,
   getLibraryView,
   getSuggestions,
   listAuthors,
@@ -404,6 +404,7 @@ export function registerBrowseApiRoutes(app) {
     const books = choices.length ? getBooksByIds(choices.map(item => item.id)) : null;
     res.json({
       ...metadata(book),
+      workTitles: getBookWorkTitles(book.id),
       ...(books ? { editions: choices.map(item => books.get(item.id)).filter(Boolean).map(metadata) } : {}),
     });
   });

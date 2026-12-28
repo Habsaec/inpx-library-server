@@ -381,10 +381,28 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   const edit = await fetch(`${base}/book/${id}/edit`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ title: 'Route Book Edited' }),
+    body: new URLSearchParams([
+      ['authors', 'Иванов Иван'], ['originalAuthor', 'Иванов,Иван,'], ['authors', 'Автор Второй'],
+      ['genres', 'sf_history'], ['genres', 'sf_action'], ['keywords', 'тест, сборник'],
+      ['series', 'Первый цикл'], ['seriesNo', '3'], ['series', ''], ['seriesNo', '4'],
+      ['series', 'Другой цикл'], ['seriesNo', '9'],
+      ['title', 'Route Book Edited'], ['workTitles', ''], ['workTitles', 'Ночь: рассказ'],
+      ['workTitles', 'Мир & <текст>'], ['workTitles', 'Третий'], ['workTitles', 'Четвёртый']
+    ]),
     redirect: 'manual'
   });
-  assert.ok(edit.status < 500, `edit -> ${edit.status}`);
+  assert.equal(edit.status, 302);
+  const edited = await guestPage();
+  assert.match(edited, /class="book-detail-title">Route Book Edited<\/h1>/);
+  assert.match(edited, /<details class="book-works">[\s\S]*Ночь: рассказ · Мир &amp; &lt;текст&gt; · Третий[\s\S]*Четвёртый/);
+  assert.match(edited, /name="workTitles"[^>]+value="Ночь: рассказ"/);
+  assert.ok(!edited.includes('Мир & <текст>'));
+  for (const [field, values] of Object.entries({
+    originalAuthor: ['Иванов,Иван', 'Автор Второй'], genres: ['sf_history', 'sf_action'],
+    series: ['Первый цикл', 'Другой цикл'], seriesNo: ['3', '9'], keywords: ['тест, сборник']
+  })) {
+    for (const value of values) assert.match(edited, new RegExp(`name="${field}"[^>]*value="${value}"`));
+  }
 
   // Personal pages around the book
   const yearRedir = await fetch(`${base}/library/year?year=2026`, { redirect: 'manual' });

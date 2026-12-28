@@ -47,7 +47,7 @@ export function prepareBookCatalogWriter() {
       ext, date, lang, keywords, lib_rate, source_id
     ) VALUES (
       @id, @title, @authors, @genres, @series, @seriesNo, @titleSort, @authorSort,
-      @seriesSort, @seriesIndex, @titleSearch, @authorsSearch, @seriesSearch,
+      @seriesSort, @seriesIndex, @titleSearch || COALESCE((SELECT search_suffix FROM book_works WHERE book_id = @id), ''), @authorsSearch, @seriesSearch,
       @genresSearch, @keywordsSearch, @fileName, @archiveName, @size, @libId, @deleted,
       @ext, @date, @lang, @keywords, @libRate, @sourceId
     )

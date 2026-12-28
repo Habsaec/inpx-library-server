@@ -5971,6 +5971,94 @@ attachReadingImport();
 attachHotkeys();
 attachReadBookActions();
 
+document.querySelectorAll('.book-list-editor').forEach((editor) => {
+  const rows = editor.querySelector('[data-edit-rows]');
+  const original = rows.cloneNode(true);
+  const add = editor.querySelector('[data-edit-add]');
+  add.addEventListener('click', () => {
+    rows.append(editor.querySelector('template').content.cloneNode(true));
+    rows.lastElementChild.querySelector('input').focus();
+  });
+  rows.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-edit-remove]');
+    if (!button) return;
+    const row = button.closest('.book-edit-row');
+    const next = row.nextElementSibling || row.previousElementSibling;
+    row.remove();
+    (next?.querySelector('input') || add).focus();
+  });
+  editor.closest('form').addEventListener('reset', () => {
+    rows.replaceChildren(...original.cloneNode(true).children);
+  });
+});
+
+document.querySelectorAll('.book-genre-editor').forEach((editor) => {
+  const chips = editor.querySelector('[data-genre-chips]');
+  const original = chips.cloneNode(true);
+  const input = editor.querySelector('input[type=search]');
+  const options = editor.querySelector('[data-genre-options]');
+  const genres = JSON.parse(options.dataset.genreOptions);
+  const normalize = value => value.trim().toLowerCase().replace(/ё/g, 'е');
+  const selected = code => [...chips.querySelectorAll('input')].some(item => normalize(item.value) === normalize(code));
+  function suggest() {
+    const query = normalize(input.value);
+    options.replaceChildren();
+    for (const [code, label] of genres) {
+      if (!(normalize(label).includes(query) || code.includes(query)) || selected(code)) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'button';
+      button.dataset.code = code;
+      button.textContent = label;
+      button.title = code;
+      options.append(button);
+      if (options.children.length === 8) break;
+    }
+    options.hidden = !options.children.length;
+  }
+  function add(code) {
+    const raw = input.value.trim();
+    const exact = genres.find(([key, label]) => key === normalize(raw) || normalize(label) === normalize(raw));
+    const key = code || exact?.[0] || options.firstElementChild?.dataset.code || raw;
+    if (key && !selected(key)) {
+      const chip = editor.querySelector('template').content.firstElementChild.cloneNode(true);
+      chip.querySelector('input').value = key;
+      chip.querySelector('span').textContent = genres.find(([id]) => id === key)?.[1] || key;
+      chips.append(chip);
+    }
+    input.value = '';
+    input.focus();
+    options.hidden = true;
+  }
+  editor.closest('form').addEventListener('submit', () => {
+    if (input.value.trim()) add();
+  });
+  input.addEventListener('input', suggest);
+  input.addEventListener('focus', suggest);
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Escape') options.hidden = true;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (input.value.trim()) add();
+    }
+  });
+  editor.addEventListener('focusout', event => {
+    if (!editor.contains(event.relatedTarget)) options.hidden = true;
+  });
+  options.addEventListener('click', event => {
+    if (event.target.dataset.code) add(event.target.dataset.code);
+  });
+  editor.querySelector('[data-add-genre]').addEventListener('click', () => {
+    if (input.value.trim()) add();
+    else input.focus();
+  });
+  chips.addEventListener('click', event => event.target.closest('[data-genre-chip]')?.remove());
+  editor.closest('form').addEventListener('reset', () => {
+    chips.replaceChildren(...original.cloneNode(true).children);
+    options.hidden = true;
+  });
+});
+
 /* Кнопка «Отмена» в редакторе метаданных книги: откатывает поля формы
    к исходным значениям (form.reset()) и закрывает <details>. */
 document.querySelectorAll('[data-book-edit-cancel]').forEach((btn) => {

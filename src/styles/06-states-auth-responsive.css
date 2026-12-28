@@ -619,6 +619,30 @@ html[data-theme="light"] .alert-info {
   gap: 4px;
 }
 
+.book-works {
+  order: 3;
+  overflow-wrap: anywhere;
+  margin: 8px 0;
+  line-height: 1.55;
+}
+.book-works summary { display: block; cursor: pointer; }
+.book-works summary::-webkit-details-marker { display: none; }
+.book-works .author-inline-arrow::after { content: ' ▼'; font-size: .75em; }
+.book-works[open] .author-inline-arrow::after { content: ' ▲'; }
+.book-edit-wide, .book-list-editor, .book-genre-editor { grid-column: 1 / -1; min-width: 0; }
+.book-list-editor [data-edit-add] { align-self: flex-start; }
+.book-edit-row { display: flex; gap: 8px; margin-bottom: 6px; }
+.book-edit-row input { flex: 1; min-width: 0; }
+.book-edit-row input[name="seriesNo"] { flex: 0 1 7em; }
+[data-genre-chips], [data-genre-options]:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px; }
+.book-genre-editor .button { white-space: normal; overflow-wrap: anywhere; }
+[data-genre-chip] span { min-width: 0; margin-inline-end: 6px; }
+@media (max-width: 480px) {
+  .book-series-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .book-series-row input[name="seriesNo"] { grid-row: 2; width: 8em; }
+  .book-series-row button { grid-area: 1 / 2; }
+}
+
 .book-edit-field label {
   font-size: 0.75rem;
   font-weight: 600;

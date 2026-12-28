@@ -404,6 +404,7 @@ export function createInpxCatalogMaintenanceStore({
 
     const selectBooksChunk = db.prepare(`
       SELECT rowid, id, title, authors, genres, series, keywords,
+             (SELECT search_suffix FROM book_works WHERE book_id = books.id) AS workSearch,
              title_search AS titleSearch, authors_search AS authorsSearch,
              series_search AS seriesSearch, genres_search AS genresSearch,
              keywords_search AS keywordsSearch,
@@ -418,10 +419,20 @@ export function createInpxCatalogMaintenanceStore({
       WHERE id = ?
     `);
 
+    const linkedSeries = db.prepare(`
+      SELECT COALESCE(s.display_name, s.name) AS name FROM book_series bs
+      JOIN series_catalog s ON s.id = bs.series_id WHERE bs.book_id = ? ORDER BY bs.series_id
+    `);
+
     function applyBookRow(row) {
-      const newTitleSearch = appendStemmedSearchTokens(createSortKey(row.title));
+      const newTitleSearch = appendStemmedSearchTokens(createSortKey(row.title)) + (row.workSearch || '');
       const newAuthorsSearch = buildAuthorsSearchField(row.authors);
-      const newSeriesSearch = createSortKey(row.series);
+      // Only edited multi-series books have additional indexed series names.
+      const seriesKeys = new Set([createSortKey(row.series)]);
+      if (row.seriesSearch?.includes(' | ')) {
+        for (const item of linkedSeries.all(row.id)) seriesKeys.add(createSortKey(item.name));
+      }
+      const newSeriesSearch = [...seriesKeys].filter(Boolean).join(' | ');
       const genreSearchTokens = splitFacetValues(row.genres)
         .flatMap((item) => [item, formatGenreLabel(item)])
         .map((item) => createSortKey(item))

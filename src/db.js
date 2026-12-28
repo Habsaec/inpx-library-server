@@ -1227,6 +1227,13 @@ WHERE rp.progress >= 99
       PRIMARY KEY (title_sort, author_sort)
     ) WITHOUT ROWID;
 
+    -- Manual catalog data survives deletion/reinsertion of books during a full scan.
+    CREATE TABLE IF NOT EXISTS book_works (
+      book_id TEXT PRIMARY KEY,
+      titles TEXT NOT NULL,
+      search_suffix TEXT NOT NULL
+    ) WITHOUT ROWID;
+
     CREATE TABLE IF NOT EXISTS suppressed_books (
       book_id TEXT PRIMARY KEY,
       title TEXT DEFAULT '',

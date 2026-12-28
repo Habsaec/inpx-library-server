@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { prepareBookCatalogWriter } from '../src/index-book-writer.js';
 import { initDb, db } from '../src/db.js';
 import {
-  parseLine, enrichBookRow, updateBookMetadata, searchBooks, searchCatalog
+  parseLine, enrichBookRow, getBookWorkTitles, updateBookMetadata, searchBooks, searchCatalog
 } from '../src/inpx.js';
 
 const SEP = String.fromCharCode(4);
@@ -46,4 +47,27 @@ test('admin book metadata edit keeps canonical stemmed/genre search fields searc
   assert.ok(searchBooks({ query: '=облак', field: 'all' }).items.some((b) => b.id === row.id), 'edited book is still found by title stem');
   assert.ok(searchBooks({ query: '=садовник', field: 'all' }).items.some((b) => b.id === row.id), 'edited book is still found by author stem');
   assert.equal(searchBooks({ query: 'фантастика', field: 'genres' }).total, 1);
+
+  const workTitles = ['Марсианские хроники', 'Солярис: эпилог', '  ', ' Марсианские хроники '];
+  updateBookMetadata(row.id, { ...row, workTitles, series: ['Первая серия', 'Космическая библиотека'], seriesNo: ['2', '8'] });
+  assert.equal(searchBooks({ query: 'Космическая библиотека', field: 'series' }).total, 1);
+  const check = () => {
+    assert.deepEqual(getBookWorkTitles(row.id), workTitles.slice(0, 2));
+    for (const field of ['title', 'all']) {
+      const found = searchBooks({ query: 'Марсианские хроники', field });
+      assert.equal(found.total, 1, field);
+      assert.equal(found.items[0].title, row.title);
+    }
+    assert.equal(searchCatalog({ query: 'Солярис' }).total, 1);
+    assert.equal(searchBooks({ query: 'Солярис', field: 'authors' }).total, 0);
+  };
+  check();
+  updateBookMetadata(row.id, row);
+  check();
+  db.prepare('DELETE FROM books WHERE id = ?').run(row.id);
+  prepareBookCatalogWriter().upsertBook({ ...row, sourceId: null });
+  check();
+  updateBookMetadata(row.id, { ...row, workTitles: [] });
+  assert.equal(searchBooks({ query: 'Солярис', field: 'title' }).total, 0);
+  assert.equal(searchCatalog({ query: 'Марсианские хроники' }).total, 0);
 });

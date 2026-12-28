@@ -176,7 +176,9 @@ test('read-only API endpoints answer on a minimal catalog', async (t) => {
   assert.deepEqual(overflowJson.items, [], 'a page past the end is an empty page, not an error');
   assert.ok(Number.isFinite(overflowJson.page), 'the clamped page number is still reported');
 
+  db.prepare('INSERT INTO book_works(book_id, titles, search_suffix) VALUES (?, ?, ?)').run('s1:1', '["Рассказ"]', ' | рассказ');
   const meta = await (await fetch(`${base}/api/books/s1:1/meta`, { headers: auth })).json();
+  assert.deepEqual(meta.workTitles, ['Рассказ']);
   assert.ok(meta.id || meta.bookId || meta.title, 'book meta carries an identity');
 
   const info = await (await fetch(`${base}/api/series-info?name=${series}`, { headers: auth })).json();

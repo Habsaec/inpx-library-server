@@ -10,6 +10,10 @@ Calibre import/delete chunks that read book state before writing use `BEGIN IMME
 
 ---
 
+## Included works
+
+`book_works` holds manual catalog entries by exact book ID. Reapply the stored search suffix in both book writers and the search-field maintenance pass. Do not cascade these rows when indexing replaces books. A different book ID does not inherit the list.
+
 ## Rules
 
 | Rule | Meaning |

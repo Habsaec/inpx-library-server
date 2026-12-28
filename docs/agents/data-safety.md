@@ -8,6 +8,8 @@ Scope: what must never destroy a reader's data, and how the catalog is rebuilt a
 
 ---
 
+Manual included-work titles in `book_works` are catalog metadata. They survive a same-ID rescan and full database backup. The portable user-data export excludes catalog edits.
+
 ## Rules
 
 | Rule | Meaning |

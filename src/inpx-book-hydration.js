@@ -205,14 +205,20 @@ export function createInpxBookHydrationStore({
    * genres, lang, date, keywords, lib_rate.
    * Пересчитывает sort/search поля, обновляет junction-таблицы и кеши.
    */
-  function updateBookMetadata(bookId, { title, authors, series, seriesNo, genres = '', lang = '', date = '', keywords = '', libRate = '' }) {
+  function updateBookMetadata(bookId, { title, workTitles, authors, series, seriesNo, genres = '', lang = '', date = '', keywords = '', libRate = '' }) {
     const existing = db.prepare('SELECT id FROM books WHERE id = ? AND deleted = 0').get(String(bookId));
     if (!existing) return false;
 
     const titleNorm = normalizeText(title || '');
     const authorsNorm = normalizeText(authors || '');
-    const seriesNorm = normalizeText(series || '');
-    const seriesNoNorm = String(seriesNo || '').trim();
+    const seriesRows = new Map();
+    const numbers = [seriesNo].flat();
+    for (const [index, raw] of [series].flat().entries()) {
+      const name = normalizeText(raw || '');
+      const key = seriesCatalogKey(name);
+      if (key && !seriesRows.has(key)) seriesRows.set(key, { name, number: String(numbers[index] ?? '').trim() });
+    }
+    const { name: seriesNorm = '', number: seriesNoNorm = '' } = seriesRows.values().next().value || {};
     const genresNorm = normalizeText(genres || '');
     const langNorm = String(lang || '').trim().toLowerCase();
     const dateNorm = String(date || '').trim();
@@ -234,7 +240,7 @@ export function createInpxBookHydrationStore({
        genre tokens. A plain sort key here made an edited book disappear from genre/stem search. */
     const titleSearchVal = appendStemmedSearchTokens(createSortKey(titleNorm));
     const authorsSearchVal = buildAuthorsSearchField(authorsNorm);
-    const seriesSearchVal = createSortKey(seriesNorm);
+    const seriesSearchVal = [...seriesRows.values()].map(item => createSortKey(item.name)).join(' | ');
     const genresSearchVal = splitFacetValues(genresNorm)
       .flatMap((item) => [item, formatGenreLabel(item)])
       .map((item) => createSortKey(item))
@@ -245,14 +251,26 @@ export function createInpxBookHydrationStore({
 
     const doUpdate = db.transaction(() => {
       const touchedAuthorRows = [];
-      let touchedSeriesRow = null;
+      const touchedSeriesRows = [];
+      // A missing field (older form) preserves the list. An empty list clears it.
+      if (workTitles !== undefined) {
+        const input = Array.isArray(workTitles) ? workTitles : [workTitles];
+        const titles = [...new Set(input.map(value => normalizeText(String(value || ''))).filter(Boolean))];
+        if (titles.length) {
+          const suffix = titles.map(name => ' | ' + appendStemmedSearchTokens(createSortKey(name))).join('');
+          db.prepare('INSERT OR REPLACE INTO book_works(book_id, titles, search_suffix) VALUES (?, ?, ?)')
+            .run(String(bookId), JSON.stringify(titles), suffix);
+        } else {
+          db.prepare('DELETE FROM book_works WHERE book_id = ?').run(String(bookId));
+        }
+      }
       // 1. Update books table
       db.prepare(`
         UPDATE books SET
           title = ?, authors = ?, series = ?, series_no = ?,
           genres = ?, lang = ?, date = ?, keywords = ?, lib_rate = ?,
           title_sort = ?, author_sort = ?, series_sort = ?, series_index = ?,
-          title_search = ?, authors_search = ?, series_search = ?, genres_search = ?, keywords_search = ?
+          title_search = ? || COALESCE((SELECT search_suffix FROM book_works WHERE book_id = books.id), ''), authors_search = ?, series_search = ?, genres_search = ?, keywords_search = ?
         WHERE id = ?
       `).run(
         titleNorm, authorsNorm, seriesNorm, seriesNoNorm,
@@ -299,11 +317,10 @@ export function createInpxBookHydrationStore({
 
       // 3. Rebuild book_series junction
       db.prepare('DELETE FROM book_series WHERE book_id = ?').run(String(bookId));
-      if (seriesNorm) {
-        const seriesKey = seriesCatalogKey(seriesNorm);
-        const displayName = seriesDisplayName(seriesNorm);
-        const sortName = seriesSortName(seriesNorm);
-        const searchName = seriesSearchName(seriesNorm);
+      for (const [seriesKey, { name, number }] of seriesRows) {
+        const displayName = seriesDisplayName(name);
+        const sortName = seriesSortName(name);
+        const searchName = seriesSearchName(name);
         db.prepare(`
           INSERT INTO series_catalog(name, display_name, sort_name, search_name)
           VALUES(?, ?, ?, ?)
@@ -311,8 +328,8 @@ export function createInpxBookHydrationStore({
         `).run(seriesKey, displayName, sortName, searchName);
         const seriesRow = db.prepare('SELECT id, name, display_name FROM series_catalog WHERE name = ?').get(seriesKey);
         if (seriesRow) {
-          touchedSeriesRow = seriesRow;
-          db.prepare('INSERT OR IGNORE INTO book_series(book_id, series_id, series_no) VALUES(?, ?, ?)').run(String(bookId), seriesRow.id, seriesNoNorm);
+          touchedSeriesRows.push(seriesRow);
+          db.prepare('INSERT OR IGNORE INTO book_series(book_id, series_id, series_no) VALUES(?, ?, ?)').run(String(bookId), seriesRow.id, number);
         }
       }
 
@@ -356,14 +373,14 @@ export function createInpxBookHydrationStore({
           series_index = excluded.series_index,
           sort_date = excluded.sort_date
       `).run(dedupKey, String(bookId), titleSortVal, authorSortVal, seriesSortVal, seriesIndexVal, String(bookId));
-      return { touchedAuthorRows, touchedSeriesRow };
+      return { touchedAuthorRows, touchedSeriesRows };
     });
 
-    const { touchedAuthorRows, touchedSeriesRow } = doUpdate();
+    const { touchedAuthorRows, touchedSeriesRows } = doUpdate();
     // A metadata edit may have just created the author / series row a pending favorite waits for.
     // Resolve only those touched catalog rows instead of scanning the whole catalog on every edit.
     resolvePendingFavoritesForAuthors(touchedAuthorRows);
-    if (touchedSeriesRow) resolvePendingFavoritesForSeries([touchedSeriesRow]);
+    if (touchedSeriesRows.length) resolvePendingFavoritesForSeries(touchedSeriesRows);
     /* Инвалидируем in-memory runtime-кеши (facetBooksCache, authorGroupedCache, etc.) —
        иначе админ после edit видит на странице автора/серии прежнюю выборку
        из кеша TTL=60s и думает, что edit ничего не изменил. clearPageDataCache()

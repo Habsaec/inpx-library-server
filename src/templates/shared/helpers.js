@@ -591,7 +591,7 @@ export function renderAuthorLinks(authorsList = [], { limit = 1, bookAuthors = '
   }).join(', ');
   if (inlineExpand) {
     const uid = escapeHtml(safeDomIdPart(`inline-${bookAuthors}`));
-    return `<span class="author-visible">${visibleHtml}</span> <label class="author-inline"><input type="checkbox" class="author-inline-check" id="${uid}"><span class="author-inline-trigger"><span class="muted">и ещё ${rest.length}</span> <span class="author-inline-arrow"></span></span><span class="author-inline-rest">${restHtml}</span></label>`;
+    return `<span class="author-visible">${visibleHtml}</span> <label class="author-inline"><input type="checkbox" class="author-inline-check" id="${uid}"><span class="author-inline-trigger"><span class="muted">${escapeHtml(tp('book.moreItems', { n: rest.length }))}</span> <span class="author-inline-arrow"></span></span><span class="author-inline-rest">${restHtml}</span></label>`;
   }
   const id = escapeHtml(safeDomIdPart(popoverId));
   const anchorName = `--${id}`;

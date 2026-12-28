@@ -11,6 +11,12 @@ Open the library address in your browser. Sign in to keep your shelves, bookmark
 2. Open the book page. If multiple editions are available, choose one and select **Read**.
 3. If the browser cannot open the format, download the file or open it in a compatible app. See [Conversion](../admin-guide/conversion/) for format settings.
 
+You can also find a collection by any title listed under **Included works**. Select **and … more** to expand the list.
+
+As an administrator, select the pencil on the book page, use **Add work** for each title and save. Select **×** to remove a row. The list is stored in the catalog and leaves the collection title and book file unchanged.
+
+Add each author and series on a separate row. Enter the number next to its series. The first series determines sorting. To add a genre, type part of its name or code and select a suggestion. Select an existing genre to remove it. **Cancel** restores all fields.
+
 To continue on your phone, connect the [Android app](../android/) to the same server, sign in with the same account and open the same edition.
 
 ## How new arrivals are selected
