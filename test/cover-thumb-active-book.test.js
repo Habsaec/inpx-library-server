@@ -243,9 +243,12 @@ test('parallel thumbnail reads share one slow open and pre-invalidation work can
   const reads = await Promise.all(Array.from({ length: 32 }, () => getDiskCachedCoverThumb(key)));
   assert.equal(spy.mock.callCount(), 1);
   for (const result of reads) assert.deepEqual(result.data, data);
-  const [conditional, full] = await Promise.all([
+  const [conditional, duplicate, full] = await Promise.all([
+    getDiskCachedCoverThumb(key, { ifNoneMatch: etag }),
     getDiskCachedCoverThumb(key, { ifNoneMatch: etag }), getDiskCachedCoverThumb(key)
   ]);
+  assert.equal(spy.mock.callCount(), 3);
+  assert.equal(duplicate.notModified, true);
   assert.equal(conditional.notModified, true);
   assert.deepEqual(full.data, data);
   const pending = getDiskCachedCoverThumb(key);

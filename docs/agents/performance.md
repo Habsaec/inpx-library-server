@@ -173,3 +173,29 @@ Started a 2,000-file folder index and EPUB conversion, then 30 rounds of 10 conc
 | OPDS new | 638 / 652 | 679 / 671 |
 
 OPDS still counts the entire matching window. Its slowest response increased from 722 to 1172 ms while concurrent requests avoided waiting behind the count. Keep the date prefix GLOB equivalent to the original ten-character test. On the baseline a separate worker mmap=0 trial lowered RSS but increased cold container memory.current from 515 to 547 MiB. Keep the existing RAM-dependent mapping policy.
+
+## Read workers and idle work
+
+HTTP list reads use the existing heavy query lane. The internal option `{ background: true }` selects worker execution. Request priority still comes from the current query context. Only the scheduled warmers run at background priority. Mode `editionPage` takes offset and limit before the SQL bindings and sends back only the requested works. The set of distinct keys grows with the requested offset.
+
+`SizedCache` charges an estimate of retained data alongside existing entry limits. Per worker the page budget is min(96 MiB, RAM/32), book metadata min(24 MiB, RAM/128), ZIP listings min(64 MiB, RAM/32) and 7z listings half the ZIP budget. Cache registry bytes are estimates. In-flight allocations, V8 overhead, SQLite and mapped pages count separately. Oversized results still reach the caller.
+
+Each job in the serial maintenance queue gets its own deferral interval once it reaches the front. Foreground SQL, write retries, indexing, maintenance, portable backup, conversion, samples, cover rendering and client traffic in the preceding 750 ms signal pressure. Deferral is bounded. An already running SQLite statement can still delay another query on its lane.
+
+### Docker check against 9702001
+
+Docker Desktop, 2 CPUs per container, swap disabled. Copy the same synthetic 1,000,000-row catalog including one downloadable FB2 into a fresh volume per run. Add a separate folder of 2,000 files for full reindexing. Run ten catalog probes twice (title pages and title/author searches with language and rating filters). All 40 ordered ID hashes matched across the two memory profiles. During reindex and EPUB delivery run 30 rounds at 120 ms intervals after each completed batch. For each ten sessions, issue two catalog reads, two position updates with revision checks, two health probes, one book, one OPDS new feed, one search and one download per round. After the batch probe rating order, recent API, recent web and English OPDS in sequence with concurrent health checks every 35 ms.
+
+| Single comparison, ms (baseline → changed) | 1 GiB / 10 sessions | 2 GiB / 20 sessions |
+| --- | ---: | ---: |
+| OPDS new p95 | 645 → 117 | 473 → 212 |
+| Search p95 | 200 → 99 | 441 → 128 |
+| Catalog p95 | 134 → 106 | 113 → 208 |
+| Position p95 | 61 → 51 | 91 → 74 |
+| First recent API | 1113 → 1017 | 1082 → 1000 |
+| Slowest health during that request | 1069 → 19 | 1038 → 19 |
+| OPDS English | 443 → 445 | 453 → 470 |
+
+The serial worker can still queue requests. These short samples are sensitive to overlap with maintenance. Repeating the 2 GiB test with 20 seconds of idle time before the four probes allowed prewarm to finish. First recent API went from 1037 to 13 ms and English OPDS from 452 to 37 ms. In that run catalog p95 was 128 vs 133 ms and OPDS new p95 was 739 vs 138 ms.
+
+In a separate 30-minute run per profile, the two containers ran concurrently on a shared development host with other test activity. Batches included covers, thumbnails, web and API arrivals, position saves, downloads and search with a 1.9 s pause. Six full folder reindexes and six EPUB requests per container. 9,110 and 17,900 mixed requests succeeded with zero failures and zero OOM kills. Recent API p95 was 69 and 103 ms, worst 1985 and 1915 ms. Process RSS at the end was 491 and 596 MiB, up from 319 and 325 MiB after initial probes. Container memory.peak at minute 27 was 726 and 843 MiB including file cache. This does not establish a long-term memory bound or measure physical NAS performance.

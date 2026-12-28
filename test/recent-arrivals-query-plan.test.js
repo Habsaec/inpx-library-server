@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { initDb, db, ensureSchemaIndexes } from '../src/db.js';
 import { getRecentArrivals, markLibraryDedupProjectionStale } from '../src/inpx.js';
 
-test('grouped recent default page walks the created_at index and memoizes the filtered total', (t) => {
+import { createInpxLibraryViewsStore } from '../src/inpx-library-views.js';
+
+test('grouped recent default page walks the created_at index and memoizes the filtered total', async (t) => {
   initDb();
   db.prepare("INSERT INTO sources (id, name, type, path, enabled) VALUES (1, 'recent-plan', 'folder', '/', 1)").run();
   const insert = db.prepare(`
@@ -29,6 +31,24 @@ test('grouped recent default page walks the created_at index and memoizes the fi
   const expected = getRecentArrivals({ groupEditions: true, page: 1, pageSize: 24, sort: 'recent' });
   assert.equal(expected.total, 203, 'three works from paired editions plus 200 fillers');
   assert.deepEqual(expected.items.slice(0, 3).map((b) => b.id), ['wb-new', 'wa-new', 'wc-1']);
+
+  for (const options of [
+    { groupEditions: true, page: 3, pageSize: 1 },
+    { groupEditions: true, sort: 'title', lang: 'ru' },
+    { hideReadUser: 'reader', page: 2 },
+    { groupEditions: true, lang: 'en' }
+  ]) {
+    const [a, b] = await Promise.all([1, 2].map(() => getRecentArrivals(options, { background: true })));
+    assert.deepEqual(a, getRecentArrivals(options));
+    assert.deepEqual(b, a);
+  }
+  const store = createInpxLibraryViewsStore({
+    applyOrder: sql => sql, mapBookListRow: row => row, attachSeriesListsToBooks() {}
+  });
+  await store.warmRecentLanguages();
+  for (const options of [{}, { lang: 'ru' }, { langs: ['ru', 'en'] }, { lang: 'en' }, { format: 'epub' }]) {
+    assert.equal(store.getRecentArrivals(options).total, getRecentArrivals(options).total);
+  }
 
   // Recompute the cutoff/total memo, then inspect the SQL and query plan of the hot call.
   markLibraryDedupProjectionStale();

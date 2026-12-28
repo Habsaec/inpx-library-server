@@ -1,3 +1,5 @@
+import { hasBackgroundPressure, runBackgroundTask } from './services/background-tasks.js';
+import { queryAsync } from './services/query-pool.js';
 import { hasActiveRequests } from './services/perf-metrics.js';
 import { workerMemoryMB } from './services/cache-registry.js';
 import fs from 'node:fs';
@@ -82,47 +84,54 @@ const PERF_INDEX_MEM_EVERY = Math.max(1, Number.parseInt(String(process.env.PERF
  */
 export async function warmupBookDetailsCache(sourceId, { limit = 200 } = {}) {
   try {
-    const books = db.prepare(`
-      SELECT id, title, file_name AS fileName, archive_name AS archiveName,
-             ext, lang, lib_id AS libId, source_id AS sourceId
-      FROM books
-      WHERE source_id = ? AND deleted = 0
-        AND id NOT IN (SELECT book_id FROM book_details_cache)
-      ORDER BY imported_at DESC
-      LIMIT ?
-    `).all(sourceId, limit);
-    
-    if (!books.length) return;
-    
-    console.log(`[cache-warmup] Preloading details for ${books.length} books from source ${sourceId}`);
-    
-    // Group books by archive so the same archive is opened once
-    const booksByArchive = new Map();
-    for (const book of books) {
-      const key = book.archiveName || '__flat__';
-      if (!booksByArchive.has(key)) booksByArchive.set(key, []);
-      booksByArchive.get(key).push(book);
-    }
-
-    let processed = 0;
-    const WARMUP_BATCH = 20;
-    for (const [, archiveBooks] of booksByArchive) {
-      for (let i = 0; i < archiveBooks.length; i += WARMUP_BATCH) {
-        const batch = archiveBooks.slice(i, i + WARMUP_BATCH);
-        await Promise.all(batch.map(book =>
-          getOrExtractBookDetails(book).catch(err => {
-            console.warn(`[cache-warmup] Failed to extract details for book ${book.id}:`, err.message);
-          })
-        ));
-        processed += batch.length;
-        await yieldEventLoop();
-      }
-    }
-    console.log(`[cache-warmup] Completed: ${processed}/${books.length} books cached for source ${sourceId}`);
+    await runBackgroundTask(`details:${sourceId}`, () => preloadBookDetails(sourceId, limit));
   } catch (err) {
     console.error('[cache-warmup] Failed:', err.message);
   }
 }
+
+async function preloadBookDetails(sourceId, limit) {
+  const books = await queryAsync(`
+    SELECT id, title, file_name AS fileName, archive_name AS archiveName,
+           ext, lang, lib_id AS libId, source_id AS sourceId
+    FROM books
+    WHERE source_id = ? AND deleted = 0
+      AND id NOT IN (SELECT book_id FROM book_details_cache)
+    ORDER BY imported_at DESC
+    LIMIT ?
+  `, [sourceId, limit], { lane: 'heavy', priority: 'background' });
+
+  if (!books.length) return;
+
+  console.log(`[cache-warmup] Preloading details for ${books.length} books from source ${sourceId}`);
+
+  // Group books by archive so the same archive is opened once
+  const booksByArchive = new Map();
+  for (const book of books) {
+    const key = book.archiveName || '__flat__';
+    if (!booksByArchive.has(key)) booksByArchive.set(key, []);
+    booksByArchive.get(key).push(book);
+  }
+
+  let processed = 0;
+  const WARMUP_BATCH = 2;
+  for (const [, archiveBooks] of booksByArchive) {
+    for (let i = 0; i < archiveBooks.length; i += WARMUP_BATCH) {
+      // Optional preloading yields the disk to readers between batches.
+      if (hasBackgroundPressure()) return;
+      const batch = archiveBooks.slice(i, i + WARMUP_BATCH);
+      await Promise.all(batch.map(book =>
+        getOrExtractBookDetails(book).catch(err => {
+          console.warn(`[cache-warmup] Failed to extract details for book ${book.id}:`, err.message);
+        })
+      ));
+      processed += batch.length;
+      await yieldEventLoop();
+    }
+  }
+  console.log(`[cache-warmup] Completed: ${processed}/${books.length} books cached for source ${sourceId}`);
+}
+
 function readBoundedConcurrency(envName, fallback) {
   const raw = Number.parseInt(String(process.env[envName] || ''), 10);
   const n = Number.isFinite(raw) ? raw : fallback;

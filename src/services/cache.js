@@ -1,3 +1,4 @@
+import { SizedCache } from './sized-cache.js';
 import { currentQueryContext, withQueryContext } from './query-pool.js';
 /**
  * In-memory page data cache with TTL and LRU-like eviction.
@@ -8,7 +9,7 @@ import { invalidateRecommendationsCache } from './recommendations.js';
 import { invalidateFollowingBadge, invalidateBrowseTotalMemoForUser } from '../inpx.js';
 import { invalidateRecentTotalsForUser } from '../inpx-library-views.js';
 
-const pageDataCache = new Map();
+const pageDataCache = new SizedCache(Math.min(96, workerMemoryMB / 32) * 1024 ** 2);
 let pageLimit = PAGE_CACHE_MAX;
 
 export function adjustPageCacheBudget(rss = process.memoryUsage.rss(), available = process.availableMemory?.() ?? Infinity) {
@@ -27,20 +28,13 @@ const refreshing = new Map();
 const counters = { hits: 0, misses: 0, resets: 0, evictions: 0, favorites: 0, library: 0, home: 0, reading: 0 };
 
 function storePage(key, entry) {
-  // A refresh replaces the existing entry without evicting an unrelated page.
-  pageDataCache.delete(key);
-  if (pageDataCache.size >= pageLimit) {
-    pageDataCache.delete(pageDataCache.keys().next().value);
-    counters.evictions++;
-  }
-  pageDataCache.set(key, entry);
+  counters.evictions += pageDataCache.set(key, entry, pageLimit);
 }
 
 function freshPage(key, cached, ttlMs) {
   if (!cached || !(Date.now() - cached.createdAt < ttlMs)) return false;
   counters.hits++;
-  pageDataCache.delete(key);
-  pageDataCache.set(key, cached);
+  pageDataCache.touch(key);
   return true;
 }
 
@@ -250,5 +244,5 @@ cacheRegistry.register('pageDataCache', {
   tags: ['catalog', 'covers', 'settings', 'user'],
   clear: clearPageDataCache,
   invalidateUser: invalidateUserPageCaches,
-  stats: () => ({ ...counters, entries: pageDataCache.size, maxEntries: pageLimit })
+  stats: () => ({ ...counters, entries: pageDataCache.size, bytes: pageDataCache.bytes, maxEntries: pageLimit })
 });

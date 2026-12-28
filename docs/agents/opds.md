@@ -47,3 +47,7 @@ The OPDS route smoke test uses a real FB2 in its temporary source directory. The
 Both OPDS versions share the distinct-book genre group counts prewarmed by the catalog scheduler. Prefix worker overload must propagate without repeating the scan on the HTTP connection. Feed URLs and page numbers are unchanged.
 
 Both OPDS versions await getOpdsNewBooks. Cold counts and ungrouped pages use the heavy query worker and the shared asynchronous page cache. Keep the blocked-language sentinel distinct from unrestricted access. Grouped editions and user-specific hide-read totals retain the synchronous library path.
+
+## Worker-backed feeds
+
+Both feed versions await `searchCatalogAsync` for book search, including retries, and await personal list loaders. New arrivals keep ungrouped editions and use the recent language counts when only language is filtered. Preserve the blocked-language sentinel in keys.

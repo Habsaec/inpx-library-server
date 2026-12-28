@@ -258,11 +258,11 @@ export async function getDiskCachedCoverThumb(bookId, { ifNoneMatch = '' } = {})
   const version = _coverThumbInvalidationVersion;
   if (isCoverThumbInvalidationPending(key)) return null;
   // Conditional reads may need just the footer. Never share their 304 with a full read.
-  const readKey = version + ':' + key;
-  let job = !ifNoneMatch && thumbReads.get(readKey);
+  const readKey = JSON.stringify([version, key, ifNoneMatch]);
+  let job = thumbReads.get(readKey);
   if (!job) {
     job = readDiskThumb(key, version, ifNoneMatch);
-    if (!ifNoneMatch) thumbReads.set(readKey, job);
+    thumbReads.set(readKey, job);
   }
   try {
     const result = await job;

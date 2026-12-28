@@ -9,7 +9,6 @@ import {
   setUserHideRead,
   ensureSchemaIndexes,
   setMeta,
-  rebuildActiveBooksView,
   CATALOG_LANG_KIND
 } from '../src/db.js';
 import {
@@ -198,7 +197,7 @@ test('Phase 1A (a): surgical position save preserves other users recent memo and
   assert.equal(recentTotalScans(), totalsBeforeRu, 'non-hideRead recent totals must not be evicted when username matches a language param');
 });
 
-test('Phase 1A (b): getLibraryView(read, { type: series }) uses idx_book_series_series_id and handles multi-series + volume collapse', (t) => {
+test('Phase 1A (b): getLibraryView(read, { type: series }) uses idx_book_series_series_id and handles multi-series + volume collapse', async (t) => {
   initDb();
   db.exec('DELETE FROM read_books');
   db.exec('DELETE FROM book_series');
@@ -260,7 +259,7 @@ test('Phase 1A (b): getLibraryView(read, { type: series }) uses idx_book_series_
   mark.run(user, 'rs-z1');     // completes active books of zeta series
 
   // Reset cached prepared statements so we can capture the exact SQLs prepared by getLibraryView
-  rebuildActiveBooksView();
+  markLibraryDedupProjectionStale();
   const prepared = t.mock.method(db, 'prepare');
 
   const all = getLibraryView('read', { username: user, type: 'series', page: 1, pageSize: 24 });
@@ -276,6 +275,10 @@ test('Phase 1A (b): getLibraryView(read, { type: series }) uses idx_book_series_
   const page2 = getLibraryView('read', { username: user, type: 'series', page: 2, pageSize: 1 });
   assert.equal(page2.total, 3);
   assert.deepEqual(page2.items, [{ name: 'multi secondary', bookCount: 1 }]);
+
+  assert.deepEqual(await getLibraryView('read', {
+    username: user, type: 'series', page: 2, pageSize: 1
+  }, { background: true }), page2);
 
   // Verify EXPLAIN QUERY PLAN for both _stmtReadSeriesCount and _stmtReadSeriesItems
   const readSeriesSqls = prepared.mock.calls

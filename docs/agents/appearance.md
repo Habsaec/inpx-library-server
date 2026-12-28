@@ -86,3 +86,7 @@ Web and Android use the same local /read-ribbon.webp at the top right, opposite 
 Encode both quote characters in the continue-reading background URL in SSR and carousel updates. Normal and HD thumbnails use the same content-based weak ETag across generation, memory and disk. Strip the disk cache footer before sending the image.
 
 Full disk thumbnail reads for the same key and invalidation generation share an in-flight read. Conditional requests keep separate ETag handling. Carry the generation through media resolution and conversion so invalidation prevents stale cache writes. Deferred writes respect both the count and byte ceilings.
+
+## Conditional thumbnail reads
+
+Concurrent disk reads share an open only for the same key, cache generation and If-None-Match value. A conditional hit cannot replace the bytes needed for an unconditional response.

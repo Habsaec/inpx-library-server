@@ -16,7 +16,7 @@ import {
   countAuthorSeriesBooksOpds,
   getSeriesBooksOpds,
   opdsSearchAuthors,
-  searchCatalog,
+  searchCatalogAsync,
   getBookmarksPage,
   getFavoriteAuthorsLight,
   getFavoriteSeriesLight,
@@ -273,9 +273,9 @@ export function registerOpdsV2Routes(app, deps) {
     }));
   };
   userListFeed('/opds/v2/user/want', 'opds.user.want',
-    (username, page, limit) => getLibraryView('want', { username, page, pageSize: limit, sort: 'recent' }));
+    (username, page, limit) => getLibraryView('want', { username, page, pageSize: limit, sort: 'recent' }, { background: true }));
   userListFeed('/opds/v2/user/following', 'opds.user.following',
-    (username, page, limit) => getFollowingNewBooks(username, { page, pageSize: limit, langs: effectiveContentLangs(username) }));
+    (username, page, limit) => getFollowingNewBooks(username, { background: true, page, pageSize: limit, langs: effectiveContentLangs(username) }));
   userListFeed('/opds/v2/user/recommended', 'opds.user.recommended',
     (username, page, limit) => getRecommendedLibraryViewAsync({ username, page, pageSize: limit, langs: effectiveContentLangs(username) }));
   userListFeed('/opds/v2/user/continue', 'opds.user.continue',
@@ -508,7 +508,7 @@ export function registerOpdsV2Routes(app, deps) {
     const page = safePage(req.query.page);
     const base = baseUrl(req);
 
-    const result = searchCatalog({ query, field: 'title', page, pageSize: PAGE_SIZE, sort: 'recent', genre });
+    const result = await searchCatalogAsync({ query, field: 'title', page, pageSize: PAGE_SIZE, sort: 'recent', genre });
     const selfUrl = `/opds/v2/search?query=${encodeURIComponent(query)}&genre=${encodeURIComponent(genre)}`;
 
     await attachFlibustaAnnotationsFromShards(result.items);

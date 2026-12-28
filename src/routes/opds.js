@@ -16,7 +16,7 @@ import {
   countAuthorSeriesBooksOpds,
   getSeriesBooksOpds,
   opdsSearchAuthors,
-  searchCatalog,
+  searchCatalogAsync,
   getBookmarksPage,
   getFavoriteAuthorsLight,
   getFavoriteSeriesLight,
@@ -338,9 +338,9 @@ export function registerOpdsRoutes(app, deps) {
     }));
   };
   userListFeed('/opds/user/want', 'user-want', 'opds.user.want',
-    (username, page, limit) => getLibraryView('want', { username, page, pageSize: limit, sort: 'recent' }));
+    (username, page, limit) => getLibraryView('want', { username, page, pageSize: limit, sort: 'recent' }, { background: true }));
   userListFeed('/opds/user/following', 'user-following', 'opds.user.following',
-    (username, page, limit) => getFollowingNewBooks(username, { page, pageSize: limit, langs: effectiveContentLangs(username) }));
+    (username, page, limit) => getFollowingNewBooks(username, { background: true, page, pageSize: limit, langs: effectiveContentLangs(username) }));
   userListFeed('/opds/user/recommended', 'user-recommended', 'opds.user.recommended',
     // a cold pool is awaited (≤ 20 s): an OPDS client cannot refresh the empty «подбираем…» answer like the site
     (username, page, limit) => getRecommendedLibraryViewAsync({ username, page, pageSize: limit, langs: effectiveContentLangs(username) }));
@@ -443,13 +443,13 @@ export function registerOpdsRoutes(app, deps) {
        * другой путь (searchBooks через FTS), флаг там игнорируется.
        */
       const nameOnly = type === 'series';
-      let result = searchCatalog({ query: term, field: fieldMap[type], page, pageSize: limit, sort: type === 'title' ? 'recent' : 'count', genre, nameOnly });
+      let result = await searchCatalogAsync({ query: term, field: fieldMap[type], page, pageSize: limit, sort: type === 'title' ? 'recent' : 'count', genre, nameOnly });
 
       if (result.total === 0 && term) {
         try {
           const recodedTerm = iconv.encode(term, 'ISO-8859-1').toString();
           if (recodedTerm !== term) {
-            const retry = searchCatalog({ query: recodedTerm, field: fieldMap[type], page, pageSize: limit, sort: type === 'title' ? 'recent' : 'count', genre, nameOnly });
+            const retry = await searchCatalogAsync({ query: recodedTerm, field: fieldMap[type], page, pageSize: limit, sort: type === 'title' ? 'recent' : 'count', genre, nameOnly });
             if (retry.total > 0) { result = retry; term = recodedTerm; }
           }
         } catch {}

@@ -1,3 +1,4 @@
+import { getCachedRecentPage } from '../services/recent-page.js';
 import { groupReadBooks } from '../read-groups.js';
 import { readGroupRows } from '../inpx-library-views.js';
 import { config } from '../config.js';
@@ -81,7 +82,7 @@ import {
   listGenresGrouped,
   listSearchGenres,
   hasContinueBooks,
-  listRecentSectionGenres
+  getRecentGenres
 } from '../inpx.js';
 import { getDistinctFormats, parseGenreList, parseGenreMode, parseHasSeries } from '../inpx.js';
 import { listSmartShelves, getSmartShelfFirstPage, warmSmartShelfTotals } from '../smart-shelves.js';
@@ -262,7 +263,7 @@ export function registerLibraryRoutes(app, deps) {
     let continueHero = null;
     if (username && hasContinueData && homeShown('continue')) {
       try {
-        const continueData = getLibraryView('continue', { username, page: 1, pageSize: 1 });
+        const continueData = await getLibraryView('continue', { username, page: 1, pageSize: 1 }, { background: true });
         if (continueData?.items?.[0]) {
           continueHero = { book: continueData.items[0], total: Number(continueData.total) || 1 };
         }
@@ -278,9 +279,9 @@ export function registerLibraryRoutes(app, deps) {
     // «Новое у любимых» (web only; /api/home/shelves keeps its two kinds).
     if (username && homeShown('following')) {
       try {
-        const following = getCachedPageData(
+        const following = await getCachedPageDataAsync(
           `library:following:${username}:home:${contentLangCacheKey(contentLangs)}:${DISPLAY_COUNT}`,
-          () => getFollowingNewBooks(username, { page: 1, pageSize: DISPLAY_COUNT, langs: contentLangs.length ? contentLangs : null }),
+          () => getFollowingNewBooks(username, { background: true, page: 1, pageSize: DISPLAY_COUNT, langs: contentLangs.length ? contentLangs : null }),
           PAGE_CACHE_TTL_MS
         );
         if (following.items.length) {
@@ -466,7 +467,7 @@ export function registerLibraryRoutes(app, deps) {
   }));
 
   // --- Library views ---
-  app.get('/library/:view(recent|continue|read|recommended|want|following|rated)', requireBrowseAuth, (req, res) => {
+  app.get('/library/:view(recent|continue|read|recommended|want|following|rated)', requireBrowseAuth, asyncHandler(async (req, res) => {
     const view = String(req.params.view || 'recent');
     const page = safePage(req.query.page);
     const pageSize = 24;
@@ -511,7 +512,6 @@ export function registerLibraryRoutes(app, deps) {
     const contentLangs = effectiveContentLangs(username);
     const langFilter = resolveContentLangFilter(username, lang);
     const hideReadUser = view === 'recent' ? resolveHideReadUser(req) : '';
-    const filterKey = `${genre}:${genreMode}:${lang}:${contentLangCacheKey(contentLangs)}:${format}:${year}:${minRate}:${hasSeries ?? ''}:r:${hideReadUser}`;
     const canUseSharedCache = view === 'recent';
     const libraryOpts = {
       groupEditions: canUseSharedCache,
@@ -520,8 +520,8 @@ export function registerLibraryRoutes(app, deps) {
     };
     const group = view === 'read' && type !== 'series'
       ? (['all', 'author', 'date'].includes(req.query.group) ? req.query.group : 'series') : '';
-    const groupedPage = () => {
-      const rows = readGroupRows(username);
+    const groupedPage = async () => {
+      const rows = await readGroupRows(username);
       const groups = groupReadBooks(rows, group);
       const readGroups = groups.slice((page - 1) * pageSize, page * pageSize);
       const ids = readGroups.flatMap(g => g.books.map(book => book.id));
@@ -529,23 +529,17 @@ export function registerLibraryRoutes(app, deps) {
       for (const g of readGroups) g.books = g.books.map(b => books.get(b.id)).filter(Boolean);
       return { readGroups, groupCount: groups.length, total: rows.length, items: [...books.values()] };
     };
-    const rawResult = group && group !== 'all' ? groupedPage() : canUseSharedCache
-      ? getStaleOrSchedule(
-        `library:${view}:grouped:sort:${sort}:${order}:f:${filterKey}:page:${page}:size:${pageSize}`,
-        () => getLibraryView(view, libraryOpts),
-        PAGE_CACHE_TTL_MS,
-        { total: 0, items: [] }
-      )
+    const rawResult = group && group !== 'all' ? await groupedPage() : canUseSharedCache
+      ? await getCachedRecentPage(libraryOpts)
       : view === 'recommended'
         ? getRecommendedLibraryView({
           page, pageSize, username, genre, genreMode,
           lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, sort, order
         })
-        : getStaleOrSchedule(
+        : await getStaleOrScheduleAsync(
           `library:${view}:${username}:t:${type}:l:${lang}:${contentLangCacheKey(contentLangs)}:sort:${sort}:${order}:p${page}:s${pageSize}`,
-          () => getLibraryView(view, { ...libraryOpts, username, type }),
-          PAGE_CACHE_TTL_MS,
-          { total: 0, items: [] }
+          () => getLibraryView(view, { ...libraryOpts, username, type }, { background: true }),
+          PAGE_CACHE_TTL_MS
         );
     // «Мои оценки»: the cover stars show the user's own rating, not the catalog one (clone to avoid mutating shared cache).
     const result = view === 'rated' && Array.isArray(rawResult.items)
@@ -563,15 +557,10 @@ export function registerLibraryRoutes(app, deps) {
       ? allLangs.filter((code) => contentLangs.includes(String(code).toLowerCase()))
       : allLangs;
     const formats = showFilters ? getDistinctFormats() : [];
-    const extraFilterKey = `${lang}:${contentLangCacheKey(contentLangs)}:${format}:${year}:${minRate}:${hasSeries ?? ''}`;
     const genreOptions = view === 'recent'
-      ? getCachedPageData(
-        `library:recent:genres:${extraFilterKey}`,
-        () => listRecentSectionGenres({
-          lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries
-        }),
-        PAGE_CACHE_TTL_MS
-      )
+      ? await getRecentGenres({
+        lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries
+      })
       : view === 'recommended'
         ? listRecommendedSectionGenres({
           username: user?.username || '',
@@ -607,7 +596,7 @@ export function registerLibraryRoutes(app, deps) {
       formats,
       genreOptions
     }));
-  });
+  }));
 
   // --- Browse pages ---
   app.get('/authors', requireBrowseAuth, asyncHandler(async (req, res) => {

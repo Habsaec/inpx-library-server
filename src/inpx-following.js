@@ -1,3 +1,4 @@
+import { readLibraryPage } from './services/library-page.js';
 import { db, getMeta, setMeta, getReadBookIdSet } from './db.js';
 import { workerMemoryMB } from './services/cache-registry.js';
 import { queryAsync } from './services/query-pool.js';
@@ -257,7 +258,7 @@ export function createInpxFollowingStore({
     return matched.filter((r) => (!allowed || allowed.has(r.lang)) && !read.has(r.id));
   }
 
-  function getFollowingNewBooks(username, { page = 1, pageSize = 24, lang = '', langs = null, newerThan = '' } = {}) {
+  function getFollowingNewBooks(username, { page = 1, pageSize = 24, lang = '', langs = null, newerThan = '', background = false } = {}) {
     const u = String(username || '').trim();
     const window = followingCutoffDate();
     if (!u || !window) return { total: 0, items: [] };
@@ -266,17 +267,20 @@ export function createInpxFollowingStore({
     if (all === null) {
       // Explicit language, cold window or too many matches for the per-user memo.
       const { cte, body, params } = followingSqlParts(u, window.cutoffStamp, { lang, langs, newerThan });
-      const total = db.prepare(`${cte} SELECT COUNT(*) AS count ${body}`).get(...params).count;
-      const items = db.prepare(`${cte}
+      const countSql = `${cte} SELECT COUNT(*) AS count ${body}`;
+      const pageSql = `${cte}
         SELECT active_books.id, active_books.title, active_books.authors, active_books.genres, active_books.series,
                active_books.series_no AS seriesNo, active_books.ext, active_books.lang, active_books.lib_rate AS libRate,
                active_books.archive_name AS archiveName, active_books.deleted, active_books.date
         ${body}
         ORDER BY SUBSTR(active_books.created_at, 1, 19) DESC, active_books.id DESC
-        LIMIT ? OFFSET ?`).all(...params, pageSize, offset).map(mapBookListRow);
-      attachSeriesListsToBooks(items);
-      attachCachedAnnotationsToBooks(items);
-      return { total, items };
+        LIMIT ? OFFSET ?`;
+      return readLibraryPage(countSql, params, pageSql, [...params, pageSize, offset], background, rows => {
+        const items = rows.map(mapBookListRow);
+        attachSeriesListsToBooks(items);
+        attachCachedAnnotationsToBooks(items);
+        return items;
+      });
     }
     const newerStamp = normalizeAddedStamp(newerThan, { endOfDay: true });
     const rows = newerStamp ? all.filter((r) => r.d > newerStamp) : all;

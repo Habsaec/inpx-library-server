@@ -100,3 +100,7 @@ Web /library/read and Android MyBooksTab group finished books by series by defau
 Keep author subgroups compatible with Node 20 using a Map keyed by trimmed, lowercased series names. The library route smoke test exercises this without Map.groupBy.
 
 The 90-day following window preflights its size before copying worker results. Cache at most 12,000 books on workers up to 2 GiB and 40,000 otherwise, with each link set capped at four times that limit. Oversized or cold windows use exact SQL for badges and pages. Cache limits never truncate matches.
+
+## List queries
+
+HTTP list loaders await `getLibraryView(view, options, { background: true })`. Counts and pages run in the read pool. The synchronous form sees changes in the current transaction and reuses up to 64 statements until reset. Following and grouped read lists also use worker reads for HTTP.

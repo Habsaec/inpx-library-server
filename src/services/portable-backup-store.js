@@ -1,3 +1,4 @@
+import { runBackgroundTask } from './background-tasks.js';
 /**
  * Portable backups kept on disk: `data/backups/portable/inpx-portable-<stamp>.jsonl.gz(.enc)`, a daily schedule
  * and their own rotation.
@@ -146,11 +147,11 @@ export function startPortableBackupSchedule({ appVersion = '' } = {}) {
   if (timer || (!isClusterLeader())) return;
   const tick = async () => {
     try {
-      const { enabled } = getPortableBackupSchedule();
-      if (!enabled) return;
-      const last = Date.parse(getMeta(LAST_META) || '') || 0;
-      if (Date.now() - last < DAY_MS - 5 * 60_000) return;
-      await createPortableBackupNow({ reason: 'schedule', appVersion });
+      const due = () => getPortableBackupSchedule().enabled &&
+        Date.now() - (Date.parse(getMeta(LAST_META) || '') || 0) >= DAY_MS - 5 * 60_000;
+      if (due()) await runBackgroundTask('portable-backup', () => {
+        if (due()) return createPortableBackupNow({ reason: 'schedule', appVersion });
+      }, 5 * 60_000);
     } catch (error) {
       if (error?.code !== 'BACKUP_BUSY') {
         logSystemEvent('warn', 'backup', 'scheduled portable backup failed', { error: error.message });

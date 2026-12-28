@@ -1,3 +1,5 @@
+import { getCachedRecentPage } from '../services/recent-page.js';
+import { asyncHandler } from '../utils/async-handler.js';
 /**
  * Lightweight e-ink UI at /lite/* — separate URL space with its own login.
  */
@@ -6,7 +8,7 @@ import { canOpenInWebReader, sampleFormat } from '../utils/book-format.js';
 import { liteBookPagePath } from '../utils/book-ref.js';
 import { requireLiteBrowseAuth, requireReaderAccess } from '../middleware/auth.js';
 import { renderWithCspNoncePlaceholder, injectCspNonce } from '../middleware/security-headers.js';
-import { getCachedPageData, getStaleOrSchedule, invalidateUserPageCaches } from '../services/cache.js';
+import { getCachedPageData, getCachedPageDataAsync, getStaleOrSchedule, invalidateUserPageCaches } from '../services/cache.js';
 import { sessionCookieOptions } from '../services/session-cookie.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { safePage } from '../utils/safe-int.js';
@@ -33,7 +35,6 @@ import {
   getBookById,
   getAuthorBooksGroupedCoalesced,
   getBooksByFacetCoalesced,
-  getLibraryView,
   isBookRead,
   listAuthors,
   listGenres,
@@ -42,7 +43,7 @@ import {
   listSeries,
   resolveAuthorName,
   resolveSeriesCatalogName, getSeriesDescription,
-  searchCatalog,
+  searchCatalogAsync,
   getReadingHistory,
   getFavoriteAuthors,
   getFavoriteSeries,
@@ -139,7 +140,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     res.send(html);
   });
 
-  app.get('/lite/catalog', requireLiteBrowseAuth, (req, res) => {
+  app.get('/lite/catalog', requireLiteBrowseAuth, asyncHandler(async (req, res) => {
     const query = String(req.query.q || '');
     const letter = String(req.query.letter || '').trim().slice(0, 2);
     const field = ['books', 'authors', 'series'].includes(String(req.query.field || '')) ? String(req.query.field) : 'books';
@@ -152,14 +153,14 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     const pageSize = 24;
     const langs = effectiveContentLangs(req.user?.username);
     const cacheKey = `lite:catalog:v2:${contentLangCacheKey(langs)}:${field}:${sort}:${letter}:${query}:p${page}`;
-    const result = getCachedPageData(cacheKey, () => searchCatalog({ query, field, page, pageSize, sort, order: '', genre: '', letter, lang: '', format: '', year: 0, langs, groupEditions: true }));
+    const result = await getCachedPageDataAsync(cacheKey, () => searchCatalogAsync({ query, field, page, pageSize, sort, order: '', genre: '', letter, lang: '', format: '', year: 0, langs, groupEditions: true }));
     const user = req.user || null;
     const readBookIds = user ? getReadBookIdSet(user.username) : null;
     const items = isBookField ? catalogBooks(req, result.items, { langs, query, field }) : result.items;
     res.send(renderLiteCatalog({ ...result, items, page, pageSize, query, field, sort, letter, user, readBookIds, csrfToken: csrf(req) }));
-  });
+  }));
 
-  app.get('/lite/library/recent', requireLiteBrowseAuth, (req, res) => {
+  app.get('/lite/library/recent', requireLiteBrowseAuth, asyncHandler(async (req, res) => {
     const page = safePage(req.query.page);
     const pageSize = 24;
     const requestedSort = String(req.query.sort || '');
@@ -173,12 +174,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       genre: '', genreMode: 'or', lang: langFilter.lang, langs: langFilter.langs,
       format: '', year: 0, minRate: 0, hasSeries: null, hideReadUser: ''
     };
-    const result = getStaleOrSchedule(
-      `lite:library:recent:v5:sort:${sort}:page:${page}:size:${pageSize}:l:${langFilter.lang}:langs:${contentLangCacheKey(contentLangs)}`,
-      () => getLibraryView('recent', libraryOpts),
-      PAGE_CACHE_TTL_MS,
-      { total: 0, items: [] }
-    );
+    const result = await getCachedRecentPage(libraryOpts);
     const items = catalogBooks(req, result.items, { ...libraryOpts, cutoff: result.cutoff, cutoffStamp: result.cutoffStamp });
     const readBookIds = user ? getReadBookIdSet(user.username) : null;
     res.send(renderLiteBookListPage({
@@ -194,7 +190,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       hint: t('library.sub.recent'),
       csrfToken: csrf(req)
     }));
-  });
+  }));
 
   app.get('/lite/authors', requireLiteBrowseAuth, (req, res) => {
     const query = String(req.query.q || '');

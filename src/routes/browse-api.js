@@ -1,3 +1,4 @@
+import { getCachedRecentPage } from '../services/recent-page.js';
 /**
  * JSON API каталога и подсказок поиска (браузерный каталог).
  */
@@ -8,7 +9,7 @@ import { queryReaderAnnotations } from '../db.js';
 import { PAGE_CACHE_TTL_MS } from '../constants.js';
 import { effectiveContentLangs, resolveContentLangFilter, contentLangCacheKey } from '../user-content-langs.js';
 import { resolveHideReadUser } from '../hide-read.js';
-import { getCachedPageData, getCachedPageDataAsync, getStaleOrSchedule } from '../services/cache.js';
+import { getCachedPageData, getCachedPageDataAsync, getStaleOrScheduleAsync } from '../services/cache.js';
 import { safePage } from '../utils/safe-int.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import {
@@ -111,7 +112,7 @@ export function registerBrowseApiRoutes(app) {
     res.json(result);
   }));
 
-  app.get('/api/library/:view(recent|continue|read|recommended|want|following|rated)', requireBrowseAuth, (req, res) => {
+  app.get('/api/library/:view(recent|continue|read|recommended|want|following|rated)', requireBrowseAuth, asyncHandler(async (req, res) => {
     const view = String(req.params.view);
     const page = safePage(req.query.page);
     const pageSizeRaw = Number(req.query.pageSize);
@@ -139,7 +140,6 @@ export function registerBrowseApiRoutes(app) {
     const minRate = Math.min(5, Math.max(0, Math.floor(Number(req.query.minRate) || 0)));
     const hasSeries = parseHasSeries(req.query.hasSeries);
     const hideReadUser = view === 'recent' ? resolveHideReadUser(req) : '';
-    const filterKey = `${genre}:${genreMode}:${lang}:${contentLangCacheKey(effectiveContentLangs(req.user?.username))}:${format}:${year}:${minRate}:${hasSeries ?? ''}:r:${hideReadUser}`;
     const user = req.user || null;
     const canUseSharedCache = view === 'recent';
     const username = user?.username || '';
@@ -150,30 +150,24 @@ export function registerBrowseApiRoutes(app) {
       lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
     };
     const result = canUseSharedCache
-      ? getStaleOrSchedule(
-        `library:${view}:grouped:sort:${sort}:${order}:f:${filterKey}:page:${page}:size:${pageSize}`,
-        () => getLibraryView(view, libraryOpts),
-        PAGE_CACHE_TTL_MS,
-        { total: 0, items: [] }
-      )
+      ? await getCachedRecentPage(libraryOpts)
       : view === 'recommended'
         ? getRecommendedLibraryView({
           page, pageSize, username, genre, genreMode,
           lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, sort, order
         })
         : view === 'continue' || view === 'read' || view === 'want' || view === 'following' || view === 'rated'
-          ? getStaleOrSchedule(
+          ? await getStaleOrScheduleAsync(
             `library:${view}:${username}:t:${type}:l:${lang}:${contentLangCacheKey(effectiveContentLangs(username))}:sort:${sort}:${order}:p${page}:s${pageSize}`,
-            () => getLibraryView(view, { ...libraryOpts, username, type }),
-            PAGE_CACHE_TTL_MS,
-            { total: 0, items: [] }
+            () => getLibraryView(view, { ...libraryOpts, username, type }, { background: true }),
+            PAGE_CACHE_TTL_MS
           )
-          : getLibraryView(view, { ...libraryOpts, username, type });
+          : await getLibraryView(view, { ...libraryOpts, username, type }, { background: true });
     const items = canUseSharedCache ? catalogBooks(req, result.items, { ...libraryOpts, cutoff: result.cutoff, cutoffStamp: result.cutoffStamp }) : result.items;
     const json = { items, total: result.total, page, pageSize };
     if (result.computing) json.computing = true;
     res.json(json);
-  });
+  }));
 
   app.get('/api/catalog', requireBrowseAuth, asyncHandler(async (req, res) => {
     const query = String(req.query.q || '');

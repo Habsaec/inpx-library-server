@@ -1,3 +1,5 @@
+import { readLibraryPage, resetLibraryStatements } from './services/library-page.js';
+import { readEditionPage } from './services/edition-page.js';
 import { editionKey } from './editions.js';
 import { queryAsync } from './services/query-pool.js';
 import { db } from './db.js';
@@ -20,11 +22,11 @@ export function invalidateRecentTotalsForUser(username) {
 // Only fetch the grouping fields until the requested page of groups is known.
 export function readGroupRows(username) {
   if (!username) return [];
-  return db.prepare(`
+  return queryAsync(`
     SELECT b.id, b.title, b.authors, b.series, b.series_no AS seriesNo, rb.created_at AS readAt
     FROM read_books rb JOIN active_books b ON b.id = rb.book_id
     WHERE rb.username = ? ORDER BY rb.created_at DESC, b.id
-  `).all(username);
+  `, [username], { lane: 'heavy' });
 }
 
 export function createInpxLibraryViewsStore({
@@ -37,16 +39,11 @@ export function createInpxLibraryViewsStore({
   withKosyncReadProgress
 }) {
   function resetStatements() {
+    resetLibraryStatements();
     _recentCutoffMemo = null;
     _stmtLibSections = null;
     _stmtLibSectionsLang.clear();
     _stmtHasContinue = null;
-    _stmtContinueCount = null;
-    _stmtReadSeriesCount = null;
-    _stmtReadSeriesItems = null;
-    _stmtReadViewCount = null;
-    _stmtWantViewCount = null;
-    _stmtRatedViewCount = null;
   }
 
   /**
@@ -83,8 +80,23 @@ export function createInpxLibraryViewsStore({
       ? db.prepare(`SELECT date(?, ?) AS d`).get(maxDate, `-${RECENT_ARRIVAL_WINDOW_DAYS} days`)?.d
       : null;
     const bounds = maxDate && cutoff ? { maxDate, maxStamp, cutoff, cutoffStamp: `${cutoff} 00:00:00` } : null;
-    _recentCutoffMemo = { bounds, at: Date.now(), totals: new Map() };
+    _recentCutoffMemo = { bounds, at: Date.now(), totals: new Map(), pending: new Map() };
     return bounds;
+  }
+
+  async function warmRecentLanguages() {
+    const bounds = resolveRecentCatalogCutoff();
+    const memo = _recentCutoffMemo;
+    if (!bounds || memo.languages) return;
+    const rows = await queryAsync(`
+      SELECT +b.lang AS lang, COUNT(*) AS n FROM active_books b
+      WHERE ${ADDED_AT_PRED('b')} AND SUBSTR(b.created_at, 1, 19) >= ?
+      GROUP BY +b.lang LIMIT 513
+    `, [bounds.cutoffStamp], { lane: 'heavy', priority: 'background' });
+    // Unusual imports with unbounded language values use ordinary filtered counts.
+    if (memo !== _recentCutoffMemo || rows.length > 512) return;
+    memo.languages = new Map(rows.map(row => [row.lang, row.n]));
+    memo.total = rows.reduce((sum, row) => sum + row.n, 0);
   }
 
   /**
@@ -119,7 +131,8 @@ export function createInpxLibraryViewsStore({
       whereParts.push(genreFilter.where.replace(/active_books\./g, 'b.'));
       whereParams.push(...genreFilter.params);
     }
-    for (const ef of buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser })) {
+    const extras = buildCatalogExtraFilters({ lang, langs, format, year, minRate, hasSeries, hideReadUser });
+    for (const ef of extras) {
       // unary plus: keep the planner on the narrow date index (idx_books_lang scanned 540k rows, 1 s, same answer)
       whereParts.push(ef.where.replace(/active_books\./g, 'b.').replace(/\bb\.lang\b/g, '+b.lang'));
       whereParams.push(...ef.params);
@@ -143,20 +156,23 @@ export function createInpxLibraryViewsStore({
     const countSql = `
         SELECT COUNT(${groupEditions ? 'DISTINCT ' + editionKey('b') : '*'}) AS count FROM active_books b WHERE ${whereSql}
       `;
-    // OPDS pages are ungrouped. Keep the bounded streaming edition path for grouped callers.
-    background = background && !groupEditions && !hideReadUser;
-    const totals = _recentCutoffMemo?.totals;
+    const memo = _recentCutoffMemo;
+    // A read marker may change while a worker is counting. Personal pages have their own cache.
+    const totals = background && hideReadUser ? null : memo.totals;
     const totalKey = `${groupEditions ? 'g' : 'p'}|${whereSql}|${JSON.stringify(whereParams)}`;
     const cachedTotal = totals?.get(totalKey);
     function readPage(total) {
       if (!total || offset >= total) return { total, items: [], cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp };
-      if (background) {
-        return queryAsync(pageSql, [...whereParams, limit, offset], { lane: 'heavy' })
-          .then(rows => finish(rows.map(mapBookListRow), total));
-      }
-      return readLocalPage(total);
+      return loadPage(total);
     }
 
+    if (!groupEditions && !genreFilter && memo.languages) {
+      const language = languageFilterClause('active_books.lang', lang, langs);
+      if (!extras.length) return readPage(memo.total);
+      if (language && extras.length === 1) {
+        return readPage(language.params.reduce((n, code) => n + (memo.languages.get(code) || 0), 0));
+      }
+    }
     if (cachedTotal && (Date.now() - cachedTotal.at) < PAGE_CACHE_TTL_MS) {
       totals.delete(totalKey);
       totals.set(totalKey, cachedTotal);
@@ -171,42 +187,41 @@ export function createInpxLibraryViewsStore({
       }
       return readPage(total);
     }
-    if (background) return queryAsync(countSql, whereParams, { mode: 'get', lane: 'heavy' }).then(counted);
+    if (background) {
+      let pending = totals && memo.pending.get(totalKey);
+      if (!pending) {
+        pending = queryAsync(countSql, whereParams, { mode: 'get', lane: 'heavy' })
+          .finally(() => memo.pending.delete(totalKey));
+        if (totals) memo.pending.set(totalKey, pending);
+      }
+      return pending.then(counted);
+    }
     return counted(db.prepare(countSql).get(...whereParams));
 
-    function readLocalPage(total) {
+    function loadPage(total) {
       const streamRecent = groupEditions
         && (sort === 'recent' || !sort)
         && listOrderBy === 'SUBSTR(b.created_at, 1, 19) DESC, b.id DESC';
-      let items;
-      if (streamRecent) {
-        /* Do not GROUP BY the 30-day window (after an import it is the whole catalog) just to
-           show one page: walk idx_books_created_at19 in display order, keep the first (newest)
-           edition per work and stop once the requested page is full. */
-        const rows = db.prepare(`
+      // Stop after the last requested work instead of grouping the whole import.
+      const sql = streamRecent ? `
           SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
                  b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
                  ${editionKey('b')} AS __workKey
           FROM active_books b
           WHERE ${whereSql}
           ORDER BY ${listOrderBy}
-        `).iterate(...whereParams);
-        const seen = new Set();
-        let skipped = 0;
-        items = [];
-        for (const row of rows) {
-          if (seen.has(row.__workKey)) continue;
-          seen.add(row.__workKey);
-          if (skipped < offset) { skipped += 1; continue; }
-          const { __workKey, ...bookRow } = row;
-          items.push(mapBookListRow(bookRow));
-          if (items.length >= limit) break;
-        }
-      } else {
-        items = db.prepare(pageSql).all(...whereParams, limit, offset).map(mapBookListRow);
+        ` : pageSql;
+      const params = streamRecent ? [offset, limit, ...whereParams] : [...whereParams, limit, offset];
+      function mapped(rows) {
+        const items = rows.map(mapBookListRow);
+        if (groupEditions && !streamRecent) for (const book of items) delete book.newestKey;
+        return finish(items, total);
       }
-      if (groupEditions && !streamRecent) for (const book of items) delete book.newestKey;
-      return finish(items, total);
+      if (background) return queryAsync(sql, params, {
+        lane: 'heavy', mode: streamRecent ? 'editionPage' : 'all'
+      }).then(mapped);
+      const stmt = db.prepare(sql);
+      return mapped(streamRecent ? readEditionPage(stmt, params) : stmt.all(...params));
     }
 
     function finish(items, total) {
@@ -217,7 +232,7 @@ export function createInpxLibraryViewsStore({
   }
 
   /** Genres that actually appear in the novinki window, with counts from that window. */
-  function listRecentSectionGenres({
+  async function listRecentSectionGenres({
     lang = '',
     langs = null,
     format = '',
@@ -236,7 +251,7 @@ export function createInpxLibraryViewsStore({
     }
 
     const excludedSet = getExcludedGenreSet();
-    const rows = db.prepare(`
+    const rows = await queryAsync(`
       SELECT g.name AS name,
              COALESCE(g.display_name, g.name) AS displayName,
              COUNT(DISTINCT bg.book_id) AS bookCount
@@ -245,7 +260,7 @@ export function createInpxLibraryViewsStore({
       JOIN genres_catalog g ON g.id = bg.genre_id
       WHERE ${whereParts.join(' AND ')}
       GROUP BY g.id
-    `).all(...whereParams);
+    `, whereParams, { lane: 'heavy' });
 
     const filtered = excludedSet.size ? rows.filter((g) => !excludedSet.has(g.name)) : rows;
     return withGenreNameEn(filtered
@@ -350,12 +365,6 @@ export function createInpxLibraryViewsStore({
     return !!_stmtHasContinue.get(username);
   }
 
-  let _stmtContinueCount = null;
-  let _stmtReadSeriesCount = null;
-  let _stmtReadSeriesItems = null;
-  let _stmtReadViewCount = null;
-  let _stmtWantViewCount = null;
-  let _stmtRatedViewCount = null;
 
   function attachCachedAnnotationsToBooks(books) {
     if (!Array.isArray(books) || !books.length) return books;
@@ -402,7 +411,7 @@ export function createInpxLibraryViewsStore({
     minRate = 0,
     hasSeries = null,
     hideReadUser = ''
-  } = {}) {
+  } = {}, { background = false } = {}) {
     const offset = (page - 1) * pageSize;
 
     if (view === 'continue') {
@@ -411,7 +420,7 @@ export function createInpxLibraryViewsStore({
         return { total: 0, items: [] };
       }
 
-      _stmtContinueCount ??= db.prepare(`
+      const countSql = `
         SELECT COUNT(DISTINCT rh.book_id) AS count
         FROM reading_history rh
         JOIN active_books b ON b.id = rh.book_id
@@ -420,13 +429,12 @@ export function createInpxLibraryViewsStore({
             SELECT 1 FROM read_books rb
             WHERE rb.username = rh.username AND rb.book_id = rh.book_id
           )
-      `);
-      const total = _stmtContinueCount.get(normalizedUsername).count;
+      `;
 
       const orderBy = ['title', 'author', 'series', 'rating'].includes(sort)
         ? resolveBookAliasSort(sort, 'b', order)
         : applyOrder('rh.last_opened_at DESC, rh.open_count DESC, b.id DESC', order);
-      const items = db.prepare(`
+      const pageSql = `
         SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
                rh.last_opened_at AS lastOpenedAt, rh.open_count AS openCount,
                COALESCE(rp.progress, 0) AS readProgress
@@ -444,15 +452,19 @@ export function createInpxLibraryViewsStore({
         LEFT JOIN reading_positions rp ON rp.book_id = b.id AND rp.username = ?
         ORDER BY ${orderBy}
         LIMIT ? OFFSET ?
-      `).all(normalizedUsername, normalizedUsername, pageSize, offset).map(mapBookListRow);
-      withKosyncReadProgress(normalizedUsername, items);
-      attachSeriesListsToBooks(items);
-      attachCachedAnnotationsToBooks(items);
-      return { total, items };
+      `;
+      return readLibraryPage(countSql, [normalizedUsername], pageSql,
+        [normalizedUsername, normalizedUsername, pageSize, offset], background, rows => {
+          const items = rows.map(mapBookListRow);
+          withKosyncReadProgress(normalizedUsername, items);
+          attachSeriesListsToBooks(items);
+          attachCachedAnnotationsToBooks(items);
+          return items;
+        });
     }
 
     if (view === 'following') {
-      return getFollowingNewBooks(username, { page, pageSize, lang, langs });
+      return getFollowingNewBooks(username, { page, pageSize, lang, langs, background });
     }
 
     if (view === 'want') {
@@ -466,13 +478,12 @@ export function createInpxLibraryViewsStore({
         w.username = ?
         AND NOT EXISTS (SELECT 1 FROM read_books rb WHERE rb.username = w.username AND rb.book_id = w.book_id)
         AND NOT EXISTS (SELECT 1 FROM reading_history rh WHERE rh.username = w.username AND rh.book_id = w.book_id)`;
-      _stmtWantViewCount ??= db.prepare(`
+      const countSql = `
         SELECT COUNT(*) AS count
         FROM want_to_read w
         JOIN active_books b ON b.id = w.book_id
         WHERE ${wantFilter}
-      `);
-      const total = _stmtWantViewCount.get(normalizedUsername).count;
+      `;
       const orderBy = sort === 'rating'
         ? applyOrder('b.lib_rate DESC, b.title_sort ASC, b.id DESC', order)
         : sort === 'title'
@@ -482,17 +493,21 @@ export function createInpxLibraryViewsStore({
             : sort === 'series'
               ? resolveBookAliasSort('series', 'b', order)
             : applyOrder('w.created_at DESC, b.id DESC', order);
-      const items = db.prepare(`
+      const pageSql = `
         SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
         FROM want_to_read w
         JOIN active_books b ON b.id = w.book_id
         WHERE ${wantFilter}
         ORDER BY ${orderBy}
         LIMIT ? OFFSET ?
-      `).all(normalizedUsername, pageSize, offset).map(mapBookListRow);
-      attachSeriesListsToBooks(items);
-      attachCachedAnnotationsToBooks(items);
-      return { total, items };
+      `;
+      return readLibraryPage(countSql, [normalizedUsername], pageSql,
+        [normalizedUsername, pageSize, offset], background, rows => {
+          const items = rows.map(mapBookListRow);
+          attachSeriesListsToBooks(items);
+          attachCachedAnnotationsToBooks(items);
+          return items;
+        });
     }
 
     /* «Мои оценки»: books the user rated, best first; each item carries `myRating` (1–5). */
@@ -501,13 +516,12 @@ export function createInpxLibraryViewsStore({
       if (!normalizedUsername) {
         return { total: 0, items: [] };
       }
-      _stmtRatedViewCount ??= db.prepare(`
+      const countSql = `
         SELECT COUNT(*) AS count
         FROM book_ratings r
         JOIN active_books b ON b.id = r.book_id
         WHERE r.username = ?
-      `);
-      const total = _stmtRatedViewCount.get(normalizedUsername).count;
+      `;
       const orderBy = sort === 'title'
         ? applyOrder('b.title_sort ASC, b.id ASC', order)
         : sort === 'author'
@@ -517,7 +531,7 @@ export function createInpxLibraryViewsStore({
           : sort === 'recent'
             ? applyOrder('r.created_at DESC, b.id DESC', order)
             : applyOrder('r.rating DESC, r.created_at DESC, b.id DESC', order);
-      const items = db.prepare(`
+      const pageSql = `
         SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
           r.rating AS myRating
         FROM book_ratings r
@@ -525,10 +539,14 @@ export function createInpxLibraryViewsStore({
         WHERE r.username = ?
         ORDER BY ${orderBy}
         LIMIT ? OFFSET ?
-      `).all(normalizedUsername, pageSize, offset).map((row) => ({ ...mapBookListRow(row), myRating: Number(row.myRating) || 0 }));
-      attachSeriesListsToBooks(items);
-      attachCachedAnnotationsToBooks(items);
-      return { total, items };
+      `;
+      return readLibraryPage(countSql, [normalizedUsername], pageSql,
+        [normalizedUsername, pageSize, offset], background, rows => {
+          const items = rows.map((row) => ({ ...mapBookListRow(row), myRating: Number(row.myRating) || 0 }));
+          attachSeriesListsToBooks(items);
+          attachCachedAnnotationsToBooks(items);
+          return items;
+        });
     }
 
     if (view === 'read') {
@@ -568,55 +586,53 @@ export function createInpxLibraryViewsStore({
             HAVING MIN(v.is_read) = 1
           )
         `;
-        _stmtReadSeriesCount ??= db.prepare(`
-          ${readSeriesCte}
-          SELECT COUNT(*) AS count
-          FROM completed_series
-        `);
-        const totalRow = _stmtReadSeriesCount.get(normalizedUsername, normalizedUsername);
-
-        _stmtReadSeriesItems ??= db.prepare(`
+        const countSql = `${readSeriesCte} SELECT COUNT(*) AS count FROM completed_series`;
+        const pageSql = `
           ${readSeriesCte}
           SELECT cs.name AS name, comp.book_count AS bookCount
           FROM candidate_series cs
           JOIN completed_series comp ON comp.series_id = cs.series_id
           ORDER BY cs.name COLLATE NOCASE
           LIMIT ? OFFSET ?
-        `);
-        const items = _stmtReadSeriesItems.all(normalizedUsername, normalizedUsername, pageSize, offset);
-
-        return { total: totalRow.count, items, itemType: 'series' };
+        `;
+        const params = [normalizedUsername, normalizedUsername];
+        return readLibraryPage(countSql, params, pageSql, [...params, pageSize, offset],
+          background, rows => rows, 'series');
       }
 
-      _stmtReadViewCount ??= db.prepare(`
+      const countSql = `
         SELECT COUNT(*) AS count
         FROM read_books rb
         JOIN active_books b ON b.id = rb.book_id
         WHERE rb.username = ?
-      `);
-      const total = _stmtReadViewCount.get(normalizedUsername).count;
+      `;
 
       const orderBy = ['title', 'author', 'series', 'rating'].includes(sort)
         ? resolveBookAliasSort(sort, 'b', order)
         : applyOrder('rb.created_at DESC', order);
-      const items = db.prepare(`
+      const pageSql = `
         SELECT rb.created_at AS readAt, b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang, b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted
         FROM read_books rb
         JOIN active_books b ON b.id = rb.book_id
         WHERE rb.username = ?
         ORDER BY ${orderBy}, b.id
         LIMIT ? OFFSET ?
-      `).all(normalizedUsername, pageSize, offset).map(row => ({ ...mapBookListRow(row), readAt: row.readAt }));
-      attachSeriesListsToBooks(items);
-      return { total, items };
+      `;
+      return readLibraryPage(countSql, [normalizedUsername], pageSql,
+        [normalizedUsername, pageSize, offset], background, rows => {
+          const items = rows.map(row => ({ ...mapBookListRow(row), readAt: row.readAt }));
+          attachSeriesListsToBooks(items);
+          return items;
+        });
     }
 
     // Новинки: окно по created_at + те же additive-фильтры, что у /api/catalog.
-    return getRecentArrivals({ groupEditions, page, pageSize, sort, order, genre, genreMode, lang, langs, format, year, minRate, hasSeries, hideReadUser });
+    return getRecentArrivals({ groupEditions, page, pageSize, sort, order, genre, genreMode, lang, langs, format, year, minRate, hasSeries, hideReadUser }, { background });
   }
 
   return {
     resetStatements,
+    warmRecentLanguages,
     clearRecentCutoffMemo: () => { _recentCutoffMemo = null; },
     invalidateRecentTotalsForUser: invalidateRecentTotalsForUserLocal,
     resolveRecentCatalogCutoff,

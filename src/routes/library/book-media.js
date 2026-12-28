@@ -1,3 +1,4 @@
+import { SizedCache } from '../../services/sized-cache.js';
 import { allowGuestMedia } from '../../middleware/rate-limiter-browse.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +32,7 @@ import { t } from '../../i18n.js';
 import { ApiErrorCode, apiFail } from '../../api-errors.js';
 import { requireReaderAccess, requireBrowseAuth, requireBrowseOrOpds } from '../../middleware/auth.js';
 import { invalidateUserPageCaches } from '../../services/cache.js';
-import { cacheRegistry } from '../../services/cache-registry.js';
+import { cacheRegistry, workerMemoryMB } from '../../services/cache-registry.js';
 import { apiBookPath, bookPagePath } from '../../utils/book-ref.js';
 import { DETAILS_CACHE_MAX } from '../../constants.js';
 import { getBookById, getBooksByIds, getBookDuplicateCandidates, getAuthorFlibustaSourceId, getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook, normalizeBookId, recordReadingHistory, resolveAuthorName, splitAuthorValues } from '../../inpx.js';
@@ -54,12 +55,12 @@ setCoverToneSource({
   loadCached: async (bookId) => (await getDiskCachedCoverThumb(coverThumbCacheKey(bookId)))?.data || null,
 });
 
-const detailsCache = new Map();
+const detailsCache = new SizedCache(Math.min(24, workerMemoryMB / 128) * 1024 ** 2);
 
 cacheRegistry.register('detailsCache', {
   tags: ['catalog', 'covers'],
   clear: () => detailsCache.clear(),
-  stats: () => ({ entries: detailsCache.size, maxEntries: DETAILS_CACHE_MAX })
+  stats: () => ({ entries: detailsCache.size, bytes: detailsCache.bytes, maxEntries: DETAILS_CACHE_MAX })
 });
 
 /** /api/books/:id/content for files that are not FB2 / EPUB. */
@@ -124,11 +125,7 @@ async function getDetails(book) {
     annotationResolved: Boolean(details.annotationResolved),
     cover: details.cover ? { contentType: details.cover.contentType, hasData: true } : null
   };
-  if (detailsCache.size >= DETAILS_CACHE_MAX) {
-    const oldest = detailsCache.keys().next().value;
-    detailsCache.delete(oldest);
-  }
-  detailsCache.set(book.id, lite);
+  detailsCache.set(book.id, lite, DETAILS_CACHE_MAX);
   return lite;
 }
 

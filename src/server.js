@@ -78,7 +78,7 @@ import {
   installClusterIpcListener
 } from './services/cluster-ipc.js';
 import { setBackgroundPressure, runBackgroundTask } from './services/background-tasks.js';
-import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests } from './services/perf-metrics.js';
+import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests, hadRecentClientTraffic } from './services/perf-metrics.js';
 import { getCachedPageData, clearPageDataCache, invalidateUserPageCaches } from './services/cache.js';
 import { cacheRegistry } from './services/cache-registry.js';
 import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset, bundledAssetUrl } from './services/ui-customization.js';
@@ -107,7 +107,7 @@ import {
   runSeriesQualifierMergeDetached
 } from './services/post-index-maintenance.js';
 import { startScanScheduler, restartScanScheduler } from './services/scheduler.js';
-import { startPortableBackupSchedule } from './services/portable-backup-store.js';
+import { isPortableBackupRunning, startPortableBackupSchedule } from './services/portable-backup-store.js';
 import { startFolderWatcher } from './services/folder-watcher.js';
 import { startTelegramBot, stopTelegramBot, restartTelegramBot, isTelegramBotRunning, shouldRunTelegramBotInThisProcess, registerTelegramBotRoutes, announceNewBooksInTelegram, testAnnounceNewBooksInTelegram, syncTelegramBotProfilePhoto } from './services/telegram-bot.js';
 import {
@@ -319,7 +319,9 @@ function getCachedStats() {
 
 let bootSchemaIndexesReady = Promise.resolve();
 
-setBackgroundPressure(() => hasActiveRequests() || isIndexActive() || isBackgroundMaintenanceBusy());
+// A gap between successive requests on one page is not an idle period.
+setBackgroundPressure(() => hasActiveRequests() || hadRecentClientTraffic(750) ||
+  isIndexActive() || isBackgroundMaintenanceBusy() || isPortableBackupRunning());
 
 function warmSharedPageCaches() {
   if (isIndexActive()) {

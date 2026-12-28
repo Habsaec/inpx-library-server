@@ -54,7 +54,7 @@ export function getOpdsNewFacets(selfUrl, username, { sort = 'recent', lang = ''
 /** Personal lists of the user (the same as the site): continue = «Читаю», read = «Прочитано», rated = «Мои оценки». */
 export function getOpdsUserList(view, username, { page = 1, pageSize = 100 } = {}) {
   const sort = view === 'rated' ? 'rating' : 'recent';
-  return getLibraryView(view, { username, page, pageSize, sort });
+  return getLibraryView(view, { username, page, pageSize, sort }, { background: true });
 }
 
 let _collectionsMemo = { at: 0, value: false };

@@ -1,6 +1,6 @@
 import { getWriteRetryStats } from './db-write-queue.js';
 import { setTimeout as delay } from 'node:timers/promises';
-import { withQueryContext } from './query-pool.js';
+import { hasForegroundQueries, withQueryContext } from './query-pool.js';
 import { coverRenderLimiter, downloadLimiter, sampleLimiter } from './heavy-task-limiter.js';
 
 const durations = new Map();
@@ -17,16 +17,20 @@ export function backgroundStats() {
   return { ...stats, lastRunMs: Object.fromEntries(durations), active, pending: jobs.size, cover: limits[0], download: limits[1], sample: limits[2] };
 }
 
+export function hasBackgroundPressure() {
+  return busy() || hasForegroundQueries() || getWriteRetryStats().waiting ||
+    [coverRenderLimiter, downloadLimiter, sampleLimiter].some(limiter => limiter.stats().active);
+}
+
 // Only for finite maintenance jobs. Never wait here for work submitted to this queue.
 export function runBackgroundTask(name, task, maxDelayMs = 15_000) {
   if (jobs.has(name)) {
     stats.merged++;
     return jobs.get(name);
   }
-  const deadline = Date.now() + maxDelayMs;
   const job = tail.then(async () => {
-    while (Date.now() < deadline && (busy() || getWriteRetryStats().waiting ||
-      [coverRenderLimiter, downloadLimiter, sampleLimiter].some(limiter => limiter.stats().active))) {
+    const deadline = Date.now() + maxDelayMs;
+    while (Date.now() < deadline && hasBackgroundPressure()) {
       stats.deferred++;
       await delay(Math.min(500, deadline - Date.now()), undefined, { ref: false });
     }

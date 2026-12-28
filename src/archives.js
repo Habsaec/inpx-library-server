@@ -1,3 +1,5 @@
+import { SizedCache } from './services/sized-cache.js';
+import { cacheRegistry, workerMemoryMB } from './services/cache-registry.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Transform } from 'node:stream';
@@ -216,10 +218,19 @@ export async function readZipEntryFromBuffer(
   });
 }
 
-const zipDirectoryCache = new Map();
+const listingBudget = Math.min(64, workerMemoryMB / 32) * 1024 ** 2;
+const zipDirectoryCache = new SizedCache(listingBudget);
 const zipDirectoryInflight = new Map();
-const sevenZipListCache = new Map();
+const sevenZipListCache = new SizedCache(listingBudget / 2);
 const sevenZipListInflight = new Map();
+
+cacheRegistry.register('archiveListings', {
+  clear: clearArchiveReadCaches,
+  stats: () => ({
+    entries: zipDirectoryCache.size + sevenZipListCache.size,
+    bytes: zipDirectoryCache.bytes + sevenZipListCache.bytes
+  })
+});
 
 export function clearArchiveReadCaches() {
   zipDirectoryCache.clear();
@@ -268,12 +279,16 @@ function buildZipEntryLookup(files = []) {
   return map;
 }
 
-function evictZipDirectoryCacheIfNeeded() {
-  while (zipDirectoryCache.size > ZIP_DIRECTORY_CACHE_MAX) {
-    const oldest = zipDirectoryCache.keys().next().value;
-    if (oldest === undefined) break;
-    zipDirectoryCache.delete(oldest);
+// Estimate retained objects plus UTF-16 paths and lookup keys. An oversized
+// listing still serves all current readers but cannot evict the entire hot set.
+function storeListing(cache, key, payload, files, maxEntries) {
+  const zip = cache === zipDirectoryCache;
+  let bytes = 512;
+  for (const file of files) {
+    bytes += (zip ? 1536 : 256) + 6 * (file.path?.length || 0);
+    if (bytes > cache.maxBytes) return;
   }
+  cache.set(key, payload, maxEntries, bytes);
 }
 
 function archiveFileFingerprint(archivePath, { freshStat = false } = {}) {
@@ -290,14 +305,14 @@ async function getZipDirectoryCached(archivePath, { freshStat = false } = {}) {
   const fingerprint = archiveFileFingerprint(archivePath, { freshStat });
   if (cached && cached.expiresAt > now && cached.fingerprint === fingerprint) {
     // lightweight LRU bump
-    zipDirectoryCache.delete(key);
-    zipDirectoryCache.set(key, cached);
+    zipDirectoryCache.touch(key);
     return cached;
   }
   if (cached) zipDirectoryCache.delete(key);
 
   const inflight = zipDirectoryInflight.get(key);
-  if (inflight) return inflight;
+  if (inflight?.fingerprint === fingerprint) return inflight.promise;
+  const job = { fingerprint };
 
   const openPromise = (async () => {
     const directory = await promiseWithTimeout(
@@ -311,15 +326,17 @@ async function getZipDirectoryCached(archivePath, { freshStat = false } = {}) {
       expiresAt: Date.now() + ZIP_DIRECTORY_CACHE_TTL_MS,
       fingerprint
     };
-    zipDirectoryCache.set(key, payload);
-    evictZipDirectoryCacheIfNeeded();
+    if (zipDirectoryInflight.get(key) === job) {
+      storeListing(zipDirectoryCache, key, payload, directory.files, ZIP_DIRECTORY_CACHE_MAX);
+    }
     return payload;
   })();
-  zipDirectoryInflight.set(key, openPromise);
+  job.promise = openPromise;
+  zipDirectoryInflight.set(key, job);
   try {
     return await openPromise;
   } finally {
-    zipDirectoryInflight.delete(key);
+    if (zipDirectoryInflight.get(key) === job) zipDirectoryInflight.delete(key);
   }
 }
 
@@ -329,14 +346,6 @@ function findEntryInSevenList(entries, normalizedFileName) {
     (e) =>
       e.path.toLowerCase() === n || e.path.toLowerCase().endsWith(`/${n}`)
   );
-}
-
-function evictSevenZipListCacheIfNeeded() {
-  while (sevenZipListCache.size > SEVEN_ZIP_LIST_CACHE_MAX) {
-    const oldest = sevenZipListCache.keys().next().value;
-    if (oldest === undefined) break;
-    sevenZipListCache.delete(oldest);
-  }
 }
 
 /**
@@ -349,33 +358,33 @@ async function getSevenZipEntriesCached(archivePath, { freshStat = false } = {})
   const cached = sevenZipListCache.get(key);
   const fingerprint = archiveFileFingerprint(archivePath, { freshStat });
   if (cached && cached.expiresAt > now && cached.fingerprint === fingerprint) {
-    sevenZipListCache.delete(key);
-    sevenZipListCache.set(key, cached);
+    sevenZipListCache.touch(key);
     return cached.entries;
   }
   if (cached) sevenZipListCache.delete(key);
 
   const inflight = sevenZipListInflight.get(key);
-  if (inflight) return inflight;
+  if (inflight?.fingerprint === fingerprint) return inflight.promise;
+  const job = { fingerprint };
 
   const openPromise = (async () => {
     const entries = await listSevenZipEntries(archivePath, config.sevenZipPath);
     if (!Array.isArray(entries)) {
       throw new Error(`7z list returned non-array for ${path.basename(archivePath)}`);
     }
-    sevenZipListCache.set(key, {
-      entries,
-      expiresAt: Date.now() + SEVEN_ZIP_LIST_CACHE_TTL_MS,
-      fingerprint
-    });
-    evictSevenZipListCacheIfNeeded();
+    if (sevenZipListInflight.get(key) === job) {
+      storeListing(sevenZipListCache, key, {
+        entries, expiresAt: Date.now() + SEVEN_ZIP_LIST_CACHE_TTL_MS, fingerprint
+      }, entries, SEVEN_ZIP_LIST_CACHE_MAX);
+    }
     return entries;
   })();
-  sevenZipListInflight.set(key, openPromise);
+  job.promise = openPromise;
+  sevenZipListInflight.set(key, job);
   try {
     return await openPromise;
   } finally {
-    sevenZipListInflight.delete(key);
+    if (sevenZipListInflight.get(key) === job) sevenZipListInflight.delete(key);
   }
 }
 

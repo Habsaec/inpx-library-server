@@ -2297,6 +2297,16 @@ export const {
 } = _opdsStore;
 
 registerBrowsePrewarmHook(() => getGenreGroupBookCountsAsync(getGenreGroups()), 'opds-genres');
+registerBrowsePrewarmHook(_libraryViewsStore.warmRecentLanguages, 'recent-languages');
+registerBrowsePrewarmHook(() => getRecentArrivals({ groupEditions: true, pageSize: 1 }, { background: true }), 'recent-works');
+registerBrowsePrewarmHook(() => getRecentGenres(), 'recent-genres');
+
+export async function getRecentGenres(filters = {}) {
+  const { getCachedPageDataAsync } = await import('./services/cache.js');
+  const { lang = '', langs = null, format = '', year = 0, minRate = 0, hasSeries = null } = filters;
+  const key = JSON.stringify([lang, langs?.length ? langs : null, format, year, minRate, hasSeries]);
+  return getCachedPageDataAsync('library:recent:genres:' + key, () => listRecentSectionGenres(filters));
+}
 
 import { createInpxPersonalStore } from './inpx-personal.js';
 

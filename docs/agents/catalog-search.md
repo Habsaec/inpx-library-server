@@ -106,3 +106,7 @@ Projected browse pages omit the sources join when filters and sort expressions d
 Deep async title pages without filters can skip directly within the title index when the visible book and work counts agree. Check raw and projected counts in the page statement, apply visibility and grouping, and fall back on a short page or generation change. Direct FTS queries with a fresh projection join by rowid then test active_book_ids. Keep the active_books fallback while rebuilding.
 
 When catalog_lang_counts is unavailable, presentRawLangs seeks successive nonempty spellings in idx_books_lang and checks existence in active_books for each. During an index rebuild without idx_books_lang, use a single DISTINCT query over active_books. Preserve revision and visibility invalidation for both paths.
+
+## Recent pages and counts
+
+Web, lite and API use `getCachedRecentPage` with resolved languages, grouping, filters, pagination, sorting and a separate read-state suffix. Apply per-user display choices after retrieving the page. Unfiltered genre counts are prewarmed. Other genre combinations share work by effective filters. Browse prewarm also computes the grouped total and ungrouped language counts after catalog changes. More than 512 language values falls back to filtered SQL. Never sum per-language counts for grouped works. Concurrent shared counts join the same promise. Personal worker reads bypass the inner totals memo so read-state changes cannot repopulate it.

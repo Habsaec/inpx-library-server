@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ZipArchive } from 'archiver';
-import { listArchiveFiles, readArchiveEntryBuffer } from '../src/archives.js';
+import unzipper from 'unzipper';
+import { invalidateArchiveReadCache, listArchiveFiles, readArchiveEntryBuffer } from '../src/archives.js';
 
 async function writeZip(filePath, entries) {
   await new Promise((resolve, reject) => {
@@ -37,4 +38,30 @@ test('a ZIP replaced at the same path within the directory-cache TTL is re-liste
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('invalidated ZIP open cannot replace the new listing and oversized directories are not retained', async t => {
+  const file = path.join(os.tmpdir(), 'listing-' + process.pid + '.zip');
+  fs.writeFileSync(file, '');
+  t.after(() => {
+    invalidateArchiveReadCache(file);
+    fs.unlinkSync(file);
+  });
+  const slow = Promise.withResolvers();
+  let calls = 0;
+  t.mock.method(unzipper.Open, 'file', async () => {
+    if (++calls === 1) return slow.promise;
+    if (calls === 2) return { files: [{ path: 'new.fb2' }] };
+    return { files: Array(50000).fill({ type: 'Directory', path: 'sub/' }) };
+  });
+  const old = listArchiveFiles(file);
+  invalidateArchiveReadCache(file);
+  assert.equal((await listArchiveFiles(file))[0].path, 'new.fb2');
+  slow.resolve({ files: [{ path: 'old.fb2' }] });
+  await old;
+  assert.equal((await listArchiveFiles(file))[0].path, 'new.fb2');
+  invalidateArchiveReadCache(file);
+  await listArchiveFiles(file);
+  await listArchiveFiles(file);
+  assert.equal(calls, 4);
 });

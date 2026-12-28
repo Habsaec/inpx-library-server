@@ -1,3 +1,4 @@
+import { readEditionPage } from './edition-page.js';
 /**
  * worker_threads: read-only SQL for heavy aggregates (COUNT / GROUP BY over hundreds of thousands of books).
  *
@@ -29,7 +30,8 @@ parentPort.on('message', (msg) => {
       if (statements.size > 200) statements.clear();
       statements.set(sql, stmt);
     }
-    const result = mode === 'get' ? stmt.get(...params) : stmt.all(...params);
+    const result = mode === 'editionPage' ? readEditionPage(stmt, params)
+      : mode === 'get' ? stmt.get(...params) : stmt.all(...params);
     parentPort.postMessage({ id, ok: true, result, elapsed: performance.now() - start });
   } catch (error) {
     parentPort.postMessage({ id, ok: false, message: error.message });

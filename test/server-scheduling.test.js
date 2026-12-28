@@ -10,7 +10,8 @@ import Database from 'better-sqlite3';
 import { createUsersStore } from '../src/db/users.js';
 import { runWriteWithRetry } from '../src/services/db-write-queue.js';
 import { adjustPageCacheBudget, getStaleOrSchedule, getStaleOrScheduleAsync, getCachedPageData, getCachedPageDataAsync, clearPageDataCache } from '../src/services/cache.js';
-import { runBackgroundTask } from '../src/services/background-tasks.js';
+import { SizedCache } from '../src/services/sized-cache.js';
+import { runBackgroundTask, setBackgroundPressure } from '../src/services/background-tasks.js';
 
 initDb();
 test.after(stopQueryWorker);
@@ -268,4 +269,28 @@ test('slow worker profiles exclude SQL and bound values', async () => {
   assert.ok(slowQueries.length > 0 && slowQueries.length <= 10);
   assert.ok(slowQueries[0].maxMs >= 100);
   assert.doesNotMatch(JSON.stringify(slowQueries), /private_|SELECT/);
+});
+
+test('page budgets account for replacements, touches, byte and entry limits', () => {
+  const cache = new SizedCache(220);
+  cache.set('a', 'a', 3);
+  cache.set('b', 'b', 3);
+  cache.touch('a');
+  assert.equal(cache.set('c', 'c', 3), 1);
+  assert.deepEqual([...cache.keys()], ['a', 'c']);
+  cache.set('c', new Uint8Array(300), 3);
+  assert.equal(cache.size, 1);
+  assert.equal(cache.set('d', 'd', 1), 1);
+  cache.delete('d');
+  assert.equal(cache.bytes, 0);
+});
+
+test('each queued task gets its own pressure check even after a slow predecessor', async t => {
+  let checks = 0;
+  setBackgroundPressure(() => { checks++; return false; });
+  t.after(() => setBackgroundPressure(() => false));
+  const first = runBackgroundTask('slow-first', () => new Promise(resolve => setTimeout(resolve, 50)), 0);
+  const second = runBackgroundTask('after-slow', () => checks, 20);
+  await first;
+  assert.ok(await second);
 });

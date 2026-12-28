@@ -88,6 +88,14 @@ const stats = { rejected: 0, cancelled: 0, timeouts: 0, merged: 0, fallbacks: 0,
   maxWaitMs: 0, maxSqlMs: 0, totalWaitMs: 0, totalSqlMs: 0 };
 const lanes = new Map();
 
+export function hasForegroundQueries() {
+  for (const lane of lanes.values()) {
+    if (lane.active?.priority < priorities.background ||
+        lane.queue.some(job => job.priority < priorities.background)) return true;
+  }
+  return false;
+}
+
 export function getQueryPoolStats() {
   return {
     ...resolveQueryPoolConfig(), ...stats,
