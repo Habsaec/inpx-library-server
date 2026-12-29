@@ -1,14 +1,14 @@
 import fs from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { constants, renameSync, lstatSync } from 'node:fs';
+import { constants, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { limit, transform } from './book-transform.js';
 import { db } from '../db.js';
 import { runBackground } from './background-process.js';
-import { beginSwap, finishSwap, forgetSwap, invalidateSwapCaches, recoverBookSwaps } from './book-swap.js';
+import { beginSwap, finishSwap, forgetSwap, hashFile, invalidateSwapCaches, recoverBookSwaps } from './book-swap.js';
 import { resolveBookArchivePath, looseFolderBookPath, readBookBufferForDelivery } from '../fb2.js';
-import { getSourceRoot, getBookById, updateBookMetadata } from '../inpx.js';
+import { getSourceRoot, getBookById } from '../inpx.js';
 import { getCoverOverride } from './cover.js';
 import { createTaskLimiter, serverBusyError } from './heavy-task-limiter.js';
 export const recoverBookFileSwaps = () => recoverBookSwaps(checkFile);
@@ -68,10 +68,11 @@ export function startBookWrite(book, fields, actor) {
     const { queued, maxQueue } = edits.stats();
     if (queued >= maxQueue) throw serverBusyError('Book write queue full');
     db.prepare('DELETE FROM book_file_writes WHERE touched < ?').run(Date.now() - day);
-    if (!updateBookMetadata(book.id, fields)) throw Error('Missing book');
+    if (!getBookById(book.id)) throw Error('Missing book');
     db.prepare("INSERT INTO book_file_writes(id, book_id, actor, stage, touched) VALUES (?, ?, ?, 'waiting', ?)")
       .run(id, book.id, actor, Date.now());
     // Freeze the cover too, even if a newer catalog edit arrives while queued.
+    // Metadata stays pending until file staging and swap succeed (no DB-before-disk divergence).
     return fields.coverOverride === undefined ? { ...fields, coverOverride: getCoverOverride(book.id) ?? null } : fields;
   }).immediate();
   function report(stage, done = false) {
@@ -85,7 +86,9 @@ export function startBookWrite(book, fields, actor) {
   }, 30000);
   const task = editBookFile(book, snapshot, true, report, id).catch(error => {
     const denied = ['EACCES', 'EPERM', 'EROFS'].includes(error.code);
-    report(denied ? 'denied' : error.code === 'ENOSPC' ? 'diskFull' : 'fileError', true);
+    try {
+      report(denied ? 'denied' : error.code === 'ENOSPC' ? 'diskFull' : 'fileError', true);
+    } catch { /* Lease already expired or write already finalized. */ }
     throw error;
   }).finally(() => clearInterval(heartbeat));
   return { id, task };
@@ -120,20 +123,30 @@ export function editBookFile(book, fields, write, report = () => {}, jobId) {
       }, stage => report(stage));
       report('saving');
       await checkFile(book, file);
-      token = beginSwap(book.id, file, await fs.lstat(tmp), size, fields, jobId);
-      // Serialize the final checks and rename with catalog writers. A failed rename rolls back SQL.
-      db.transaction(() => {
-        checkWriteSlot(book.id, jobId);
-        const current = getBookById(book.id);
-        const now = lstatSync(file);
-        if (!current || current.fileName !== book.fileName || current.ext !== book.ext || resolve(current) !== file || now.ino !== before.ino ||
-            now.dev !== before.dev || now.ctimeMs !== before.ctimeMs || now.size !== before.size ||
-            (!jobId && !updateBookMetadata(book.id, fields))) throw Error('Book changed');
-        if (jobId) report('written', true);
-        finishSwap(book.id, size, token);
-        renameSync(tmp, file);
-        replaced = true;
-      }).immediate();
+      const stagedStat = await fs.lstat(tmp);
+      const stagedHash = await hashFile(tmp);
+      token = beginSwap(book.id, file, stagedStat, size, fields, jobId, { tmpPath: tmp, stagedHash });
+      finishSwap({
+        token,
+        bookId: book.id,
+        file,
+        tmpPath: tmp,
+        size,
+        pendingFields: fields,
+        jobId,
+        validateBeforeRename: () => {
+          checkWriteSlot(book.id, jobId);
+          const current = getBookById(book.id);
+          const now = lstatSync(file);
+          if (!current || current.fileName !== book.fileName || current.ext !== book.ext || resolve(current) !== file ||
+              now.ino !== before.ino || now.dev !== before.dev || now.ctimeMs !== before.ctimeMs || now.size !== before.size) {
+            throw Error('Book changed');
+          }
+        },
+        onRenamed: () => {
+          replaced = true;
+        }
+      });
       invalidateSwapCaches(book, file);
     } catch (error) {
       if (token && !replaced) forgetSwap(token);

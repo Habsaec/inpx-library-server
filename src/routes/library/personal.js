@@ -32,9 +32,11 @@ import { annotationBbCodeToHtml } from '../../html-sanitize.js';
 import { readFlibustaBookReviewHtml } from '../../flibusta-sidecar.js';
 import { clearCardHtmlCache } from '../../templates/shared.js';
 import { getUserHomeLayout, setUserHomeLayout, orderShelves, homeShelfKey, reorderShelfGroup } from '../../home-layout.js';
-import { allowBookDetails, detailsCache, getDetails, getDetailsFull, bookFlibustaSidecarEffective, clearBookDetailsCache } from './book-media.js';
+import { allowBookDetails, getDetails, invalidateBookDetails } from './book-media.js';
+import { resolveBookArchivePath, looseFolderBookPath } from '../../fb2.js';
+import { broadcastBookEdited } from '../../services/cluster-ipc.js';
 
-export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, listShelfRefs, broadcastSettingsChanged = null }) {
+export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, listShelfRefs }) {
   const { renderBook, renderFavorites, renderShelves, renderShelfDetail, renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage } = templates;
 
   function writeStatus(actor, query) {
@@ -164,12 +166,14 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
         fields.workTitles ??= getBookWorkTitles(bookId);
         if (background) {
           const actor = req.user.username;
+          const file = book.archiveName ? resolveBookArchivePath(book) : looseFolderBookPath(book);
           job = startBookWrite(book, fields, actor);
-          job.task.then(() => {
-            detailsCache.delete(bookId);
+          job.task.then(async () => {
+            invalidateBookDetails(bookId);
+            await invalidateCoverThumbCachesMany(oldRevision ? [bookId, coverCacheId(bookId, oldRevision)] : [bookId]);
             clearPageDataCache();
             clearCardHtmlCache();
-            try { broadcastSettingsChanged?.(); } catch { /* peers refresh lazily */ }
+            try { broadcastBookEdited({ bookId, file }); } catch { /* peers refresh lazily */ }
             logSystemEvent('info', 'operations', 'book file updated', { actor, bookId });
           }).catch(error => {
             logSystemEvent('warn', 'operations', 'book file edit failed', { actor, bookId, mode, code: error.code || error.name });
@@ -184,14 +188,18 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
         }
       }
       const ok = writeFile || updateBookMetadata(bookId, fields);
-      if (ok && (writeFile || coverOverride !== undefined)) {
+      if (ok && !job && (writeFile || coverOverride !== undefined)) {
         await invalidateCoverThumbCachesMany(oldRevision ? [bookId, coverCacheId(bookId, oldRevision)] : [bookId]);
       }
-      if (!job) detailsCache.delete(bookId);
-      clearPageDataCache();
-      clearCardHtmlCache();
-      if (ok) {
-        try { broadcastSettingsChanged?.(); } catch { /* peers refresh lazily */ }
+      if (!job) {
+        invalidateBookDetails(bookId);
+        clearPageDataCache();
+        clearCardHtmlCache();
+        if (ok) {
+          const updatedBook = getBookById(bookId);
+          const file = updatedBook ? (updatedBook.archiveName ? resolveBookArchivePath(updatedBook) : looseFolderBookPath(updatedBook)) : '';
+          try { broadcastBookEdited({ bookId, file }); } catch { /* peers refresh lazily */ }
+        }
       }
       logSystemEvent('info', 'operations', 'book metadata edited', { actor: req.user.username, bookId });
       if (job) return finish(202, { redirect: bookPagePath(bookId), job: job.id });

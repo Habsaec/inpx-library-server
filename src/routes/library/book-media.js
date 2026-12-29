@@ -138,6 +138,16 @@ function clearBookDetailsCache() {
   detailsCache.clear();
 }
 
+function invalidateBookDetails(bookId) {
+  if (!bookId) return false;
+  let removed = detailsCache.delete(bookId);
+  const canonical = normalizeBookId(bookId);
+  if (canonical && canonical !== bookId) {
+    removed = detailsCache.delete(canonical) || removed;
+  }
+  return removed;
+}
+
 function bookFlibustaSidecarEffective(book) {
   return effectiveSourceFlibustaForBook(book) === 1;
 }
@@ -339,7 +349,7 @@ function safeRecordReadingHistory(username, bookId) {
 }
 
 
-export { detailsCache, getDetails, getDetailsFull, clearBookDetailsCache, bookFlibustaSidecarEffective, resolveBestCoverDetails, safeRecordReadingHistory, COVER_RESOLVE_MS };
+export { detailsCache, getDetails, getDetailsFull, clearBookDetailsCache, invalidateBookDetails, bookFlibustaSidecarEffective, resolveBestCoverDetails, safeRecordReadingHistory, COVER_RESOLVE_MS };
 
 export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLoose }) {
   // --- Book details API ---

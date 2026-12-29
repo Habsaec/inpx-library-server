@@ -21,6 +21,18 @@ export function broadcastWorkerMessage(type, payload = null, {
 }
 
 /**
+ * Broadcast a targeted `book-edited` invalidation message to cluster peers.
+ * Unlike `settings-changed`, this only clears caches affected by a single book edit
+ * without restarting the scan scheduler or evicting unrelated users' personal read caches.
+ */
+export function broadcastBookEdited({ bookId = '', file = '' } = {}, options) {
+  return broadcastWorkerMessage('book-edited', {
+    bookId: bookId ? String(bookId) : '',
+    file: file ? String(file) : ''
+  }, options);
+}
+
+/**
  * Coalesce multiple setSetting() writes within the same event-loop tick into one
  * `settings-changed` IPC broadcast to peer workers.
  */
@@ -69,7 +81,12 @@ export function createClusterIpcMessageHandler(deps) {
     clearWarmSearchBooksPages,
     restartScanScheduler,
     invalidateUiCustomizationCache,
-    clearPageDataCache
+    clearPageDataCache,
+    invalidateBookDetails,
+    invalidateArchiveReadCache,
+    clearKosyncXmlCache,
+    invalidateCoverThumbCaches,
+    clearCardHtmlCache
   } = deps;
 
   return function handleClusterIpcMessage(message) {
@@ -143,6 +160,41 @@ export function createClusterIpcMessageHandler(deps) {
       invalidateAllRecommendations();
       invalidateIndexedCatalog();
       restartScanScheduler();
+      return;
+    }
+    if (message.type === 'book-edited') {
+      const bookId = typeof message.bookId === 'string' ? message.bookId : '';
+      const file = typeof message.file === 'string' ? message.file : '';
+      if (bookId) {
+        if (typeof invalidateBookDetails === 'function') {
+          invalidateBookDetails(bookId);
+        } else {
+          import('../routes/library/book-media.js').then((m) => m.invalidateBookDetails?.(bookId)).catch(() => {});
+        }
+        if (typeof invalidateCoverThumbCaches === 'function') {
+          invalidateCoverThumbCaches(bookId);
+        } else {
+          import('./cover.js').then((m) => m.invalidateCoverThumbCaches?.(bookId)).catch(() => {});
+        }
+      }
+      if (file) {
+        if (typeof invalidateArchiveReadCache === 'function') {
+          invalidateArchiveReadCache(file);
+        } else {
+          import('../archives.js').then((m) => m.invalidateArchiveReadCache?.(file)).catch(() => {});
+        }
+      }
+      if (typeof clearKosyncXmlCache === 'function') {
+        clearKosyncXmlCache(file || undefined);
+      } else {
+        import('./kosync-position-bridge.js').then((m) => m.clearKosyncXmlCache?.(file || undefined)).catch(() => {});
+      }
+      clearPageDataCache?.();
+      if (typeof clearCardHtmlCache === 'function') {
+        clearCardHtmlCache();
+      } else {
+        import('../templates/shared.js').then((m) => m.clearCardHtmlCache?.()).catch(() => {});
+      }
       return;
     }
     if (message.type === 'appearance-changed') {

@@ -19,18 +19,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { getSetting, addScheduleLog } from '../db.js';
+import { db, getSetting, addScheduleLog } from '../db.js';
+import { tempDirPath } from '../utils/temp-dir.js';
 import { logSystemEvent } from './system-events.js';
 
 let schedulerTimer = null;
 let _triggerScanFn = null;
 let coverThumbGcTimer = null;
+let startupGcTimer = null;
+let swapRecoveryTimer = null;
+let swapRecoveryStartupTimer = null;
+let swapRecoveryInFlight = null;
 let _nextRunAt = null; // ISO string или null
 
 const COVER_THUMB_DISK_TTL_MS = config.coverThumbDiskTtlDays * 24 * 60 * 60_000;
 const COVER_THUMB_DISK_MAX_BYTES = config.coverThumbDiskCacheMb * 1024 * 1024;
 const COVER_THUMB_GC_INTERVAL_MS = 24 * 60 * 60_000; // раз в сутки
 const STALE_COVER_THUMB_DIR_GRACE_MS = 60 * 60_000;
+const ORPHAN_EDIT_TEMP_PREFIXES = ['inpx-member-', 'inpx-edit-'];
+const ORPHAN_EDIT_TEMP_MAX_AGE_MS = 60 * 60_000; // 1 hour
+const BOOK_SWAP_RECOVERY_INTERVAL_MS = 5 * 60_000;
+const BOOK_SWAP_RECOVERY_INITIAL_DELAY_MS = 30_000;
 
 export async function gcCoverThumbDiskCache() {
   const root = path.join(config.dataDir, 'cover-thumb-cache');
@@ -114,6 +123,82 @@ export async function gcCoverThumbDiskCache() {
   } catch (err) {
     logSystemEvent('warn', 'scheduler', 'cover-thumb disk GC failed', { error: err.message });
   }
+}
+
+/**
+ * Reclaim orphaned `inpx-member-*` and `inpx-edit-*` temp entries left in `tempDirPath()`
+ * after a crash or SIGKILL during archive editing. Only removes entries older than `maxAgeMs` (default 1 hour).
+ */
+export async function gcOrphanedEditTempEntries({
+  baseDir = tempDirPath(),
+  now = Date.now(),
+  maxAgeMs = ORPHAN_EDIT_TEMP_MAX_AGE_MS
+} = {}) {
+  let scanned = 0;
+  let removed = 0;
+  if (!baseDir) return { scanned, removed };
+  try {
+    const entries = await fs.promises.readdir(baseDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!ORPHAN_EDIT_TEMP_PREFIXES.some((prefix) => entry.name.startsWith(prefix))) continue;
+      scanned += 1;
+      const abs = path.join(baseDir, entry.name);
+      try {
+        const st = await fs.promises.lstat(abs);
+        if (now - st.mtimeMs < maxAgeMs) continue;
+        await fs.promises.rm(abs, { recursive: true, force: true });
+        removed += 1;
+      } catch {
+        /* ignore concurrent removal or permission error */
+      }
+    }
+    if (removed > 0) {
+      logSystemEvent('info', 'scheduler', 'orphaned edit temp GC', { scanned, removed, baseDir });
+    }
+  } catch (err) {
+    logSystemEvent('warn', 'scheduler', 'orphaned edit temp GC failed', { error: err.message });
+  }
+  return { scanned, removed };
+}
+
+function hasPendingBookSwaps() {
+  try {
+    return Boolean(db.prepare('SELECT 1 FROM book_swaps LIMIT 1').get());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Retry `recoverBookFileSwaps()` if pending `book_swaps` rows remain after boot
+ * (for example, when a NAS/SMB mount was not ready during initial startup).
+ */
+export async function runPendingBookSwapRecovery({
+  recoverFn = null,
+  hasPendingFn = hasPendingBookSwaps
+} = {}) {
+  if (!hasPendingFn()) {
+    return { pending: false, recovered: 0, remaining: false };
+  }
+  if (swapRecoveryInFlight) return swapRecoveryInFlight;
+  const run = (async () => {
+    try {
+      const recover = recoverFn || (await import('./book-file-edit.js')).recoverBookFileSwaps;
+      const recovered = Number(await recover()) || 0;
+      const remaining = Boolean(hasPendingFn());
+      if (recovered > 0) {
+        logSystemEvent('info', 'scheduler', 'recovered pending book swaps', { recovered, remaining });
+      }
+      return { pending: true, recovered, remaining };
+    } catch (err) {
+      logSystemEvent('warn', 'scheduler', 'pending book swap recovery failed', { error: err.message });
+      return { pending: true, recovered: 0, remaining: Boolean(hasPendingFn()) };
+    }
+  })().finally(() => {
+    if (swapRecoveryInFlight === run) swapRecoveryInFlight = null;
+  });
+  swapRecoveryInFlight = run;
+  return run;
 }
 
 /* ── Чтение конфига из БД с учётом legacy ───────────────────────── */
@@ -311,11 +396,34 @@ function scheduleNextRun() {
 export function startScanScheduler(triggerScan) {
   _triggerScanFn = triggerScan;
 
-  /* Cover-thumb GC — независимо от расписания сканирования. */
+  /* Cover-thumb GC + orphaned edit temp GC — независимо от расписания сканирования. */
   if (!coverThumbGcTimer) {
-    coverThumbGcTimer = setInterval(() => { void gcCoverThumbDiskCache(); }, COVER_THUMB_GC_INTERVAL_MS);
+    const runDailyHousekeeping = () => {
+      void gcCoverThumbDiskCache();
+      void gcOrphanedEditTempEntries();
+    };
+    coverThumbGcTimer = setInterval(runDailyHousekeeping, COVER_THUMB_GC_INTERVAL_MS);
     if (typeof coverThumbGcTimer.unref === 'function') coverThumbGcTimer.unref();
-    setTimeout(() => { void gcCoverThumbDiskCache(); }, 5 * 60_000).unref?.();
+    startupGcTimer = setTimeout(() => {
+      startupGcTimer = null;
+      runDailyHousekeeping();
+    }, 5 * 60_000);
+    if (typeof startupGcTimer.unref === 'function') startupGcTimer.unref();
+    // Run orphaned edit temp GC shortly after startup as well.
+    void gcOrphanedEditTempEntries();
+  }
+
+  /* Periodic retry of pending book_swaps recovery (e.g. delayed NAS mount after boot). */
+  if (!swapRecoveryTimer) {
+    swapRecoveryStartupTimer = setTimeout(() => {
+      swapRecoveryStartupTimer = null;
+      void runPendingBookSwapRecovery();
+    }, BOOK_SWAP_RECOVERY_INITIAL_DELAY_MS);
+    if (typeof swapRecoveryStartupTimer.unref === 'function') swapRecoveryStartupTimer.unref();
+    swapRecoveryTimer = setInterval(() => {
+      void runPendingBookSwapRecovery();
+    }, BOOK_SWAP_RECOVERY_INTERVAL_MS);
+    if (typeof swapRecoveryTimer.unref === 'function') swapRecoveryTimer.unref();
   }
 
   const cfg = getScheduleConfig();
@@ -336,6 +444,18 @@ export function stopScanScheduler() {
   if (coverThumbGcTimer) {
     clearInterval(coverThumbGcTimer);
     coverThumbGcTimer = null;
+  }
+  if (startupGcTimer) {
+    clearTimeout(startupGcTimer);
+    startupGcTimer = null;
+  }
+  if (swapRecoveryTimer) {
+    clearInterval(swapRecoveryTimer);
+    swapRecoveryTimer = null;
+  }
+  if (swapRecoveryStartupTimer) {
+    clearTimeout(swapRecoveryStartupTimer);
+    swapRecoveryStartupTimer = null;
   }
 }
 
