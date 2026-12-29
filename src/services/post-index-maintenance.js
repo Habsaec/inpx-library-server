@@ -10,7 +10,7 @@ import {
 import { clearPageDataCache } from './cache.js';
 import { runDbMaintenance, shouldRunDbMaintenanceInThisProcess } from './db-maintenance.js';
 import { appendIndexDiaryLine } from './file-log.js';
-import { hadRecentClientTraffic, hasActiveRequests } from './perf-metrics.js';
+import { hadRecentClientTraffic, hasActiveRequests, registerWalCheckpointStatsProvider } from './perf-metrics.js';
 import { logSystemEvent } from './system-events.js';
 
 let postIndexMaintenanceTimer = null;
@@ -19,6 +19,45 @@ let postIndexMaintenanceRunning = false;
    this process blocked the event loop for seconds per chunk, so it runs as a one-shot child process
    and the web UI stays responsive while it works. */
 let seriesQualifierMergeChild = null;
+
+const walCheckpointStats = {
+  runs: 0,
+  deferred: 0,
+  busyRuns: 0,
+  truncates: 0,
+  lastMs: 0,
+  maxMs: 0,
+  lastAt: 0,
+  lastReclaimedBytes: 0,
+  totalReclaimedBytes: 0
+};
+
+export function getWalCheckpointStats() {
+  return { ...walCheckpointStats };
+}
+
+registerWalCheckpointStatsProvider(getWalCheckpointStats);
+
+export function recordWalCheckpointResult(result) {
+  if (!result || typeof result !== 'object') return;
+  const ms = Math.max(0, Math.round(Number(result.ms) || 0));
+  walCheckpointStats.runs += 1;
+  walCheckpointStats.lastMs = ms;
+  walCheckpointStats.maxMs = Math.max(walCheckpointStats.maxMs, ms);
+  walCheckpointStats.lastAt = Date.now();
+  const passiveBusy = Number(result.passive?.busy) > 0;
+  const trunc = result.truncate;
+  const truncBusy = Boolean(trunc && !trunc.skipped && (Number(trunc.busy) > 0 || trunc.ok === false));
+  if (passiveBusy || truncBusy) {
+    walCheckpointStats.busyRuns += 1;
+  }
+  if (trunc && !trunc.skipped && trunc.ok) {
+    walCheckpointStats.truncates += 1;
+    const reclaimed = Math.max(0, (Number(trunc.size) || 0) - (Number(trunc.newSize) || 0));
+    walCheckpointStats.lastReclaimedBytes = reclaimed;
+    walCheckpointStats.totalReclaimedBytes += reclaimed;
+  }
+}
 
 /** Check if post-index maintenance (ANALYZE etc.) is currently running. */
 export function isPostIndexMaintenanceRunning() {
@@ -68,7 +107,8 @@ export function schedulePostIndexMaintenance({ warmSharedPageCaches } = {}) {
     const a0 = Date.now();
     (async () => {
       try {
-        await runBackgroundTask('checkpoint', () => runDbMaintenance('checkpoint'), 2000);
+        const result = await runBackgroundTask('checkpoint', () => runDbMaintenance('checkpoint'), 2000);
+        recordWalCheckpointResult(result);
       } catch (err) {
         console.error('[index] post-index wal_checkpoint:', err.message);
         logSystemEvent('warn', 'index', 'post-index WAL checkpoint failed', { error: err.message });
@@ -171,15 +211,17 @@ export function schedulePeriodicWalCheckpoint(delayMs = 2 * 60 * 1000) {
     (async () => {
       if (!shouldRunDbMaintenanceInThisProcess() || isIndexActive()) return;
       if (hasActiveRequests()) {
+        walCheckpointStats.deferred += 1;
         nextDelay = 30_000; // повторим, когда запросы закончатся
         return;
       }
       try {
         const result = await runBackgroundTask('checkpoint', () => runDbMaintenance('checkpoint'), 2000);
-        if ((result.ms || 0) >= 500) {
+        recordWalCheckpointResult(result);
+        if ((result?.ms || 0) >= 500) {
           console.log(`[db] WAL checkpoint ${result.ms}ms (worker)`);
         }
-        const trunc = result.truncate;
+        const trunc = result?.truncate;
         if (trunc && !trunc.skipped && trunc.ok) {
           console.log(`[db] WAL TRUNCATE ${trunc.size} → ${trunc.newSize} bytes`);
         }

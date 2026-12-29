@@ -10,7 +10,7 @@ import {
   createDynamicBrotliMiddleware
 } from './services/static-precompress.js';
 import { reloadRuntimeSettingsFromDb } from './services/runtime-settings.js';
-import { isServerBusyError } from './services/heavy-task-limiter.js';
+import { isServerBusyError, refreshMediaLimits } from './services/heavy-task-limiter.js';
 import { isBookFileMissingError } from './fb2.js';
 import { STATIC_ASSET_VERSION } from './templates/shared.js';
 import { getClientI18nScript } from './i18n.js';
@@ -78,8 +78,8 @@ import {
   installClusterIpcListener
 } from './services/cluster-ipc.js';
 import { setBackgroundPressure, runBackgroundTask } from './services/background-tasks.js';
-import { createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests, hadRecentClientTraffic } from './services/perf-metrics.js';
-import { getCachedPageData, clearPageDataCache, invalidateUserPageCaches } from './services/cache.js';
+import { startLoopMonitor, createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests, hadRecentClientTraffic } from './services/perf-metrics.js';
+import { adjustPageCacheBudget, getCachedPageDataAsync, getCachedPageData, clearPageDataCache, invalidateUserPageCaches } from './services/cache.js';
 import { cacheRegistry } from './services/cache-registry.js';
 import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset, bundledAssetUrl } from './services/ui-customization.js';
 import { versionManifestIcons } from './services/pwa-manifest.js';
@@ -87,7 +87,8 @@ import { logSystemEvent } from './services/system-events.js';
 import { releasePreviousIndexOwner } from './inpx-index-control.js';
 import { drainDbWriteQueue } from './services/db-write-queue.js';
 
-import { stopBackgroundProcesses } from './services/background-process.js';
+import { startResourceSampling } from './services/resource-pressure.js';
+import { backgroundChildren, stopBackgroundProcesses } from './services/background-process.js';
 import { mirrorIndexingLogsToDataFile } from './services/file-log.js';
 import { installRuntimeLogCapture } from './services/runtime-logs.js';
 import {
@@ -356,11 +357,10 @@ function warmSharedPageCaches() {
     () => {
       /* On a first boot after a schema-index addition the worker may still be building the full
          created_at ordering index. Warming before it exists would fall back to sorting the whole
-         catalog on the main thread (especially with show_deleted_books=1). */
-      const warmSections = () => warm(
-        () => getCachedPageData('home:sections:langs:', () => getLibrarySections(), HOME_SECTIONS_CACHE_TTL_MS),
-        'sections'
-      );
+         catalog (especially with show_deleted_books=1). */
+      const warmSections = () => runBackgroundTask('home-sections', () =>
+        getCachedPageDataAsync('home:sections:langs:', () => getLibrarySections({ background: true }), HOME_SECTIONS_CACHE_TTL_MS)
+      ).catch(error => console.warn('[home] Failed to warm sections:', error.message));
       bootSchemaIndexesReady.then(warmSections, warmSections);
     },
     2_500
@@ -1011,6 +1011,10 @@ app.use((error, req, res, next) => {
 async function bootstrap() {
   initDb();
   releasePreviousIndexOwner();
+  if (db.prepare('SELECT 1 FROM book_swaps LIMIT 1').get()) {
+    const { recoverBookFileSwaps } = await import('./services/book-file-edit.js');
+    await recoverBookFileSwaps();
+  }
   migrateAppearanceSettings();
   try {
     const mem = applyDbMemorySettings();
@@ -1058,6 +1062,11 @@ async function bootstrap() {
 
   // HTTP handlers share the event loop. Leave long lock waits to background connections.
   db.pragma('busy_timeout = 50');
+  startLoopMonitor();
+  startResourceSampling(config.dbPath, backgroundChildren, ({ pressured }) => {
+    if (pressured) adjustPageCacheBudget(undefined, 0);
+    refreshMediaLimits();
+  });
   const httpServer = app.listen(config.port, () => {
     checkStartupPaths().catch(error => console.warn('[startup] source paths:', error.message));
     console.log(`INPX Library Server listening on http://localhost:${config.port}`);

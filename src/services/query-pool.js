@@ -9,8 +9,11 @@ import { config } from '../config.js';
 
 const WORKER_FILE = new URL('./query-worker.js', import.meta.url);
 const DEFAULT_TIMEOUT_MS = 120_000;
-const TWO_LANE_MIN_RAM_BYTES = 4 * 1024 ** 3; // 4 GiB
+const TWO_LANE_MIN_RAM_BYTES = 1536 * 1024 ** 2; // 1.5 GiB
+const MMAP_MIN_RAM_BYTES = 4 * 1024 ** 3; // 4 GiB
+const LOW_MEMORY_MAX_MB = 1024;
 const MAX_WORKER_MMAP_MB = 512;
+const SAMPLE_RING_SIZE = 64;
 
 export const QUERY_LANES = Object.freeze({
   INTERACTIVE: 'interactive',
@@ -33,12 +36,37 @@ export function setQueryWorkerMmapMb(mmapMb) {
 }
 
 /**
- * Resolve worker count, page cache, and mmap budget for the given host RAM.
- * Strictly gates both the 2nd worker lane and default `mmapMb` on `totalMemBytes >= 4 GiB`.
+ * Resolve worker count, per-lane page cache, and mmap budget for the given host RAM.
+ * Enables 2-lane query pool down to 1.5 GiB RAM while keeping `mmapMb` gated on `>= 4 GiB`.
  */
 export function resolveQueryPoolConfig(totalMemBytes = memoryBytes / resolveClusterWorkerCount()) {
-  const has4GiB = Number(totalMemBytes) >= TWO_LANE_MIN_RAM_BYTES;
-  const cacheMb = Math.max(8, Number(process.env.QUERY_WORKER_CACHE_MB) || Math.min(64, Math.floor(totalMemBytes / 2 ** 25)));
+  const totalMem = Math.max(0, Number(totalMemBytes) || 0);
+  const totalMemMb = Math.floor(totalMem / (1024 * 1024));
+  const has4GiB = totalMem >= MMAP_MIN_RAM_BYTES;
+  const hasTwoLanes = totalMem >= TWO_LANE_MIN_RAM_BYTES;
+  const lowMemory = totalMemMb <= LOW_MEMORY_MAX_MB;
+  const lanes = hasTwoLanes ? 2 : 1;
+
+  const envCache = Number(process.env.QUERY_WORKER_CACHE_MB);
+  const hasEnvCache = Number.isFinite(envCache) && envCache > 0;
+  let cacheMb;
+  let laneCacheMb;
+  if (hasEnvCache) {
+    cacheMb = Math.max(8, Math.floor(envCache));
+    laneCacheMb = { interactive: cacheMb, heavy: cacheMb };
+  } else if (has4GiB) {
+    cacheMb = Math.max(8, Math.min(64, Math.floor(totalMem / 2 ** 25)));
+    laneCacheMb = { interactive: cacheMb, heavy: cacheMb };
+  } else if (hasTwoLanes) {
+    const interactiveCacheMb = 12;
+    const heavyCacheMb = totalMem >= 3 * 1024 ** 3 ? 32 : 24;
+    laneCacheMb = { interactive: interactiveCacheMb, heavy: heavyCacheMb };
+    cacheMb = heavyCacheMb;
+  } else {
+    cacheMb = Math.max(8, Math.min(24, Math.floor(totalMem / 2 ** 25)));
+    laneCacheMb = { interactive: cacheMb, heavy: cacheMb };
+  }
+
   const envMmap = process.env.QUERY_WORKER_MMAP_MB;
   let mmapMb = 0;
   if (envMmap !== undefined && String(envMmap).trim() !== '') {
@@ -48,8 +76,7 @@ export function resolveQueryPoolConfig(totalMemBytes = memoryBytes / resolveClus
     const configuredMmap = Math.floor(Number(_configuredMmapMb ?? config.sqliteMmapSizeMb) || 0);
     mmapMb = configuredMmap > 0 ? Math.min(MAX_WORKER_MMAP_MB, configuredMmap) : 0;
   }
-  const lanes = has4GiB ? 2 : 1;
-  return { has4GiB, lanes, cacheMb, mmapMb };
+  return { has4GiB, hasTwoLanes, lanes, cacheMb, laneCacheMb, mmapMb, totalMemMb, lowMemory };
 }
 
 /** Classify a query into `interactive` or `heavy` (explicit `lane` wins). */
@@ -96,13 +123,78 @@ export function hasForegroundQueries() {
   return false;
 }
 
+function createSampleRing(size = SAMPLE_RING_SIZE) {
+  const buf = new Float64Array(size);
+  let count = 0;
+  let idx = 0;
+  return {
+    push(value) {
+      const v = Number(value);
+      if (!Number.isFinite(v) || v < 0) return;
+      buf[idx] = v;
+      idx = (idx + 1) % size;
+      if (count < size) count++;
+    },
+    p95() {
+      if (count === 0) return 0;
+      const sorted = Array.from(buf.subarray(0, count)).sort((a, b) => a - b);
+      const rank = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * 0.95) - 1));
+      return Math.round(sorted[rank] * 100) / 100;
+    }
+  };
+}
+
+function createLaneMetrics() {
+  return {
+    completed: 0,
+    rejected: 0,
+    timeouts: 0,
+    maxWaitMs: 0,
+    maxSqlMs: 0,
+    waitRing: createSampleRing(SAMPLE_RING_SIZE),
+    sqlRing: createSampleRing(SAMPLE_RING_SIZE)
+  };
+}
+
+const laneMetrics = {
+  interactive: createLaneMetrics(),
+  heavy: createLaneMetrics()
+};
+
+function laneMetricsSnapshot(name) {
+  const lm = laneMetrics[name];
+  let active = 0;
+  let queued = 0;
+  for (const lane of lanes.values()) {
+    if (lane.active?.requested === name) active++;
+    for (const job of lane.queue) {
+      if (job.requested === name) queued++;
+    }
+  }
+  return {
+    active,
+    queued,
+    completed: lm.completed,
+    rejected: lm.rejected,
+    timeouts: lm.timeouts,
+    maxWaitMs: lm.maxWaitMs,
+    maxSqlMs: Math.round(lm.maxSqlMs * 100) / 100,
+    waitP95Ms: lm.waitRing.p95(),
+    sqlP95Ms: lm.sqlRing.p95()
+  };
+}
+
 export function getQueryPoolStats() {
   return {
     ...resolveQueryPoolConfig(), ...stats,
     slowQueries: [...slowQueries.values()].map(item => ({ ...item })).sort((a, b) => b.maxMs - a.maxMs),
     activeLanes: [...workers.keys()],
     pendingCount: [...lanes.values()].reduce((n, lane) => n + lane.queue.length + Number(!!lane.active), 0),
-    dispatchedByLane: { ...dispatchedByLane }
+    dispatchedByLane: { ...dispatchedByLane },
+    byLane: {
+      interactive: laneMetricsSnapshot('interactive'),
+      heavy: laneMetricsSnapshot('heavy')
+    }
   };
 }
 
@@ -120,6 +212,12 @@ function finish(lane, job, error, result, elapsed = 0) {
     stats.completed++;
     stats.totalSqlMs += elapsed;
     stats.maxSqlMs = Math.max(stats.maxSqlMs, elapsed);
+    const lm = laneMetrics[job.requested];
+    if (lm) {
+      lm.completed++;
+      lm.maxSqlMs = Math.max(lm.maxSqlMs, elapsed);
+      lm.sqlRing.push(elapsed);
+    }
     job.resolve(result);
   }
   dispatch(lane);
@@ -128,9 +226,17 @@ function finish(lane, job, error, result, elapsed = 0) {
 function ensureWorker(lane) {
   const { key } = lane;
   if (workers.has(key)) return workers.get(key);
-  const { cacheMb, mmapMb } = resolveQueryPoolConfig();
+  const cfg = resolveQueryPoolConfig();
+  const cacheMb = cfg.laneCacheMb?.[key] ?? cfg.cacheMb;
   const thread = new Worker(WORKER_FILE, {
-    workerData: { dbPath: config.dbPath, cacheMb, mmapMb, lane: key }
+    workerData: {
+      dbPath: config.dbPath,
+      cacheMb,
+      mmapMb: cfg.mmapMb,
+      lane: key,
+      totalMemMb: cfg.totalMemMb,
+      lowMemory: cfg.lowMemory
+    }
   });
   workers.set(key, thread);
   function failed() {
@@ -160,8 +266,13 @@ function dispatch(lane) {
   lane.active = job;
   job.waitMs = now - job.start;
   job.signal?.removeEventListener('abort', job.cancel);
-  stats.maxWaitMs = Math.max(stats.maxWaitMs, now - job.start);
-  stats.totalWaitMs += now - job.start;
+  stats.maxWaitMs = Math.max(stats.maxWaitMs, job.waitMs);
+  stats.totalWaitMs += job.waitMs;
+  const lm = laneMetrics[job.requested];
+  if (lm) {
+    lm.maxWaitMs = Math.max(lm.maxWaitMs, job.waitMs);
+    lm.waitRing.push(job.waitMs);
+  }
   try {
     const { id, sql, params, mode } = job;
     ensureWorker(lane).postMessage({ id, sql, params, mode });
@@ -210,6 +321,7 @@ function enqueueQuery(sql, params, {
   const reserve = rank >= priorities.background ? 32 : rank >= priorities.heavy ? 16 : 0;
   if (state.queue.length >= MAX_PENDING - reserve) {
     stats.rejected++;
+    if (laneMetrics[requested]) laneMetrics[requested].rejected++;
     return Promise.reject(serverBusyError('query queue is full'));
   }
   const job = { subscribers: 1, id: ++seq, sql, params, requested, mode, signal, timeoutMs, priority: rank, start: Date.now() };
@@ -224,6 +336,7 @@ function enqueueQuery(sql, params, {
   signal?.addEventListener('abort', job.cancel, { once: true });
   job.timer = setTimeout(() => {
     stats.timeouts++;
+    if (laneMetrics[requested]) laneMetrics[requested].timeouts++;
     if (state.active === job) {
       const thread = workers.get(key);
       workers.delete(key);

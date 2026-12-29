@@ -1,3 +1,4 @@
+import { underMemoryPressure } from './resource-pressure.js';
 import { getWriteRetryStats } from './db-write-queue.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { hasForegroundQueries, withQueryContext } from './query-pool.js';
@@ -18,7 +19,7 @@ export function backgroundStats() {
 }
 
 export function hasBackgroundPressure() {
-  return busy() || hasForegroundQueries() || getWriteRetryStats().waiting ||
+  return underMemoryPressure() || busy() || hasForegroundQueries() || getWriteRetryStats().waiting ||
     [coverRenderLimiter, downloadLimiter, sampleLimiter].some(limiter => limiter.stats().active);
 }
 

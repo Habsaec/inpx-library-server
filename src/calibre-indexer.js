@@ -66,6 +66,7 @@ const yieldEventLoop = () => new Promise((resolve) => setImmediate(resolve));
 const BOOKS_FTS_DIRTY_META_KEY = 'books_fts_dirty';
 /** Ключевой проход по снимку: по 1000 id; чтение и запись — порциями по 350 (короткие транзакции). */
 const SCAN_CHUNK = 1000;
+import { indexUnderPressure } from './services/index-pressure.js';
 const IMPORT_CHUNK = 350;
 
 const placeholders = (n) => Array.from({ length: n }, () => '?').join(',');
@@ -456,10 +457,12 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       const newBookIds = [];
       const changedBookIds = [];
 
-      for (let i = 0; i < changedIds.length; i += IMPORT_CHUNK) {
+      let batchSize;
+      for (let i = 0; i < changedIds.length; i += batchSize) {
+        batchSize = indexUnderPressure() ? 64 : IMPORT_CHUNK;
         throwIfCancelled();
         await waitIfPaused();
-        const books = readCalibreBooks(snap, tables, changedIds.slice(i, i + IMPORT_CHUNK));
+        const books = readCalibreBooks(snap, tables, changedIds.slice(i, i + batchSize));
         runWithForeignKeysOff(() => db.transaction(() => {
           for (const book of books) {
             const bookId = makeCalibreBookId(source.id, book.uuid);
@@ -497,10 +500,10 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
           }
         }).immediate());
         onProgress?.({
-          processed: Math.min(i + IMPORT_CHUNK, changedIds.length),
+          processed: Math.min(i + batchSize, changedIds.length),
           total: changedIds.length,
           imported,
-          currentArchive: `${sourceLabel}: ${Math.min(i + IMPORT_CHUNK, changedIds.length)}/${changedIds.length}`
+          currentArchive: `${sourceLabel}: ${Math.min(i + batchSize, changedIds.length)}/${changedIds.length}`
         });
         await yieldEventLoop();
       }

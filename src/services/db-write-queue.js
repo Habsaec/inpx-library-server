@@ -11,9 +11,46 @@
  */
 
 const SQLITE_BUSY_RE = /^SQLITE_BUSY(?:_|$)/;
+const BACKOFF_SAMPLE_LIMIT = 64;
+const MAX_RETRY_TAGS = 64;
 
-const retryStats = { waiting: 0, retries: 0, exhausted: 0 };
-export function getWriteRetryStats() { return { ...retryStats }; }
+const retryStats = { waiting: 0, retries: 0, exhausted: 0, totalBackoffMs: 0, maxBackoffMs: 0 };
+const backoffSamples = [];
+const retryByTag = new Map();
+
+function quantile(values, q) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const pos = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * q)));
+  return Number(sorted[pos].toFixed(2));
+}
+
+function getOrCreateRetryTag(tag) {
+  const key = typeof tag === 'string' ? tag.trim().slice(0, 64) : '';
+  if (!key) return null;
+  let entry = retryByTag.get(key);
+  if (entry) return entry;
+  if (retryByTag.size >= MAX_RETRY_TAGS) {
+    const oldest = retryByTag.keys().next().value;
+    if (oldest !== undefined) retryByTag.delete(oldest);
+  }
+  entry = { retries: 0, exhausted: 0, maxBackoffMs: 0 };
+  retryByTag.set(key, entry);
+  return entry;
+}
+
+export function getWriteRetryStats() {
+  const byTag = {};
+  for (const [key, entry] of retryByTag.entries()) {
+    byTag[key] = { ...entry };
+  }
+  return {
+    ...retryStats,
+    p95BackoffMs: quantile(backoffSamples, 0.95),
+    p99BackoffMs: quantile(backoffSamples, 0.99),
+    byTag,
+  };
+}
 
 const registeredQueues = new Set();
 
@@ -39,11 +76,13 @@ export async function runWriteWithRetry(
     baseDelayMs = 15,
     maxDelayMs = 200,
     jitter = true,
+    tag = '',
   } = {},
 ) {
   const limit = Math.max(1, Math.floor(Number(maxAttempts) || 1));
   const base = Math.max(0, Number(baseDelayMs) || 0);
   const cap = Math.max(base, Number(maxDelayMs) || base);
+  const tagStats = getOrCreateRetryTag(tag);
 
   for (let attempt = 1; attempt <= limit; attempt++) {
     try {
@@ -52,6 +91,7 @@ export async function runWriteWithRetry(
       if (!isSqliteBusyError(error)) throw error;
       if (attempt >= limit) {
         retryStats.exhausted++;
+        if (tagStats) tagStats.exhausted++;
         throw error;
       }
       const exp = Math.min(cap, base * (2 ** (attempt - 1)));
@@ -59,8 +99,18 @@ export async function runWriteWithRetry(
         ? Math.min(cap, Math.max(1, Math.round(exp * (0.75 + Math.random() * 0.5))))
         : exp;
       retryStats.retries++;
+      if (tagStats) tagStats.retries++;
       retryStats.waiting++;
-      try { await sleep(delay); } finally { retryStats.waiting--; }
+      const started = performance.now();
+      try { await sleep(delay); } finally {
+        const elapsed = Math.round(performance.now() - started);
+        retryStats.totalBackoffMs += elapsed;
+        retryStats.maxBackoffMs = Math.max(elapsed, retryStats.maxBackoffMs);
+        backoffSamples.push(elapsed);
+        if (backoffSamples.length > BACKOFF_SAMPLE_LIMIT) backoffSamples.shift();
+        if (tagStats) tagStats.maxBackoffMs = Math.max(elapsed, tagStats.maxBackoffMs);
+        retryStats.waiting--;
+      }
     }
   }
 }
@@ -135,7 +185,7 @@ export function createBatchedWriteQueue(
       while (buffer.length > 0) {
         const batch = buffer.splice(0, effectiveBatchSize);
         try {
-          await runWriteWithRetry(() => flushBatch(batch), retry);
+          await runWriteWithRetry(() => flushBatch(batch), { ...retry, tag: retry?.tag || name });
           flushedCount += batch.length;
         } catch (error) {
           failedBatches += 1;

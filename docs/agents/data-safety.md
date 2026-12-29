@@ -81,3 +81,7 @@ INPX checks orphan author, series and genre links in the maintenance worker. Rec
 A due automatic backup joins the serial maintenance queue and can defer up to five minutes at the front under pressure. It checks the schedule and last successful backup again before starting. Manual backups retain the direct path and the existing concurrency guard.
 
 Original book writes stage a sibling temporary file in a child process. The HTTP owner keeps the heartbeat, validates the source and lease again after child exit, and alone performs the guarded rename. A failed or interrupted child must never trigger replacement. Book bytes stay in the staging process.
+
+## Interrupted book replacements
+
+A durable book_swaps intent is saved before replacing a book file. The catalog update and removal of the intent commit together. On startup, recovery checks the file identity, current catalog revision and resolved path before completing the catalog update. Changed or unavailable files remain pending for review. Unconfirmed old intents are discarded after the grace period without deleting user files. Temporary intents are excluded from portable backups. The regression test kills a separate writer after the real rename and checks recovery and neighboring archive entries.

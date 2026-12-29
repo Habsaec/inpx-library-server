@@ -1,15 +1,23 @@
+import { underMemoryPressure } from './resource-pressure.js';
 import { SizedCache } from './sized-cache.js';
 import { currentQueryContext, withQueryContext } from './query-pool.js';
 /**
  * In-memory page data cache with TTL and LRU-like eviction.
  */
 import { PAGE_CACHE_MAX, PAGE_CACHE_TTL_MS } from '../constants.js';
-import { cacheRegistry, workerMemoryMB } from './cache-registry.js';
+import { cacheRegistry, resolveRamCacheBudget, workerMemoryMB } from './cache-registry.js';
 import { invalidateRecommendationsCache } from './recommendations.js';
 import { invalidateFollowingBadge, invalidateBrowseTotalMemoForUser } from '../inpx.js';
 import { invalidateRecentTotalsForUser } from '../inpx-library-views.js';
 
-const pageDataCache = new SizedCache(Math.min(96, workerMemoryMB / 32) * 1024 ** 2);
+const pageBytes = resolveRamCacheBudget('PAGE_CACHE_MAX_BYTES', {
+  pctOfWorkerRam: 0.03,
+  minBytes: 4 * 1024 * 1024,
+  maxBytes: 96 * 1024 * 1024,
+  fallbackBytes: 32 * 1024 * 1024,
+  envMin: 64 * 1024
+});
+const pageDataCache = new SizedCache(pageBytes);
 let pageLimit = PAGE_CACHE_MAX;
 
 export function adjustPageCacheBudget(rss = process.memoryUsage.rss(), available = process.availableMemory?.() ?? Infinity) {
@@ -17,13 +25,14 @@ export function adjustPageCacheBudget(rss = process.memoryUsage.rss(), available
   const free = available / (workerMemoryMB * 1024 * 1024);
   if (ratio >= 0.75 || free <= 0.1) pageLimit = Math.min(PAGE_CACHE_MAX, Math.max(1, Math.floor(PAGE_CACHE_MAX / 4)));
   else if (ratio <= 0.6 && free >= 0.2) pageLimit = PAGE_CACHE_MAX;
-  while (pageDataCache.size > pageLimit) {
+  pageDataCache.maxBytes = pageLimit === PAGE_CACHE_MAX ? pageBytes : pageBytes / 4;
+  while (pageDataCache.size > pageLimit || pageDataCache.bytes > pageDataCache.maxBytes) {
     pageDataCache.delete(pageDataCache.keys().next().value);
     counters.evictions++;
   }
   return pageLimit;
 }
-setInterval(adjustPageCacheBudget, 10_000).unref();
+setInterval(() => adjustPageCacheBudget(undefined, underMemoryPressure() ? 0 : undefined), 10_000).unref();
 const refreshing = new Map();
 const counters = { hits: 0, misses: 0, resets: 0, evictions: 0, favorites: 0, library: 0, home: 0, reading: 0 };
 
@@ -163,6 +172,12 @@ export function clearPageDataCache() {
   _asyncInflight.clear();
 }
 
+export function trimPageDataCache(factor = 0.25) {
+  const evicted = pageDataCache.trim(factor);
+  counters.evictions += evicted;
+  return evicted;
+}
+
 function invalidatePage(key) {
   if (pageDataCache.delete(key)) counters.evictions++;
   refreshing.delete(key);
@@ -243,6 +258,7 @@ export function invalidateUserPageCaches(username) {
 cacheRegistry.register('pageDataCache', {
   tags: ['catalog', 'covers', 'settings', 'user'],
   clear: clearPageDataCache,
+  trim: trimPageDataCache,
   invalidateUser: invalidateUserPageCaches,
-  stats: () => ({ ...counters, entries: pageDataCache.size, bytes: pageDataCache.bytes, maxEntries: pageLimit })
+  stats: () => ({ ...counters, entries: pageDataCache.size, bytes: pageDataCache.bytes, maxBytes: pageDataCache.maxBytes, maxEntries: pageLimit })
 });

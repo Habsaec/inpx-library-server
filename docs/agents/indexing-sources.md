@@ -124,3 +124,7 @@ ZIP and 7z listings obey estimated byte and entry limits (see performance.md). I
 ## Background scan ownership
 
 For both single-source and global scans the requesting HTTP process claims the index lock, maintains the heartbeat, publishes progress, refreshes counts and calls completion listeners. Only the dedicated scan child uses its parent PID to authorize post-import FTS rebuilding under that lock. The child runs the existing importers and sends progress every 500 ms and at completion. Pause, resume and stop use SQLite flags so another HTTP worker can control the scan. Drop local query caches even after a partial failure. The child does not call initDb or launch server schedulers.
+
+## Live indexing pressure
+
+The scan child receives pressure updates over IPC. The next batch is reduced during foreground activity or memory pressure. Ordered title, author and recent indexes remain available during live rebuilds; empty imports still build indexes in bulk. An expired IPC signal releases pressure if the owner disappears.

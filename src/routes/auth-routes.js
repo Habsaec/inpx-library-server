@@ -69,6 +69,7 @@ import {
   renderLogin, renderAdminLogin, renderRegister, renderProfile, renderProfileSettings,
   renderForgotPassword, renderResetPassword,
 } from '../templates.js';
+import { runWriteWithRetry } from '../services/db-write-queue.js';
 import { asyncHandler } from '../utils/async-handler.js';
 
 function getRecaptchaKeys() {
@@ -87,7 +88,7 @@ async function resolveTelegramBotUsernameForLink() {
     const data = await resp.json();
     const username = data?.result?.username;
     if (data?.ok && username) {
-      setMeta('telegram_bot_username', username);
+      await runWriteWithRetry(() => setMeta('telegram_bot_username', username));
       return username;
     }
   } catch {
@@ -212,7 +213,7 @@ export function registerAuthRoutes(app, deps) {
     res.send(renderAdminLogin());
   });
 
-  app.post('/login', (req, res) => {
+  app.post('/login', asyncHandler(async (req, res) => {
     const { username, password } = req.body;
     const loginName = String(username || '').trim();
     if (isRateLimited(req, loginName)) {
@@ -237,13 +238,13 @@ export function registerAuthRoutes(app, deps) {
     clearLoginAttempts(req, loginName);
     invalidateSessionUserCache(user.username);
     const freshUser = getUserByUsername(user.username);
-    recordUserLogin(user.username, 'web');
+    await runWriteWithRetry(() => recordUserLogin(user.username, 'web'));
     logSystemEvent('info', 'auth', 'login successful', { client: getClientKey(req), username: user.username, role: user.role });
     res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
     res.redirect(freshUser.role === 'admin' && getMeta('admin_setup_pending') === '1' ? '/admin/setup' : '/');
-  });
+  }));
 
-  app.post('/admin/login', (req, res) => {
+  app.post('/admin/login', asyncHandler(async (req, res) => {
     const { username, password } = req.body;
     const loginName = String(username || '').trim();
     if (isRateLimited(req, loginName)) {
@@ -268,11 +269,11 @@ export function registerAuthRoutes(app, deps) {
     clearLoginAttempts(req, loginName);
     invalidateSessionUserCache(user.username);
     const freshUser = getUserByUsername(user.username);
-    recordUserLogin(user.username, 'admin');
+    await runWriteWithRetry(() => recordUserLogin(user.username, 'admin'));
     logSystemEvent('info', 'auth', 'admin login successful', { client: getClientKey(req), username: user.username, role: user.role });
     res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
     res.redirect(getMeta('admin_setup_pending') === '1' ? '/admin/setup' : '/admin');
-  });
+  }));
 
   app.post('/logout', (req, res) => {
     res.clearCookie('session');
@@ -303,16 +304,18 @@ export function registerAuthRoutes(app, deps) {
     if (user) {
       let issuedToken = '';
       try {
-        const { token, email: recipient } = createPasswordResetToken(user.username, email);
+        const { token, email: recipient } = await runWriteWithRetry(() => createPasswordResetToken(user.username, email));
         issuedToken = token;
         const baseUrl = resolveConfiguredPublicBaseUrl();
         if (!baseUrl) throw new Error('public_base_url is not configured');
         const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(token)}`;
         await sendPasswordResetEmail({ to: recipient, resetUrl, username: user.username });
-        revokeOtherPasswordResetTokens(user.username, token);
+        await runWriteWithRetry(() => revokeOtherPasswordResetTokens(user.username, token));
         logSystemEvent('info', 'auth', 'password reset email sent', { username: user.username, client: getClientKey(req) });
       } catch (error) {
-        if (issuedToken) deletePasswordResetToken(issuedToken);
+        if (issuedToken) {
+          try { await runWriteWithRetry(() => deletePasswordResetToken(issuedToken)); } catch { /* ignore cleanup error */ }
+        }
         logSystemEvent('error', 'auth', 'password reset email failed', {
           username: user.username,
           client: getClientKey(req),
@@ -334,7 +337,7 @@ export function registerAuthRoutes(app, deps) {
     res.send(renderResetPassword({ token }));
   });
 
-  app.post('/reset-password', (req, res) => {
+  app.post('/reset-password', asyncHandler(async (req, res) => {
     const token = String(req.body.token || '').trim();
     const password = String(req.body.password || '');
     const confirmPassword = String(req.body.confirmPassword || '');
@@ -347,7 +350,7 @@ export function registerAuthRoutes(app, deps) {
     }
 
     try {
-      const result = completePasswordReset(token, password);
+      const result = await runWriteWithRetry(() => completePasswordReset(token, password));
       if (!result) {
         return res.status(400).send(renderResetPassword({ invalid: true }));
       }
@@ -358,7 +361,7 @@ export function registerAuthRoutes(app, deps) {
     } catch (error) {
       res.status(400).send(renderResetPassword({ token, error: translateKnownErrorMessage(error.message) }));
     }
-  });
+  }));
 
   // --- Registration ---
 
@@ -400,8 +403,8 @@ export function registerAuthRoutes(app, deps) {
       }
     }
     try {
-      const user = createUser({ username: req.body.username, password: req.body.password });
-      recordUserLogin(user.username, 'register');
+      const user = await runWriteWithRetry(() => createUser({ username: req.body.username, password: req.body.password }));
+      await runWriteWithRetry(() => recordUserLogin(user.username, 'register'));
       logSystemEvent('info', 'auth', 'user registered', { username: user.username });
       res.cookie('session', createSessionValue(user.username, user.sessionGen || 0), sessionCookieOptions(req));
       res.redirect('/');
@@ -420,14 +423,14 @@ export function registerAuthRoutes(app, deps) {
     )));
   });
 
-  app.post('/profile/reading-goal', requireWebAuth, (req, res) => {
+  app.post('/profile/reading-goal', requireWebAuth, asyncHandler(async (req, res) => {
     try {
-      setReadingGoal(req.user.username, Number(req.body?.year) || new Date().getFullYear(), req.body?.goal);
+      await runWriteWithRetry(() => setReadingGoal(req.user.username, Number(req.body?.year) || new Date().getFullYear(), req.body?.goal));
     } catch {
       /* invalid year — keep the page as it was */
     }
     res.redirect('/profile');
-  });
+  }));
 
   function profileSettingsSection(req) {
     return String(req.query.section || req.body?.section || '') === 'view' ? 'view' : 'account';
@@ -459,7 +462,7 @@ export function registerAuthRoutes(app, deps) {
     return res.status(status).send(renderSettingsPage(req, flash, csrfToken, 'account', user));
   }
 
-  app.post('/profile/email', requireWebAuth, (req, res) => {
+  app.post('/profile/email', requireWebAuth, asyncHandler(async (req, res) => {
     const rawEmail = String(req.body.ereaderEmail || '').trim();
     if (rawEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(rawEmail)) {
       return accountResult(req, res, t('profile.invalidEmail'), 400);
@@ -469,36 +472,36 @@ export function registerAuthRoutes(app, deps) {
       return accountResult(req, res, t('profile.ereaderEmail.accessDenied'), 403);
     }
     try {
-      setEreaderEmail(req.user.username, rawEmail);
+      await runWriteWithRetry(() => setEreaderEmail(req.user.username, rawEmail));
       accountResult(req, res, t('profile.emailSaved'));
     } catch (error) {
       const status = /^(Invalid email|Email already in use)$/.test(error.message) ? 400 : 500;
       accountResult(req, res, translateKnownErrorMessage(error.message), status);
     }
-  });
+  }));
 
-  app.post('/profile/account-email', requireWebAuth, (req, res) => {
+  app.post('/profile/account-email', requireWebAuth, asyncHandler(async (req, res) => {
     try {
-      setUserAccountEmail(req.user.username, req.body.accountEmail);
+      await runWriteWithRetry(() => setUserAccountEmail(req.user.username, req.body.accountEmail));
       res.send(renderSettingsPage(req, t('profile.emailSaved'), req.csrfToken || '', 'account'));
     } catch (error) {
       const status = /^(Invalid email|Email already in use)$/.test(error.message) ? 400 : 500;
       res.status(status).send(renderSettingsPage(req, translateKnownErrorMessage(error.message), req.csrfToken || '', 'account'));
     }
-  });
+  }));
 
-  app.post('/profile/kosync-password', requireWebAuth, (req, res) => {
-    const password = createKosyncPassword(req.user.username);
+  app.post('/profile/kosync-password', requireWebAuth, asyncHandler(async (req, res) => {
+    const password = await runWriteWithRetry(() => createKosyncPassword(req.user.username));
     logSystemEvent('info', 'auth', 'kosync password created', { username: req.user.username });
     accountResult(req, res, tp('profile.kosync.created', { password }));
-  });
+  }));
 
-  app.post('/profile/kosync-password/revoke', requireWebAuth, (req, res) => {
-    revokeKosyncPassword(req.user.username);
+  app.post('/profile/kosync-password/revoke', requireWebAuth, asyncHandler(async (req, res) => {
+    await runWriteWithRetry(() => revokeKosyncPassword(req.user.username));
     accountResult(req, res, t('profile.kosync.revoked'));
-  });
+  }));
 
-  app.post('/profile/content-langs', requireWebAuth, (req, res) => {
+  app.post('/profile/content-langs', requireWebAuth, asyncHandler(async (req, res) => {
     try {
       const username = req.user.username;
       const present = listEnabledContentLangs();
@@ -513,40 +516,40 @@ export function registerAuthRoutes(app, deps) {
       const stored = !picked.length
         ? []
         : (present.length > 0 && !hasAbsent && presentPicked.length === present.length ? [] : picked);
-      setUserContentLangs(username, stored);
+      await runWriteWithRetry(() => setUserContentLangs(username, stored));
       invalidateUserPageCaches(req.user.username);
       res.send(renderSettingsPage(req, t('profile.contentLangsSaved'), req.csrfToken || '', 'view'));
     } catch (error) {
       res.status(500).send(renderSettingsPage(req, translateKnownErrorMessage(error.message), req.csrfToken || '', 'view'));
     }
-  });
+  }));
 
-  app.post('/profile/home-view', requireWebAuth, (req, res) => {
+  app.post('/profile/home-view', requireWebAuth, asyncHandler(async (req, res) => {
     const prefs = getUserBrowseViewPrefs(req.user.username);
     const next = String(req.body?.view || '').toLowerCase() === 'list' ? 'list' : 'grid';
-    setUserBrowseViewPrefs(req.user.username, { homeView: next, catalogView: prefs.catalogView });
+    await runWriteWithRetry(() => setUserBrowseViewPrefs(req.user.username, { homeView: next, catalogView: prefs.catalogView }));
     res.redirect('/');
-  });
+  }));
 
-  app.post('/profile/catalog-view', requireWebAuth, (req, res) => {
+  app.post('/profile/catalog-view', requireWebAuth, asyncHandler(async (req, res) => {
     const prefs = getUserBrowseViewPrefs(req.user.username);
     const next = String(req.body?.view || '').toLowerCase() === 'list' ? 'list' : 'grid';
-    setUserBrowseViewPrefs(req.user.username, { homeView: prefs.homeView, catalogView: next });
+    await runWriteWithRetry(() => setUserBrowseViewPrefs(req.user.username, { homeView: prefs.homeView, catalogView: next }));
     res.redirect(safeCatalogViewReturn(req.body?.next));
-  });
+  }));
 
-  app.post('/profile/home-layout', requireWebAuth, (req, res) => {
+  app.post('/profile/home-layout', requireWebAuth, asyncHandler(async (req, res) => {
     try {
       const username = req.user.username;
       // Drag-and-drop (app.js): `order=continue,novinki,…` only reorders, switches stay as they are.
       if (req.body.order !== undefined) {
         const ids = lastFormValue(req.body.order).split(',');
-        setUserHomeLayout(username, reorderHomeSections(getUserHomeLayout(username), ids, WEB_HOME_SECTION_IDS));
+        await runWriteWithRetry(() => setUserHomeLayout(username, reorderHomeSections(getUserHomeLayout(username), ids, WEB_HOME_SECTION_IDS)));
         if (String(req.get('accept') || '').includes('application/json')) return res.json({ ok: true });
         return res.send(renderSettingsPage(req, t('profile.homeLayout.saved'), req.csrfToken || '', 'view'));
       }
       if (lastFormValue(req.body.reset) === '1') {
-        setUserHomeLayout(username, '');
+        await runWriteWithRetry(() => setUserHomeLayout(username, ''));
       } else {
         const current = getUserHomeLayout(username);
         const show = new Set([].concat(req.body.show || []).map((v) => String(v)));
@@ -558,35 +561,35 @@ export function registerAuthRoutes(app, deps) {
         if (moveId && (direction === 'up' || direction === 'down')) {
           next = moveHomeSection(next, moveId, direction, WEB_HOME_SECTION_IDS);
         }
-        setUserHomeLayout(username, next);
+        await runWriteWithRetry(() => setUserHomeLayout(username, next));
       }
       res.send(renderSettingsPage(req, t('profile.homeLayout.saved'), req.csrfToken || '', 'view'));
     } catch (error) {
       res.status(500).send(renderSettingsPage(req, translateKnownErrorMessage(error.message), req.csrfToken || '', 'view'));
     }
-  });
+  }));
 
-  app.post('/profile/view', requireWebAuth, (req, res) => {
+  app.post('/profile/view', requireWebAuth, asyncHandler(async (req, res) => {
     try {
-      setUserBrowseViewPrefs(req.user.username, {
+      await runWriteWithRetry(() => setUserBrowseViewPrefs(req.user.username, {
         homeView: req.body.homeView,
         catalogView: req.body.catalogView
-      });
+      }));
       if (req.body.downloadFormat !== undefined) {
         const format = lastFormValue(req.body.downloadFormat).toLowerCase();
-        setUserDownloadFormat(req.user.username, getConfiguredDownloadFormats().includes(format) ? format : '');
+        await runWriteWithRetry(() => setUserDownloadFormat(req.user.username, getConfiguredDownloadFormats().includes(format) ? format : ''));
       }
       if (req.body.hideRead !== undefined) {
-        setUserHideRead(req.user.username, lastFormValue(req.body.hideRead) === '1');
+        await runWriteWithRetry(() => setUserHideRead(req.user.username, lastFormValue(req.body.hideRead) === '1'));
         invalidateUserPageCaches(req.user.username);
       }
       res.send(renderSettingsPage(req, t('profile.viewPrefsSaved'), req.csrfToken || '', 'view'));
     } catch (error) {
       res.status(500).send(renderSettingsPage(req, translateKnownErrorMessage(error.message), req.csrfToken || '', 'view'));
     }
-  });
+  }));
 
-  app.post('/profile/password', requireWebAuth, (req, res) => {
+  app.post('/profile/password', requireWebAuth, asyncHandler(async (req, res) => {
     const { currentPassword, newPassword, confirmPassword } = req.body;
     const renderErr = (msg) => accountResult(req, res, msg, 400);
 
@@ -601,7 +604,7 @@ export function registerAuthRoutes(app, deps) {
       return renderErr(t('profile.passwordMismatch'));
     }
     try {
-      changePassword(req.user.username, newPassword);
+      await runWriteWithRetry(() => changePassword(req.user.username, newPassword));
       invalidateSessionUserCache(req.user.username);
       const freshUser = getUserByUsername(req.user.username);
       res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
@@ -612,7 +615,7 @@ export function registerAuthRoutes(app, deps) {
     } catch (error) {
       return renderErr(translateKnownErrorMessage(error.message));
     }
-  });
+  }));
 
   /** GET — надёжнее для внешнего редиректа в Telegram (POST+disable submit ломает отправку формы). */
   app.get('/profile/telegram/link', requireWebAuth, asyncHandler(async (req, res) => {
@@ -625,25 +628,25 @@ export function registerAuthRoutes(app, deps) {
       if (!botUsername) {
         return res.redirect('/profile/settings?flash=' + encodeURIComponent(t('profile.telegram.botUnavailable')));
       }
-      const { token } = createTelegramLinkToken(req.user.username);
+      const { token } = await runWriteWithRetry(() => createTelegramLinkToken(req.user.username));
       res.redirect(302, `https://t.me/${botUsername}?start=link_${token}`);
     } catch (error) {
       res.redirect('/profile/settings?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
     }
   }));
 
-  app.post('/profile/telegram/digest', requireWebAuth, (req, res) => {
-    setUserTelegramDigest(req.user.username, lastFormValue(req.body?.digest) === '1');
+  app.post('/profile/telegram/digest', requireWebAuth, asyncHandler(async (req, res) => {
+    await runWriteWithRetry(() => setUserTelegramDigest(req.user.username, lastFormValue(req.body?.digest) === '1'));
     res.redirect('/profile/settings?flash=' + encodeURIComponent(t('profile.telegram.digestSaved')));
-  });
+  }));
 
-  app.post('/profile/telegram/unlink', requireWebAuth, (req, res) => {
+  app.post('/profile/telegram/unlink', requireWebAuth, asyncHandler(async (req, res) => {
     try {
-      unlinkTelegram(req.user.username);
+      await runWriteWithRetry(() => unlinkTelegram(req.user.username));
       logSystemEvent('info', 'auth', 'telegram unlinked from profile', { username: req.user.username });
       res.redirect('/profile/settings?flash=' + encodeURIComponent(t('profile.telegram.unlinked')));
     } catch (error) {
       res.redirect('/profile/settings?flash=' + encodeURIComponent(translateKnownErrorMessage(error.message)));
     }
-  });
+  }));
 }

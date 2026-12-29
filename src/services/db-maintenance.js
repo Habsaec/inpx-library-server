@@ -8,8 +8,13 @@ import { launchBackground } from './background-process.js';
 import { config } from '../config.js';
 
 const WORKER_URL = new URL('./db-maintenance-worker.js', import.meta.url);
+const DEFAULT_IDLE_RETIRE_MS = 60_000;
+const envIdleRetireMs = Number.parseInt(String(process.env.DB_MAINTENANCE_IDLE_MS ?? '').trim(), 10);
 
 let worker = null;
+let retiringWorker = null;
+let idleTimer = null;
+let idleRetireMs = Number.isFinite(envIdleRetireMs) && envIdleRetireMs >= 0 ? envIdleRetireMs : DEFAULT_IDLE_RETIRE_MS;
 let stopping = false;
 let seq = 0;
 let chain = Promise.resolve();
@@ -18,6 +23,41 @@ const pending = new Map();
 /** Периодический checkpoint и прогрев статистики — в одном процессе кластера. */
 export function shouldRunDbMaintenanceInThisProcess() {
   return isClusterLeader();
+}
+
+export function setDbMaintenanceIdleTimeoutMs(ms) {
+  const parsed = Number(ms);
+  idleRetireMs = Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : DEFAULT_IDLE_RETIRE_MS;
+  if (worker && pending.size === 0 && !stopping) scheduleIdleRetire();
+}
+
+export function isDbMaintenanceWorkerRunning() {
+  return Boolean(worker && worker.exitCode === null && !worker.killed);
+}
+
+function clearIdleTimer() {
+  if (!idleTimer) return;
+  clearTimeout(idleTimer);
+  idleTimer = null;
+}
+
+function retireIdleWorker() {
+  clearIdleTimer();
+  if (!worker || pending.size > 0) return;
+  const current = worker;
+  worker = null;
+  retiringWorker = current;
+  current.kill();
+}
+
+function scheduleIdleRetire() {
+  clearIdleTimer();
+  if (stopping || !worker || pending.size > 0 || idleRetireMs <= 0) return;
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    retireIdleWorker();
+  }, idleRetireMs);
+  idleTimer.unref?.();
 }
 
 function failPending(err) {
@@ -32,11 +72,14 @@ function unrefIfIdle() {
   if (pending.size > 0 || !worker || typeof worker.unref !== 'function') return;
   worker.channel?.unref();
   worker.unref();
+  scheduleIdleRetire();
 }
 
 function ensureWorker() {
   if (worker) return worker;
-  const next = launchBackground(WORKER_URL, [config.dbPath, config.totalMemMb <= 1024 ? '1' : '0']);
+  const next = launchBackground(WORKER_URL, [config.dbPath, config.totalMemMb <= 1024 ? '1' : '0'], {
+    role: 'db-maintenance'
+  });
   next.on('message', (msg) => {
     const entry = pending.get(msg?.id);
     if (!entry) return;
@@ -47,12 +90,18 @@ function ensureWorker() {
   });
   next.on('error', (err) => {
     if (worker !== next) return;
+    clearIdleTimer();
     next.kill();
     worker = null;
     failPending(err);
   });
   next.on('exit', (code) => {
+    if (retiringWorker === next) {
+      retiringWorker = null;
+      return;
+    }
     if (worker !== next) return;
+    clearIdleTimer();
     worker = null;
     if (stopping) return;
     failPending(new Error(`db maintenance worker exited (${code})`));
@@ -63,6 +112,7 @@ function ensureWorker() {
 
 function exec(op) {
   if (stopping) return Promise.reject(new Error('db maintenance stopped'));
+  clearIdleTimer();
   const id = ++seq;
   const current = ensureWorker();
   /* Keep the event loop alive while a reply is pending. An idle unref'd worker
@@ -73,6 +123,7 @@ function exec(op) {
     pending.set(id, { resolve, reject });
     current.send({ id, op }, error => {
       if (error && worker === current) {
+        clearIdleTimer();
         current.kill();
         worker = null;
         failPending(error);
@@ -100,10 +151,12 @@ export function shouldRefreshDbBreakdown({ fresh, busy, lastAttemptAt, now = Dat
 
 export function stopDbMaintenance() {
   stopping = true;
+  clearIdleTimer();
   const current = worker;
   worker = null;
   failPending(new Error('db maintenance stopped'));
   if (current) {
+    retiringWorker = current;
     current.kill();
   }
 }

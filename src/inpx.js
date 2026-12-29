@@ -1,5 +1,8 @@
 import { removeOrphanJunctions } from './db/junction-repair.js';
 import { workerMemoryMB } from './services/cache-registry.js';
+import { reportIndexPressure } from './services/index-pressure.js';
+import { underMemoryPressure } from './services/resource-pressure.js';
+import { getWriteRetryStats } from './services/db-write-queue.js';
 import { hasActiveRequests } from './services/perf-metrics.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1097,7 +1100,9 @@ async function dispatchIndexScan(sourceId, force, incremental) {
   const job = { sourceId, force, incremental, startedAt: indexState.startedAt, dbPath: config.dbPath };
   try {
     return await runBackground(new URL('./services/index-process.js', import.meta.url), job,
-      progress => Object.assign(indexState, progress));
+      progress => Object.assign(indexState, progress),
+      child => reportIndexPressure(child, () =>
+        hasActiveRequests() || getWriteRetryStats().waiting || underMemoryPressure()));
   } finally {
     // Even an interrupted scan may have committed batches.
     clearRuntimeQueryCaches();
@@ -1866,7 +1871,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     const archiveDiagnostics = createIndexDiagnostics();
     let chunkSeq = 0;
     let lineCount = 0;
-    chunkTarget = hasActiveRequests() ? 64 : importChunkSize;
+    chunkTarget = hasActiveRequests() ? Math.min(64, importChunkSize) : importChunkSize;
     let batch = [];
     let warnedLongLine = false;
     const flush = () => {
@@ -1938,7 +1943,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
           const { runDbMaintenance } = await import('./services/db-maintenance.js');
           await runDbMaintenance('passive').catch(err => console.warn('[index] WAL checkpoint:', err.message));
         }
-        chunkTarget = hasActiveRequests() ? 64 : importChunkSize;
+        chunkTarget = hasActiveRequests() ? Math.min(64, importChunkSize) : importChunkSize;
       }
     }
     flush();

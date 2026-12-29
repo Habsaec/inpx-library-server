@@ -1,5 +1,6 @@
 /** Full visibility rebuild on its own connection; never falls back to main-thread SQL. */
 import { startBackgroundProcess } from './background-process.js';
+import { memoryMB } from './resources.js';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
@@ -20,7 +21,10 @@ const checkpoint = () => new Promise((resolve) => {
 
 try {
   db = new Database(workerData.dbPath, { fileMustExist: true, timeout: 30_000 });
-  db.pragma('cache_size = -65536');
+  const lowMemory = Boolean(workerData.lowMemory) || memoryMB <= 2048;
+  db.pragma(lowMemory ? 'cache_size = -16384' : 'cache_size = -65536');
+  db.pragma('mmap_size = 0');
+  if (lowMemory) db.pragma('temp_store = FILE');
   // Avoid a slow automatic checkpoint while holding a chunk's write lock.
   db.pragma('wal_autocheckpoint = 0');
   const state = db.prepare('SELECT dirty, generation FROM active_books_projection_state WHERE id = 1');

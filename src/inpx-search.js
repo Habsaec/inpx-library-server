@@ -2084,25 +2084,28 @@ function invalidateBrowseTotalMemoForUser(username) {
 
     // Only the server-generated ORDER BY reaches here. Split at direction markers,
     // never at commas within COALESCE. Include the id tie-breaker in the cursor.
-    // A tail jump scans backwards, but the next page still moves forwards.
-    const seekOrder = reversed ? reverseOrderSql(listOrderBy) : listOrderBy;
+    const version = browseVersion();
+    const anchorKey = at => JSON.stringify([query.sql, pageParams, pageSize, at]);
+    const anchor = pageAnchors.get(anchorKey(offset));
+    const seek = anchor?.version === version;
+    const backward = seek && anchor.backward;
+    const reverseScan = reversed !== backward;
+    const seekOrder = reverseScan ? reverseOrderSql(listOrderBy) : listOrderBy;
     const terms = seekOrder.split(/(?<= ASC| DESC), /).map(term => {
       const match = term.match(/^(.+) (ASC|DESC)$/);
       return match && { column: match[1], desc: match[2] === 'DESC' };
     });
     if (terms.some(term => !term) || terms.at(-1).column !== 'b.id') return run(query);
     const selectKeys = terms.map(({ column }, i) => column + ' AS seek' + i).join(', ') + ',';
-    const version = browseVersion();
-    const key = JSON.stringify([query.sql, pageParams, pageSize, offset]);
-    const anchor = pageAnchors.get(key);
-    const seek = anchor?.version === version;
     let cursor = {};
     if (seek) {
       // For each equal prefix, advance by the next sort field. SQLite puts
       // NULL first in ASC and last in DESC. A leading range keeps the index seek.
       const params = [...pageParams];
       const { column, desc } = terms[0];
-      const range = desc ? '(' + column + ' <= ? OR ' + column + ' IS NULL)' : column + ' >= ?';
+      // An OR for NULL here disables the ordered range scan. A descending page
+      // that crosses into NULLs falls back to the original query below.
+      const range = column + (desc ? ' <= ?' : ' >= ?');
       params.push(anchor.values[0]);
       function after(i) {
         const { column, desc } = terms[i];
@@ -2130,12 +2133,20 @@ function invalidateBrowseTotalMemoForUser(username) {
       if (rows.length !== pageSize || version !== browseVersion()) rows = null;
     }
     rows ??= await run(browsePageQuery({ ...options, ...cursor, selectKeys }));
-    if (version !== browseVersion() && seek) return run(query);
-    if (reversed && seek) rows.reverse();
-    const values = terms.map((_, i) => rows.at(reversed ? 0 : -1)?.['seek' + i]);
-    if (rows.length === pageSize && values.every(value => value != null)) {
-      if (pageAnchors.size >= 64) pageAnchors.delete(pageAnchors.keys().next().value);
-      pageAnchors.set(JSON.stringify([query.sql, pageParams, pageSize, reversed ? offset - pageSize : offset + pageSize]), { version, values });
+    if (seek && (rows.length !== pageSize || version !== browseVersion())) return run(query);
+    if (reverseScan && seek) rows.reverse();
+    // Rows are back in query order. Each edge can seed the adjacent full page.
+    if (rows.length === pageSize && version === browseVersion()) {
+      for (const backward of [false, true]) {
+        const previous = backward !== reversed;
+        const at = previous ? offset - pageSize : offset + pageSize;
+        const values = terms.map((_, i) => rows.at(previous ? 0 : -1)['seek' + i]);
+        if (at < 0 || values.some(value => value == null)) continue;
+        const key = anchorKey(at);
+        pageAnchors.delete(key);
+        if (pageAnchors.size >= 64) pageAnchors.delete(pageAnchors.keys().next().value);
+        pageAnchors.set(key, { version, values, backward });
+      }
     }
     for (const row of rows) for (let i = 0; i < terms.length; i++) delete row['seek' + i];
     return rows;

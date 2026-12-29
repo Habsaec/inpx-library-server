@@ -5,7 +5,7 @@ import { config } from '../config.js';
 import { db, getSetting } from '../db.js';
 import { getSharp } from './sharp-loader.js';
 import { deleteCoverTones } from './cover-tones.js';
-import { cacheRegistry, resolveClusterCacheBudget } from './cache-registry.js';
+import { cacheRegistry, resolveClusterCacheBudget, resolveRamCacheBudget } from './cache-registry.js';
 
 // --- Sharp concurrency limiter ---
 
@@ -71,12 +71,18 @@ const COVER_THUMB_CACHE_MAX_ENTRIES = resolveClusterCacheBudget('COVER_THUMB_CAC
   envMin: 1,
   scaledMin: 256
 });
-const COVER_THUMB_CACHE_MAX_BYTES = resolveClusterCacheBudget('COVER_THUMB_CACHE_MAX_BYTES', 64 * 1024 * 1024, {
-  envMin: 1024,
-  scaledMin: 8 * 1024 * 1024
+const COVER_THUMB_CACHE_MAX_BYTES = resolveRamCacheBudget('COVER_THUMB_CACHE_MAX_BYTES', {
+  pctOfWorkerRam: 0.025,
+  minBytes: 8 * 1024 * 1024,
+  maxBytes: 64 * 1024 * 1024,
+  fallbackBytes: 32 * 1024 * 1024,
+  envMin: 1024
 });
 const coverThumbCache = new Map();
 let coverThumbCacheBytes = 0;
+let coverThumbCacheHits = 0;
+let coverThumbCacheMisses = 0;
+let coverThumbCacheEvictions = 0;
 let coverThumbDiskReady = false;
 const _pendingCoverThumbInvalidations = new Map();
 const _deferredCoverThumbWrites = new Map();
@@ -169,12 +175,18 @@ export function getCachedCoverThumb(bookId) {
   const key = String(bookId || '').trim();
   if (!key) return null;
   const item = coverThumbCache.get(key);
-  if (!item) return null;
+  if (!item) {
+    coverThumbCacheMisses++;
+    return null;
+  }
   if (Date.now() - item.ts > COVER_THUMB_CACHE_TTL_MS) {
     coverThumbCache.delete(key);
     coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (item.bytes || 0));
+    coverThumbCacheEvictions++;
+    coverThumbCacheMisses++;
     return null;
   }
+  coverThumbCacheHits++;
   // LRU promotion: move to end of insertion order
   coverThumbCache.delete(key);
   coverThumbCache.set(key, item);
@@ -185,6 +197,31 @@ export function getCachedCoverThumb(bookId) {
 export function clearCoverThumbMemoryCache() {
   coverThumbCache.clear();
   coverThumbCacheBytes = 0;
+}
+
+/** Shed oldest in-process thumbnails down to `factor` of current entries and byte budget. */
+export function trimCoverThumbMemoryCache(factor = 0.25) {
+  const f = Number(factor);
+  if (!Number.isFinite(f) || f >= 1) return 0;
+  if (f <= 0) {
+    const evicted = coverThumbCache.size;
+    clearCoverThumbMemoryCache();
+    coverThumbCacheEvictions += evicted;
+    return evicted;
+  }
+  const targetEntries = Math.floor(coverThumbCache.size * f);
+  const targetBytes = Math.floor(COVER_THUMB_CACHE_MAX_BYTES * f);
+  let evicted = 0;
+  while (coverThumbCache.size > 0 && (coverThumbCache.size > targetEntries || coverThumbCacheBytes > targetBytes)) {
+    const oldest = coverThumbCache.keys().next().value;
+    if (oldest === undefined) break;
+    const oldestItem = coverThumbCache.get(oldest);
+    coverThumbCache.delete(oldest);
+    coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (oldestItem?.bytes || 0));
+    evicted++;
+  }
+  coverThumbCacheEvictions += evicted;
+  return evicted;
 }
 
 function bufferHash(data) {
@@ -245,6 +282,7 @@ export function setCachedCoverThumb(bookId, contentType, data, etag = '') {
     const oldestItem = coverThumbCache.get(oldest);
     coverThumbCache.delete(oldest);
     coverThumbCacheBytes = Math.max(0, coverThumbCacheBytes - (oldestItem?.bytes || 0));
+    coverThumbCacheEvictions++;
   }
 }
 
@@ -617,5 +655,11 @@ cacheRegistry.register('coverThumbCache', {
     clearCoverThumbMemoryCache();
     resetCoverThumbDiskDirState();
   },
-  stats: getCoverThumbMemoryCacheStats
+  trim: trimCoverThumbMemoryCache,
+  stats: () => ({
+    ...getCoverThumbMemoryCacheStats(),
+    hits: coverThumbCacheHits,
+    misses: coverThumbCacheMisses,
+    evictions: coverThumbCacheEvictions
+  })
 });

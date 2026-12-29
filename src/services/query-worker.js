@@ -14,16 +14,19 @@ const db = new Database(workerData.dbPath, { readonly: true, fileMustExist: true
 try {
   db.pragma(`cache_size = -${Math.max(8, Number(workerData.cacheMb) || 64) * 1024}`);
   if (Number(workerData.mmapMb) > 0) db.pragma(`mmap_size = ${Math.floor(Number(workerData.mmapMb) * 1024 * 1024)}`);
-  db.pragma('temp_store = MEMORY');
+  const totalMemMb = Number(workerData.totalMemMb);
+  const lowMemory = Boolean(workerData.lowMemory) ||
+    (Number.isFinite(totalMemMb) && totalMemMb > 0 && totalMemMb <= 1024);
+  db.pragma(`temp_store = ${lowMemory ? 'FILE' : 'MEMORY'}`);
   db.pragma('busy_timeout = 30000');
 } catch { /* defaults are fine */ }
 
 const statements = new Map();
 
-parentPort.on('message', (msg) => {
+parentPort.on('message', async (msg) => {
   const { id, sql, params = [], mode = 'all' } = msg;
   const start = performance.now();
-  try {
+  for (let attempt = 0; ; attempt++) try {
     let stmt = statements.get(sql);
     if (!stmt) {
       stmt = db.prepare(sql);
@@ -31,9 +34,18 @@ parentPort.on('message', (msg) => {
       statements.set(sql, stmt);
     }
     const result = mode === 'editionPage' ? readEditionPage(stmt, params)
+      : mode === 'homePool' ? readEditionPage(stmt, params, 'workKey')
       : mode === 'get' ? stmt.get(...params) : stmt.all(...params);
     parentPort.postMessage({ id, ok: true, result, elapsed: performance.now() - start });
+    return;
   } catch (error) {
+    // FTS can briefly be unavailable while a background rebuild changes its schema.
+    if (attempt < 2 && /vtable constructor failed: books_fts/.test(error.message)) {
+      statements.clear();
+      await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
+      continue;
+    }
     parentPort.postMessage({ id, ok: false, message: error.message });
+    return;
   }
 });

@@ -26,7 +26,7 @@ import { getSharp } from './services/sharp-loader.js';
 import { acquireSharpSlot, releaseSharpSlot } from './services/cover.js';
 import { cacheRegistry, resolveClusterCacheBudget } from './services/cache-registry.js';
 import { parseEnvTimeoutMs } from './utils/async-timeout.js';
-import { statSyncCached, invalidateFsProbe, clearFsProbeCache } from './utils/fs-probe.js';
+import { statSyncCached, statCached, invalidateFsProbe, clearFsProbeCache } from './utils/fs-probe.js';
 import { isSevenZipPath, readSevenZipEntry } from './seven-zip.js';
 import { balanceHtmlFragment, stripFlibustaMediaPlaceholders, unwrapEscapedMarkup } from './html-sanitize.js';
 
@@ -50,6 +50,8 @@ const AUTHOR_EXTRAS_CACHE_MAX_BYTES = resolveClusterCacheBudget('FLIBUSTA_AUTHOR
 function createAuthorExtrasCache({ sizeOf }) {
   const map = new Map();
   let bytes = 0;
+  let hits = 0;
+  let misses = 0;
   const drop = (key) => {
     const prev = map.get(key);
     if (!prev) return;
@@ -59,14 +61,19 @@ function createAuthorExtrasCache({ sizeOf }) {
   return {
     get(key) {
       const item = map.get(key);
-      if (!item) return undefined;
+      if (!item) {
+        misses++;
+        return undefined;
+      }
       if (Date.now() - item.ts >= AUTHOR_EXTRAS_TTL_MS) {
         drop(key);
+        misses++;
         return undefined;
       }
       // LRU: accessed entry moves to the end of the Map.
       map.delete(key);
       map.set(key, item);
+      hits++;
       return item.value;
     },
     set(key, value) {
@@ -80,12 +87,32 @@ function createAuthorExtrasCache({ sizeOf }) {
         drop(oldest);
       }
     },
+    trim(factor = 0.5) {
+      const f = Math.max(0, Math.min(1, Number.isFinite(Number(factor)) ? Number(factor) : 0.5));
+      if (f <= 0) {
+        const removed = map.size;
+        map.clear();
+        bytes = 0;
+        return removed;
+      }
+      if (f >= 1) return 0;
+      const targetEntries = Math.floor(map.size * f);
+      const targetBytes = Math.floor(bytes * f);
+      let removed = 0;
+      while (map.size > targetEntries || bytes > targetBytes) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+        drop(oldest);
+        removed++;
+      }
+      return removed;
+    },
     clear() {
       map.clear();
       bytes = 0;
     },
     stats() {
-      return { entries: map.size, bytes };
+      return { entries: map.size, bytes, hits, misses };
     }
   };
 }
@@ -125,12 +152,42 @@ const sidecarCoverNegativeCache = new Map();
 const SIDECAR_COVER_NEGATIVE_MAX = 400;
 let sidecarCoverCacheBytes = 0;
 
+function trimSidecarCoverCache(factor = 0.5) {
+  const f = Math.max(0, Math.min(1, Number.isFinite(Number(factor)) ? Number(factor) : 0.5));
+  if (f <= 0) {
+    const removed = sidecarCoverCache.size + sidecarCoverNegativeCache.size;
+    sidecarCoverCache.clear();
+    sidecarCoverNegativeCache.clear();
+    sidecarCoverCacheBytes = 0;
+    return removed;
+  }
+  if (f >= 1) return 0;
+  const targetEntries = Math.floor(sidecarCoverCache.size * f);
+  const targetBytes = Math.floor(sidecarCoverCacheBytes * f);
+  let removed = 0;
+  while (sidecarCoverCache.size > targetEntries || sidecarCoverCacheBytes > targetBytes) {
+    const oldest = sidecarCoverCache.keys().next().value;
+    if (oldest == null) break;
+    deleteSidecarCoverCacheEntry(oldest);
+    removed++;
+  }
+  const targetNeg = Math.floor(sidecarCoverNegativeCache.size * f);
+  while (sidecarCoverNegativeCache.size > targetNeg) {
+    const oldest = sidecarCoverNegativeCache.keys().next().value;
+    if (oldest == null) break;
+    sidecarCoverNegativeCache.delete(oldest);
+    removed++;
+  }
+  return removed;
+}
+
 cacheRegistry.register('flibustaAuthorExtras', {
   tags: ['catalog', 'covers'],
   clear: () => {
     _authorPortraitCache.clear();
     _authorBioCache.clear();
   },
+  trim: (factor = 0.5) => _authorPortraitCache.trim(factor) + _authorBioCache.trim(factor),
   stats: () => {
     const portrait = _authorPortraitCache.stats();
     const bio = _authorBioCache.stats();
@@ -139,6 +196,8 @@ cacheRegistry.register('flibustaAuthorExtras', {
       bytes: portrait.bytes + bio.bytes,
       maxEntries: AUTHOR_EXTRAS_CACHE_MAX_ENTRIES * 2,
       maxBytes: AUTHOR_EXTRAS_CACHE_MAX_BYTES * 2,
+      hits: portrait.hits + bio.hits,
+      misses: portrait.misses + bio.misses,
       portrait,
       bio
     };
@@ -152,12 +211,15 @@ cacheRegistry.register('flibustaSidecarCover', {
     sidecarCoverNegativeCache.clear();
     sidecarCoverCacheBytes = 0;
   },
+  trim: (factor = 0.5) => trimSidecarCoverCache(factor),
   stats: () => ({
     entries: sidecarCoverCache.size,
     bytes: sidecarCoverCacheBytes,
     maxEntries: SIDECAR_COVER_CACHE_MAX_ENTRIES,
     maxBytes: SIDECAR_COVER_CACHE_MAX_BYTES,
-    negativeEntries: sidecarCoverNegativeCache.size
+    negativeEntries: sidecarCoverNegativeCache.size,
+    hits: _coverCacheHits,
+    misses: _coverCacheMisses
   })
 });
 let _coverCacheHits = 0;
@@ -277,6 +339,8 @@ function isPathInsideRoot(root, absPath) {
  * файл лежит в подпапке (например `D:\Lib\lib.rus.ec\fb2-….zip` при INPX в `D:\Lib\`).
  */
 const archiveBasenameIndexCache = new Map();
+const archiveBasenameIndexInflight = new Map();
+let archiveBasenameIndexGen = 0;
 const ARCHIVE_BASENAME_INDEX_TTL_MS = 5 * 60_000;
 const ARCHIVE_BASENAME_INDEX_MAX_DEPTH = 6;
 const ARCHIVE_BASENAME_INDEX_MAX_FILES = 200_000;
@@ -286,7 +350,40 @@ const ARCHIVE_BASENAME_INDEX_SKIP_DIRS = new Set([
   'node_modules', '.git', 'data', 'runtime', 'tmp', 'cover-thumb-cache'
 ]);
 
-function buildArchiveBasenameIndex(root) {
+async function buildArchiveBasenameIndex(root) {
+  const index = new Map();
+  const stack = [{ dir: root, depth: 0 }];
+  let scanned = 0;
+  while (stack.length) {
+    const { dir, depth } = stack.pop();
+    let entries;
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (scanned >= ARCHIVE_BASENAME_INDEX_MAX_FILES) return index;
+      const name = entry.name;
+      if (entry.isDirectory()) {
+        if (depth >= ARCHIVE_BASENAME_INDEX_MAX_DEPTH) continue;
+        if (name.startsWith('.')) continue;
+        if (ARCHIVE_BASENAME_INDEX_SKIP_DIRS.has(name.toLowerCase())) continue;
+        stack.push({ dir: path.join(dir, name), depth: depth + 1 });
+      } else if (entry.isFile()) {
+        scanned++;
+        if (!/\.(zip|7z)$/i.test(name)) continue;
+        const key = name.toLowerCase();
+        if (!index.has(key)) {
+          index.set(key, path.join(dir, name));
+        }
+      }
+    }
+  }
+  return index;
+}
+
+function buildArchiveBasenameIndexSync(root) {
   const index = new Map();
   const stack = [{ dir: root, depth: 0 }];
   let scanned = 0;
@@ -319,6 +416,39 @@ function buildArchiveBasenameIndex(root) {
   return index;
 }
 
+function storeArchiveBasenameIndex(key, index) {
+  archiveBasenameIndexCache.set(key, { index, expiresAt: Date.now() + ARCHIVE_BASENAME_INDEX_TTL_MS });
+  if (archiveBasenameIndexCache.size > 32) {
+    const oldest = archiveBasenameIndexCache.keys().next().value;
+    if (oldest !== undefined && oldest !== key) archiveBasenameIndexCache.delete(oldest);
+  }
+}
+
+async function getArchiveBasenameIndexAsync(root) {
+  const key = root.toLowerCase();
+  const now = Date.now();
+  const cached = archiveBasenameIndexCache.get(key);
+  if (cached && cached.expiresAt > now) return cached.index;
+  const pending = archiveBasenameIndexInflight.get(key);
+  if (pending) return pending;
+  const gen = archiveBasenameIndexGen;
+  const promise = buildArchiveBasenameIndex(root)
+    .catch(() => new Map())
+    .then((index) => {
+      if (archiveBasenameIndexInflight.get(key) === promise && archiveBasenameIndexGen === gen) {
+        storeArchiveBasenameIndex(key, index);
+      }
+      return index;
+    })
+    .finally(() => {
+      if (archiveBasenameIndexInflight.get(key) === promise) {
+        archiveBasenameIndexInflight.delete(key);
+      }
+    });
+  archiveBasenameIndexInflight.set(key, promise);
+  return promise;
+}
+
 function getArchiveBasenameIndex(root) {
   const key = root.toLowerCase();
   const now = Date.now();
@@ -326,15 +456,11 @@ function getArchiveBasenameIndex(root) {
   if (cached && cached.expiresAt > now) return cached.index;
   let index;
   try {
-    index = buildArchiveBasenameIndex(root);
+    index = buildArchiveBasenameIndexSync(root);
   } catch {
     index = new Map();
   }
-  archiveBasenameIndexCache.set(key, { index, expiresAt: now + ARCHIVE_BASENAME_INDEX_TTL_MS });
-  if (archiveBasenameIndexCache.size > 32) {
-    const oldest = archiveBasenameIndexCache.keys().next().value;
-    if (oldest !== undefined && oldest !== key) archiveBasenameIndexCache.delete(oldest);
-  }
+  storeArchiveBasenameIndex(key, index);
   return index;
 }
 
@@ -343,12 +469,71 @@ const SIDECAR_STAT_TTL_MS = 5_000;
 /** Сбрасывается при reindex источника (см. resetInpxPreparedStatements / переиндексация). */
 export function invalidateArchiveBasenameIndex(libraryRoot) {
   clearFsProbeCache();
+  archiveBasenameIndexGen++;
   if (!libraryRoot) {
     archiveBasenameIndexCache.clear();
+    archiveBasenameIndexInflight.clear();
     return;
   }
   const key = path.resolve(String(libraryRoot)).toLowerCase();
   archiveBasenameIndexCache.delete(key);
+  archiveBasenameIndexInflight.delete(key);
+}
+
+function libraryArchiveVariants(raw) {
+  const variants = [raw];
+  const base = path.posix.basename(raw);
+  if (base && base !== raw) variants.push(base);
+  const parts = raw.split('/').filter(Boolean);
+  if (parts.length >= 2) {
+    variants.push(parts.slice(1).join('/'));
+    if (parts.length === 2 && /^[a-z]$/i.test(parts[0])) {
+      variants.push(parts[1]);
+    }
+  }
+  return { variants, base };
+}
+
+/**
+ * Non-blocking async variant of resolveLibraryArchiveFile for request paths.
+ * Uses cached async stat probes and single-flight async basename index walks.
+ */
+export async function resolveLibraryArchiveFileAsync(libraryRoot, archiveName, { fresh = false } = {}) {
+  const root = path.resolve(String(libraryRoot || '').trim());
+  const raw = String(archiveName || '').replace(/\\/g, '/').trim();
+  if (!raw || raw.includes('..')) return null;
+  const { variants, base } = libraryArchiveVariants(raw);
+  const seen = new Set();
+  for (const rel of variants) {
+    if (!rel || rel.includes('..')) continue;
+    const key = rel.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const abs = path.normalize(path.join(root, ...rel.split('/')));
+    if (!isPathInsideRoot(root, abs)) continue;
+    if (fresh) invalidateFsProbe(abs);
+    if ((await statCached(abs, SIDECAR_STAT_TTL_MS))?.isFile()) return abs;
+  }
+  if (base && !base.includes('..')) {
+    const index = await getArchiveBasenameIndexAsync(root);
+    const hit = index.get(base.toLowerCase());
+    if (hit && isPathInsideRoot(root, hit)) {
+      if (fresh) invalidateFsProbe(hit);
+      if ((await statCached(hit, SIDECAR_STAT_TTL_MS))?.isFile()) return hit;
+    }
+  }
+  return null;
+}
+
+/** Async relative path from libraryRoot to the resolved archive file (for sidecar). */
+export async function resolveLibraryArchiveRelPathAsync(libraryRoot, archiveName) {
+  const root = path.resolve(String(libraryRoot || '').trim());
+  const abs = await resolveLibraryArchiveFileAsync(libraryRoot, archiveName);
+  if (abs) {
+    const rel = path.relative(root, abs);
+    if (rel && !rel.startsWith('..')) return rel.replace(/\\/g, '/');
+  }
+  return String(archiveName || '').replace(/\\/g, '/').trim();
 }
 
 /**
@@ -634,14 +819,14 @@ function flattenCoverEntryCandidates(primaryKeys) {
  *    при архиве `f/f.fb2-….zip` → `f/covers/f.fb2-….zip`, не `covers/` в корне библиотеки.
  * 2) Зеркала со старой плоскокой раскладкой: `{libraryRoot}/{subdir}/…`.
  */
-export function resolveSidecarArchivePath(libraryRoot, subdir, archiveFileName) {
+function sidecarArchivePathCandidates(libraryRoot, subdir, archiveFileName) {
   const root = path.resolve(String(libraryRoot || '').trim());
   const norm = String(archiveFileName || '').replace(/\\/g, '/');
-  if (!norm || norm.includes('..')) return null;
+  if (!norm || norm.includes('..')) return [];
   const base = path.posix.basename(norm);
-  if (!base) return null;
+  if (!base) return [];
   const stem = base.replace(/\.(zip|7z)$/i, '');
-  if (!stem) return null;
+  if (!stem) return [];
 
   const candidates = [];
   const stemVariants = sidecarArchiveStemVariants(stem);
@@ -676,11 +861,26 @@ export function resolveSidecarArchivePath(libraryRoot, subdir, archiveFileName) 
   }
 
   const seen = new Set();
+  const unique = [];
   for (const p of candidates) {
     const low = p.toLowerCase();
     if (seen.has(low)) continue;
     seen.add(low);
+    unique.push(p);
+  }
+  return unique;
+}
+
+export function resolveSidecarArchivePath(libraryRoot, subdir, archiveFileName) {
+  for (const p of sidecarArchivePathCandidates(libraryRoot, subdir, archiveFileName)) {
     if (statSyncCached(p, SIDECAR_STAT_TTL_MS)?.isFile()) return p;
+  }
+  return null;
+}
+
+export async function resolveSidecarArchivePathAsync(libraryRoot, subdir, archiveFileName) {
+  for (const p of sidecarArchivePathCandidates(libraryRoot, subdir, archiveFileName)) {
+    if ((await statCached(p, SIDECAR_STAT_TTL_MS))?.isFile()) return p;
   }
   return null;
 }
@@ -863,8 +1063,8 @@ function parseAnnotationFromShardXml(xml, archiveName, fileBase) {
 export async function readFlibustaAnnotation(libraryRoot, archiveName, fileName) {
   const root = path.resolve(libraryRoot);
   const annPath = path.join(root, ANNOTATIONS_REL);
-  if (!hasAnnotationsArchiveFile(root)) return { annotation: '', resolved: false };
-  const resolved = resolveLibraryArchiveRelPath(root, archiveName);
+  if (!(await fs.promises.stat(annPath).then((st) => st.isFile(), () => false))) return { annotation: '', resolved: false };
+  const resolved = await resolveLibraryArchiveRelPathAsync(root, archiveName);
   const keySet = new Set([
     ...candidateAnnotationSevenZipInternals(archiveName),
     ...candidateAnnotationSevenZipInternals(resolved)
@@ -1007,8 +1207,8 @@ export async function attachFlibustaAnnotationsFromShards(books) {
         const idx = cursor++;
         const group = entries[idx];
         try {
-          if (!fs.existsSync(group.annPath)) continue;
-          const resolved = resolveLibraryArchiveRelPath(group.root, group.archiveName);
+          if (!(await fs.promises.access(group.annPath).then(() => true, () => false))) continue;
+          const resolved = await resolveLibraryArchiveRelPathAsync(group.root, group.archiveName);
           const internals = [
             ...new Set([
               ...candidateAnnotationSevenZipInternals(group.archiveName),
@@ -1052,7 +1252,7 @@ export async function attachFlibustaAnnotationsFromShards(books) {
  */
 export async function readFlibustaCover(libraryRoot, archiveName, libIdOrKeys) {
   const root = path.resolve(libraryRoot);
-  const norm = resolveLibraryArchiveRelPath(root, archiveName);
+  const norm = await resolveLibraryArchiveRelPathAsync(root, archiveName);
   if (!norm.trim() || norm.includes('..')) return null;
   const base = path.basename(norm);
   if (!base) return null;
@@ -1089,7 +1289,7 @@ export async function readFlibustaCover(libraryRoot, archiveName, libIdOrKeys) {
     return out;
   };
 
-  const coverArchivePath = resolveSidecarArchivePath(root, 'covers', norm);
+  const coverArchivePath = await resolveSidecarArchivePathAsync(root, 'covers', norm);
   if (coverArchivePath && entriesTry.length) {
     let transient = false;
     if (!isSevenZipPath(coverArchivePath)) {
@@ -1132,11 +1332,11 @@ function normalizeZipPath(p) {
   return String(p || '').replace(/\\/g, '/');
 }
 
-function resolveImagesArchivePath(libraryRoot, archiveName) {
+async function resolveImagesArchivePathAsync(libraryRoot, archiveName) {
   const root = path.resolve(libraryRoot);
-  const norm = resolveLibraryArchiveRelPath(root, archiveName);
+  const norm = await resolveLibraryArchiveRelPathAsync(root, archiveName);
   if (!norm.trim() || norm.includes('..')) return null;
-  return resolveSidecarArchivePath(root, 'images', norm);
+  return resolveSidecarArchivePathAsync(root, 'images', norm);
 }
 
 async function listFlibustaIllustrationsInArchive(archivePath, libId) {
@@ -1173,7 +1373,7 @@ async function listFlibustaIllustrationsInArchive(archivePath, libId) {
  * Список иллюстраций: пути внутри images/{archive}.zip|.7z вида {libId}/0, {libId}/1, …
  */
 export async function listFlibustaIllustrations(libraryRoot, archiveName, libId) {
-  const archivePath = resolveImagesArchivePath(libraryRoot, archiveName);
+  const archivePath = await resolveImagesArchivePathAsync(libraryRoot, archiveName);
   return listFlibustaIllustrationsInArchive(archivePath, libId);
 }
 
@@ -1181,7 +1381,7 @@ export async function listFlibustaIllustrations(libraryRoot, archiveName, libId)
  * Первый непустой список иллюстраций по ключам из {@link coverPrimaryKeysForBook} (как FLibrary: префикс папки = fb2 base / lib id).
  */
 export async function listFlibustaIllustrationsForBook(libraryRoot, book) {
-  const archivePath = resolveImagesArchivePath(libraryRoot, book.archiveName);
+  const archivePath = await resolveImagesArchivePathAsync(libraryRoot, book.archiveName);
   if (!archivePath) return [];
   const keys = coverPrimaryKeysForBook(book);
   for (const k of keys) {
@@ -1197,7 +1397,7 @@ export async function listFlibustaIllustrationsForBook(libraryRoot, book) {
 export async function readFlibustaIllustrationForBook(libraryRoot, book, index) {
   const idx = Number(index);
   if (!Number.isFinite(idx)) return null;
-  const archivePath = resolveImagesArchivePath(libraryRoot, book.archiveName);
+  const archivePath = await resolveImagesArchivePathAsync(libraryRoot, book.archiveName);
   if (!archivePath) return null;
   for (const k of coverPrimaryKeysForBook(book)) {
     const list = await listFlibustaIllustrationsInArchive(archivePath, k);
@@ -1215,7 +1415,7 @@ export async function readFlibustaIllustrationForBook(libraryRoot, book, index) 
 }
 
 export async function readFlibustaIllustration(libraryRoot, archiveName, libId, index) {
-  const archivePath = resolveImagesArchivePath(libraryRoot, archiveName);
+  const archivePath = await resolveImagesArchivePathAsync(libraryRoot, archiveName);
   if (!archivePath) return null;
   const list = await listFlibustaIllustrationsInArchive(archivePath, libId);
   const item = list.find((x) => x.index === Number(index));
@@ -1322,12 +1522,14 @@ function ensureXmlUtf8EncodingDeclaration(xml) {
 /** Подпись sidecar-архивов книги (размер + mtime covers/images) для ключа кэша собранного FB2. */
 export async function fb2SidecarMergeSignature(libraryRoot, book) {
   const root = path.resolve(String(libraryRoot || '').trim());
-  const rel = book?.archiveName ? resolveLibraryArchiveRelPath(root, book.archiveName) : '';
+  const rel = book?.archiveName ? await resolveLibraryArchiveRelPathAsync(root, book.archiveName) : '';
   const parts = [];
   for (const subdir of ['images', 'covers']) {
     try {
-      const stat = await fs.promises.stat(resolveSidecarArchivePath(root, subdir, rel));
-      parts.push(`${subdir}:${stat.size}:${Math.floor(stat.mtimeMs)}`);
+      const sidecarPath = await resolveSidecarArchivePathAsync(root, subdir, rel);
+      const stat = sidecarPath ? await fs.promises.stat(sidecarPath) : null;
+      if (stat) parts.push(`${subdir}:${stat.size}:${Math.floor(stat.mtimeMs)}`);
+      else parts.push(`${subdir}:-`);
     } catch {
       parts.push(`${subdir}:-`);
     }
@@ -1370,8 +1572,8 @@ export async function mergeSidecarBinariesIntoFb2Xml(xml, book, libraryRoot) {
     illList = await listFlibustaIllustrations(root, book.archiveName, k);
     if (illList.length) break;
   }
-  const archRel = resolveLibraryArchiveRelPath(path.resolve(root), book.archiveName);
-  const imagesArchivePath = resolveSidecarArchivePath(path.resolve(root), 'images', archRel);
+  const archRel = await resolveLibraryArchiveRelPathAsync(path.resolve(root), book.archiveName);
+  const imagesArchivePath = await resolveSidecarArchivePathAsync(path.resolve(root), 'images', archRel);
   // Вставка картинки не влияет на другие id, поэтому «нужна ли картинка» считаем один раз по исходному xml.
   const neededIds = refIds.filter((bid) => !binaryPayloadSufficient(out, bid));
 

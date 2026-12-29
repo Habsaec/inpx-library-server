@@ -115,3 +115,7 @@ When catalog_lang_counts is unavailable, presentRawLangs seeks successive nonemp
 ## Recent pages and counts
 
 Web, lite and API use `getCachedRecentPage` with resolved languages, grouping, filters, pagination, sorting and a separate read-state suffix. Apply per-user display choices after retrieving the page. Unfiltered genre counts are prewarmed. Other genre combinations share work by effective filters. Browse prewarm also computes the grouped total and ungrouped language counts after catalog changes. More than 512 language values falls back to filtered SQL. Never sum per-language counts for grouped works. Concurrent shared counts join the same promise. Personal worker reads bypass the inner totals memo so read-state changes cannot repopulate it.
+
+## Background home sections
+
+Home sections and the recent cutoff can be calculated on the query worker. Concurrent cutoff requests share a pending calculation and catalog resets discard stale results. Sequential pagination retains anchors on both sides of a complete page. Descending range scans fall back to ordinary pagination at NULL boundaries. A transient books_fts virtual-table construction failure is retried twice after clearing worker statements.

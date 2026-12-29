@@ -7,7 +7,7 @@ import iconv from 'iconv-lite';
 import { config } from './config.js';
 import { scanFb2Xml, decodeFb2ForPatch } from './fb2-xml.js';
 import { db, getSourceById } from './db.js';
-import { statSyncCached } from './utils/fs-probe.js';
+import { statSyncCached, statCached } from './utils/fs-probe.js';
 import { getLibraryRoot, getSourceRoot, effectiveSourceFlibustaForBook } from './inpx.js';
 import {
   readArchiveEntryBuffer,
@@ -29,6 +29,7 @@ import {
   mergeSidecarBinariesIntoFb2Xml,
   fb2SidecarMergeSignature,
   resolveLibraryArchiveFile,
+  resolveLibraryArchiveFileAsync,
   hasCoversArchives,
   hasImagesArchives
 } from './flibusta-sidecar.js';
@@ -454,6 +455,16 @@ function resolveLooseBookFilePathSync(root, book, extOverride = null) {
   return candidates[0] || '';
 }
 
+async function resolveLooseBookFilePathAsync(root, book, extOverride = null) {
+  const candidates = looseBookPathCandidates(root, book, extOverride);
+  for (const candidate of candidates) {
+    try {
+      if ((await fs.promises.stat(candidate)).isFile()) return candidate;
+    } catch { /* try next */ }
+  }
+  return candidates[0] || '';
+}
+
 /** Полный путь отдельного файла книги папочного источника (не запись архива, не Calibre, не INPX) или null. */
 export function looseFolderBookPath(book) {
   if (!book?.sourceId || book.archiveName || !book.fileName || isCalibreBook(book)) return null;
@@ -462,11 +473,18 @@ export function looseFolderBookPath(book) {
   return resolveLooseBookFilePathSync(source.path, book) || null;
 }
 
-function findNearFileCover(book) {
+async function looseFolderBookPathAsync(book) {
+  if (!book?.sourceId || book.archiveName || !book.fileName || isCalibreBook(book)) return null;
+  const source = getSourceById(Number(book.sourceId));
+  if (source?.type !== 'folder' || !source.path) return null;
+  return (await resolveLooseBookFilePathAsync(source.path, book)) || null;
+}
+
+export async function findNearFileCoverAsync(book) {
   if (book.archiveName) return null;
   try {
     const sourceRoot = getSourceRoot(book.sourceId);
-    const bookPath = resolveLooseBookFilePathSync(sourceRoot, book);
+    const bookPath = await resolveLooseBookFilePathAsync(sourceRoot, book);
     if (!bookPath) return null;
     const dir = path.dirname(bookPath);
     const base = path.parse(bookPath).name;
@@ -480,9 +498,9 @@ function findNearFileCover(book) {
     ];
     for (const p of candidates) {
       try {
-        const st = fs.statSync(p);
+        const st = await fs.promises.stat(p);
         if (!st.isFile() || st.size === 0 || st.size > 10 * 1024 * 1024) continue;
-        const data = fs.readFileSync(p);
+        const data = await fs.promises.readFile(p);
         const mime = detectImageMimeFromBuffer(data);
         if (mime) return { contentType: mime, data };
       } catch {
@@ -770,6 +788,7 @@ export async function tryRenderLooseDocumentCover(book, loosePath, bookExt, { to
  * the .inpx instead of the root, so immediate subdirectories are scanned as well.
  */
 const _rangeArchiveCache = new Map();
+const _rangeArchiveInflight = new Map();
 const RANGE_CACHE_TTL = 120_000;
 const RANGE_ARCHIVE_NAME_RE = /^(.+)-(\d+)-(\d+)\.(zip|7z)$/i;
 /** Sidecar/service directories that can contain archives with the same range names (covers, images). */
@@ -782,6 +801,17 @@ function readRangeArchives(dir, into) {
   try {
     for (const f of fs.readdirSync(dir)) {
       // Match patterns like: f.fb2-862059-866064.zip, f.usr-862059-866064.zip
+      const m = f.match(RANGE_ARCHIVE_NAME_RE);
+      if (!m) continue;
+      into.push({ file: path.join(dir, f), start: Number(m[2]), end: Number(m[3]) });
+    }
+  } catch { /* no access */ }
+}
+
+async function readRangeArchivesAsync(dir, into) {
+  try {
+    const names = await fs.promises.readdir(dir);
+    for (const f of names) {
       const m = f.match(RANGE_ARCHIVE_NAME_RE);
       if (!m) continue;
       into.push({ file: path.join(dir, f), start: Number(m[2]), end: Number(m[3]) });
@@ -802,6 +832,67 @@ function scanRangeArchiveDirs(root) {
   return dirs;
 }
 
+async function scanRangeArchiveDirsAsync(root) {
+  const dirs = [root];
+  try {
+    const names = await fs.promises.readdir(root);
+    for (const f of names) {
+      if (f.startsWith('.')) continue;
+      if (RANGE_ARCHIVE_SKIP_DIRS.has(f.toLowerCase())) continue;
+      const abs = path.join(root, f);
+      try { if ((await statCached(abs))?.isDirectory()) dirs.push(abs); } catch { /* skip */ }
+    }
+  } catch { /* no access */ }
+  return dirs;
+}
+
+function storeRangeArchiveCache(root, entries) {
+  const cached = { entries, expiresAt: Date.now() + RANGE_CACHE_TTL };
+  _rangeArchiveCache.set(root, cached);
+  if (_rangeArchiveCache.size > 32) {
+    const oldest = _rangeArchiveCache.keys().next().value;
+    if (oldest !== undefined && oldest !== root) _rangeArchiveCache.delete(oldest);
+  }
+  return cached;
+}
+
+async function loadRangeArchivesAsync(root) {
+  const now = Date.now();
+  const cached = _rangeArchiveCache.get(root);
+  if (cached && cached.expiresAt >= now) return cached;
+  const pending = _rangeArchiveInflight.get(root);
+  if (pending) return pending;
+  const promise = (async () => {
+    const entries = [];
+    const dirs = await scanRangeArchiveDirsAsync(root);
+    for (const dir of dirs) {
+      await readRangeArchivesAsync(dir, entries);
+    }
+    return storeRangeArchiveCache(root, entries);
+  })().finally(() => {
+    if (_rangeArchiveInflight.get(root) === promise) _rangeArchiveInflight.delete(root);
+  });
+  _rangeArchiveInflight.set(root, promise);
+  return promise;
+}
+
+export async function findRangeArchiveAsync(libraryRoot, book) {
+  const libId = Number(book.libId || book.fileName || '');
+  if (!Number.isFinite(libId) || libId <= 0) return null;
+
+  const root = path.resolve(libraryRoot);
+  const cached = await loadRangeArchivesAsync(root);
+
+  for (const entry of cached.entries) {
+    if (libId >= entry.start && libId <= entry.end) {
+      if (!entry.file.startsWith(root + path.sep)) continue;
+      if (!(await statCached(entry.file))?.isFile()) continue;
+      return entry.file;
+    }
+  }
+  return null;
+}
+
 function findRangeArchive(libraryRoot, book) {
   const libId = Number(book.libId || book.fileName || '');
   if (!Number.isFinite(libId) || libId <= 0) return null;
@@ -812,13 +903,7 @@ function findRangeArchive(libraryRoot, book) {
   if (!cached || cached.expiresAt < now) {
     const entries = [];
     for (const dir of scanRangeArchiveDirs(root)) readRangeArchives(dir, entries);
-    cached = { entries, expiresAt: now + RANGE_CACHE_TTL };
-    _rangeArchiveCache.set(root, cached);
-    // Limit cache size
-    if (_rangeArchiveCache.size > 32) {
-      const oldest = _rangeArchiveCache.keys().next().value;
-      if (oldest !== undefined) _rangeArchiveCache.delete(oldest);
-    }
+    cached = storeRangeArchiveCache(root, entries);
   }
 
   for (const entry of cached.entries) {
@@ -879,12 +964,41 @@ export function resolveBookArchivePath(book) {
   return archivePath;
 }
 
+export async function resolveBookArchivePathAsync(book) {
+  const libraryRoot = book.sourceId ? getSourceRoot(book.sourceId) : getLibraryRoot();
+  const resolvedRoot = path.resolve(libraryRoot);
+  let archivePath = await resolveLibraryArchiveFileAsync(libraryRoot, book.archiveName);
+  let found = Boolean(archivePath);
+  if (!archivePath) {
+    archivePath = path.resolve(libraryRoot, book.archiveName);
+    found = await fs.promises.access(archivePath).then(() => true, () => false);
+  }
+
+  // Fallback: if the declared archive doesn't exist, try Flibusta range-based archives
+  if (!found) {
+    const rangePath = await findRangeArchiveAsync(libraryRoot, book);
+    if (rangePath) {
+      archivePath = rangePath;
+      found = true;
+    }
+  }
+
+  if (!archivePath.startsWith(resolvedRoot + path.sep) && archivePath !== resolvedRoot) {
+    throw new Error('Invalid archive path');
+  }
+  if (!found) {
+    const existsNow = await fs.promises.access(archivePath).then(() => true, () => false);
+    if (!existsNow) throw bookFileMissingError(archivePath);
+  }
+  return archivePath;
+}
+
 export async function readBookBuffer(book) {
   if (!book.archiveName) {
     return readDirectFile(book);
   }
 
-  const archivePath = resolveBookArchivePath(book);
+  const archivePath = await resolveBookArchivePathAsync(book);
   const normalizedFileName = `${book.fileName}.${book.ext}`;
   try {
     return await readArchiveEntryBuffer(archivePath, normalizedFileName);
@@ -938,7 +1052,7 @@ export async function openBookStream(book, options = {}) {
     return { stream, size: stat.size };
   }
 
-  const archivePath = resolveBookArchivePath(book);
+  const archivePath = await resolveBookArchivePathAsync(book);
   const normalizedFileName = `${book.fileName}.${book.ext}`;
   try {
     return await openArchiveEntryStream(archivePath, normalizedFileName, { maxBytes });
@@ -1123,7 +1237,7 @@ async function extractBookDetails(book) {
   const annotationMatch = descXml.match(/<annotation[^>]*>([\s\S]*?)<\/annotation>/i);
   const titleMatch = descXml.match(/<book-title[^>]*>([\s\S]*?)<\/book-title>/i);
   let cover = extractCover(xml, descXml);
-  if (!cover) cover = findNearFileCover(book);
+  if (!cover) cover = await findNearFileCoverAsync(book);
 
   let title = titleMatch ? decodeXml(titleMatch[1]) : book.title;
   if (title.includes('\uFFFD')) title = book.title;
@@ -1359,15 +1473,18 @@ function bookHasFlibustaSidecar(book) {
  * Used to decide whether an in-memory failure may still be served: a file that has appeared since
  * the failure (the gate finishes its download a few minutes later) must be read, not skipped.
  */
-function bookFilePresent(book) {
+async function bookFilePresent(book) {
   if (!book?.fileName) return false;
   try {
     if (book.archiveName) {
       const root = book.sourceId ? getSourceRoot(book.sourceId) : getLibraryRoot();
-      return Boolean(resolveLibraryArchiveFile(root, book.archiveName, { fresh: true }));
+      return Boolean(await resolveLibraryArchiveFileAsync(root, book.archiveName, { fresh: true }));
     }
     const root = getSourceRoot(book.sourceId);
-    return looseBookPathCandidates(root, book).some((candidate) => fs.existsSync(candidate));
+    for (const candidate of looseBookPathCandidates(root, book)) {
+      if (await fs.promises.access(candidate).then(() => true, () => false)) return true;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -1389,10 +1506,10 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
   if (cached && !unsettled) {
     // Calibre: обложка (cover.jpg) уже в кэше или её нет (has_cover = 0) — не перебираем файлы рядом.
     if (!cached.cover && !book.archiveName && !isCalibreBook(book)) {
-      const nearCover = findNearFileCover(book);
+      const nearCover = await findNearFileCoverAsync(book);
       if (nearCover) return { ...cached, cover: nearCover };
       if (!skipCoverAugment) {
-        const loosePath = looseFolderBookPath(book);
+        const loosePath = await looseFolderBookPathAsync(book);
         const cachedExt = String(book.ext || '').toLowerCase().replace(/^\./, '');
         // Zip comics carry their cover in the first page: the cheap invalidation path drops
         // book_details_cache.cover_data, so restore it from the still-fresh archive instead of
@@ -1467,7 +1584,7 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
 
   // Отдельный файл папочного источника: OPF рядом важнее встроенного в книгу; у PDF / CBZ это
   // единственный источник аннотации, у CBZ обложка — первая страница (если рядом нет cover.jpg).
-  const loosePath = looseFolderBookPath(book);
+  const loosePath = await looseFolderBookPathAsync(book);
   if (loosePath) {
     const sidecar = await readFolderBookSidecarDetails(loosePath, book.ext).catch(() => null);
     if (sidecar) {
@@ -1478,7 +1595,7 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
       details.publishYear = sidecar.publishYear || null;
       details.isbn = sidecar.isbn || '';
       if (details.publishYear || details.isbn) details.metaResolved = true;
-      if (sidecar.cover && !findNearFileCover(book)) details.cover = sidecar.cover;
+      if (sidecar.cover && !(await findNearFileCoverAsync(book))) details.cover = sidecar.cover;
     }
     if (!details.annotation && bookExt === 'djvu') {
       const metadata = await readDjvuMetadata(loosePath);
@@ -1536,7 +1653,7 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
   const failEntry = failedExtractCache.get(book.id);
   const skipFailedExtract = needArchiveExtract && failEntry &&
     Date.now() - failEntry.ts < FAILED_EXTRACT_TTL_MS &&
-    (failEntry.filePresent || !bookFilePresent(book));
+    (failEntry.filePresent || !(await bookFilePresent(book)));
   if (needArchiveExtract && !skipFailedExtract) {
     failedExtractCache.delete(book.id);
     try {
@@ -1560,7 +1677,7 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
       }
       failedExtractCache.set(book.id, {
         ts: Date.now(),
-        filePresent: !isBookFileMissingError(error) && bookFilePresent(book)
+        filePresent: !isBookFileMissingError(error) && (await bookFilePresent(book))
       });
     }
   }
@@ -1568,7 +1685,7 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
   if (details.cover && !details.cover.data?.length) details.cover = null;
 
   if (!details.cover && !book.archiveName) {
-    const nearCover = findNearFileCover(book);
+    const nearCover = await findNearFileCoverAsync(book);
     if (nearCover) details.cover = nearCover;
   }
 
@@ -1593,7 +1710,7 @@ export async function getOrExtractBookDetails(book, { skipCoverAugment = false }
    * it is missing (the gate is still downloading) the answer is left unsettled so a later request
    * reads the file that has arrived.
    */
-  if (isDocumentFormat(book.ext) && bookFilePresent(book)) details.annotationResolved = true;
+  if (isDocumentFormat(book.ext) && (await bookFilePresent(book))) details.annotationResolved = true;
 
   try {
     const persist = bookHasFlibustaSidecar(book)

@@ -49,13 +49,43 @@ db.pragma('synchronous = NORMAL');
 db.pragma('foreign_keys = ON');
 /* 0 = autocheckpoint выключен; периодический PASSIVE checkpoint в worker остаётся. */
 db.pragma(`wal_autocheckpoint = ${config.sqliteWalAutocheckpoint}`);
+/**
+ * Resolve SQLite page cache / mmap / temp_store pragmas for the current process.
+ * Child workers (`INPX_CHILD_ROLE` set) get a bounded 8–16 MB page cache and `mmap_size = 0`
+ * so short-lived maintenance/index/count children do not duplicate the HTTP server's SQLite RAM.
+ */
+export function resolveSqlitePragmas({
+  totalMemMb = config.totalMemMb,
+  sqliteCacheSizeMb = config.sqliteCacheSizeMb,
+  sqliteMmapSizeMb = config.sqliteMmapSizeMb,
+  childRole = process.env.INPX_CHILD_ROLE
+} = {}) {
+  const role = String(childRole || '').trim();
+  if (role) {
+    const lowMem = totalMemMb <= 2048;
+    const capMb = lowMem ? 8 : 16;
+    const cacheMb = Math.min(sqliteCacheSizeMb, capMb);
+    return {
+      cacheSizeKb: Math.max(2048, Math.floor(cacheMb * 1024)),
+      mmapSize: 0,
+      tempStore: lowMem ? 'FILE' : 'MEMORY'
+    };
+  }
+  return {
+    cacheSizeKb: Math.max(2048, Math.floor(sqliteCacheSizeMb * 1024)),
+    mmapSize: Math.max(0, Math.floor(sqliteMmapSizeMb * 1024 * 1024)),
+    tempStore: totalMemMb <= 1024 ? 'FILE' : 'MEMORY'
+  };
+}
+
 /* Startup values from env / perf profile; Admin → Dashboard can override them at runtime
    (applyDbMemorySettings). Code that temporarily drops mmap restores _mmapSize. */
-let _cacheSizeKb = config.sqliteCacheSizeMb * 1024;
-let _mmapSize = config.sqliteMmapSizeMb * 1024 * 1024;
+const _startupPragmas = resolveSqlitePragmas();
+let _cacheSizeKb = _startupPragmas.cacheSizeKb;
+let _mmapSize = _startupPragmas.mmapSize;
 db.pragma(`cache_size = -${_cacheSizeKb}`);        // configurable page cache
 db.pragma(`mmap_size = ${_mmapSize}`);              // configurable memory-mapped I/O
-db.pragma(config.totalMemMb <= 1024 ? 'temp_store = FILE' : 'temp_store = MEMORY');
+db.pragma(`temp_store = ${_startupPragmas.tempStore}`);
 
 // Enable incremental auto-vacuum so deleted pages can be reclaimed
 // without a full VACUUM (which can't truncate the file while mmap is active).
@@ -1176,6 +1206,9 @@ WHERE rp.progress >= 99
     ) WITHOUT ROWID;
 
     -- Manual catalog data survives deletion/reinsertion of books during a full scan.
+    CREATE TABLE IF NOT EXISTS book_swaps (
+      token TEXT PRIMARY KEY, intent TEXT NOT NULL, created INTEGER NOT NULL
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS book_file_writes (
       id TEXT PRIMARY KEY, book_id TEXT NOT NULL, actor TEXT NOT NULL,
       stage TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, touched INTEGER NOT NULL
@@ -1659,7 +1692,7 @@ let _catalogCountsInflight = null;
 function runCatalogCountsWorkerOnce(onProgress) {
   return runBackground(CATALOG_COUNTS_WORKER_URL, {
     dbPath: config.dbPath, lowMemory: config.totalMemMb <= 1024
-  }, stage => onProgress?.({ stage, percent: CATALOG_COUNTS_STAGE_PERCENT[stage] || 75 }));
+  }, stage => onProgress?.({ stage, percent: CATALOG_COUNTS_STAGE_PERCENT[stage] || 75 }), undefined, { role: 'counts' });
 }
 
 /* Один пересчёт за раз: повторные вызовы (например, view rebuild во время auto-clean) ждут и запускаются следом. */

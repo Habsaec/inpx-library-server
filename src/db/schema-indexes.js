@@ -230,7 +230,7 @@ export function createSchemaIndexesStore({
     }
   }
 
-  /** Удалить все пользовательские индексы на таблицах массового импорта.
+  /** Удалить вторичные индексы на таблицах массового импорта.
    *  Сохраняет CREATE-выражения для ensureBulkImportIndexes().
    *  Автоматические индексы (sql IS NULL) и внутренние FTS-индексы игнорируются.
    */
@@ -242,6 +242,12 @@ export function createSchemaIndexesStore({
         AND sql IS NOT NULL
         AND name NOT LIKE 'sqlite_%'
     `).all();
+    // Keep ordered reads available during a live rebuild. Empty imports still bulk-build all indexes.
+    if (db.prepare('SELECT 1 FROM books LIMIT 1').get()) {
+      const keep = new Set(['idx_books_title_nocase_id', 'idx_books_author_title_id',
+        'idx_books_created_at19', 'idx_books_created_at19_all']);
+      _savedBulkImportIndexes = _savedBulkImportIndexes.filter(idx => !keep.has(idx.name));
+    }
     for (const idx of _savedBulkImportIndexes) {
       db.exec(`DROP INDEX IF EXISTS ${idx.name}`);
     }

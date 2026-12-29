@@ -1,4 +1,5 @@
 import { getCachedRecentPage } from '../services/recent-page.js';
+import { runWriteWithRetry, isSqliteBusyError } from '../services/db-write-queue.js';
 import { asyncHandler } from '../utils/async-handler.js';
 /**
  * Lightweight e-ink UI at /lite/* — separate URL space with its own login.
@@ -92,7 +93,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     res.send(renderLiteLogin({ csrfToken: req.csrfToken || '' }));
   });
 
-  app.post('/lite/login', (req, res) => {
+  app.post('/lite/login', asyncHandler(async (req, res) => {
     const { username, password } = req.body;
     const loginName = String(username || '').trim();
     if (isRateLimited(req, loginName)) {
@@ -114,11 +115,11 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     clearLoginAttempts(req, loginName);
     invalidateSessionUserCache(user.username);
     const freshUser = getUserByUsername(user.username);
-    recordUserLogin(user.username, 'lite');
+    await runWriteWithRetry(() => recordUserLogin(user.username, 'lite'));
     logSystemEvent('info', 'auth', 'lite login successful', { client: getClientKey(req), username: user.username });
     res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));
     res.redirect(`${LITE_BASE}/`);
-  });
+  }));
 
   app.post('/lite/logout', (req, res) => {
     res.clearCookie('session', { path: '/' });
@@ -459,7 +460,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     };
   };
 
-  app.post('/lite/profile/email', requireLiteUserAuth, (req, res) => {
+  app.post('/lite/profile/email', requireLiteUserAuth, asyncHandler(async (req, res) => {
     const user = req.user;
     const rawEmail = String(req.body.ereaderEmail || '').trim();
     if (rawEmail && !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(rawEmail)) {
@@ -470,26 +471,26 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       return res.status(403).send(renderLiteProfileSettings({ ...buildLiteSettingsProps(req, t('profile.ereaderEmail.accessDenied')), ereaderEmailAllowed: false }));
     }
     try {
-      setEreaderEmail(user.username, rawEmail);
+      await runWriteWithRetry(() => setEreaderEmail(user.username, rawEmail));
       res.send(renderLiteProfileSettings(buildLiteSettingsProps(req, t('profile.emailSaved'))));
     } catch (err) {
       const status = /^(Invalid email|Email already in use)$/.test(err.message) ? 400 : 500;
       res.status(status).send(renderLiteProfileSettings({ ...buildLiteSettingsProps(req, translateKnownErrorMessage(err.message)), ereaderEmail: rawEmail }));
     }
-  });
+  }));
 
-  app.post('/lite/profile/account-email', requireLiteUserAuth, (req, res) => {
+  app.post('/lite/profile/account-email', requireLiteUserAuth, asyncHandler(async (req, res) => {
     const rawEmail = String(req.body.accountEmail || '').trim();
     try {
-      setUserAccountEmail(req.user.username, rawEmail);
+      await runWriteWithRetry(() => setUserAccountEmail(req.user.username, rawEmail));
       res.send(renderLiteProfileSettings(buildLiteSettingsProps(req, t('profile.emailSaved'))));
     } catch (err) {
       const status = /^(Invalid email|Email already in use)$/.test(err.message) ? 400 : 500;
       res.status(status).send(renderLiteProfileSettings({ ...buildLiteSettingsProps(req, translateKnownErrorMessage(err.message)), accountEmail: rawEmail }));
     }
-  });
+  }));
 
-  app.post('/lite/profile/password', requireLiteUserAuth, (req, res) => {
+  app.post('/lite/profile/password', requireLiteUserAuth, asyncHandler(async (req, res) => {
     const user = req.user;
     const { currentPassword, newPassword, confirmPassword } = req.body;
     const fullUser = getUserByUsername(user.username);
@@ -501,7 +502,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       return res.status(400).send(renderLiteProfileSettings(buildLiteSettingsProps(req, t('profile.passwordMismatch'))));
     }
     try {
-      changePassword(user.username, newPassword);
+      await runWriteWithRetry(() => changePassword(user.username, newPassword));
       invalidateSessionUserCache(user.username);
       const freshUser = getUserByUsername(user.username);
       logSystemEvent('info', 'auth', 'lite profile password changed', { username: user.username });
@@ -511,7 +512,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
     } catch (err) {
       res.status(400).send(renderLiteProfileSettings(buildLiteSettingsProps(req, translateKnownErrorMessage(err.message))));
     }
-  });
+  }));
 
   app.get('/lite/book/:id', requireLiteBrowseAuth, async (req, res, next) => {
     try {
@@ -537,9 +538,9 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       const username = req.user?.username || '';
       if (username) {
         try {
-          recordReadingHistory(username, book.id);
+          await runWriteWithRetry(() => recordReadingHistory(username, book.id));
         } catch (err) {
-          if (err?.code !== 'SQLITE_BUSY') throw err;
+          if (!isSqliteBusyError(err)) throw err;
         }
         invalidateUserPageCaches(username);
       }

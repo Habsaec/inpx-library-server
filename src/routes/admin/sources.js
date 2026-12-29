@@ -128,7 +128,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
     }
   }));
 
-  app.post('/api/admin/sources/:id/edit', requireAdminApi, (req, res) => {
+  app.post('/api/admin/sources/:id/edit', requireAdminApi, asyncHandler(async (req, res) => {
     try {
       const id = Number(req.params.id);
       const name = req.body.name !== undefined ? String(req.body.name).trim() : undefined;
@@ -138,11 +138,13 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
       }
       if (sourcePath) {
         const resolvedPath = path.resolve(sourcePath);
-        if (!fs.existsSync(resolvedPath)) {
+        try {
+          await fs.promises.access(resolvedPath);
+        } catch {
           return res.status(400).json({ ok: false, error: t('admin.probe.pathMissing') });
         }
       }
-      const source = updateSource(id, { name, path: sourcePath });
+      const source = await runWriteWithRetry(() => updateSource(id, { name, path: sourcePath }));
       clearArchiveReadCaches();
       clearPageDataCache();
       logSystemEvent('info', 'settings', 'source edited', { actor: req.user?.username || 'admin', sourceId: id });
@@ -150,7 +152,7 @@ export function registerAdminSourcesRoutes(app, { operationsState, getCachedStat
     } catch (error) {
       return apiFail(res, 500, ApiErrorCode.INTERNAL, translateKnownErrorMessage(error.message));
     }
-  });
+  }));
 
   app.get('/api/admin/sources/:id/check-path', requireAdminApi, asyncHandler(async (req, res) => {
     try {

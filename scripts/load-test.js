@@ -70,10 +70,74 @@ async function worker(deadline) {
 
 async function snapshotMem() {
   try {
-    const res = await fetch(BASE + '/health/perf');
-    const j = await res.json();
-    return j;
+    const res = await fetch(BASE + '/health/perf', { headers: HEADERS });
+    if (!res.ok) return null;
+    return await res.json();
   } catch { return null; }
+}
+
+function mb(bytes) {
+  return Number(((Number(bytes) || 0) / 1048576).toFixed(1));
+}
+
+function printPerfDelta(before, after) {
+  const bq = before.queries || {};
+  const aq = after.queries || {};
+  const br = before.writes?.retry || {};
+  const ar = after.writes?.retry || {};
+  const bc = before.wal?.checkpoint || {};
+  const ac = after.wal?.checkpoint || {};
+  const rssBefore = mb(before.resources?.rss);
+  const rssAfter = mb(after.resources?.rss);
+  const walBefore = mb(before.wal?.bytes ?? before.resources?.walBytes);
+  const walAfter = mb(after.wal?.bytes ?? after.resources?.walBytes);
+
+  const delta = {
+    requestsDelta: (after.totalRequests || 0) - (before.totalRequests || 0),
+    eventLoopLagMs: {
+      p95Before: before.eventLoopLagP95Ms ?? 0,
+      p95After: after.eventLoopLagP95Ms ?? 0,
+      p99After: after.eventLoopLagP99Ms ?? 0,
+      maxAfter: after.eventLoopLagMaxMs ?? 0,
+      stallsDelta: (after.stalls?.count || 0) - (before.stalls?.count || 0),
+    },
+    memoryMb: {
+      rssBefore,
+      rssAfter,
+      rssDelta: Number((rssAfter - rssBefore).toFixed(1)),
+      walBefore,
+      walAfter,
+      walDelta: Number((walAfter - walBefore).toFixed(1)),
+    },
+    sql: {
+      completedDelta: (aq.completed || 0) - (bq.completed || 0),
+      rejectedDelta: (aq.rejected || 0) - (bq.rejected || 0),
+      timeoutsDelta: (aq.timeouts || 0) - (bq.timeouts || 0),
+      pendingAfter: aq.pendingCount || 0,
+      ...(aq.byLane ? { byLane: aq.byLane } : {}),
+    },
+    writes: {
+      retriesDelta: (ar.retries || 0) - (br.retries || 0),
+      exhaustedDelta: (ar.exhausted || 0) - (br.exhausted || 0),
+      p95BackoffMs: ar.p95BackoffMs ?? 0,
+      maxBackoffMs: ar.maxBackoffMs ?? 0,
+    },
+    walCheckpoints: {
+      runsDelta: (ac.runs || 0) - (bc.runs || 0),
+      deferredDelta: (ac.deferred || 0) - (bc.deferred || 0),
+      truncatesDelta: (ac.truncates || 0) - (bc.truncates || 0),
+    },
+    caches: {
+      entriesBefore: before.caches?.totalEntries || 0,
+      entriesAfter: after.caches?.totalEntries || 0,
+      bytesMbAfter: mb(after.caches?.totalBytes),
+    },
+    slowdownReasons: after.slowdownReasons || [],
+    hottestRoutes: (after.hottestRoutes || []).slice(0, 5),
+  };
+
+  console.log('\nServer /health/perf delta:');
+  console.log(JSON.stringify(delta, null, 2));
 }
 
 (async () => {
@@ -107,7 +171,6 @@ async function snapshotMem() {
   console.log('');
   console.log(`Total: ${total} req in ${(totalMs/1000).toFixed(1)}s = ${(total/(totalMs/1000)).toFixed(1)} RPS, errors=${errors}`);
   if (memBefore?.perf && memAfter?.perf) {
-    console.log('Server perf snapshot before:', JSON.stringify(memBefore.perf, null, 2).slice(0, 500));
-    console.log('Server perf snapshot after :', JSON.stringify(memAfter.perf, null, 2).slice(0, 500));
+    printPerfDelta(memBefore.perf, memAfter.perf);
   }
 })();

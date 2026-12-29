@@ -40,7 +40,7 @@ export function createInpxLibraryViewsStore({
 }) {
   function resetStatements() {
     resetLibraryStatements();
-    _recentCutoffMemo = null;
+    clearRecentCutoffMemo();
     _stmtLibSections = null;
     _stmtLibSectionsLang.clear();
     _stmtHasContinue = null;
@@ -54,6 +54,11 @@ export function createInpxLibraryViewsStore({
 
 
   let _recentCutoffMemo = null;
+  let pendingCutoff;
+  function clearRecentCutoffMemo() {
+    pendingCutoff = null;
+    _recentCutoffMemo = null;
+  }
 
   function invalidateRecentTotalsForUserLocal(username) {
     const u = String(username || '').trim();
@@ -70,23 +75,40 @@ export function createInpxLibraryViewsStore({
      с prepared statements (view rebuild) и по TTL — иначе это полный скан на каждую страницу новинок. */
   function resolveRecentCatalogCutoff() {
     if (_recentCutoffMemo && (Date.now() - _recentCutoffMemo.at) < PAGE_CACHE_TTL_MS) return _recentCutoffMemo.bounds;
-    const maxStamp = db.prepare(`
-      SELECT MAX(SUBSTR(created_at, 1, 19)) AS ts
-      FROM active_books
-      WHERE ${ADDED_AT_PRED()}
-    `).get()?.ts;
+    return saveCutoff(db.prepare(cutoffSql()).get()?.ts).bounds;
+  }
+
+  const cutoffSql = () => `SELECT MAX(SUBSTR(created_at, 1, 19)) AS ts
+    FROM active_books WHERE ${ADDED_AT_PRED()}`;
+
+  async function recentMemoAsync() {
+    while (!_recentCutoffMemo || Date.now() - _recentCutoffMemo.at >= PAGE_CACHE_TTL_MS) {
+      const pending = pendingCutoff ??= queryAsync(cutoffSql(), [], { mode: 'get', lane: 'heavy' });
+      try {
+        const row = await pending;
+        // A catalog rebuild or synchronous reader may have superseded the scan.
+        if (pending === pendingCutoff) return saveCutoff(row?.ts);
+      } finally {
+        if (pending === pendingCutoff) pendingCutoff = null;
+      }
+    }
+    return _recentCutoffMemo;
+  }
+
+  function saveCutoff(maxStamp) {
+    pendingCutoff = null;
     const maxDate = maxStamp ? maxStamp.slice(0, 10) : null;
     const cutoff = maxDate
       ? db.prepare(`SELECT date(?, ?) AS d`).get(maxDate, `-${RECENT_ARRIVAL_WINDOW_DAYS} days`)?.d
       : null;
     const bounds = maxDate && cutoff ? { maxDate, maxStamp, cutoff, cutoffStamp: `${cutoff} 00:00:00` } : null;
     _recentCutoffMemo = { bounds, at: Date.now(), totals: new Map(), pending: new Map() };
-    return bounds;
+    return _recentCutoffMemo;
   }
 
   async function warmRecentLanguages() {
-    const bounds = resolveRecentCatalogCutoff();
-    const memo = _recentCutoffMemo;
+    const memo = await recentMemoAsync();
+    const { bounds } = memo;
     if (!bounds || memo.languages) return;
     const rows = await queryAsync(`
       SELECT +b.lang AS lang, COUNT(*) AS n FROM active_books b
@@ -103,7 +125,13 @@ export function createInpxLibraryViewsStore({
    * Books newly added to the catalog (`books.created_at`), not the full library / reindex stamp.
    * Additive catalog filters: genre (OR), lang, format, year, minRate, hasSeries.
    */
-  function getRecentArrivals({
+  function getRecentArrivals(options, { background = false } = {}) {
+    if (background) return recentMemoAsync().then(memo => readRecent(options, memo, true));
+    resolveRecentCatalogCutoff();
+    return readRecent(options, _recentCutoffMemo, false);
+  }
+
+  function readRecent({
     groupEditions = false,
     page = 1,
     pageSize = 24,
@@ -118,10 +146,10 @@ export function createInpxLibraryViewsStore({
     minRate = 0,
     hasSeries = null,
     hideReadUser = ''
-  } = {}, { background = false } = {}) {
+  } = {}, memo, background) {
     const limit = Math.max(1, Math.min(100, Math.floor(Number(pageSize) || 24)));
     const offset = (Math.max(1, Math.floor(Number(page) || 1)) - 1) * limit;
-    const bounds = resolveRecentCatalogCutoff();
+    const { bounds } = memo;
     if (!bounds) return { total: 0, items: [], cutoff: null, cutoffStamp: null };
 
     const whereParts = [`${ADDED_AT_PRED('b')}`, 'SUBSTR(b.created_at, 1, 19) >= ?'];
@@ -156,7 +184,6 @@ export function createInpxLibraryViewsStore({
     const countSql = `
         SELECT COUNT(${groupEditions ? 'DISTINCT ' + editionKey('b') : '*'}) AS count FROM active_books b WHERE ${whereSql}
       `;
-    const memo = _recentCutoffMemo;
     // A read marker may change while a worker is counting. Personal pages have their own cache.
     const totals = background && hideReadUser ? null : memo.totals;
     const totalKey = `${groupEditions ? 'g' : 'p'}|${whereSql}|${JSON.stringify(whereParams)}`;
@@ -240,7 +267,7 @@ export function createInpxLibraryViewsStore({
     minRate = 0,
     hasSeries = null
   } = {}) {
-    const bounds = resolveRecentCatalogCutoff();
+    const { bounds } = await recentMemoAsync();
     if (!bounds) return [];
 
     const whereParts = [`${ADDED_AT_PRED('b')}`, 'SUBSTR(b.created_at, 1, 19) >= ?'];
@@ -298,9 +325,13 @@ export function createInpxLibraryViewsStore({
 
   let _stmtLibSections = null;
   let _stmtLibSectionsLang = new Map();
-  function getLibrarySections({ langs = null } = {}) {
+  function getLibrarySections({ langs = null, background = false } = {}) {
+    if (background) return recentMemoAsync().then(({ bounds }) => readSections(langs, bounds, true));
+    return readSections(langs, resolveRecentCatalogCutoff(), false);
+  }
+
+  function readSections(langs, bounds, background) {
     const POOL_SIZE = 200;
-    const bounds = resolveRecentCatalogCutoff();
     if (!bounds) {
       return { newest: [], titles: [], authors: [], series: [], genres: [], languages: [], cutoff: null, cutoffStamp: null };
     }
@@ -313,6 +344,14 @@ export function createInpxLibraryViewsStore({
         ${languageWhere ? `AND ${languageWhere}` : ''}
       ORDER BY SUBSTR(created_at, 1, 19) DESC, id DESC
     `;
+    const params = [0, POOL_SIZE, bounds.cutoffStamp, ...(languageClause?.params || [])];
+    const result = rows => ({
+      newest: rows.map(mapBookListRow), cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp,
+      titles: [], authors: [], series: [], genres: [], languages: []
+    });
+    if (background) return queryAsync(sectionsSql(languageClause?.where), params, {
+      mode: 'homePool', lane: 'heavy'
+    }).then(result);
     let stmt;
     if (languageClause) {
       stmt = _stmtLibSectionsLang.get(languageClause.where);
@@ -328,22 +367,7 @@ export function createInpxLibraryViewsStore({
        A full GROUP BY over the whole 30-day window (the whole catalog right after an import)
        sorted hundreds of thousands of rows in a TEMP B-TREE (~3.5 s of blocked event loop);
        this walk stops as soon as the 200-work pool is full (a few ms on the same catalog). */
-    const seen = new Set();
-    const pool = [];
-    for (const row of stmt.iterate(bounds.cutoffStamp, ...(languageClause?.params || []))) {
-      if (seen.has(row.workKey)) continue;
-      seen.add(row.workKey);
-      pool.push(mapBookListRow(row));
-      if (pool.length >= POOL_SIZE) break;
-    }
-    return {
-      newest: pool, cutoff: bounds.cutoff, cutoffStamp: bounds.cutoffStamp,
-      titles: [],
-      authors: [],
-      series: [],
-      genres: [],
-      languages: []
-    };
+    return result(readEditionPage(stmt, params, 'workKey'));
   }
 
   let _stmtHasContinue = null;
@@ -633,7 +657,7 @@ export function createInpxLibraryViewsStore({
   return {
     resetStatements,
     warmRecentLanguages,
-    clearRecentCutoffMemo: () => { _recentCutoffMemo = null; },
+    clearRecentCutoffMemo,
     invalidateRecentTotalsForUser: invalidateRecentTotalsForUserLocal,
     resolveRecentCatalogCutoff,
     attachCachedAnnotationsToBooks,

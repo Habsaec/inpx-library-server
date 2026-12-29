@@ -13,7 +13,7 @@
  */
 import { db } from '../db.js';
 import { getSharp } from './sharp-loader.js';
-import { cacheRegistry } from './cache-registry.js';
+import { cacheRegistry, resolveRamCacheBudget } from './cache-registry.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS cover_tones (
@@ -54,26 +54,49 @@ export function getCoverTones(ids) {
   return out;
 }
 
+const TONE_ENTRY_EST_BYTES = 80;
+const TONE_CACHE_MAX_BYTES = resolveRamCacheBudget('COVER_TONES_CACHE_MAX_BYTES', {
+  pctOfWorkerRam: 0.002,
+  minBytes: 512 * 1024,
+  maxBytes: 4 * 1024 * 1024,
+  fallbackBytes: 2 * 1024 * 1024,
+  envMin: 64 * 1024
+});
+
 /* Ids known to have a tone: a cover request hits this Set, not the DB (cleared when it grows large). */
 const _known = new Set();
-const KNOWN_MAX = 50_000;
+const KNOWN_MAX = Math.max(1000, Math.min(50_000, Math.floor(TONE_CACHE_MAX_BYTES / TONE_ENTRY_EST_BYTES)));
+let _toneHits = 0;
+let _toneMisses = 0;
+let _toneEvictions = 0;
+
 function markKnown(id) {
-  if (_known.size >= KNOWN_MAX) _known.clear();
+  if (_known.size >= KNOWN_MAX) {
+    _toneEvictions += _known.size;
+    _known.clear();
+  }
   _known.add(id);
   _missing.delete(id);
 }
 
 /* Negative cache for books whose cached thumb was absent/unreadable, avoiding repeated N+1 DB/FS/sharp churn. */
 const _missing = new Set();
-const MISSING_MAX = 10_000;
+const MISSING_MAX = Math.max(500, Math.min(10_000, Math.floor(KNOWN_MAX / 5)));
 function markMissing(id) {
-  if (_missing.size >= MISSING_MAX) _missing.clear();
+  if (_missing.size >= MISSING_MAX) {
+    _toneEvictions += _missing.size;
+    _missing.clear();
+  }
   _missing.add(id);
 }
 
 export function hasCoverTone(bookId) {
   const id = String(bookId);
-  if (_known.has(id)) return true;
+  if (_known.has(id)) {
+    _toneHits++;
+    return true;
+  }
+  _toneMisses++;
   const has = getCoverTones([id]).has(id);
   if (has) markKnown(id);
   return has;
@@ -195,10 +218,45 @@ export function clearCoverToneMemoryState() {
   _queue.clear();
 }
 
+function trimSet(set, factor) {
+  const target = Math.floor(set.size * factor);
+  let evicted = 0;
+  for (const key of set) {
+    if (set.size <= target) break;
+    set.delete(key);
+    evicted++;
+  }
+  return evicted;
+}
+
+export function trimCoverToneMemoryState(factor = 0.25) {
+  const f = Number(factor);
+  if (!Number.isFinite(f) || f >= 1) return 0;
+  if (f <= 0) {
+    const evicted = _known.size + _missing.size;
+    clearCoverToneMemoryState();
+    _toneEvictions += evicted;
+    return evicted;
+  }
+  const evicted = trimSet(_known, f) + trimSet(_missing, f);
+  _toneEvictions += evicted;
+  return evicted;
+}
+
 cacheRegistry.register('coverTones', {
   tags: ['catalog', 'covers'],
   clear: clearCoverToneMemoryState,
-  stats: () => ({ entries: _known.size + _missing.size, known: _known.size, missing: _missing.size })
+  trim: trimCoverToneMemoryState,
+  stats: () => ({
+    entries: _known.size + _missing.size,
+    bytes: (_known.size + _missing.size) * TONE_ENTRY_EST_BYTES,
+    maxBytes: TONE_CACHE_MAX_BYTES,
+    known: _known.size,
+    missing: _missing.size,
+    hits: _toneHits,
+    misses: _toneMisses,
+    evictions: _toneEvictions
+  })
 });
 
 const hex2 = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');

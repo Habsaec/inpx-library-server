@@ -9,6 +9,7 @@ import { getBookById, isBookRead, addReadBooksIfMissing, recordKosyncReading } f
 import { invalidateUserPageCaches } from '../services/cache.js';
 import { logSystemEvent } from '../services/system-events.js';
 import { scheduleKosyncPositionBridge, readerProgressForKosync } from '../services/kosync-position-bridge.js';
+import { runWriteWithRetry } from '../services/db-write-queue.js';
 import { asyncHandler } from '../utils/async-handler.js';
 
 /** GET waits this long for the reader-position xpointer, then answers with the stored record. */
@@ -33,15 +34,15 @@ function kosyncAuth(req, res, next) {
  * The position itself is bridged by services/kosync-position-bridge.js.
  * A low percentage never unmarks «Прочитано» (an old copy on another device could do that).
  */
-function bridgeKosyncProgress(username, document, percentage) {
+async function bridgeKosyncProgress(username, document, percentage) {
   try {
     const bookId = getKosyncDocumentBookId(document);
     if (!bookId || !getBookById(bookId)) return;
     const pct = (Number(percentage) || 0) * 100;
     if (pct >= 99) {
-      if (!isBookRead(username, bookId)) addReadBooksIfMissing(username, [bookId]);
+      if (!isBookRead(username, bookId)) await runWriteWithRetry(() => addReadBooksIfMissing(username, [bookId]));
     } else if (pct > 0 && !isBookRead(username, bookId)) {
-      recordKosyncReading(username, bookId);
+      await runWriteWithRetry(() => recordKosyncReading(username, bookId));
     } else {
       return;
     }
@@ -62,21 +63,21 @@ export function registerKosyncRoutes(app) {
     res.json({ authorized: 'OK' });
   });
 
-  app.put('/kosync/syncs/progress', kosyncAuth, (req, res) => {
+  app.put('/kosync/syncs/progress', kosyncAuth, asyncHandler(async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const document = String(body.document ?? '');
     if (!DOCUMENT_RE.test(document)) {
       return res.status(403).json({ code: 2004, message: "Field 'document' not provided." });
     }
     const previous = getKosyncProgress(req.kosyncUser, document);
-    const timestamp = saveKosyncProgress(req.kosyncUser, { ...body, document });
-    bridgeKosyncProgress(req.kosyncUser, document, body.percentage);
+    const timestamp = await runWriteWithRetry(() => saveKosyncProgress(req.kosyncUser, { ...body, document }));
+    await bridgeKosyncProgress(req.kosyncUser, document, body.percentage);
     // KOReader re-sends an unchanged position on every sync: nothing to move then.
     if (!previous || previous.progress !== String(body.progress ?? '')) {
       scheduleKosyncPositionBridge(req.kosyncUser, document, body);
     }
     res.json({ document, timestamp });
-  });
+  }));
 
   app.get('/kosync/syncs/progress/:document', kosyncAuth, asyncHandler(async (req, res) => {
     const document = String(req.params.document || '');

@@ -1,3 +1,4 @@
+import { underMemoryPressure } from './resource-pressure.js';
 import { workerSlots } from './cache-registry.js';
 /**
  * Admission control for heavy work (book extraction / conversion): at most `max` tasks run,
@@ -23,14 +24,20 @@ function envInt(name, fallback, min, max) {
   return Math.max(min, Math.min(max, n));
 }
 
-export function createTaskLimiter({ name, max, maxQueue, timeoutMs }) {
+export function createTaskLimiter({ name, max, maxQueue, timeoutMs, onRelease, constrained = () => false }) {
   let active = 0;
+  let rejected = 0;
+  let timedOut = 0;
+  let maxWaitMs = 0;
   const queue = [];
 
+  const capacity = () => constrained() ? 1 : max;
   function grant() {
-    while (active < max && queue.length) {
+    while (active < capacity() && queue.length) {
       const entry = queue.shift();
       clearTimeout(entry.timer);
+      const waitMs = Math.max(0, Math.round(performance.now() - entry.enqueuedAt));
+      if (waitMs > maxWaitMs) maxWaitMs = waitMs;
       active++;
       entry.start();
     }
@@ -43,22 +50,26 @@ export function createTaskLimiter({ name, max, maxQueue, timeoutMs }) {
         if (released) return;
         released = true;
         active = Math.max(0, active - 1);
-        grant();
+        (onRelease || grant)();
       };
       const start = () => resolve(release);
-      if (active < max) {
+      if (!queue.length && active < capacity()) {
         active++;
         start();
         return;
       }
       if (queue.length >= maxQueue) {
+        rejected += 1;
         reject(serverBusyError(`${name}: queue is full`));
         return;
       }
-      const entry = { start, timer: null };
+      const entry = { start, timer: null, enqueuedAt: performance.now() };
       entry.timer = setTimeout(() => {
         const idx = queue.indexOf(entry);
         if (idx !== -1) queue.splice(idx, 1);
+        timedOut += 1;
+        const waitMs = Math.max(0, Math.round(performance.now() - entry.enqueuedAt));
+        if (waitMs > maxWaitMs) maxWaitMs = waitMs;
         reject(serverBusyError(`${name}: waited too long in queue`));
       }, timeoutMs);
       queue.push(entry);
@@ -76,8 +87,9 @@ export function createTaskLimiter({ name, max, maxQueue, timeoutMs }) {
 
   return {
     acquire,
+    refresh: grant,
     run,
-    stats: () => ({ active, queued: queue.length, max, maxQueue })
+    stats: () => ({ active, queued: queue.length, max, maxQueue, rejected, timedOut, maxWaitMs })
   };
 }
 
@@ -87,8 +99,18 @@ export function createTaskLimiter({ name, max, maxQueue, timeoutMs }) {
  * leaves 7z slots for catalog covers and the reader while a download wave is queued.
  */
 const slots = workerSlots;
+// Keep one slot per independent class (a download can need a cover).
+// Share spare slots, and wake competing queues when a task finishes.
+const media = [];
+function mediaConstrained() {
+  return underMemoryPressure() || media.reduce((sum, item) => sum + item.stats().active, 0) >= slots;
+}
+export function refreshMediaLimits() {
+  for (const limiter of media) limiter.refresh();
+}
 export const downloadLimiter = createTaskLimiter({
   name: 'downloads',
+  constrained: mediaConstrained, onRelease: refreshMediaLimits,
   max: envInt('DOWNLOAD_MAX_CONCURRENT', Math.min(slots, 4), 1, 64),
   maxQueue: envInt('DOWNLOAD_MAX_QUEUE', 100, 0, 10_000),
   timeoutMs: envInt('DOWNLOAD_QUEUE_TIMEOUT_MS', 120_000, 1_000, 3_600_000)
@@ -100,6 +122,7 @@ export const downloadLimiter = createTaskLimiter({
  */
 export const coverRenderLimiter = createTaskLimiter({
   name: 'cover-render',
+  constrained: mediaConstrained, onRelease: refreshMediaLimits,
   max: envInt('COVER_RENDER_MAX_CONCURRENT', Math.min(slots, 2), 1, 16),
   maxQueue: envInt('COVER_RENDER_MAX_QUEUE', 16, 0, 1_000),
   timeoutMs: envInt('COVER_RENDER_QUEUE_TIMEOUT_MS', 15_000, 1_000, 120_000)
@@ -111,7 +134,9 @@ export const coverRenderLimiter = createTaskLimiter({
  */
 export const sampleLimiter = createTaskLimiter({
   name: 'samples',
+  constrained: mediaConstrained, onRelease: refreshMediaLimits,
   max: envInt('SAMPLE_MAX_CONCURRENT', Math.min(slots, 2), 1, 16),
   maxQueue: envInt('SAMPLE_MAX_QUEUE', 20, 0, 1_000),
   timeoutMs: envInt('SAMPLE_QUEUE_TIMEOUT_MS', 30_000, 1_000, 300_000)
 });
+media.push(downloadLimiter, coverRenderLimiter, sampleLimiter);

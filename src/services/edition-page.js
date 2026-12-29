@@ -1,12 +1,12 @@
 // Rows are newest first. Only the requested page crosses the worker boundary.
-export function readEditionPage(stmt, [offset, limit, ...bindings]) {
+export function readEditionPage(stmt, [offset, limit, ...bindings], key = '__workKey') {
   const seen = new Set();
   const items = [];
   for (const row of stmt.iterate(...bindings)) {
-    if (seen.has(row.__workKey)) continue;
-    seen.add(row.__workKey);
+    if (seen.has(row[key])) continue;
+    seen.add(row[key]);
     if (seen.size <= offset) continue;
-    delete row.__workKey;
+    if (key === '__workKey') delete row[key];
     items.push(row);
     if (items.length >= limit) break;
   }

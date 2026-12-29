@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import iconv from 'iconv-lite';
 import { initDb, db } from '../src/db.js';
 import { resolveDownload, resolveDownloadStream } from '../src/conversion.js';
@@ -11,7 +11,7 @@ import { readBookBuffer } from '../src/fb2.js';
 import { zipBuffers } from '../src/utils/zip-buffers.js';
 import { readZipEntryFromBuffer, readArchiveEntryBuffer } from '../src/archives.js';
 import { getSevenZipBinary } from '../src/seven-zip.js';
-import { editBookFile, startBookWrite, bookWriteStatus } from '../src/services/book-file-edit.js';
+import { recoverBookFileSwaps, editBookFile, startBookWrite, bookWriteStatus } from '../src/services/book-file-edit.js';
 import { makeEditedBook } from '../src/services/book-edit-worker.js';
 import { getSharp } from '../src/services/sharp-loader.js';
 
@@ -123,6 +123,44 @@ test('INPX direct ZIP, solid 7z and nested ZIP edits preserve neighbours without
     const changed = await readBookBuffer(book);
     const xml = ext === 'fb2' ? changed : await readZipEntryFromBuffer(changed, 'OPS/book.opf');
     assert.match(xml.toString(), /Книга &amp; &lt;текст&gt;/);
+    if (name === 'books.zip') {
+      // A deferred FK fails COMMIT after the real archive rename has succeeded.
+      db.exec(`CREATE TABLE swap_parent (id INTEGER PRIMARY KEY);
+        CREATE TABLE swap_fail (id INTEGER REFERENCES swap_parent(id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TRIGGER reject_swap AFTER UPDATE OF size ON books
+          BEGIN INSERT INTO swap_fail VALUES (1); END;`);
+      await assert.rejects(editBookFile(book, { ...fields, title: 'After crash' }, true), /FOREIGN KEY/);
+      db.exec('DROP TRIGGER reject_swap');
+      assert.equal(getBookById(id).title, fields.title);
+      assert.match((await readArchiveEntryBuffer(file, member)).toString(), /After crash/);
+      assert.equal(await recoverBookFileSwaps(), 1);
+      assert.equal(getBookById(id).title, 'After crash');
+      assert.equal(await recoverBookFileSwaps(), 0);
+
+      // Kill a separate writer between rename and COMMIT, without running finally.
+      const crash = spawnSync(process.execPath, ['--input-type=module', '-e', `
+        import fs from 'node:fs';
+        import { syncBuiltinESMExports } from 'node:module';
+        import { initDb } from './src/db.js';
+        import { getBookById } from './src/inpx.js';
+        import { editBookFile } from './src/services/book-file-edit.js';
+        initDb();
+        const rename = fs.renameSync;
+        fs.renameSync = (src, dest) => {
+          rename(src, dest);
+          if (dest === ${JSON.stringify(file)}) process.kill(process.pid, 'SIGKILL');
+        };
+        syncBuiltinESMExports();
+        await editBookFile(getBookById(${JSON.stringify(id)}), ${JSON.stringify({ ...fields, title: 'Killed' })}, true);
+      `], { windowsHide: true, timeout: 30000, encoding: 'utf8' });
+      assert.ifError(crash.error);
+      assert.notEqual(crash.status, 0);
+      assert.equal(getBookById(id).title, 'After crash');
+      assert.match((await readArchiveEntryBuffer(file, member)).toString(), /Killed/, crash.stderr);
+      assert.equal(await recoverBookFileSwaps(), 1);
+      assert.equal(getBookById(id).title, 'Killed');
+      assert.deepEqual(await readArchiveEntryBuffer(file, 'other.fb2'), fb2);
+    }
     if (name === 'separate.7z') {
       const job = startBookWrite(book, { ...fields, title: 'Snapshot' }, 'editor');
       assert.equal(getBookById(id).title, 'Snapshot');

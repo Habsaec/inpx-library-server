@@ -226,12 +226,14 @@ export function registerLibraryRoutes(app, deps) {
     const username = user?.username || '';
     const indexStatus = getIndexStatus();
     const contentLangs = effectiveContentLangs(username);
-    const sections = getStaleOrSchedule(
+    const sections = await getStaleOrScheduleAsync(
       `home:sections:langs:${contentLangCacheKey(contentLangs)}`,
-      () => getLibrarySections({ langs: contentLangs }),
-      HOME_SECTIONS_CACHE_TTL_MS,
-      { newest: [], titles: [], authors: [], series: [], genres: [], languages: [] }
-    );
+      () => getLibrarySections({ langs: contentLangs, background: true }),
+      HOME_SECTIONS_CACHE_TTL_MS
+    ).catch(error => {
+      console.warn('[home] Sections unavailable:', error.message);
+      return { newest: [], titles: [], authors: [], series: [], genres: [], languages: [] };
+    });
     // Случайная выборка из пула — каждый рендер показывает разные книги
     const DISPLAY_COUNT = getHomeNewestDisplayCount();
     let displayNewest = sections.newest;

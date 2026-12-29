@@ -13,6 +13,8 @@ import { formatAuthorLabel } from '../genre-map.js';
 import { invalidateUserPageCaches } from '../services/cache.js';
 import { getUserHomeLayout, setUserHomeLayout } from '../home-layout.js';
 import { getConfiguredDownloadFormats, isDownloadFormatEnabled } from '../download-formats.js';
+import { runWriteWithRetry } from '../services/db-write-queue.js';
+import { asyncHandler } from '../utils/async-handler.js';
 
 /** Per-account switches shared by the web UI and the Android app. */
 export function readUserPreferences(username) {
@@ -58,18 +60,22 @@ export function registerProfileApiRoutes(app) {
     res.json(readUserPreferences(req.user.username));
   });
 
-  app.post('/api/preferences', requireApiAuth, (req, res) => {
+  app.post('/api/preferences', requireApiAuth, asyncHandler(async (req, res) => {
     const username = req.user.username;
     const body = req.body || {};
     if (body.hideRead !== undefined) {
-      setUserHideRead(username, body.hideRead === true || body.hideRead === 1 || body.hideRead === '1' || body.hideRead === 'true');
+      await runWriteWithRetry(() => setUserHideRead(username, body.hideRead === true || body.hideRead === 1 || body.hideRead === '1' || body.hideRead === 'true'));
       invalidateUserPageCaches(username);
     }
-    if (body.downloadFormat !== undefined) setUserDownloadFormat(username, body.downloadFormat);
-    if (body.homeLayout !== undefined) setUserHomeLayout(username, body.homeLayout);
+    if (body.downloadFormat !== undefined) {
+      await runWriteWithRetry(() => setUserDownloadFormat(username, body.downloadFormat));
+    }
+    if (body.homeLayout !== undefined) {
+      await runWriteWithRetry(() => setUserHomeLayout(username, body.homeLayout));
+    }
     if (body.telegramDigest !== undefined) {
-      setUserTelegramDigest(username, body.telegramDigest === true || body.telegramDigest === 1 || body.telegramDigest === '1' || body.telegramDigest === 'true');
+      await runWriteWithRetry(() => setUserTelegramDigest(username, body.telegramDigest === true || body.telegramDigest === 1 || body.telegramDigest === '1' || body.telegramDigest === 'true'));
     }
     res.json(readUserPreferences(username));
-  });
+  }));
 }

@@ -22,7 +22,8 @@ test('limiter runs at most max tasks at once and queues the rest in order', asyn
   assert.deepEqual(results, [1, 2, 3, 4, 5]);
   assert.equal(peak, 2);
   assert.deepEqual(order.slice(2), [3, 4, 5]);
-  assert.deepEqual(limiter.stats(), { active: 0, queued: 0, max: 2, maxQueue: 10 });
+  assert.deepEqual(limiter.stats(), { active: 0, queued: 0, max: 2, maxQueue: 10, rejected: 0, timedOut: 0, maxWaitMs: limiter.stats().maxWaitMs });
+  assert.ok(limiter.stats().maxWaitMs >= 0);
 });
 
 test('limiter refuses with SERVER_BUSY when the queue is full and frees the slot on errors', async () => {
@@ -40,7 +41,8 @@ test('a queued task that waits too long is refused with SERVER_BUSY', async () =
   const slow = limiter.run(() => sleep(80));
   await assert.rejects(limiter.run(() => 'late'), (err) => isServerBusyError(err));
   await slow;
-  assert.deepEqual(limiter.stats(), { active: 0, queued: 0, max: 1, maxQueue: 5 });
+  assert.deepEqual(limiter.stats(), { active: 0, queued: 0, max: 1, maxQueue: 5, rejected: 0, timedOut: 1, maxWaitMs: limiter.stats().maxWaitMs });
+  assert.ok(limiter.stats().maxWaitMs >= 15);
 });
 
 test('TRUST_PROXY accepts booleans, a proxy count and address lists', () => {

@@ -205,3 +205,9 @@ In a separate 30-minute run per profile, the two containers ran concurrently on 
 HTTP workers own requests, sessions, caches and job admission. The server starts background Node processes on demand through src/services/background-process.js. CLUSTER_WORKERS still counts HTTP workers only. A maintenance process reuses its SQLite connection for queued jobs including the leader's startup quick_check, ANALYZE, checkpoints and dbstat. The idle IPC channel and child handle are unreferenced. Source scans, catalog counts, active book projection, post-index series merge and original book file staging use short-lived processes. Projection checkpoints still wait for interactive traffic to subside. Conversion binaries already run externally. Query threads and bounded download transforms remain local.
 
 Child processes inherit the environment and use the same library.db. They request lower CPU priority where supported and exit on IPC disconnect. Avoid passing test preloads or inspector flags. The parent stops tracked children on shutdown. Shared SQLite writer locks, disk bandwidth and memory pressure can still affect HTTP latency.
+
+## Resource pressure and measurements
+
+The server samples cgroup memory, WAL size, process CPU and Linux child RSS every three seconds. The performance endpoint exposes the latest sample, write retries and queue statistics, and rolling event-loop and route percentiles. RSS for children is unavailable on Windows. The pressure threshold uses hysteresis and excludes reclaimable cgroup file pages. Estimates do not account for every allocation.
+
+Media queues share spare capacity and retain an independent slot for each class. Under memory pressure each class admits one task. Indexing receives a short-lived pressure signal from its HTTP owner and reduces batch size while requests are active. Ordered indexes are retained during live imports so reads can continue efficiently.

@@ -303,13 +303,14 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
         </div>
       </div>
 
-      <section class="admin-card admin-perf" data-admin-perf data-error="${escapeHtml(t('admin.perf.error'))}">
+      <section class="admin-card admin-perf" data-admin-perf data-error="${escapeHtml(t('admin.perf.error'))}" data-unit-ms="${escapeHtml(t('admin.perf.ms'))}" data-unit-mb="${escapeHtml(t('admin.perf.mb'))}" data-no-data="${escapeHtml(t('admin.perf.noData'))}">
         <div class="admin-card-head">
           <div>
             <h2 class="admin-card-title">${escapeHtml(t('admin.perf.title'))}${renderAdminHelpLink('performance')}</h2>
             <div class="admin-card-subtitle" data-perf-note>${escapeHtml(t('admin.perf.note'))}</div>
           </div>
         </div>
+        <div class="admin-status-bar" data-perf-reasons hidden aria-label="${escapeHtml(t('admin.perf.slowdowns'))}" style="margin-bottom:12px;"></div>
         <div class="admin-perf-grid">
           ${['lag', 'sql', 'wait', 'ram'].map(key => `
             <div class="admin-perf-chart" data-chart="${key}">
@@ -318,8 +319,52 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
               <svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><polyline /></svg>
             </div>`).join('')}
         </div>
-        <div class="admin-perf-totals">${['pending', 'retries', 'entries'].map(key =>
+        <div class="admin-perf-totals">${['pending', 'retries', 'entries', 'wal', 'stalls'].map(key =>
           `<span>${escapeHtml(t('admin.perf.' + key))} <b data-total="${key}">—</b></span>`).join('')}</div>
+        <div class="admin-perf-totals" data-perf-lanes hidden style="margin-top:8px;"></div>
+        <details style="margin-top:14px;" data-perf-details>
+          <summary style="cursor:pointer;font-weight:600;">${escapeHtml(t('admin.perf.detailsToggle'))}</summary>
+          <div class="admin-layout-2col" style="margin-top:12px;">
+            <div>
+              <div class="muted" style="font-weight:600;margin-bottom:6px;">${escapeHtml(t('admin.perf.routesTitle'))}</div>
+              <div class="admin-table-scroll">
+                <table class="admin-table" style="width:100%;">
+                  <thead>
+                    <tr>
+                      <th>${escapeHtml(t('admin.perf.routeCol'))}</th>
+                      <th>${escapeHtml(t('admin.perf.countCol'))}</th>
+                      <th>${escapeHtml(t('admin.perf.p95Col'))}</th>
+                      <th>${escapeHtml(t('admin.perf.p99Col'))}</th>
+                      <th>${escapeHtml(t('admin.perf.busy503Col'))}</th>
+                      <th>${escapeHtml(t('admin.perf.errorsCol'))}</th>
+                    </tr>
+                  </thead>
+                  <tbody data-perf-routes>
+                    <tr><td colspan="6" class="muted">${escapeHtml(t('admin.perf.noData'))}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div>
+              <div class="muted" style="font-weight:600;margin-bottom:6px;">${escapeHtml(t('admin.perf.cachesTitle'))}</div>
+              <div class="admin-table-scroll">
+                <table class="admin-table" style="width:100%;">
+                  <thead>
+                    <tr>
+                      <th>${escapeHtml(t('admin.perf.cacheNameCol'))}</th>
+                      <th>${escapeHtml(t('admin.perf.cacheEntriesCol'))}</th>
+                      <th>${escapeHtml(t('admin.perf.cacheSizeCol'))}</th>
+                      <th>${escapeHtml(t('admin.perf.cacheHitRateCol'))}</th>
+                    </tr>
+                  </thead>
+                  <tbody data-perf-caches>
+                    <tr><td colspan="4" class="muted">${escapeHtml(t('admin.perf.noData'))}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </details>
       </section>
 
       <div class="admin-layout-2col">

@@ -17,6 +17,9 @@ function estimate(value, remaining, depth = 0) {
 export class SizedCache {
   #entries = new Map();
   #bytes = 0;
+  #hits = 0;
+  #misses = 0;
+  #evictions = 0;
 
   constructor(maxBytes) {
     this.maxBytes = maxBytes;
@@ -24,8 +27,20 @@ export class SizedCache {
 
   get bytes() { return this.#bytes; }
   get size() { return this.#entries.size; }
+  get hits() { return this.#hits; }
+  get misses() { return this.#misses; }
+  get evictions() { return this.#evictions; }
   keys() { return this.#entries.keys(); }
-  get(key) { return this.#entries.get(key)?.value; }
+
+  get(key) {
+    const entry = this.#entries.get(key);
+    if (entry === undefined) {
+      this.#misses++;
+      return undefined;
+    }
+    this.#hits++;
+    return entry.value;
+  }
 
   touch(key) {
     const entry = this.#entries.get(key);
@@ -46,6 +61,28 @@ export class SizedCache {
     this.#bytes = 0;
   }
 
+  trim(factor = 0.25) {
+    const f = Number(factor);
+    if (!Number.isFinite(f) || f >= 1) return 0;
+    if (f <= 0) {
+      const evicted = this.#entries.size;
+      this.clear();
+      this.#evictions += evicted;
+      return evicted;
+    }
+    const targetEntries = Math.floor(this.#entries.size * f);
+    const targetBytes = Math.floor(this.maxBytes * f);
+    let evicted = 0;
+    while (this.#entries.size > 0 && (this.#entries.size > targetEntries || this.#bytes > targetBytes)) {
+      const oldest = this.#entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.delete(oldest);
+      evicted++;
+    }
+    this.#evictions += evicted;
+    return evicted;
+  }
+
   set(key, value, maxEntries, bytes = estimate(value, this.maxBytes)) {
     this.delete(key);
     bytes += 64 + String(key).length * 2;
@@ -57,6 +94,18 @@ export class SizedCache {
     }
     this.#entries.set(key, { value, bytes });
     this.#bytes += bytes;
+    this.#evictions += evicted;
     return evicted;
+  }
+
+  stats() {
+    return {
+      entries: this.#entries.size,
+      bytes: this.#bytes,
+      maxBytes: this.maxBytes,
+      hits: this.#hits,
+      misses: this.#misses,
+      evictions: this.#evictions
+    };
   }
 }

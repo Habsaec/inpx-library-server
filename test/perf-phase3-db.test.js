@@ -558,18 +558,23 @@ test('(d) query-worker PRAGMA temp_store = MEMORY, 4 GiB RAM gating, lane classi
   const pragmaRow = await queryAsync('PRAGMA temp_store', [], { mode: 'get', lane: 'interactive' });
   assert.equal(Number(pragmaRow?.temp_store), 2, 'query-worker must set PRAGMA temp_store = MEMORY (2)');
 
-  // 2) Verify strict 4 GiB RAM gating on resolveQueryPoolConfig
+  // 2) Verify 1.5 GiB 2-lane gating and 4 GiB mmap gating on resolveQueryPoolConfig
   const prevEnvMmap = process.env.QUERY_WORKER_MMAP_MB;
   delete process.env.QUERY_WORKER_MMAP_MB;
   try {
+    const lowRam1g = resolveQueryPoolConfig(1 * 1024 ** 3);
+    assert.equal(lowRam1g.has4GiB, false);
+    assert.equal(lowRam1g.lanes, 1, '1 GiB host must stay on 1 query worker');
+    assert.equal(lowRam1g.mmapMb, 0, '1 GiB host must keep worker mmapMb = 0');
+
     const lowRam2g = resolveQueryPoolConfig(2 * 1024 ** 3);
     assert.equal(lowRam2g.has4GiB, false);
-    assert.equal(lowRam2g.lanes, 1, '2 GiB host must stay on 1 query worker');
+    assert.equal(lowRam2g.lanes, 2, '2 GiB host enables 2-lane query pool (>= 1.5 GiB)');
     assert.equal(lowRam2g.mmapMb, 0, '2 GiB host must keep worker mmapMb = 0');
 
     const lowRam3g = resolveQueryPoolConfig(4 * 1024 ** 3 - 1);
     assert.equal(lowRam3g.has4GiB, false);
-    assert.equal(lowRam3g.lanes, 1, '< 4 GiB host must stay on 1 query worker');
+    assert.equal(lowRam3g.lanes, 2, '3 GiB host enables 2-lane query pool (>= 1.5 GiB)');
     assert.equal(lowRam3g.mmapMb, 0, '< 4 GiB host must keep worker mmapMb = 0');
 
     const ram4g = resolveQueryPoolConfig(4 * 1024 ** 3);

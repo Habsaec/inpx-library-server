@@ -1,4 +1,4 @@
-// node scripts/bench-catalog-latency.mjs [books] — synthetic data only, isolated from library.db.
+// node scripts/bench-catalog-latency.mjs [books] [--indexed] [--backward] — synthetic data only, isolated from library.db.
 import '../test/test-env.js';
 import { Worker } from 'node:worker_threads';
 import { once } from 'node:events';
@@ -14,13 +14,15 @@ initDb();
 db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
   INSERT INTO books(id,title,title_sort,author_sort)
   SELECT i,printf('Title%07d',i),printf('title%07d',i),'writer' FROM n`).run(books);
+if (process.argv.includes('--indexed')) db.exec('CREATE INDEX IF NOT EXISTS idx_books_title_nocase_id ON books(title_sort ASC, title COLLATE NOCASE ASC, id DESC)');
 db.exec('ANALYZE');
 await ensureActiveBooksProjection();
 const pageSize = 24;
 const first = Math.floor(books * 0.432 / pageSize);
 for (let run = 1; run <= 3; run++) {
   const started = performance.now();
-  for (let page = first; page < first + 20; page++) {
+  for (let i = 0; i < 20; i++) {
+    const page = first + (process.argv.includes('--backward') ? 19 - i : i);
     const result = await searchBooksAsync({ page, pageSize, sort: 'title' });
     assert.deepEqual(result.items.map(item => +item.id),
       Array.from({ length: pageSize }, (_, index) => (page - 1) * pageSize + index + 1));

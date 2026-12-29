@@ -219,6 +219,7 @@ const EXPECTED_DB_EXPORTS = [
   'replaceFlibustaAuthorShardsForSource',
   'resetDbPreparedStatements',
   'resolveOrProvisionOidcUser',
+  'resolveSqlitePragmas',
   'resolveTelegramApiBase',
   'resolveTelegramRuntimeConfig',
   'resolveTelegramTokenForAdmin',

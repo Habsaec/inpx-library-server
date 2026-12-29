@@ -928,8 +928,31 @@ function watchAdminPerformance(root) {
   if (!root) return;
   const note = root.querySelector('[data-perf-note]');
   const caption = note.textContent;
+  const unitMs = root.dataset.unitMs || 'ms';
+  const unitMb = root.dataset.unitMb || 'MB';
+  const noDataLabel = root.dataset.noData || '—';
+  const reasonsEl = root.querySelector('[data-perf-reasons]');
+  const lanesEl = root.querySelector('[data-perf-lanes]');
+  const routesBody = root.querySelector('[data-perf-routes]');
+  const cachesBody = root.querySelector('[data-perf-caches]');
   let timer;
   let stopped = false;
+
+  const fmtCacheBytes = (bytes) => {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n < 0) return '—';
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' ' + unitMb;
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  };
+
+  const renderTextCell = (tr, text, cls) => {
+    const td = document.createElement('td');
+    if (cls) td.className = cls;
+    td.textContent = text;
+    tr.appendChild(td);
+  };
+
   async function refresh() {
     if (stopped) return;
     try {
@@ -952,8 +975,113 @@ function watchAdminPerformance(root) {
         if (points.length === 1) points.push(points[0]);
         chart.querySelector('polyline').setAttribute('points', points.join(' '));
       }
-      const totals = { pending: queries.pendingCount, retries: writes.retry.retries, entries: caches.totalEntries };
-      for (const el of root.querySelectorAll('[data-total]')) el.textContent = totals[el.dataset.total].toLocaleString();
+      const walBytes = Number(perf.wal?.bytes ?? resources.walBytes) || 0;
+      const ckpt = perf.wal?.checkpoint || {};
+      const walMb = (walBytes / 1048576).toFixed(1) + ' ' + unitMb;
+      const walMeta = ckpt.runs || ckpt.deferred
+        ? ' (' + (ckpt.runs || 0) + ' ckpt' + (ckpt.deferred ? ', ' + ckpt.deferred + ' def' : '') + ')'
+        : '';
+      const stallCount = Number(perf.stalls?.count) || 0;
+      const totals = {
+        pending: (queries.pendingCount ?? 0).toLocaleString(),
+        retries: (writes.retry?.retries ?? 0).toLocaleString()
+          + (writes.retry?.p95BackoffMs ? ' (p95 ' + writes.retry.p95BackoffMs + ' ' + unitMs + ')' : ''),
+        entries: (caches.totalEntries ?? 0).toLocaleString(),
+        wal: walMb + walMeta,
+        stalls: stallCount.toLocaleString()
+      };
+      for (const el of root.querySelectorAll('[data-total]')) {
+        const val = totals[el.dataset.total];
+        if (val !== undefined) el.textContent = val;
+      }
+
+      if (reasonsEl) {
+        const reasons = Array.isArray(perf.slowdownReasons) ? perf.slowdownReasons : [];
+        reasonsEl.textContent = '';
+        if (reasons.length) {
+          reasonsEl.hidden = false;
+          for (const reason of reasons) {
+            const chip = document.createElement('span');
+            chip.className = 'admin-chip' + (reason.severity === 'critical' || reason.severity === 'warn' ? ' admin-chip--warn' : '');
+            chip.title = reason.code || '';
+            chip.textContent = reason.detail || reason.code || '';
+            reasonsEl.appendChild(chip);
+          }
+        } else {
+          reasonsEl.hidden = true;
+        }
+      }
+
+      if (lanesEl) {
+        const byLane = queries?.byLane && typeof queries.byLane === 'object' ? Object.entries(queries.byLane) : [];
+        lanesEl.textContent = '';
+        if (byLane.length) {
+          lanesEl.hidden = false;
+          for (const [lane, st] of byLane) {
+            const span = document.createElement('span');
+            span.appendChild(document.createTextNode('SQL ' + lane + ': '));
+            const b = document.createElement('b');
+            b.textContent = 'q=' + (st.queued || 0) + ' · p95 ' + (st.waitP95Ms || 0) + ' ' + unitMs;
+            span.appendChild(b);
+            lanesEl.appendChild(span);
+          }
+        } else {
+          lanesEl.hidden = true;
+        }
+      }
+
+      if (routesBody) {
+        const routes = Array.isArray(perf.hottestRoutes) ? perf.hottestRoutes.slice(0, 10) : [];
+        routesBody.textContent = '';
+        if (!routes.length) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'muted';
+          td.textContent = noDataLabel;
+          tr.appendChild(td);
+          routesBody.appendChild(tr);
+        } else {
+          for (const r of routes) {
+            const tr = document.createElement('tr');
+            renderTextCell(tr, r.route || '');
+            renderTextCell(tr, String(r.count ?? 0));
+            renderTextCell(tr, (r.p95Ms ?? 0) + ' ' + unitMs);
+            renderTextCell(tr, (r.p99Ms ?? 0) + ' ' + unitMs);
+            renderTextCell(tr, String(r.busy503 ?? 0));
+            renderTextCell(tr, String(r.errors ?? 0));
+            routesBody.appendChild(tr);
+          }
+        }
+      }
+
+      if (cachesBody) {
+        const entries = caches?.caches && typeof caches.caches === 'object' ? Object.entries(caches.caches) : [];
+        cachesBody.textContent = '';
+        if (!entries.length) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 4;
+          td.className = 'muted';
+          td.textContent = noDataLabel;
+          tr.appendChild(td);
+          cachesBody.appendChild(tr);
+        } else {
+          for (const [name, info] of entries) {
+            const tr = document.createElement('tr');
+            renderTextCell(tr, name);
+            renderTextCell(tr, info.entries != null ? Number(info.entries).toLocaleString() : '—');
+            renderTextCell(tr, fmtCacheBytes(info.bytes));
+            const hits = Number(info.hits);
+            const misses = Number(info.misses);
+            const total = (Number.isFinite(hits) ? hits : 0) + (Number.isFinite(misses) ? misses : 0);
+            const hitRate = total > 0 ? ((hits / total) * 100).toFixed(0) + '%' : '—';
+            renderTextCell(tr, hitRate);
+            cachesBody.appendChild(tr);
+          }
+        }
+      }
+
       note.textContent = caption;
     } catch {
       note.textContent = root.dataset.error;

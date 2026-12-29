@@ -60,6 +60,60 @@ export function resolveClusterCacheBudget(envName, defaultValue, {
   return Math.max(floor, Math.floor(defaultValue / workers));
 }
 
+/**
+ * Resolve a RAM-scaled in-memory cache byte budget.
+ * - Explicit positive integer env override wins unchanged (clamped only by `envMin`).
+ * - Otherwise scales proportionally to per-worker RAM (`pctOfWorkerRam`), clamped to
+ *   `[minBytes, maxBytes]` (with `maxBytes` also divided across cluster workers when `workerCount > 1`).
+ *
+ * @param {string} envName
+ * @param {{
+ *   pctOfWorkerRam?: number,
+ *   minBytes?: number,
+ *   maxBytes?: number,
+ *   fallbackBytes?: number,
+ *   env?: Record<string, string | undefined>,
+ *   envMin?: number,
+ *   workerCount?: number,
+ *   workerMemMb?: number | null
+ * }} [opts]
+ * @returns {number}
+ */
+export function resolveRamCacheBudget(envName, {
+  pctOfWorkerRam = 0,
+  minBytes = 1024,
+  maxBytes = Infinity,
+  fallbackBytes = minBytes,
+  env = process.env,
+  envMin = 1024,
+  workerCount = resolveClusterWorkerCount(env),
+  workerMemMb = null
+} = {}) {
+  const raw = envName ? env?.[envName] : undefined;
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+    const parsed = Number.parseInt(String(raw).trim(), 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.max(envMin, parsed);
+    }
+  }
+  const workers = Math.max(1, Math.trunc(Number(workerCount) || 1));
+  const memMb = Number.isFinite(Number(workerMemMb)) && Number(workerMemMb) > 0
+    ? Number(workerMemMb)
+    : Math.max(1, Math.floor(memoryMB / workers));
+  const floor = Math.max(envMin, Number(minBytes) || envMin);
+  const rawMax = Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
+    ? Number(maxBytes)
+    : Infinity;
+  const scaledMax = Number.isFinite(rawMax) && workers > 1
+    ? Math.max(floor, Math.floor(rawMax / workers))
+    : rawMax;
+  const pct = Number(pctOfWorkerRam);
+  const base = Number.isFinite(pct) && pct > 0
+    ? Math.floor(memMb * 1024 * 1024 * pct)
+    : (Number.isFinite(Number(fallbackBytes)) && Number(fallbackBytes) > 0 ? Number(fallbackBytes) : floor);
+  return Math.max(floor, Math.min(scaledMax, base));
+}
+
 function normalizeTags(tags) {
   const out = new Set();
   if (!tags) return out;
@@ -75,10 +129,10 @@ function normalizeTags(tags) {
  * Create an isolated CacheRegistry instance.
  */
 export function createCacheRegistry() {
-  /** @type {Map<string, { name: string, tags: Set<string>, clear: (ctx?: unknown) => void, invalidateUser: ((username: string) => void) | null, stats: (() => Record<string, unknown>) | null }>} */
+  /** @type {Map<string, { name: string, tags: Set<string>, clear: (ctx?: unknown) => void, trim: ((factor: number) => number | void) | null, invalidateUser: ((username: string) => void) | null, stats: (() => Record<string, unknown>) | null }>} */
   const entries = new Map();
 
-  function register(name, { tags = [], clear, invalidateUser = null, stats = null } = {}) {
+  function register(name, { tags = [], clear, trim = null, invalidateUser = null, stats = null } = {}) {
     const key = String(name || '').trim();
     if (!key) throw new TypeError('CacheRegistry.register requires a non-empty name');
     if (typeof clear !== 'function') {
@@ -88,6 +142,7 @@ export function createCacheRegistry() {
       name: key,
       tags: normalizeTags(tags),
       clear,
+      trim: typeof trim === 'function' ? trim : null,
       invalidateUser: typeof invalidateUser === 'function' ? invalidateUser : null,
       stats: typeof stats === 'function' ? stats : null
     };
@@ -176,9 +231,36 @@ export function createCacheRegistry() {
     return cleared;
   }
 
+  function trimAll(factor = 0.25) {
+    const f = Number(factor);
+    const normalized = Number.isFinite(f) ? Math.max(0, Math.min(1, f)) : 0.25;
+    let trimmed = 0;
+    let evicted = 0;
+    for (const record of entries.values()) {
+      try {
+        if (record.trim) {
+          const count = record.trim(normalized);
+          trimmed += 1;
+          if (Number.isFinite(Number(count)) && Number(count) > 0) {
+            evicted += Number(count);
+          }
+        } else if (normalized <= 0) {
+          record.clear();
+          trimmed += 1;
+        }
+      } catch (err) {
+        console.warn(`[cache-registry] trim failed for "${record.name}":`, err?.message || err);
+      }
+    }
+    return { trimmed, evicted };
+  }
+
   function getStats() {
     let totalEntries = 0;
     let totalBytes = 0;
+    let totalHits = 0;
+    let totalMisses = 0;
+    let totalEvictions = 0;
     const caches = {};
     for (const record of entries.values()) {
       let raw = null;
@@ -192,7 +274,10 @@ export function createCacheRegistry() {
       const item = {
         tags: [...record.tags],
         entries: null,
-        bytes: null
+        bytes: null,
+        hits: null,
+        misses: null,
+        evictions: null
       };
       if (raw && typeof raw === 'object') {
         for (const [k, v] of Object.entries(raw)) {
@@ -208,6 +293,21 @@ export function createCacheRegistry() {
           item.bytes = bytes;
           totalBytes += bytes;
         }
+        if (raw.hits != null && Number.isFinite(Number(raw.hits))) {
+          const hits = Math.max(0, Number(raw.hits));
+          item.hits = hits;
+          totalHits += hits;
+        }
+        if (raw.misses != null && Number.isFinite(Number(raw.misses))) {
+          const misses = Math.max(0, Number(raw.misses));
+          item.misses = misses;
+          totalMisses += misses;
+        }
+        if (raw.evictions != null && Number.isFinite(Number(raw.evictions))) {
+          const evictions = Math.max(0, Number(raw.evictions));
+          item.evictions = evictions;
+          totalEvictions += evictions;
+        }
       }
       caches[record.name] = item;
     }
@@ -215,6 +315,9 @@ export function createCacheRegistry() {
       cacheCount: entries.size,
       totalEntries,
       totalBytes,
+      totalHits,
+      totalMisses,
+      totalEvictions,
       clusterWorkers: resolveClusterWorkerCount(),
       caches
     };
@@ -229,6 +332,7 @@ export function createCacheRegistry() {
     invalidateByTags,
     invalidateUser,
     clearAll,
+    trimAll,
     getStats
   };
 }
@@ -249,6 +353,10 @@ export function invalidateCacheTags(tags, context) {
 
 export function invalidateCacheUser(username, options) {
   return cacheRegistry.invalidateUser(username, options);
+}
+
+export function trimAllCaches(factor = 0.25) {
+  return cacheRegistry.trimAll(factor);
 }
 
 export function getCacheRegistryStats() {

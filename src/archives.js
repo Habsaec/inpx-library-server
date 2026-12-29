@@ -1,5 +1,5 @@
 import { SizedCache } from './services/sized-cache.js';
-import { cacheRegistry, workerMemoryMB } from './services/cache-registry.js';
+import { cacheRegistry, resolveRamCacheBudget } from './services/cache-registry.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Transform } from 'node:stream';
@@ -218,17 +218,28 @@ export async function readZipEntryFromBuffer(
   });
 }
 
-const listingBudget = Math.min(64, workerMemoryMB / 32) * 1024 ** 2;
+const listingBudget = resolveRamCacheBudget('ARCHIVE_LISTING_CACHE_MAX_BYTES', {
+  pctOfWorkerRam: 0.016,
+  minBytes: 4 * 1024 * 1024,
+  maxBytes: 64 * 1024 * 1024,
+  fallbackBytes: 16 * 1024 * 1024,
+  envMin: 1024 * 1024
+});
 const zipDirectoryCache = new SizedCache(listingBudget);
 const zipDirectoryInflight = new Map();
-const sevenZipListCache = new SizedCache(listingBudget / 2);
+const sevenZipListCache = new SizedCache(Math.floor(listingBudget / 2));
 const sevenZipListInflight = new Map();
 
 cacheRegistry.register('archiveListings', {
   clear: clearArchiveReadCaches,
+  trim: (factor) => zipDirectoryCache.trim(factor) + sevenZipListCache.trim(factor),
   stats: () => ({
     entries: zipDirectoryCache.size + sevenZipListCache.size,
-    bytes: zipDirectoryCache.bytes + sevenZipListCache.bytes
+    bytes: zipDirectoryCache.bytes + sevenZipListCache.bytes,
+    maxBytes: zipDirectoryCache.maxBytes + sevenZipListCache.maxBytes,
+    hits: zipDirectoryCache.hits + sevenZipListCache.hits,
+    misses: zipDirectoryCache.misses + sevenZipListCache.misses,
+    evictions: zipDirectoryCache.evictions + sevenZipListCache.evictions
   })
 });
 

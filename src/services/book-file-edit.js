@@ -6,12 +6,12 @@ import { randomUUID } from 'node:crypto';
 import { limit, transform } from './book-transform.js';
 import { db } from '../db.js';
 import { runBackground } from './background-process.js';
-import { invalidateArchiveReadCache } from '../archives.js';
+import { beginSwap, finishSwap, forgetSwap, invalidateSwapCaches, recoverBookSwaps } from './book-swap.js';
 import { resolveBookArchivePath, looseFolderBookPath, readBookBufferForDelivery } from '../fb2.js';
 import { getSourceRoot, getBookById, updateBookMetadata } from '../inpx.js';
 import { getCoverOverride } from './cover.js';
 import { createTaskLimiter, serverBusyError } from './heavy-task-limiter.js';
-import { clearKosyncXmlCache } from './kosync-position-bridge.js';
+export const recoverBookFileSwaps = () => recoverBookSwaps(checkFile);
 
 // Rewriting a large archive can take minutes. Keep ordinary downloads independent.
 const deliveries = createTaskLimiter({ name: 'edited-download', max: 1, maxQueue: 4, timeoutMs: 30000 });
@@ -112,6 +112,7 @@ export function editBookFile(book, fields, write, report = () => {}, jobId) {
     const before = await checkFile(book, file);
     const suffix = Date.now() + '-' + randomUUID();
     const tmp = path.join(path.dirname(file), '.' + suffix + '.tmp');
+    let token, replaced = false;
     try {
       const size = await runBackground(new URL('./book-write-process.js', import.meta.url), {
         file, tmp, mode: before.mode, meta,
@@ -119,6 +120,7 @@ export function editBookFile(book, fields, write, report = () => {}, jobId) {
       }, stage => report(stage));
       report('saving');
       await checkFile(book, file);
+      token = beginSwap(book.id, file, await fs.lstat(tmp), size, fields, jobId);
       // Serialize the final checks and rename with catalog writers. A failed rename rolls back SQL.
       db.transaction(() => {
         checkWriteSlot(book.id, jobId);
@@ -128,12 +130,14 @@ export function editBookFile(book, fields, write, report = () => {}, jobId) {
             now.dev !== before.dev || now.ctimeMs !== before.ctimeMs || now.size !== before.size ||
             (!jobId && !updateBookMetadata(book.id, fields))) throw Error('Book changed');
         if (jobId) report('written', true);
-        db.prepare('UPDATE books SET size = ? WHERE id = ?').run(size, book.id);
-        db.prepare('DELETE FROM book_details_cache WHERE book_id = ?').run(book.id);
+        finishSwap(book.id, size, token);
         renameSync(tmp, file);
+        replaced = true;
       }).immediate();
-      if (book.archiveName) invalidateArchiveReadCache(file);
-      clearKosyncXmlCache();
+      invalidateSwapCaches(book, file);
+    } catch (error) {
+      if (token && !replaced) forgetSwap(token);
+      throw error;
     } finally {
       await fs.unlink(tmp).catch(() => {});
     }
