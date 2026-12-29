@@ -48,6 +48,7 @@ if (numWorkers > 1 && cluster.isPrimary) {
   let leaderWorker = null;
   const CLUSTER_BROADCAST_IPC_TYPES = new Set([
     'appearance-changed',
+    'book-edited',
     'catalog-indexed',
     'settings-changed',
     'portable-restore',

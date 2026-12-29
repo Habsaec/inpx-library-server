@@ -461,7 +461,6 @@ test('book-level library routes work against a real FB2 in a folder source', asy
     assert.equal(response.status, 202);
     const result = await response.json();
     assert.ok(result.job);
-    assert.ok((await (await fetch(base + result.redirect)).text()).includes(title));
     for (let n = 0; n < 100; n++) {
       const status = await (await fetch(base + '/book-edit-status/' + result.job)).json();
       if (status.done) return status;
@@ -470,6 +469,7 @@ test('book-level library routes work against a real FB2 in a folder source', asy
     assert.fail('background write did not finish');
   }
   assert.equal((await backgroundEdit('Background title')).failed, false);
+  assert.match(await guestPage(), /Background title/);
   assert.match(fs.readFileSync(sourceFile, 'utf8'), /Background title/);
   fs.writeFileSync(sourceFile, 'broken');
   assert.equal((await backgroundEdit('On disk')).failed, true);
@@ -477,7 +477,7 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   assert.equal((await postFile('file', 'Must fail')).status, 400);
   assert.equal(fs.readFileSync(sourceFile, 'utf8'), 'broken');
   assert.deepEqual(fs.readdirSync(folder).sort(), entriesBeforeWrite);
-  assert.match(await guestPage(), /On disk/);
+  assert.match(await guestPage(), /Background title/);
   fs.writeFileSync(sourceFile, FB2);
 
   // Admin metadata edit redirects back to the book

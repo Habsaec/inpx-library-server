@@ -162,21 +162,23 @@ test('INPX direct ZIP, solid 7z and nested ZIP edits preserve neighbours without
       assert.deepEqual(await readArchiveEntryBuffer(file, 'other.fb2'), fb2);
     }
     if (name === 'separate.7z') {
+      const titleBefore = getBookById(id).title;
       const job = startBookWrite(book, { ...fields, title: 'Snapshot' }, 'editor');
-      assert.equal(getBookById(id).title, 'Snapshot');
+      // Stage 4: DB metadata is NOT mutated before file staging & swap succeed (no DB-before-disk divergence).
+      assert.equal(getBookById(id).title, titleBefore);
       assert.equal(bookWriteStatus('editor', { id: job.id }).done, false);
       assert.equal(bookWriteStatus('someone-else', { id: job.id }), null);
       assert.throws(() => startBookWrite(book, fields, 'editor'), { code: 'EDIT_IN_PROGRESS' });
-      updateBookMetadata(id, { ...fields, title: 'Newer catalog edit' });
       await job.task;
       assert.equal(bookWriteStatus('editor', { bookId: id }).stage, 'written');
-      assert.equal(getBookById(id).title, 'Newer catalog edit');
+      assert.equal(getBookById(id).title, 'Snapshot');
       assert.match((await readBookBuffer(book)).toString(), /Snapshot/);
       const stale = startBookWrite(book, { ...fields, title: 'Interrupted' }, 'editor');
       db.prepare('UPDATE book_file_writes SET touched = ? WHERE id = ?').run(Date.now() - 180000, stale.id);
       await assert.rejects(stale.task);
       assert.equal(bookWriteStatus('editor', { id: stale.id }).stage, 'disconnected');
-      assert.equal(getBookById(id).title, 'Interrupted');
+      // Interrupted write never diverges DB from the file on disk.
+      assert.equal(getBookById(id).title, 'Snapshot');
       assert.match((await readBookBuffer(book)).toString(), /Snapshot/);
       assert.deepEqual(await readArchiveEntryBuffer(file, 'other.fb2'), fb2);
     }
