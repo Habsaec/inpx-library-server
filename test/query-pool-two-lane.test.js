@@ -23,7 +23,7 @@ initDb();
 test.after(() => {
   stopQueryWorker();
   try { db.close(); } catch { /* ignore */ }
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* Windows handle release */ }
 });
 
 test('resolveQueryPoolConfig enables 2-lane pool down to 1.5 GiB with per-lane cacheMb and 4 GiB mmap gate', () => {
