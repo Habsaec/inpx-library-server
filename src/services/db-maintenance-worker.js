@@ -17,6 +17,8 @@ import Database from 'better-sqlite3';
 
 const WAL_TRUNCATE_MIN_BYTES = 32 * 1024 * 1024;
 const STATS_META_KEY = 'library_stats_snapshot';
+const FTS_REBUILD_PROGRESS_KEY = 'fts_rebuild_last_rowid';
+const BOOKS_FTS_COLUMNS = 'id, title_search, authors_search, genres_search, series_search, keywords_search';
 
 function walFileSize(dbPath) {
   try {
@@ -158,10 +160,69 @@ function createIndexes(db, statements) {
   return { ms: Date.now() - t0, created, errors };
 }
 
+async function rebuildFtsInWorker(db) {
+  const t0 = Date.now();
+  try {
+    const savedProgress = db.prepare('SELECT value FROM meta WHERE key = ?').get(FTS_REBUILD_PROGRESS_KEY);
+    let lastRowid = savedProgress ? Number(savedProgress.value) : 0;
+    const resuming = lastRowid > 0;
+
+    if (!resuming) {
+      db.exec(`INSERT INTO books_fts(books_fts) VALUES('delete-all')`);
+      await delay(10);
+    }
+
+    const total = Number(db.prepare('SELECT COUNT(*) AS c FROM books').get()?.c) || 0;
+    const batchSize = total > 500_000 ? 300 : 500;
+    const sel = db.prepare(`
+      SELECT MAX(rowid) AS through FROM (
+        SELECT rowid FROM books WHERE rowid > ? ORDER BY rowid LIMIT ?
+      )
+    `);
+    const ins = db.prepare(`
+      INSERT INTO books_fts(rowid, ${BOOKS_FTS_COLUMNS})
+      SELECT rowid, ${BOOKS_FTS_COLUMNS} FROM books WHERE rowid > ? AND rowid <= ? ORDER BY rowid
+    `);
+    const saveProgress = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
+    const saveBatch = db.transaction((after) => {
+      const row = sel.get(after, batchSize);
+      if (row?.through == null) return null;
+      const { changes } = ins.run(after, row.through);
+      saveProgress.run(FTS_REBUILD_PROGRESS_KEY, String(row.through));
+      return { through: row.through, changes };
+    });
+
+    let done = resuming
+      ? Number(db.prepare('SELECT COUNT(*) AS c FROM books WHERE rowid <= ?').get(lastRowid)?.c) || 0
+      : 0;
+    for (;;) {
+      const batch = saveBatch.immediate(lastRowid);
+      if (!batch) break;
+      lastRowid = batch.through;
+      done += batch.changes;
+      await delay(10);
+    }
+    db.transaction(() => {
+      db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY);
+    }).immediate();
+    return { done, total, ms: Date.now() - t0 };
+  } catch (err) {
+    if (err?.code?.startsWith('SQLITE_BUSY')) throw err;
+    db.exec(`INSERT INTO books_fts(books_fts) VALUES('rebuild')`);
+    try {
+      db.transaction(() => {
+        db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY);
+      }).immediate();
+    } catch { /* ignore */ }
+    return { fallback: true, ms: Date.now() - t0 };
+  }
+}
+
 function runOp(db, dbPath, op) {
   if (op && typeof op === 'object' && op.type === 'createIndexes') {
     return createIndexes(db, op.statements);
   }
+  if (op === 'ftsRebuild') return rebuildFtsInWorker(db);
   if (op === 'repairJunctions') return { removedOrphans: removeOrphanJunctions(db) };
   if (op === 'passive') {
     // Bulk imports leave readers and writers running. Never escalate to TRUNCATE here.
@@ -209,6 +270,7 @@ if (!dbPath || !process.send) throw Error('Missing maintenance process arguments
 const db = new Database(dbPath, { timeout: 30000 });
 db.pragma('journal_mode = WAL');
 db.pragma('busy_timeout = 30000');
+db.pragma('wal_autocheckpoint = 0');
 db.pragma(lowMemory === '1' ? 'temp_store = FILE' : 'temp_store = MEMORY');
 
 process.on('message', async (msg) => {

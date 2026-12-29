@@ -1,5 +1,4 @@
-import { runBackground } from './background-process.js';
-import { spawn } from 'node:child_process';
+import { launchBackground, runBackground } from './background-process.js';
 import { config } from '../config.js';
 import { runBackgroundTask } from './background-tasks.js';
 import {
@@ -10,7 +9,8 @@ import {
 import { clearPageDataCache } from './cache.js';
 import { runDbMaintenance, shouldRunDbMaintenanceInThisProcess } from './db-maintenance.js';
 import { appendIndexDiaryLine } from './file-log.js';
-import { hadRecentClientTraffic, hasActiveRequests, registerWalCheckpointStatsProvider } from './perf-metrics.js';
+import { shouldYieldToForeground } from './maintenance-gate.js';
+import { hadRecentClientTraffic, registerWalCheckpointStatsProvider } from './perf-metrics.js';
 import { logSystemEvent } from './system-events.js';
 
 let postIndexMaintenanceTimer = null;
@@ -116,7 +116,7 @@ export function schedulePostIndexMaintenance({ warmSharedPageCaches } = {}) {
       // ANALYZE needs the writer lock. Let bursts of logins and position saves drain,
       // but never starve planner statistics on a continuously busy server.
       const deadline = Date.now() + 30_000;
-      while (Date.now() < deadline && (hasActiveRequests() || hadRecentClientTraffic(3000))) {
+      while (Date.now() < deadline && (shouldYieldToForeground() || hadRecentClientTraffic(3000))) {
         await new Promise(resolve => setTimeout(resolve, 250));
       }
       console.log('[analyze] post-index ANALYZE (worker)…');
@@ -210,7 +210,7 @@ export function schedulePeriodicWalCheckpoint(delayMs = 2 * 60 * 1000) {
     let nextDelay = 2 * 60 * 1000;
     (async () => {
       if (!shouldRunDbMaintenanceInThisProcess() || isIndexActive()) return;
-      if (hasActiveRequests()) {
+      if (shouldYieldToForeground()) {
         walCheckpointStats.deferred += 1;
         nextDelay = 30_000; // повторим, когда запросы закончатся
         return;
@@ -238,10 +238,11 @@ export function schedulePeriodicWalCheckpoint(delayMs = 2 * 60 * 1000) {
 export function runSeriesQualifierMergeDetached() {
   if (seriesQualifierMergeChild) return false;
   try {
-    const child = spawn(process.execPath, ['scripts/merge-series-qualifiers.js'], {
-      cwd: config.rootDir,
-      stdio: 'ignore'
-    });
+    const child = launchBackground(
+      new URL('../../scripts/merge-series-qualifiers.js', import.meta.url),
+      [],
+      { role: 'series-merge' }
+    );
     seriesQualifierMergeChild = child;
     logSystemEvent('info', 'index', 'series qualifier merge started in background process');
     child.on('exit', (code) => {

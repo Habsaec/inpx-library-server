@@ -18,6 +18,7 @@ import readline from 'node:readline';
 import { Worker } from 'node:worker_threads';
 import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import {
   db, runWithForeignKeysOff, reattachDetachedUserData, touchUserReaderRevision, encryptValue, decryptValue,
@@ -45,6 +46,8 @@ export function importPortableBackupInWorker(filePath, options) {
 
 export const PORTABLE_BACKUP_FORMAT = 'inpx-portable-backup';
 export const PORTABLE_BACKUP_VERSION = 1;
+const RESTORE_CHUNK_SIZE = 250;
+const RESTORE_CHUNK_YIELD_MS = 5;
 
 /** Book-bound tables (rows exported with a fingerprint). Auto-increment `id` is not kept (new ids on import). */
 const BOOK_TABLES = [
@@ -620,11 +623,51 @@ export async function importPortableBackup(filePath, {
       throw new BackupFormatError(`Backup file cannot be read: ${error.message}`);
     }
 
-    const applyRestore = db.transaction(() => {
-      for (const { line } of staging.prepare('SELECT line FROM records ORDER BY rowid').iterate()) {
-        apply(JSON.parse(line));
+    if (dryRun) {
+      let lastRowid = 0;
+      const selectChunk = staging.prepare('SELECT rowid, line FROM records WHERE rowid > ? ORDER BY rowid LIMIT ?');
+      for (;;) {
+        const rows = selectChunk.all(lastRowid, RESTORE_CHUNK_SIZE);
+        if (!rows.length) break;
+        for (const row of rows) apply(JSON.parse(row.line));
+        lastRowid = rows[rows.length - 1].rowid;
+        if (rows.length === RESTORE_CHUNK_SIZE) await yieldLoop();
       }
-      if (dryRun) return;
+      return summary;
+    }
+
+    // Validate and install appearance files upfront before any database chunk commits so a
+    // bad appearance target or oversized payload leaves both the DB and UI files untouched.
+    for (const { line } of staging.prepare('SELECT line FROM records ORDER BY rowid').iterate()) {
+      if (!line.includes('"ui_file"')) continue;
+      const rec = JSON.parse(line);
+      if (rec.t === 'ui_file') apply(rec);
+    }
+
+    const applyChunk = db.transaction((records) => {
+      for (const rec of records) apply(rec);
+    });
+    const selectChunk = staging.prepare('SELECT rowid, line FROM records WHERE rowid > ? ORDER BY rowid LIMIT ?');
+    let lastRowid = 0;
+    let chunksApplied = 0;
+    for (;;) {
+      const rows = selectChunk.all(lastRowid, RESTORE_CHUNK_SIZE);
+      if (!rows.length) break;
+      lastRowid = rows[rows.length - 1].rowid;
+      const batch = [];
+      for (const row of rows) {
+        const rec = JSON.parse(row.line);
+        if (rec.t !== 'ui_file') batch.push(rec);
+      }
+      if (batch.length) {
+        runWithForeignKeysOff(() => applyChunk.immediate(batch));
+        chunksApplied += 1;
+      }
+      if (rows.length === RESTORE_CHUNK_SIZE) await delay(RESTORE_CHUNK_YIELD_MS);
+    }
+
+    if (chunksApplied > 0) await delay(RESTORE_CHUNK_YIELD_MS);
+    const finalizeRestore = db.transaction(() => {
       for (const username of homeRewrite) {
         const row = db.prepare('SELECT home_layout FROM users WHERE username = ?').get(username);
         if (row?.home_layout) {
@@ -638,7 +681,7 @@ export async function importPortableBackup(filePath, {
         touchUserReaderRevision(username, 'reading_history_rev');
       }
     });
-    runWithForeignKeysOff(() => dryRun ? applyRestore() : applyRestore.immediate());
+    runWithForeignKeysOff(() => finalizeRestore.immediate());
     return summary;
   } catch (error) {
     const rollbackErrors = [];

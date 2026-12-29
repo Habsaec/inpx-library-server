@@ -1,6 +1,8 @@
 import { removeOrphanJunctions } from './db/junction-repair.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import { workerMemoryMB } from './services/cache-registry.js';
-import { reportIndexPressure } from './services/index-pressure.js';
+import { indexUnderPressure, reportIndexPressure } from './services/index-pressure.js';
+import { computeAdaptiveBatchSize } from './services/maintenance-gate.js';
 import { underMemoryPressure } from './services/resource-pressure.js';
 import { getWriteRetryStats } from './services/db-write-queue.js';
 import { hasActiveRequests } from './services/perf-metrics.js';
@@ -1871,11 +1873,12 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
     const archiveDiagnostics = createIndexDiagnostics();
     let chunkSeq = 0;
     let lineCount = 0;
-    chunkTarget = hasActiveRequests() ? Math.min(64, importChunkSize) : importChunkSize;
+    const minChunkTarget = Math.min(64, importChunkSize);
+    chunkTarget = (hasActiveRequests() || indexUnderPressure()) ? minChunkTarget : importChunkSize;
     let batch = [];
     let warnedLongLine = false;
     const flush = () => {
-      if (!batch.length) return;
+      if (!batch.length) return 0;
       const nextChunk = chunkSeq + 1;
       const shouldDiaryLogChunk = nextChunk === 1 || (nextChunk % DIARY_CHUNK_LOG_EVERY === 0);
       if (shouldDiaryLogChunk) {
@@ -1904,6 +1907,7 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       }
       batch = [];
       chunkSeq = nextChunk;
+      return ms;
     };
 
     for (const line of iterateInpTextLines(content)) {
@@ -1929,21 +1933,28 @@ export async function rebuildIndex(inpxPath, incremental = false, sourceId = nul
       }
       batch.push(line);
       if (batch.length >= chunkTarget) {
-        flush();
+        const lastTxMs = flush();
         if (chunkSeq % UI_LINE_PROGRESS_EVERY === 0) {
           indexState.currentArchive = `${archiveName} … импорт ~${lineCount} строк (чанк ${chunkSeq}, архив ${ei + 1}/${entriesToProcess.length})`;
         }
         if (chunkSeq % 120 === 0) {
           console.log(`[index] INPX: ${archiveName} … ~${lineCount} строк (чанк импорта ${chunkSeq})`);
         }
-        await yieldEventLoop();
+        const underPressure = hasActiveRequests() || indexUnderPressure();
+        if (underPressure) await delay(5);
+        else await yieldEventLoop();
         await checkIndexControlPoint();
         if (ftsBulkMode && indexState.importedBooks >= checkpointAt) {
           checkpointAt = indexState.importedBooks + 100_000;
           const { runDbMaintenance } = await import('./services/db-maintenance.js');
           await runDbMaintenance('passive').catch(err => console.warn('[index] WAL checkpoint:', err.message));
         }
-        chunkTarget = hasActiveRequests() ? Math.min(64, importChunkSize) : importChunkSize;
+        chunkTarget = computeAdaptiveBatchSize(chunkTarget, lastTxMs, {
+          min: minChunkTarget,
+          max: importChunkSize,
+          targetTxMs: 30,
+          underPressure
+        });
       }
     }
     flush();

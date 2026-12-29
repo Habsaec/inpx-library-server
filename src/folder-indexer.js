@@ -1,4 +1,7 @@
 import { hasBackgroundPressure, runBackgroundTask } from './services/background-tasks.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { indexUnderPressure } from './services/index-pressure.js';
+import { computeAdaptiveBatchSize } from './services/maintenance-gate.js';
 import { queryAsync } from './services/query-pool.js';
 import { hasActiveRequests } from './services/perf-metrics.js';
 import { workerMemoryMB } from './services/cache-registry.js';
@@ -1217,9 +1220,12 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
   const previousDate = db.prepare('SELECT created_at FROM index_previous_dates WHERE source_id = ? AND id = ?');
   const restoreDate = db.prepare('UPDATE books SET created_at = ? WHERE id = ? AND source_id = ?');
   const defaultBatchSize = workerMemoryMB <= 1024 ? 32 : (ftsBulkMode ? 350 : 120);
+  const minBatchSize = Math.min(24, defaultBatchSize);
+  let adaptiveBatchSize = defaultBatchSize;
   let batchSeq = 0;
   for (let i = 0; i < filesToProcess.length;) {
-    const batchSize = hasActiveRequests() ? Math.min(24, defaultBatchSize) : defaultBatchSize;
+    const underPressure = hasActiveRequests() || indexUnderPressure();
+    const batchSize = underPressure ? Math.min(minBatchSize, adaptiveBatchSize) : adaptiveBatchSize;
     throwIfCancelled();
     await waitIfPaused();
     const batchEnd = Math.min(i + batchSize, filesToProcess.length);
@@ -1395,7 +1401,15 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     }
     i = batchEnd;
     batchSeq += 1;
-    await yieldEventLoop();
+    const postPressure = hasActiveRequests() || indexUnderPressure();
+    adaptiveBatchSize = computeAdaptiveBatchSize(adaptiveBatchSize, txMs, {
+      min: minBatchSize,
+      max: defaultBatchSize,
+      targetTxMs: 30,
+      underPressure: postPressure
+    });
+    if (postPressure) await delay(5);
+    else await yieldEventLoop();
 
     if (onProgress) {
       onProgress({ processed: batchEnd, total: filesToProcess.length, imported });

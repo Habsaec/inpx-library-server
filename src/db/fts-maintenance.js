@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { appendIndexDiaryLine } from '../services/file-log.js';
+import { yieldIfForegroundBusy } from '../services/maintenance-gate.js';
 import { queryAsync } from '../services/query-pool.js';
 
 // Only the dedicated scan child may rebuild under its parent's index lease.
@@ -34,8 +36,6 @@ const BOOKS_FTS_TRIGGERS_SQL = `
 
 const FTS_REBUILD_PROGRESS_KEY = 'fts_rebuild_last_rowid';
 const FTS_HEALTH_TTL_MS = 60_000;
-/** До этого размера восстановление FTS — один синхронный rebuild; больше — поэтапно, без блокировки HTTP. */
-const FTS_SYNC_REBUILD_MAX_BOOKS = 50_000;
 /** Above this many book rows the two COUNT(*) of the health check are full scans worth keeping off the event loop. */
 const FTS_HEALTH_ASYNC_MIN_ROWID = 100_000;
 
@@ -140,7 +140,11 @@ export function createFtsMaintenanceStore({ db, getMeta, setMeta }) {
         if (batchNum === 1 || batchNum % 20 === 0 || done >= total) {
           console.log(`[index] FTS: батч ${batchNum}, в индексе ~${done}/${total} строк`);
         }
-        await new Promise((resolve) => setImmediate(resolve));
+        if (options.yieldMs > 0) {
+          await delay(options.yieldMs);
+        } else if (!(await yieldIfForegroundBusy({ ms: 10 }))) {
+          await new Promise((resolve) => setImmediate(resolve));
+        }
       }
       // Rebuild complete — remove progress marker
       await withFtsWriteRetry(() => db.prepare('DELETE FROM meta WHERE key = ?').run(FTS_REBUILD_PROGRESS_KEY));
@@ -391,9 +395,19 @@ export function createFtsMaintenanceStore({ db, getMeta, setMeta }) {
           m.logSystemEvent('info', 'database', 'FTS boot recovery started');
         }).catch(() => {});
         const t0 = Date.now();
-        const booksCount = Number(db.prepare('SELECT COUNT(*) AS c FROM books').get()?.c) || 0;
-        if (booksCount > FTS_SYNC_REBUILD_MAX_BOOKS) await lock.run();
-        else await withFtsWriteRetry(rebuildFtsSync);
+        let rebuiltInWorker = false;
+        if (!db.memory) {
+          try {
+            const { runDbMaintenance } = await import('../services/db-maintenance.js');
+            await runDbMaintenance('ftsRebuild');
+            rebuiltInWorker = true;
+          } catch (workerErr) {
+            if (!/db maintenance stopped/i.test(String(workerErr?.message || ''))) throw workerErr;
+          }
+        }
+        if (!rebuiltInWorker) {
+          await lock.run({ yieldMs: 10 });
+        }
         await lock.finish();
         invalidateBooksFtsHealthCache();
         const seconds = Math.round((Date.now() - t0) / 1000);

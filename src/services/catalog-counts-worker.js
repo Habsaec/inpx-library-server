@@ -9,6 +9,7 @@
  * мешает ни читателям, ни писателю в основном потоке. Затем UPDATE идёт чанками по
  * id, чтобы write lock держался миллисекунды, а не десятки секунд.
  */
+import { setTimeout as delay } from 'node:timers/promises';
 import { serveJob } from './background-process.js';
 import Database from 'better-sqlite3';
 
@@ -18,9 +19,10 @@ const TARGETS = [
   { stage: 'catalog_series', table: 'series_catalog', link: 'book_series', key: 'series_id', kind: 2 },
   { stage: 'catalog_genres', table: 'genres_catalog', link: 'book_genres', key: 'genre_id', kind: 3 }
 ];
-const CHUNK_IDS = 20000;
+const CHUNK_IDS = 2500;
+const CHUNK_YIELD_MS = 5;
 
-function recount(db, { table, link, key, kind }) {
+async function recount(db, { table, link, key, kind }) {
   db.exec('DROP TABLE IF EXISTS temp.cnt');
   db.exec('DROP TABLE IF EXISTS temp.cnt_lang');
   db.exec('CREATE TEMP TABLE cnt (id INTEGER PRIMARY KEY, cnt INTEGER NOT NULL)');
@@ -36,7 +38,9 @@ function recount(db, { table, link, key, kind }) {
   db.exec('INSERT INTO temp.cnt (id, cnt) SELECT id, SUM(cnt) FROM temp.cnt_lang GROUP BY id');
   const range = db.prepare(`SELECT MIN(id) AS lo, MAX(id) AS hi FROM ${table}`).get();
   if (range?.lo == null) {
-    db.prepare('DELETE FROM catalog_lang_counts WHERE kind = ?').run(kind);
+    db.transaction(() => {
+      db.prepare('DELETE FROM catalog_lang_counts WHERE kind = ?').run(kind);
+    }).immediate();
     db.exec('DROP TABLE temp.cnt');
     db.exec('DROP TABLE temp.cnt_lang');
     return;
@@ -52,21 +56,24 @@ function recount(db, { table, link, key, kind }) {
     INSERT INTO catalog_lang_counts (kind, id, lang, book_count)
     SELECT ?, id, lang, cnt FROM temp.cnt_lang WHERE id BETWEEN ? AND ?
   `);
-  const replaceLangChunk = db.transaction((lo, hi) => {
+  const replaceChunk = db.transaction((lo, hi) => {
+    update.run(lo, hi);
     dropLang.run(kind, lo, hi);
     fillLang.run(kind, lo, hi);
   });
   for (let from = Number(range.lo); from <= Number(range.hi); from += CHUNK_IDS) {
-    update.run(from, from + CHUNK_IDS - 1);
-    replaceLangChunk(from, from + CHUNK_IDS - 1);
+    replaceChunk.immediate(from, from + CHUNK_IDS - 1);
+    await delay(CHUNK_YIELD_MS);
   }
   /* Строки удалённых из каталога id (вне диапазона текущей таблицы). */
-  db.prepare('DELETE FROM catalog_lang_counts WHERE kind = ? AND (id < ? OR id > ?)').run(kind, Number(range.lo), Number(range.hi));
+  db.transaction(() => {
+    db.prepare('DELETE FROM catalog_lang_counts WHERE kind = ? AND (id < ? OR id > ?)').run(kind, Number(range.lo), Number(range.hi));
+  }).immediate();
   db.exec('DROP TABLE temp.cnt');
   db.exec('DROP TABLE temp.cnt_lang');
 }
 
-function recountAuthorAliases(db) {
+async function recountAuthorAliases(db) {
   db.exec('DROP TABLE IF EXISTS temp.author_alias_stats');
   db.exec(`
     CREATE TEMP TABLE author_alias_stats (
@@ -109,28 +116,40 @@ function recountAuthorAliases(db) {
           OR alias_book_count IS NOT COALESCE((SELECT s.alias_book_count FROM temp.author_alias_stats s WHERE s.id = authors.id), 0)
         )
     `);
+    const updateChunk = db.transaction((lo, hi) => {
+      update.run(lo, hi);
+    });
     for (let from = Number(range.lo); from <= Number(range.hi); from += CHUNK_IDS) {
-      update.run(from, from + CHUNK_IDS - 1);
+      updateChunk.immediate(from, from + CHUNK_IDS - 1);
+      await delay(CHUNK_YIELD_MS);
     }
   }
   db.exec('DROP TABLE temp.author_alias_stats');
 }
 
-serveJob((workerData, report) => {
+serveJob(async (workerData, report) => {
   let db;
   try {
     db = new Database(workerData.dbPath, { timeout: 30000 });
     db.pragma('busy_timeout = 30000');
+    db.pragma('wal_autocheckpoint = 0');
     db.pragma(workerData.lowMemory ? 'temp_store = FILE' : 'temp_store = MEMORY');
     db.pragma(workerData.lowMemory ? 'cache_size = -16384' : 'cache_size = -65536');
+    const upsertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    /* Mark counts unready before mutating chunks so a mid-run crash never leaves
+       half-updated catalog_lang_counts / author alias stats marked ready. */
+    db.transaction(() => {
+      upsertMeta.run('catalog_lang_counts_ready', '0');
+      upsertMeta.run('authors_alias_counts_ready', '0');
+    }).immediate();
     const timings = {};
     for (const target of TARGETS) {
       report(target.stage);
       const t0 = Date.now();
-      recount(db, target);
+      await recount(db, target);
       if (target.table === 'authors') {
         const ta = Date.now();
-        recountAuthorAliases(db);
+        await recountAuthorAliases(db);
         timings.author_aliases = Date.now() - ta;
       }
       timings[target.table] = Date.now() - t0;
@@ -146,17 +165,16 @@ serveJob((workerData, report) => {
       db.exec('DELETE FROM catalog_lang_counts WHERE kind = 0');
       db.exec(`INSERT INTO catalog_lang_counts (kind, id, lang, book_count)
         SELECT 0, 0, lang, book_count FROM temp.cnt_lang_totals`);
-    })();
+    }).immediate();
     db.exec('DROP TABLE temp.cnt_lang_totals');
     timings.languages = Date.now() - tl;
     const excludedLangs = db.prepare("SELECT value FROM settings WHERE key = 'excluded_languages'").get()?.value || '';
-    const upsertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
     db.transaction(() => {
       upsertMeta.run('catalog_lang_counts_ready', '1');
       upsertMeta.run('catalog_lang_counts_live', '1');
       upsertMeta.run('catalog_lang_counts_excluded', String(excludedLangs));
       upsertMeta.run('authors_alias_counts_ready', '1');
-    })();
+    }).immediate();
     /* Close before "done": the parent starts the stats snapshot immediately, and
        close() still holds the file. That wait has no timeout and never finishes. */
     return timings;

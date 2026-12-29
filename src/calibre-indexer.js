@@ -66,7 +66,9 @@ const yieldEventLoop = () => new Promise((resolve) => setImmediate(resolve));
 const BOOKS_FTS_DIRTY_META_KEY = 'books_fts_dirty';
 /** Ключевой проход по снимку: по 1000 id; чтение и запись — порциями по 350 (короткие транзакции). */
 const SCAN_CHUNK = 1000;
+import { setTimeout as delay } from 'node:timers/promises';
 import { indexUnderPressure } from './services/index-pressure.js';
+import { computeAdaptiveBatchSize } from './services/maintenance-gate.js';
 const IMPORT_CHUNK = 350;
 
 const placeholders = (n) => Array.from({ length: n }, () => '?').join(',');
@@ -457,12 +459,15 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
       const newBookIds = [];
       const changedBookIds = [];
 
+      let adaptiveBatchSize = IMPORT_CHUNK;
       let batchSize;
       for (let i = 0; i < changedIds.length; i += batchSize) {
-        batchSize = indexUnderPressure() ? 64 : IMPORT_CHUNK;
+        const underPressure = indexUnderPressure();
+        batchSize = underPressure ? Math.min(64, adaptiveBatchSize) : adaptiveBatchSize;
         throwIfCancelled();
         await waitIfPaused();
         const books = readCalibreBooks(snap, tables, changedIds.slice(i, i + batchSize));
+        const txStartedAt = Date.now();
         runWithForeignKeysOff(() => db.transaction(() => {
           for (const book of books) {
             const bookId = makeCalibreBookId(source.id, book.uuid);
@@ -499,13 +504,22 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
             imported += 1;
           }
         }).immediate());
+        const txMs = Date.now() - txStartedAt;
         onProgress?.({
           processed: Math.min(i + batchSize, changedIds.length),
           total: changedIds.length,
           imported,
           currentArchive: `${sourceLabel}: ${Math.min(i + batchSize, changedIds.length)}/${changedIds.length}`
         });
-        await yieldEventLoop();
+        const postPressure = indexUnderPressure();
+        adaptiveBatchSize = computeAdaptiveBatchSize(adaptiveBatchSize, txMs, {
+          min: 32,
+          max: IMPORT_CHUNK,
+          targetTxMs: 30,
+          underPressure: postPressure
+        });
+        if (postPressure) await delay(5);
+        else await yieldEventLoop();
       }
 
       for (const id of changedBookIds) invalidateCoverThumbCaches(id);
@@ -523,8 +537,9 @@ export async function indexCalibre(source, { incremental: requestedIncremental =
             for (const [bookId, createdAt] of slice) {
               restoreCreatedAt.run(createdAt, bookId, source.id);
             }
-          })();
-          await yieldEventLoop();
+          }).immediate();
+          if (indexUnderPressure()) await delay(5);
+          else await yieldEventLoop();
         }
       }
       resetBookFilesProbe();
