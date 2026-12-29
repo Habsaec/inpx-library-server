@@ -127,7 +127,28 @@ async function recountAuthorAliases(db) {
   db.exec('DROP TABLE temp.author_alias_stats');
 }
 
+function hasTable(db, tableName) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?").get(tableName));
+}
+
+function tableColumns(db, tableName) {
+  try {
+    return new Set(db.prepare(`PRAGMA table_info(${tableName})`).all().map((col) => col.name));
+  } catch {
+    return new Set();
+  }
+}
+
 async function recountSeriesCovers(db) {
+  const seriesCols = tableColumns(db, 'series_catalog');
+  if (!seriesCols.has('cover_book_id')) return false;
+  const bsCols = tableColumns(db, 'book_series');
+  const bookCols = tableColumns(db, 'active_books');
+  const seriesNoExpr = bsCols.has('series_no')
+    ? 'bs.series_no'
+    : (bookCols.has('series_no') ? 'b.series_no' : "''");
+  const titleTieExpr = bookCols.has('title') ? 'b.title, b.id' : 'b.id';
+
   db.exec('DROP TABLE IF EXISTS temp.series_cover_pick');
   db.exec(`
     CREATE TEMP TABLE series_cover_pick (
@@ -145,7 +166,7 @@ async function recountSeriesCovers(db) {
         bs.book_id AS book_id,
         ROW_NUMBER() OVER (
           PARTITION BY bs.series_id
-          ORDER BY (bs.series_no IS NULL OR bs.series_no = ''), CAST(bs.series_no AS INTEGER), b.title, b.id
+          ORDER BY (${seriesNoExpr} IS NULL OR ${seriesNoExpr} = ''), CAST(${seriesNoExpr} AS INTEGER), ${titleTieExpr}
         ) AS rn
       FROM book_series bs
       JOIN active_books b ON b.id = bs.book_id
@@ -169,6 +190,7 @@ async function recountSeriesCovers(db) {
     }
   }
   db.exec('DROP TABLE temp.series_cover_pick');
+  return true;
 }
 
 serveJob(async (workerData, report) => {
@@ -189,6 +211,7 @@ serveJob(async (workerData, report) => {
       upsertMeta.run('opds_title_prefix_counts_ready', '0');
     }).immediate();
     const timings = {};
+    let seriesCoversComputed = false;
     for (const target of TARGETS) {
       report(target.stage);
       const t0 = Date.now();
@@ -199,7 +222,7 @@ serveJob(async (workerData, report) => {
         timings.author_aliases = Date.now() - ta;
       } else if (target.table === 'series_catalog') {
         const ts = Date.now();
-        await recountSeriesCovers(db);
+        seriesCoversComputed = await recountSeriesCovers(db);
         timings.series_covers = Date.now() - ts;
       }
       timings[target.table] = Date.now() - t0;
@@ -208,22 +231,27 @@ serveJob(async (workerData, report) => {
        GROUP BY over every visible book (1.3 s) */
     report('catalog_languages');
     const tl = Date.now();
+    const canPrecomputeTitlePrefixes = hasTable(db, 'opds_title_prefix_counts') && tableColumns(db, 'active_books').has('title_search');
     db.exec(`CREATE TEMP TABLE temp.cnt_lang_totals AS
       SELECT COALESCE(lang, '') AS lang, COUNT(*) AS book_count
       FROM active_books GROUP BY COALESCE(lang, '')`);
-    db.exec(`CREATE TEMP TABLE temp.cnt_title_prefixes AS
-      SELECT COALESCE(SUBSTR(title_search, 1, 1), '') AS prefix, COUNT(*) AS book_count
-      FROM active_books GROUP BY COALESCE(SUBSTR(title_search, 1, 1), '')`);
+    if (canPrecomputeTitlePrefixes) {
+      db.exec(`CREATE TEMP TABLE temp.cnt_title_prefixes AS
+        SELECT COALESCE(SUBSTR(title_search, 1, 1), '') AS prefix, COUNT(*) AS book_count
+        FROM active_books GROUP BY COALESCE(SUBSTR(title_search, 1, 1), '')`);
+    }
     db.transaction(() => {
       db.exec('DELETE FROM catalog_lang_counts WHERE kind = 0');
       db.exec(`INSERT INTO catalog_lang_counts (kind, id, lang, book_count)
         SELECT 0, 0, lang, book_count FROM temp.cnt_lang_totals`);
-      db.exec('DELETE FROM opds_title_prefix_counts');
-      db.exec(`INSERT INTO opds_title_prefix_counts (prefix, book_count)
-        SELECT prefix, book_count FROM temp.cnt_title_prefixes`);
+      if (canPrecomputeTitlePrefixes) {
+        db.exec('DELETE FROM opds_title_prefix_counts');
+        db.exec(`INSERT INTO opds_title_prefix_counts (prefix, book_count)
+          SELECT prefix, book_count FROM temp.cnt_title_prefixes`);
+      }
     }).immediate();
     db.exec('DROP TABLE temp.cnt_lang_totals');
-    db.exec('DROP TABLE temp.cnt_title_prefixes');
+    if (canPrecomputeTitlePrefixes) db.exec('DROP TABLE temp.cnt_title_prefixes');
     timings.languages = Date.now() - tl;
     const excludedLangs = db.prepare("SELECT value FROM settings WHERE key = 'excluded_languages'").get()?.value || '';
     db.transaction(() => {
@@ -231,8 +259,8 @@ serveJob(async (workerData, report) => {
       upsertMeta.run('catalog_lang_counts_live', '1');
       upsertMeta.run('catalog_lang_counts_excluded', String(excludedLangs));
       upsertMeta.run('authors_alias_counts_ready', '1');
-      upsertMeta.run('series_cover_book_ids_ready', '1');
-      upsertMeta.run('opds_title_prefix_counts_ready', '1');
+      if (seriesCoversComputed) upsertMeta.run('series_cover_book_ids_ready', '1');
+      if (canPrecomputeTitlePrefixes) upsertMeta.run('opds_title_prefix_counts_ready', '1');
     }).immediate();
     /* Close before "done": the parent starts the stats snapshot immediately, and
        close() still holds the file. That wait has no timeout and never finishes. */
