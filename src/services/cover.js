@@ -5,17 +5,40 @@ import { config } from '../config.js';
 import { db, getSetting } from '../db.js';
 import { getSharp } from './sharp-loader.js';
 import { deleteCoverTones } from './cover-tones.js';
-import { cacheRegistry, resolveClusterCacheBudget, resolveRamCacheBudget } from './cache-registry.js';
+import { cacheRegistry, resolveClusterCacheBudget, resolveRamCacheBudget, workerSlots } from './cache-registry.js';
+import { underMemoryPressure } from './resource-pressure.js';
+import { registerLimiterRefresh, resolveDynamicConcurrency } from './heavy-task-limiter.js';
 
 // --- Sharp concurrency limiter ---
 
-const SHARP_CONCURRENCY_LIMIT = 6;
 const SHARP_QUEUE_TIMEOUT_MS = 15_000;
 let _sharpActiveCount = 0;
 const _sharpQueue = [];
 
+export function getSharpConcurrencyLimit({ slots = workerSlots, pressured = underMemoryPressure() } = {}) {
+  return resolveDynamicConcurrency('SHARP_CONCURRENCY_LIMIT', {
+    slots,
+    fallback: slots,
+    min: 1,
+    max: 6,
+    pressured
+  });
+}
+
+function drainSharpQueue() {
+  const limit = getSharpConcurrencyLimit();
+  while (_sharpActiveCount < limit && _sharpQueue.length > 0) {
+    const next = _sharpQueue.shift();
+    if (next.timer) clearTimeout(next.timer);
+    _sharpActiveCount++;
+    next.resolve();
+  }
+}
+
+registerLimiterRefresh(drainSharpQueue);
+
 export function acquireSharpSlot() {
-  if (_sharpActiveCount < SHARP_CONCURRENCY_LIMIT) {
+  if (_sharpQueue.length === 0 && _sharpActiveCount < getSharpConcurrencyLimit()) {
     _sharpActiveCount++;
     return Promise.resolve();
   }
@@ -27,17 +50,21 @@ export function acquireSharpSlot() {
       reject(new Error('sharp queue timeout'));
     }, SHARP_QUEUE_TIMEOUT_MS);
     _sharpQueue.push(entry);
+    drainSharpQueue();
   });
 }
 
 export function releaseSharpSlot() {
-  if (_sharpQueue.length > 0) {
-    const next = _sharpQueue.shift();
-    if (next.timer) clearTimeout(next.timer);
-    next.resolve();
-  } else {
-    _sharpActiveCount = Math.max(0, _sharpActiveCount - 1);
-  }
+  _sharpActiveCount = Math.max(0, _sharpActiveCount - 1);
+  drainSharpQueue();
+}
+
+export function getSharpLimiterStats() {
+  return {
+    active: _sharpActiveCount,
+    queued: _sharpQueue.length,
+    max: getSharpConcurrencyLimit()
+  };
 }
 
 // --- Cover thumbnail caching ---

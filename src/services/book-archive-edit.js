@@ -3,16 +3,16 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { crc32 } from 'node:zlib';
-import { getSevenZipBinary } from '../seven-zip.js';
+import { getSevenZipBinary, withSevenZipSlot } from '../seven-zip.js';
 import { readArchiveEntryBuffer, invalidateArchiveReadCache } from '../archives.js';
 
 function run(args, cwd) {
-  return new Promise((resolve, reject) => {
+  return withSevenZipSlot(() => new Promise((resolve, reject) => {
     const child = execFile(getSevenZipBinary(), ['-sccUTF-8', '-bd', '-mmt=2', ...args], {
       cwd, env: { ...process.env, LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' }, windowsHide: true, timeout: 900000, maxBuffer: 64 * 1024 * 1024
     }, (err, output) => err ? reject(err) : resolve(output));
     child.stdin.end();
-  });
+  }));
 }
 
 async function inventory(file) {

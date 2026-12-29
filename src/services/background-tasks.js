@@ -1,13 +1,12 @@
 import { underMemoryPressure } from './resource-pressure.js';
 import { getWriteRetryStats } from './db-write-queue.js';
-import { setTimeout as delay } from 'node:timers/promises';
 import { hasForegroundQueries, withQueryContext } from './query-pool.js';
 import { coverRenderLimiter, downloadLimiter, sampleLimiter } from './heavy-task-limiter.js';
+import { runDispatchedTask, hasActiveInteractiveTasks } from './task-dispatcher.js';
 
 const durations = new Map();
 const jobs = new Map();
 let busy = () => false;
-let tail = Promise.resolve();
 let active = null;
 const stats = { completed: 0, failed: 0, merged: 0, deferred: 0, maxRunMs: 0 };
 
@@ -20,6 +19,7 @@ export function backgroundStats() {
 
 export function hasBackgroundPressure() {
   return underMemoryPressure() || busy() || hasForegroundQueries() || getWriteRetryStats().waiting ||
+    hasActiveInteractiveTasks() ||
     [coverRenderLimiter, downloadLimiter, sampleLimiter].some(limiter => limiter.stats().active);
 }
 
@@ -29,12 +29,7 @@ export function runBackgroundTask(name, task, maxDelayMs = 15_000) {
     stats.merged++;
     return jobs.get(name);
   }
-  const job = tail.then(async () => {
-    const deadline = Date.now() + maxDelayMs;
-    while (Date.now() < deadline && hasBackgroundPressure()) {
-      stats.deferred++;
-      await delay(Math.min(500, deadline - Date.now()), undefined, { ref: false });
-    }
+  const job = runDispatchedTask('maintenance', name, async () => {
     active = name;
     const start = Date.now();
     try {
@@ -50,8 +45,13 @@ export function runBackgroundTask(name, task, maxDelayMs = 15_000) {
       stats.maxRunMs = Math.max(stats.maxRunMs, elapsed);
       active = null;
     }
+  }, {
+    estimatedRssMb: 0,
+    maxDelayMs,
+    forceAfterMaxDelay: true,
+    shouldDefer: hasBackgroundPressure,
+    onDefer: () => { stats.deferred++; }
   }).finally(() => jobs.delete(name));
   jobs.set(name, job);
-  tail = job.catch(() => {});
   return job;
 }

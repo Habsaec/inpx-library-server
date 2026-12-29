@@ -6,6 +6,7 @@ import { getDbWriteQueueStats, getWriteRetryStats } from './db-write-queue.js';
 import { logWriterStats } from './log-writer.js';
 import { memoryMB, cpuQuota, cpuSlots } from './resources.js';
 import { downloadLimiter, coverRenderLimiter, sampleLimiter } from './heavy-task-limiter.js';
+import { getDispatcherStats, getMemoryBudgetSnapshot } from './task-dispatcher.js';
 /**
  * Lightweight in-memory runtime performance metrics.
  */
@@ -213,6 +214,8 @@ export function computeSlowdownReasons({
   queries = {},
   wal = {},
   stalls = {},
+  dispatcher = {},
+  memoryBudget = {},
   indexingPressure = false,
   now = Date.now()
 } = {}) {
@@ -257,6 +260,27 @@ export function computeSlowdownReasons({
       code: 'background_deferred',
       severity: 'info',
       detail: `${background.deferred} background task(s) deferred due to load`
+    });
+  }
+
+  const dispatcherDeferred = Number(dispatcher?.deferredTotal) || 0;
+  const dispatcherQueued = Number(dispatcher?.queuedTotal) || 0;
+  if (dispatcherDeferred > 0 || dispatcherQueued > 0) {
+    reasons.push({
+      code: 'dispatcher_deferred',
+      severity: dispatcherQueued >= 4 ? 'warn' : 'info',
+      detail: `Task dispatcher: ${dispatcherDeferred} deferred, ${dispatcherQueued} queued`
+    });
+  }
+
+  const budgetThrottled = Number(memoryBudget?.throttledCount) || 0;
+  const budgetRejected = Number(memoryBudget?.rejectedCount) || 0;
+  if (budgetThrottled > 0 || budgetRejected > 0) {
+    reasons.push({
+      code: 'memory_budget_throttled',
+      severity: budgetRejected > 0 ? 'critical' : 'warn',
+      detail: `Memory budget: ${budgetThrottled} throttled, ${budgetRejected} rejected` +
+        (memoryBudget?.headroomMb != null ? ` (headroom ${memoryBudget.headroomMb} MB)` : '')
     });
   }
 
@@ -358,6 +382,8 @@ export function getPerfSnapshot() {
     checkpoint: readWalCheckpointStats()
   };
   const stalls = getEventLoopStallStats();
+  const dispatcher = getDispatcherStats();
+  const memoryBudget = getMemoryBudgetSnapshot();
   const slowdownReasons = computeSlowdownReasons({
     resources,
     writes,
@@ -366,6 +392,8 @@ export function getPerfSnapshot() {
     queries,
     wal,
     stalls,
+    dispatcher,
+    memoryBudget,
     indexingPressure: indexUnderPressure(),
     now
   });
@@ -387,6 +415,8 @@ export function getPerfSnapshot() {
     wal,
     queries,
     background,
+    dispatcher,
+    memoryBudget,
     limiters,
     writes,
     caches: cacheRegistry.getStats()

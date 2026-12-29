@@ -18,6 +18,26 @@ export function isServerBusyError(err) {
   return err?.code === SERVER_BUSY;
 }
 
+export function resolveDynamicConcurrency(envName, {
+  slots = workerSlots,
+  fallback = slots,
+  min = 1,
+  max = 6,
+  envMax = 32,
+  pressured = underMemoryPressure()
+} = {}) {
+  if (pressured) return 1;
+  const raw = envName ? process.env[envName] : undefined;
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+    const parsed = Number.parseInt(String(raw).trim(), 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.max(min, Math.min(envMax, parsed));
+    }
+  }
+  const base = Number.isFinite(Number(fallback)) ? Math.trunc(Number(fallback)) : Math.trunc(Number(slots) || 1);
+  return Math.max(min, Math.min(max, base));
+}
+
 function envInt(name, fallback, min, max) {
   const n = Number.parseInt(String(process.env[name] ?? ''), 10);
   if (!Number.isFinite(n)) return fallback;
@@ -102,11 +122,20 @@ const slots = workerSlots;
 // Keep one slot per independent class (a download can need a cover).
 // Share spare slots, and wake competing queues when a task finishes.
 const media = [];
+const refreshHooks = new Set();
 function mediaConstrained() {
   return underMemoryPressure() || media.reduce((sum, item) => sum + item.stats().active, 0) >= slots;
 }
+export function registerLimiterRefresh(fn) {
+  if (typeof fn !== 'function') return () => {};
+  refreshHooks.add(fn);
+  return () => { refreshHooks.delete(fn); };
+}
 export function refreshMediaLimits() {
   for (const limiter of media) limiter.refresh();
+  for (const hook of refreshHooks) {
+    try { hook(); } catch { /* ignore */ }
+  }
 }
 export const downloadLimiter = createTaskLimiter({
   name: 'downloads',

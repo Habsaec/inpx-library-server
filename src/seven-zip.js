@@ -3,26 +3,40 @@ import fs from 'node:fs';
 import path from 'node:path';
 import sevenBin from '7zip-bin';
 import { ARCHIVE_MAX_ENTRY_BYTES } from './constants.js';
-import { serverBusyError } from './services/heavy-task-limiter.js';
+import { registerLimiterRefresh, resolveDynamicConcurrency, serverBusyError } from './services/heavy-task-limiter.js';
+import { underMemoryPressure } from './services/resource-pressure.js';
+import { workerSlots } from './services/cache-registry.js';
 
 const MAX_SLT_OUTPUT = 64 * 1024 * 1024;
 const MAX_BOOK_SIZE = ARCHIVE_MAX_ENTRY_BYTES;
 
 /* ── Семафор: ограничение параллельных 7z-процессов ── */
-const SEVEN_Z_MAX_CONCURRENT = Number(process.env.SEVEN_Z_MAX_CONCURRENT) || 6;
 const SEVEN_Z_MAX_QUEUE = Number(process.env.SEVEN_Z_MAX_QUEUE) || 20;
 const SEVEN_Z_QUEUE_TIMEOUT_MS = Number(process.env.SEVEN_Z_QUEUE_TIMEOUT_MS) || 60_000;
 let active7z = 0;
 const queue7z = [];
 
+export function getSevenZipMaxConcurrent({ slots = workerSlots, pressured = underMemoryPressure() } = {}) {
+  return resolveDynamicConcurrency('SEVEN_Z_MAX_CONCURRENT', {
+    slots,
+    fallback: slots,
+    min: 1,
+    max: 6,
+    pressured
+  });
+}
+
 function tryGrant7zSlot() {
-  while (active7z < SEVEN_Z_MAX_CONCURRENT && queue7z.length > 0) {
+  const limit = getSevenZipMaxConcurrent();
+  while (active7z < limit && queue7z.length > 0) {
     const entry = queue7z.shift();
     clearTimeout(entry.timer);
     active7z++;
     entry.resolve();
   }
 }
+
+registerLimiterRefresh(tryGrant7zSlot);
 
 function acquire7zSlot() {
   return new Promise((resolve, reject) => {
@@ -44,6 +58,24 @@ function acquire7zSlot() {
 function release7zSlot() {
   active7z = Math.max(0, active7z - 1);
   tryGrant7zSlot();
+}
+
+export async function withSevenZipSlot(fn) {
+  await acquire7zSlot();
+  try {
+    return await fn();
+  } finally {
+    release7zSlot();
+  }
+}
+
+export function getSevenZipStats() {
+  return {
+    active: active7z,
+    queued: queue7z.length,
+    max: getSevenZipMaxConcurrent(),
+    maxQueue: SEVEN_Z_MAX_QUEUE
+  };
 }
 
 function parseTimeoutMs(envName, defaultMs) {

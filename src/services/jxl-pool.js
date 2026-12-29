@@ -5,6 +5,8 @@
  * вызывающий откатывается на декод в главном потоке.
  */
 import { workerSlots } from './cache-registry.js';
+import { underMemoryPressure } from './resource-pressure.js';
+import { registerLimiterRefresh } from './heavy-task-limiter.js';
 import { Worker } from 'node:worker_threads';
 import { config } from '../config.js';
 import { parseEnvTimeoutMs } from '../utils/async-timeout.js';
@@ -14,11 +16,15 @@ const IDLE_MS = 20_000;
 const TASK_TIMEOUT_MS = parseEnvTimeoutMs('JXL_WORKER_TIMEOUT_MS', 60_000);
 
 /** JXL_WORKERS=0 отключает пул (декод в главном потоке, как раньше). */
-export function getJxlWorkerLimit() {
+export function getJxlWorkerLimit({ slots = workerSlots, pressured = underMemoryPressure() } = {}) {
   const env = Number.parseInt(String(process.env.JXL_WORKERS ?? ''), 10);
-  if (Number.isFinite(env)) return Math.max(0, Math.min(env, 16));
-  const cpus = workerSlots;
-  return Math.min(6, Math.max(1, cpus - 1));
+  if (Number.isFinite(env)) {
+    const clamped = Math.max(0, Math.min(env, 16));
+    if (clamped === 0) return 0;
+    return pressured ? 1 : clamped;
+  }
+  if (pressured) return 1;
+  return Math.min(6, Math.max(1, slots - 1));
 }
 
 const workers = new Set();
@@ -94,10 +100,20 @@ function pump() {
     while (queue.length) settle(queue.shift(), null);
     return;
   }
+  const limit = getJxlWorkerLimit();
+  if (limit < 1) {
+    while (queue.length) settle(queue.shift(), null);
+    return;
+  }
   while (queue.length) {
+    let activeCount = 0;
+    for (const w of workers) {
+      if (w.task) activeCount++;
+    }
+    if (activeCount >= limit) return;
     const slot = [...workers].find((w) => w.ready && !w.task);
     if (!slot) {
-      if (workers.size < getJxlWorkerLimit()) spawn();
+      if (workers.size < limit) spawn();
       return;
     }
     const task = queue.shift();
@@ -108,6 +124,8 @@ function pump() {
     slot.worker.postMessage({ id: task.id, bytes: task.bytes }, [task.bytes.buffer]);
   }
 }
+
+registerLimiterRefresh(pump);
 
 /**
  * @param {Buffer} buf JXL
