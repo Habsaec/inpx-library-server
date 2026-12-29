@@ -87,6 +87,7 @@ import { logSystemEvent } from './services/system-events.js';
 import { releasePreviousIndexOwner } from './inpx-index-control.js';
 import { drainDbWriteQueue } from './services/db-write-queue.js';
 
+import { stopBackgroundProcesses } from './services/background-process.js';
 import { mirrorIndexingLogsToDataFile } from './services/file-log.js';
 import { installRuntimeLogCapture } from './services/runtime-logs.js';
 import {
@@ -116,7 +117,7 @@ import {
 import { clearArchiveReadCaches } from './archives.js';
 import { clearEnabledContentLangCache } from './user-content-langs.js';
 import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, isGuestReadingEnabled, setSetting, invalidateSettingsCache, invalidateReadCache, setSettingsChangedNotifier, getSources, decryptValue, getMeta, setMeta, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
-import { runDbMaintenance, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess, shouldRefreshDbBreakdown } from './services/db-maintenance.js';
+import { runDbMaintenance, scheduleStartupIntegrityCheck, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess, shouldRefreshDbBreakdown } from './services/db-maintenance.js';
 import {
   backfillCatalogSearchFields,
   refreshGenreSearchNames,
@@ -273,6 +274,7 @@ export function gracefulExit(code = 0) {
   const server = app.get('httpServer');
   const closeDb = () => {
     stopDbMaintenance();
+    stopBackgroundProcesses();
     try { tryIdleWalTruncate(); } catch { /* ignore */ }
     try { db.close(); } catch {}
   };
@@ -1066,6 +1068,7 @@ async function bootstrap() {
     import('./fb2cng-options.js').then((m) => m.warmFb2cngVersion()).catch(() => {});
     // WAL в несколько ГБ нельзя ужимать в потоке HTTP: health и логин молчат десятки минут.
     if (shouldRunDbMaintenanceInThisProcess()) {
+      scheduleStartupIntegrityCheck();
       setImmediate(() => {
         runDbMaintenance('truncate').then((result) => {
           if (result?.skipped) return;

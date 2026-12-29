@@ -122,6 +122,7 @@ import {
 } from './search-enhance.js';
 export { clearWarmSearchBooksPages, resolveSearchRouteField, warmupSearchFts };
 import { config } from './config.js';
+import { runBackground } from './services/background-process.js';
 import { PAGE_CACHE_TTL_MS } from './constants.js';
 import { getGenreGroups, formatGenreLabel, formatGenreList, formatGenreListEn, withGenreNameEn, genreLabelEn, capitalizeAuthorNamePart } from './genre-map.js';
 import { getAvailableDownloadFormats, FORMAT_LABELS } from './download-formats.js';
@@ -302,9 +303,9 @@ export function getRuntimeQueryCacheGeneration() {
   return runtimeQueryCacheGeneration;
 }
 
-function clearRuntimeQueryCaches({ archives = true } = {}) {
+function clearRuntimeQueryCaches({ archives = true, edit } = {}) {
   runtimeQueryCacheGeneration += 1;
-  _searchStore.clearRuntimeCaches();
+  _searchStore.clearRuntimeCaches(edit);
   _listsStore.clearAuthorsTotalMemo();
   scheduleBrowsePrewarm();
   _opdsStore.clearCaches();
@@ -887,7 +888,7 @@ export function startBackgroundIndexing(force = false, incremental = true, resum
     enabledSources: enabledList.length,
     sourceNames: enabledList.map((s) => s.name).slice(0, 24)
   });
-  indexAllSources(force, useIncremental)
+  dispatchIndexScan(null, force, useIncremental)
     .then(async () => {
       try {
         /* Как в startSourceIndexing: счётчики до снятия active/lock и до onIndexComplete,
@@ -961,7 +962,7 @@ export function startSourceIndexing(sourceId, force = false, resume = '') {
     name: srcRow?.name || '',
     type: srcRow?.type || ''
   });
-  indexSingleSource(sourceId, force)
+  dispatchIndexScan(sourceId, force, true)
     .then(async (result) => {
       try {
         // Nothing changed (Calibre metadata.db as last time): counts, recommendations and planner stats are still right.
@@ -1088,6 +1089,37 @@ async function scanSource(source, force, incremental, baseImported = 0) {
       }));
     }
     throw error;
+  }
+}
+
+// The HTTP owner retains the SQLite lease, heartbeat and completion listeners.
+async function dispatchIndexScan(sourceId, force, incremental) {
+  const job = { sourceId, force, incremental, startedAt: indexState.startedAt, dbPath: config.dbPath };
+  try {
+    return await runBackground(new URL('./services/index-process.js', import.meta.url), job,
+      progress => Object.assign(indexState, progress));
+  } finally {
+    // Even an interrupted scan may have committed batches.
+    clearRuntimeQueryCaches();
+  }
+}
+
+export async function executeIndexScan({ sourceId, force, incremental, startedAt, dbPath }, report) {
+  if (dbPath !== config.dbPath) throw Error('Index database mismatch');
+  beginIndexControlState(sourceId == null ? 'all' : 'source', sourceId);
+  Object.assign(indexState, { active: true, startedAt });
+  function progress() {
+    const { processedArchives, totalArchives, importedBooks, uniqueBooks, newBooksCount,
+      currentArchive, currentStage, paused, phase, phaseDone, phaseTotal } = indexState;
+    report({ processedArchives, totalArchives, importedBooks, uniqueBooks, newBooksCount,
+      currentArchive, currentStage, paused, phase, phaseDone, phaseTotal });
+  }
+  const timer = setInterval(progress, 500);
+  try {
+    return sourceId == null ? await indexAllSources(force, incremental) : await indexSingleSource(sourceId, force);
+  } finally {
+    clearInterval(timer);
+    progress();
   }
 }
 
@@ -2111,6 +2143,7 @@ const _bookHydrationStore = createInpxBookHydrationStore({
   effectiveSourceFlibustaForBook,
   normalizeSeriesIndex,
   buildAuthorsSearchField,
+  editionContribution: id => _searchStore.editionContribution(id),
   clearRuntimeQueryCaches
 });
 

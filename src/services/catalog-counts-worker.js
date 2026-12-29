@@ -1,7 +1,7 @@
 /**
- * worker_threads: пересчёт book_count в authors / series_catalog / genres_catalog.
+ * Дочерний процесс: пересчёт book_count в authors / series_catalog / genres_catalog.
  *
- * Зачем отдельный поток: три GROUP BY по active_books на 700k+ книгах занимают
+ * Зачем отдельный процесс: три GROUP BY по active_books на 700k+ книгах занимают
  * 20–50 с каждый. В основном потоке better-sqlite3 это блокирует event loop —
  * веб, OPDS и Android-клиент не получают ни одного ответа минуту и больше.
  *
@@ -9,7 +9,7 @@
  * мешает ни читателям, ни писателю в основном потоке. Затем UPDATE идёт чанками по
  * id, чтобы write lock держался миллисекунды, а не десятки секунд.
  */
-import { parentPort, workerData } from 'node:worker_threads';
+import { serveJob } from './background-process.js';
 import Database from 'better-sqlite3';
 
 /* kind — ключ строк catalog_lang_counts (CATALOG_LANG_KIND в db.js). */
@@ -116,55 +116,51 @@ function recountAuthorAliases(db) {
   db.exec('DROP TABLE temp.author_alias_stats');
 }
 
-let db = null;
-try {
-  db = new Database(workerData.dbPath, { timeout: 30000 });
-  db.pragma('busy_timeout = 30000');
-  db.pragma(workerData.lowMemory ? 'temp_store = FILE' : 'temp_store = MEMORY');
-  db.pragma(workerData.lowMemory ? 'cache_size = -16384' : 'cache_size = -65536');
-  const timings = {};
-  for (const target of TARGETS) {
-    parentPort.postMessage({ type: 'progress', stage: target.stage });
-    const t0 = Date.now();
-    recount(db, target);
-    if (target.table === 'authors') {
-      const ta = Date.now();
-      recountAuthorAliases(db);
-      timings.author_aliases = Date.now() - ta;
+serveJob((workerData, report) => {
+  let db;
+  try {
+    db = new Database(workerData.dbPath, { timeout: 30000 });
+    db.pragma('busy_timeout = 30000');
+    db.pragma(workerData.lowMemory ? 'temp_store = FILE' : 'temp_store = MEMORY');
+    db.pragma(workerData.lowMemory ? 'cache_size = -16384' : 'cache_size = -65536');
+    const timings = {};
+    for (const target of TARGETS) {
+      report(target.stage);
+      const t0 = Date.now();
+      recount(db, target);
+      if (target.table === 'authors') {
+        const ta = Date.now();
+        recountAuthorAliases(db);
+        timings.author_aliases = Date.now() - ta;
+      }
+      timings[target.table] = Date.now() - t0;
     }
-    timings[target.table] = Date.now() - t0;
+    /* kind 0 = books per language (id 0): the «Языки» list and the language facet totals read it instead of a
+       GROUP BY over every visible book (1.3 s) */
+    report('catalog_languages');
+    const tl = Date.now();
+    db.exec(`CREATE TEMP TABLE temp.cnt_lang_totals AS
+      SELECT COALESCE(lang, '') AS lang, COUNT(*) AS book_count
+      FROM active_books GROUP BY COALESCE(lang, '')`);
+    db.transaction(() => {
+      db.exec('DELETE FROM catalog_lang_counts WHERE kind = 0');
+      db.exec(`INSERT INTO catalog_lang_counts (kind, id, lang, book_count)
+        SELECT 0, 0, lang, book_count FROM temp.cnt_lang_totals`);
+    })();
+    db.exec('DROP TABLE temp.cnt_lang_totals');
+    timings.languages = Date.now() - tl;
+    const excludedLangs = db.prepare("SELECT value FROM settings WHERE key = 'excluded_languages'").get()?.value || '';
+    const upsertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    db.transaction(() => {
+      upsertMeta.run('catalog_lang_counts_ready', '1');
+      upsertMeta.run('catalog_lang_counts_live', '1');
+      upsertMeta.run('catalog_lang_counts_excluded', String(excludedLangs));
+      upsertMeta.run('authors_alias_counts_ready', '1');
+    })();
+    /* Close before "done": the parent starts the stats snapshot immediately, and
+       close() still holds the file. That wait has no timeout and never finishes. */
+    return timings;
+  } finally {
+    db?.close();
   }
-  /* kind 0 = books per language (id 0): the «Языки» list and the language facet totals read it instead of a
-     GROUP BY over every visible book (1.3 s) */
-  parentPort.postMessage({ type: 'progress', stage: 'catalog_languages' });
-  const tl = Date.now();
-  db.exec(`CREATE TEMP TABLE temp.cnt_lang_totals AS
-    SELECT COALESCE(lang, '') AS lang, COUNT(*) AS book_count
-    FROM active_books GROUP BY COALESCE(lang, '')`);
-  db.transaction(() => {
-    db.exec('DELETE FROM catalog_lang_counts WHERE kind = 0');
-    db.exec(`INSERT INTO catalog_lang_counts (kind, id, lang, book_count)
-      SELECT 0, 0, lang, book_count FROM temp.cnt_lang_totals`);
-  })();
-  db.exec('DROP TABLE temp.cnt_lang_totals');
-  timings.languages = Date.now() - tl;
-  const excludedLangs = db.prepare("SELECT value FROM settings WHERE key = 'excluded_languages'").get()?.value || '';
-  const upsertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
-  db.transaction(() => {
-    upsertMeta.run('catalog_lang_counts_ready', '1');
-    upsertMeta.run('catalog_lang_counts_live', '1');
-    upsertMeta.run('catalog_lang_counts_excluded', String(excludedLangs));
-    upsertMeta.run('authors_alias_counts_ready', '1');
-  })();
-  /* Close before "done": the parent starts the stats snapshot immediately, and
-     close() still holds the file. That wait has no timeout and never finishes. */
-  db.close();
-  db = null;
-  parentPort.postMessage({ type: 'done', timings });
-} catch (err) {
-  try { db?.close(); } catch {}
-  parentPort.postMessage({ type: 'error', message: err?.message || String(err) });
-} finally {
-  /* parentPort stays referenced and would keep this thread, and the parent, alive. */
-  try { parentPort.close(); } catch {}
-}
+});

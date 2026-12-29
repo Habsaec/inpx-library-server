@@ -73,6 +73,7 @@ const EXPECTED_DB_EXPORTS = [
   'dropBooksTableIndexes',
   'dropBulkImportIndexes',
   'dryRunSettings',
+  'editBookWithCatalogCounts',
   'encryptValue',
   'endExclusiveOperation',
   'endFastSqliteImport',

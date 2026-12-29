@@ -284,7 +284,10 @@ test('admin pages render on a minimal install', async (t) => {
   assert.match(users, /data-admin-user-activity="smokeadmin"/, 'the first user inspector still renders for desktop');
 
   const eventsPage = await (await fetch(`${base}/admin/events`)).text();
-  for (const key of ['lag', 'sql', 'wait', 'ram']) assert.ok(eventsPage.includes(`data-chart="${key}"`));
+  assert.doesNotMatch(eventsPage, /data-admin-perf/);
+  const dashboardPage = await (await fetch(`${base}/admin`)).text();
+  assert.match(dashboardPage, /class="monitor-foot"[\s\S]*?data-admin-perf[\s\S]*?class="admin-layout-2col"/);
+  for (const key of ['lag', 'sql', 'wait', 'ram']) assert.ok(dashboardPage.includes(`data-chart="${key}"`));
   assert.match(eventsPage, /admin-utility-strip/, 'events page renders compact diagnostics utility strip');
   assert.match(eventsPage, /admin-toolbar admin-events-bar/, 'events page renders unified toolbar');
 

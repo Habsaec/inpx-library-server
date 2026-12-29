@@ -303,6 +303,25 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
         </div>
       </div>
 
+      <section class="admin-card admin-perf" data-admin-perf data-error="${escapeHtml(t('admin.perf.error'))}">
+        <div class="admin-card-head">
+          <div>
+            <h2 class="admin-card-title">${escapeHtml(t('admin.perf.title'))}${renderAdminHelpLink('performance')}</h2>
+            <div class="admin-card-subtitle" data-perf-note>${escapeHtml(t('admin.perf.note'))}</div>
+          </div>
+        </div>
+        <div class="admin-perf-grid">
+          ${['lag', 'sql', 'wait', 'ram'].map(key => `
+            <div class="admin-perf-chart" data-chart="${key}">
+              <span>${escapeHtml(t('admin.perf.' + key))}</span>
+              <strong><span data-value>—</span> ${escapeHtml(t(key === 'ram' ? 'admin.perf.mb' : 'admin.perf.ms'))}</strong>
+              <svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><polyline /></svg>
+            </div>`).join('')}
+        </div>
+        <div class="admin-perf-totals">${['pending', 'retries', 'entries'].map(key =>
+          `<span>${escapeHtml(t('admin.perf.' + key))} <b data-total="${key}">—</b></span>`).join('')}</div>
+      </section>
+
       <div class="admin-layout-2col">
         ${renderDbMemoryForm({ dbMemory, csrfToken })}
         <div class="admin-card${dbMemory ? '' : ' admin-span-full'}">

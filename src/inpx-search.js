@@ -165,8 +165,33 @@ function invalidateBrowseTotalMemoForUser(username) {
   }
 }
 
-  function clearRuntimeCaches() {
+  // A single visible book contributes either a distinct work or one excess edition.
+  // Read both states under the metadata writer lock, using the same identity as browse.
+  function editionContribution(id) {
+    if (_unfilteredExcessDelta?.key !== `${getRuntimeQueryCacheGeneration()}|p` ||
+        !isActiveBooksProjectionFresh() ||
+        !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='idx_books_author_title_id'").get()) return null;
+    const row = db.prepare(`SELECT EXISTS (
+      SELECT 1 FROM books d INDEXED BY idx_books_author_title_id
+      CROSS JOIN active_book_ids v ON v.book_id = d.id
+      WHERE d.author_sort = b.author_sort AND d.title_sort = b.title_sort AND d.id <> b.id
+        AND b.author_sort <> '' AND b.title_sort <> '' AND ${editionKey('d')} = ${editionKey('b')}
+    ) AS excess FROM books b CROSS JOIN active_book_ids a ON a.book_id = b.id WHERE b.id = ?`).get(String(id));
+    return { excess: row?.excess ?? 0, works: row ? 1 - row.excess : 0 };
+  }
+
+  function clearRuntimeCaches(edit) {
+    const key = 'ed:catalog_active_books||[]';
+    const hit = _browseTotalMemo.get(key);
+    const previous = _unfilteredExcessDelta;
     clearBrowseTotalMemo();
+    if (edit?.before && edit.after && previous?.key === `${getRuntimeQueryCacheGeneration() - 1}|p`) {
+      const excess = previous.excess + edit.after.excess - edit.before.excess;
+      if (excess >= 0) {
+        _unfilteredExcessDelta = { key: `${getRuntimeQueryCacheGeneration()}|p`, excess };
+        if (hit) _browseTotalMemo.set(key, { ...hit, total: hit.total + edit.after.works - edit.before.works });
+      }
+    }
     _browsePageMemo.clear();
     _browsePageInflight.clear();
     _ftsSearchMemo.clear();
@@ -2817,6 +2842,7 @@ function invalidateBrowseTotalMemoForUser(username) {
   return {
     clearBrowseTotalMemo,
     invalidateBrowseTotalMemoForUser,
+    editionContribution,
     clearRuntimeCaches,
     buildCatalogSearchSql,
     buildBooksFtsMatchQuery,

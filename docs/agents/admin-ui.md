@@ -100,7 +100,8 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
 
 - **Admin → Setup wizard** (`/admin/setup`) is web-only. Save the last step per administrator in meta, never in the portable settings. Reuse source, schedule and portable backup forms. Quick skips catalog and extras. Shared forms use X-Setup-Form: 1 to return inline results. Catalog filters check the displayed code lists before saving and preserve unrelated settings. Telegram connection edits preserve announcements and templates. Show the family invitation in the summary. The folder selector is an authenticated POST with bounded local directory results. Keep the existing rules selected by default on replay. Admin-only settings require no Android counterpart.
 - **Admin → Help (`/admin/help`)** is the built-in searchable plain-language admin guide (admin-only and web-only; no Android counterpart).
-  - Keep the book editor action hints and the bilingual overview FAQ entries `faq-metadata` and `faq-edited-downloads` in sync with supported formats, archive backups and delivery limits.
+  - The admin editor posts multipart background=1 with confirmWrite=1. A 202 response returns a job ID and book URL. Show progress under the title and poll the admin-only GET /book-edit-status/:id from the same tab, including after navigation. Only the submitting account sees the result. Traditional form posts remain synchronous.
+  - Keep the book editor action hints and the bilingual overview FAQ entries `faq-metadata` and `faq-edited-downloads` in sync with supported formats, archive editing and delivery limits.
   - Match the user inspector link to the current account, activity or book list tab. The Telegram texts link covers both profile and greeting settings. Keep the duplicate search link available before and after a scan.
   - Place `renderAdminHelpLink(id)` next to a settings block heading, or pass `helpId` to `renderCollapsibleAdminCard`. Use the existing subsection or option ID from both guides. The helper resolves the localized accessible name and chapter. Links use `?section=…#help-sub-…` or `#help-opt-…`, focus the target below the sticky bar and briefly highlight its heading. Keep the topbar question mark for the whole chapter. Both question marks open a new tab to preserve unsaved form edits. Announce this in the tooltip and accessible name.
   - Full RU/EN guide articles across **14 chapters** (covering all 11 sidebar pages plus dedicated chapters for `/admin/appearance/theme` → `theme-editor` and `/admin/live-logs` → `live-logs`, and the Getting Started `overview` chapter) live in server-only modules under `src/help/` (`admin-help-schema.js`, `admin-help-ru.js`, `admin-help-en.js`) so `/i18n/:locale.js` only carries concise UI chrome strings (`admin.nav.help*`, `admin.help.*`).
@@ -147,7 +148,7 @@ Keep responsive grid overrides after base rules in the admin CSS bundle. The mon
 
 Admin event and activity views await the corresponding log flush. Performance metrics for administrators are served by GET /health/perf. Timings are process-local and restart with the server.
 
-Events renders four responsive charts from the admin-only performance snapshot. The current process keeps 30 samples spaced 10 seconds apart. Each line uses its own scale. SQL duration and queue wait are cumulative averages. Hidden tabs skip polling.
+The dashboard renders four responsive charts immediately below the system monitor and above the database controls from the admin-only performance snapshot. The current process keeps 30 samples spaced 10 seconds apart. Each line uses its own scale. SQL duration and queue wait are cumulative averages. Hidden tabs skip polling.
 
 ### Process memory monitor
 

@@ -1,4 +1,4 @@
-import { Worker } from 'node:worker_threads';
+import { launchBackground } from '../services/background-process.js';
 import { config } from '../config.js';
 import { hasActiveRequests } from '../services/perf-metrics.js';
 
@@ -94,10 +94,8 @@ export function createActiveProjectionStore({
    */
   function buildActiveBooksProjectionPass(job) {
     return new Promise((resolve, reject) => {
-      const worker = new Worker(ACTIVE_BOOKS_PROJECTION_WORKER, {
-        workerData: { dbPath: config.dbPath, fingerprint: getActiveBooksProjectionFingerprint(), filters: readActiveBooksFilters() },
-        execArgv: []
-      });
+      const input = { dbPath: config.dbPath, fingerprint: getActiveBooksProjectionFingerprint(), filters: readActiveBooksFilters() };
+      const worker = launchBackground(ACTIVE_BOOKS_PROJECTION_WORKER);
       let settled = false;
       let idleTimer;
       const finish = (error, result) => {
@@ -113,10 +111,10 @@ export function createActiveProjectionStore({
         if (job.background && projectionBackgroundBusy()) {
           idleTimer = setTimeout(resumeWhenIdle, 100);
           idleTimer.unref?.();
-        } else worker.postMessage({ type: 'continue' });
+        } else worker.send({ type: 'continue' });
       };
       const timeout = setTimeout(() => {
-        worker.terminate().catch(() => {});
+        worker.kill();
         finish(new Error('active_books projection worker timed out'));
       }, 10 * 60_000);
       timeout.unref?.();
@@ -125,7 +123,7 @@ export function createActiveProjectionStore({
         else if (message?.type === 'progress') {
           console.log(`[db] active_books projection start: generation ${message.generation}, dirty ${message.previousDirty} (worker)`);
           try { job.onProgress?.(message); }
-          catch (error) { worker.terminate().catch(() => {}); finish(error); }
+          catch (error) { worker.kill(); finish(error); }
         }
         else if (message?.type === 'done') {
           console.log(`[db] active_books projection pass: ${message.published ? 'published' : message.superseded ? 'superseded' : 'stale, will retry'} in ${message.elapsedMs} ms (worker, max chunk ${message.maxChunkMs} ms)`);
@@ -134,6 +132,7 @@ export function createActiveProjectionStore({
       });
       worker.on('error', (error) => finish(error));
       worker.on('exit', (code) => finish(new Error(`active_books projection worker exited with code ${code}`)));
+      worker.send(input);
     });
   }
 

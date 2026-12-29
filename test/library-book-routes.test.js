@@ -432,7 +432,9 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   }
 
   const editHelp = (await guestPage()).match(/<div class="book-edit-help">([\s\S]*?)<\/div>/)?.[1] || '';
-  for (const term of ['.bak', 'ZIP', '7z', '48', 'EPUB', 'Telegram', 'Android']) assert.ok(editHelp.includes(term), term);
+  assert.doesNotMatch(await guestPage(), /book-edit-progress/);
+  assert.doesNotMatch(editHelp, /\.bak/i);
+  for (const term of ['ZIP', '7z', '48', 'EPUB', 'Telegram', 'Android']) assert.ok(editHelp.includes(term), term);
   const sourceFile = path.join(folder, 'route-book.fb2');
   const postFile = (editMode, title) => fetch(base + '/book/' + id + '/edit', {
     method: 'POST', body: new URLSearchParams({ title, editMode, confirmWrite: '1', lang: 'ru', authors: 'Tester,Route', genres: 'sf' }), redirect: 'manual'
@@ -446,14 +448,35 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   assert.match(await corrected.text(), /Draft &amp; copy/);
   assert.equal(fs.readFileSync(sourceFile, 'utf8'), FB2);
   assert.doesNotMatch(await guestPage(), /Draft &amp; copy/);
+  const entriesBeforeWrite = fs.readdirSync(folder).sort();
   const written = await postFile('file', 'On disk');
   assert.equal(written.status, 302);
   assert.match(await guestPage(), /On disk/);
   assert.match(fs.readFileSync(sourceFile, 'utf8'), /<book-title>On disk<\/book-title>/);
-  assert.equal(fs.readFileSync(path.join(folder, fs.readdirSync(folder).find(n => n.endsWith('.bak'))), 'utf8'), FB2);
+  assert.deepEqual(fs.readdirSync(folder).sort(), entriesBeforeWrite);
+  async function backgroundEdit(title) {
+    const body = new FormData();
+    for (const [k,v] of Object.entries({ title, background: '1', editMode: 'file', confirmWrite: '1', authors: 'Tester,Route', lang: 'ru' })) body.set(k,v);
+    const response = await fetch(base + '/book/' + id + '/edit', { method: 'POST', body });
+    assert.equal(response.status, 202);
+    const result = await response.json();
+    assert.ok(result.job);
+    assert.ok((await (await fetch(base + result.redirect)).text()).includes(title));
+    for (let n = 0; n < 100; n++) {
+      const status = await (await fetch(base + '/book-edit-status/' + result.job)).json();
+      if (status.done) return status;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.fail('background write did not finish');
+  }
+  assert.equal((await backgroundEdit('Background title')).failed, false);
+  assert.match(fs.readFileSync(sourceFile, 'utf8'), /Background title/);
   fs.writeFileSync(sourceFile, 'broken');
+  assert.equal((await backgroundEdit('On disk')).failed, true);
+  assert.match(await guestPage(), /data-state="error"/);
   assert.equal((await postFile('file', 'Must fail')).status, 400);
   assert.equal(fs.readFileSync(sourceFile, 'utf8'), 'broken');
+  assert.deepEqual(fs.readdirSync(folder).sort(), entriesBeforeWrite);
   assert.match(await guestPage(), /On disk/);
   fs.writeFileSync(sourceFile, FB2);
 

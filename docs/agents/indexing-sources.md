@@ -120,3 +120,7 @@ INPX resolves duplicate legacy ids against the owner already inserted in the tra
 ## Archive reads and optional metadata
 
 ZIP and 7z listings obey estimated byte and entry limits (see performance.md). Invalidation detaches pending opens. Only the current job can populate or remove its slot. After folder indexing, optional details warming selects candidates in a worker and processes pairs grouped by archive. It stops between batches under pressure. A later request can load skipped details on demand.
+
+## Background scan ownership
+
+For both single-source and global scans the requesting HTTP process claims the index lock, maintains the heartbeat, publishes progress, refreshes counts and calls completion listeners. Only the dedicated scan child uses its parent PID to authorize post-import FTS rebuilding under that lock. The child runs the existing importers and sends progress every 500 ms and at completion. Pause, resume and stop use SQLite flags so another HTTP worker can control the scan. Drop local query caches even after a partial failure. The child does not call initDb or launch server schedulers.

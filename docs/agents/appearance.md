@@ -6,6 +6,8 @@ Read it before changing that area and update it in the same commit as the code.
 
 Scope: everything that decides how the library looks
 
+The book editor shows nonblocking file write status below the title and uses shared toasts for completion or failure.
+
 ---
 
 ## Theme API

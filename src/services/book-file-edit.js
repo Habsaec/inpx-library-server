@@ -1,59 +1,26 @@
 import fs from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { constants, renameSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { Worker } from 'node:worker_threads';
+import { limit, transform } from './book-transform.js';
 import { db } from '../db.js';
-import { editArchive } from './book-archive-edit.js';
+import { runBackground } from './background-process.js';
 import { invalidateArchiveReadCache } from '../archives.js';
 import { resolveBookArchivePath, looseFolderBookPath, readBookBufferForDelivery } from '../fb2.js';
 import { getSourceRoot, getBookById, updateBookMetadata } from '../inpx.js';
 import { getCoverOverride } from './cover.js';
-import { createTaskLimiter } from './heavy-task-limiter.js';
+import { createTaskLimiter, serverBusyError } from './heavy-task-limiter.js';
 import { clearKosyncXmlCache } from './kosync-position-bridge.js';
 
-const limit = 48 * 1024 * 1024;
 // Rewriting a large archive can take minutes. Keep ordinary downloads independent.
 const deliveries = createTaskLimiter({ name: 'edited-download', max: 1, maxQueue: 4, timeoutMs: 30000 });
-const edits = createTaskLimiter({ name: 'book-edit', max: 1, maxQueue: 3, timeoutMs: 30000 });
+const edits = createTaskLimiter({ name: 'book-edit', max: 1, maxQueue: 3, timeoutMs: 3600000 });
 
 export function canWriteBook(book) {
   return ['fb2', 'epub'].includes(book.ext) &&
     (book.archiveName ? /\.(zip|7z)$/i.test(book.archiveName) :
       path.extname(looseFolderBookPath(book) || '').toLowerCase() === '.' + book.ext);
-}
-
-async function transform(data, ext, fields) {
-  if (!data.length || data.length > limit) throw Error('Invalid size');
-  const worker = new Worker(new URL('./book-edit-worker.js', import.meta.url), {
-    workerData: { job: 'edit-book', data, ext, fields },
-    resourceLimits: { maxOldGenerationSizeMb: 384 }
-  });
-  let timer;
-  try {
-    const result = await new Promise((resolve, reject) => {
-      timer = setTimeout(() => reject(Error('Edit timeout')), 60000);
-      worker.once('message', resolve);
-      worker.once('error', reject);
-      worker.once('exit', () => reject(Error('Worker exited')));
-    });
-    if (!result.length || result.length > limit) throw Error('Invalid output size');
-    return Buffer.from(result.buffer, result.byteOffset, result.byteLength);
-  } finally {
-    clearTimeout(timer);
-    await worker.terminate();
-  }
-}
-
-async function writeNew(name, bytes, mode) {
-  const file = await fs.open(name, 'wx', 0o600);
-  try {
-    await file.writeFile(bytes);
-    if (mode) await file.chmod(mode & 0o777);
-    await file.sync();
-  } finally {
-    await file.close();
-  }
 }
 
 async function checkFile(book, file) {
@@ -72,54 +39,107 @@ export function applySavedBookEdits(data, ext, fields) {
   return deliveries.run(() => transform(data, ext, fields));
 }
 
-export function editBookFile(book, fields, write) {
-  return edits.run(async () => {
+// Share progress across HTTP workers. A stale writer loses permission to rename.
+const pendingWrites = new Map();
+const lease = 120000;
+const day = 86400000;
+
+export function bookWriteStatus(actor, { id, bookId }) {
+  const row = db.prepare(`SELECT id, stage, done, touched, (SELECT title FROM books WHERE id = book_file_writes.book_id) AS title FROM book_file_writes
+    WHERE actor = ? AND ${id ? 'id' : 'book_id'} = ? AND touched > ? ORDER BY touched DESC LIMIT 1`)
+    .get(actor, id || bookId, Date.now() - day);
+  if (!row) return null;
+  const expired = !row.done && row.touched < Date.now() - lease;
+  return { id: row.id, title: row.title || '', stage: expired ? 'disconnected' : row.stage, done: expired || Boolean(row.done) };
+}
+
+function checkWriteSlot(bookId, id) {
+  const active = db.prepare('SELECT id FROM book_file_writes WHERE book_id = ? AND done = 0 AND touched >= ?')
+    .get(bookId, Date.now() - lease);
+  if (active?.id !== id) throw Object.assign(Error('Book edit in progress'), { code: 'EDIT_IN_PROGRESS' });
+}
+
+export function startBookWrite(book, fields, actor) {
+  const id = randomUUID();
+  if (!canWriteBook(book) || book.size > limit) throw Error('Unsupported book');
+  const snapshot = db.transaction(() => {
+    checkWriteSlot(book.id);
+    if (pendingWrites.has(book.id)) throw Object.assign(Error('Book edit in progress'), { code: 'EDIT_IN_PROGRESS' });
+    const { queued, maxQueue } = edits.stats();
+    if (queued >= maxQueue) throw serverBusyError('Book write queue full');
+    db.prepare('DELETE FROM book_file_writes WHERE touched < ?').run(Date.now() - day);
+    if (!updateBookMetadata(book.id, fields)) throw Error('Missing book');
+    db.prepare("INSERT INTO book_file_writes(id, book_id, actor, stage, touched) VALUES (?, ?, ?, 'waiting', ?)")
+      .run(id, book.id, actor, Date.now());
+    // Freeze the cover too, even if a newer catalog edit arrives while queued.
+    return fields.coverOverride === undefined ? { ...fields, coverOverride: getCoverOverride(book.id) ?? null } : fields;
+  }).immediate();
+  function report(stage, done = false) {
+    const now = Date.now();
+    const result = db.prepare('UPDATE book_file_writes SET stage = coalesce(?, stage), done = ?, touched = ? WHERE id = ? AND done = 0 AND touched >= ?')
+      .run(stage, Number(done), now, id, now - lease);
+    if (!result.changes) throw Error('Expired write');
+  }
+  const heartbeat = setInterval(() => {
+    try { report(null); } catch { /* Recheck lease before replacing the file. */ }
+  }, 30000);
+  const task = editBookFile(book, snapshot, true, report, id).catch(error => {
+    const denied = ['EACCES', 'EPERM', 'EROFS'].includes(error.code);
+    report(denied ? 'denied' : error.code === 'ENOSPC' ? 'diskFull' : 'fileError', true);
+    throw error;
+  }).finally(() => clearInterval(heartbeat));
+  return { id, task };
+}
+
+export function editBookFile(book, fields, write, report = () => {}, jobId) {
+  const pending = pendingWrites.get(book.id);
+  if (write && pending) {
+    if (isDeepStrictEqual(fields, pending.fields)) {
+      report('waiting');
+      return pending.task;
+    }
+    return Promise.reject(Object.assign(Error('Book edit in progress'), { code: 'EDIT_IN_PROGRESS' }));
+  }
+  const task = (write ? edits : deliveries).run(async () => {
     if (!['fb2', 'epub'].includes(book.ext) || book.size > limit) throw Error('Unsupported book');
     const { coverOverride, ...meta } = fields;
     meta.cover = coverOverride === undefined ? getCoverOverride(book.id) : coverOverride;
     if (!write) return transform(await readBookBufferForDelivery(book), book.ext, meta);
+    if (jobId) report('preparing');
     if (!canWriteBook(book)) throw Error('Unsupported source');
     const resolve = book.archiveName ? resolveBookArchivePath : looseFolderBookPath;
     const file = resolve(book);
     const before = await checkFile(book, file);
-    const convert = data => transform(data, book.ext, meta);
     const suffix = Date.now() + '-' + randomUUID();
-    const backup = file + '.' + suffix + '.bak';
     const tmp = path.join(path.dirname(file), '.' + suffix + '.tmp');
     try {
-      let size;
-      if (book.archiveName) {
-        size = await editArchive(file, tmp, book, convert, limit);
-        const handle = await fs.open(tmp, 'r+');
-        try {
-          await handle.chmod(before.mode & 0o777);
-          await handle.sync();
-        } finally { await handle.close(); }
-      } else {
-        const bytes = await convert(await fs.readFile(file));
-        size = bytes.length;
-        await writeNew(tmp, bytes, before.mode);
-      }
-      await fs.copyFile(file, backup, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-      const saved = await fs.open(backup, 'r+');
-      try { await saved.sync(); } finally { await saved.close(); }
+      const size = await runBackground(new URL('./book-write-process.js', import.meta.url), {
+        file, tmp, mode: before.mode, meta,
+        book: { ext: book.ext, fileName: book.fileName, archiveName: book.archiveName }
+      }, stage => report(stage));
+      report('saving');
       await checkFile(book, file);
       // Serialize the final checks and rename with catalog writers. A failed rename rolls back SQL.
       db.transaction(() => {
+        checkWriteSlot(book.id, jobId);
         const current = getBookById(book.id);
         const now = lstatSync(file);
         if (!current || current.fileName !== book.fileName || current.ext !== book.ext || resolve(current) !== file || now.ino !== before.ino ||
             now.dev !== before.dev || now.ctimeMs !== before.ctimeMs || now.size !== before.size ||
-            !updateBookMetadata(book.id, fields)) throw Error('Book changed');
+            (!jobId && !updateBookMetadata(book.id, fields))) throw Error('Book changed');
+        if (jobId) report('written', true);
         db.prepare('UPDATE books SET size = ? WHERE id = ?').run(size, book.id);
         db.prepare('DELETE FROM book_details_cache WHERE book_id = ?').run(book.id);
         renameSync(tmp, file);
       }).immediate();
       if (book.archiveName) invalidateArchiveReadCache(file);
       clearKosyncXmlCache();
-      return path.basename(backup);
     } finally {
       await fs.unlink(tmp).catch(() => {});
     }
   });
+  if (!write) return task;
+  const result = task.finally(() => pendingWrites.delete(book.id));
+  pendingWrites.set(book.id, { fields, task: result });
+  return result;
 }

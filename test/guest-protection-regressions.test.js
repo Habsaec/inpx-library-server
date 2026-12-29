@@ -205,7 +205,11 @@ test('guest media limits guard series hero fallback, OPDS cold details, and neve
 test('server sends X-Robots-Tag: noindex, nofollow on HTML, API, static, OPDS, and Lite responses', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-robots-tag-'));
   const port = await getFreePort();
-  const child = spawn(process.execPath, [path.join(rootDir, 'src', 'server.js')], {
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', `
+    import { gracefulExit } from './src/server.js';
+    process.stdin.once('end', () => gracefulExit(0));
+    process.stdin.resume();
+  `], {
     cwd: rootDir,
     env: {
       ...process.env,
@@ -216,7 +220,7 @@ test('server sends X-Robots-Tag: noindex, nofollow on HTML, API, static, OPDS, a
       SCAN_INTERVAL_HOURS: '0',
       TELEGRAM_BOT_ENABLED: 'false'
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true
   });
 
@@ -225,16 +229,17 @@ test('server sends X-Robots-Tag: noindex, nofollow on HTML, API, static, OPDS, a
 
   t.after(async () => {
     if (child.exitCode === null) {
-      child.kill('SIGTERM');
+      // Windows kill() bypasses graceful shutdown and leaves SQLite open in children.
+      child.stdin.end();
       await new Promise((resolve) => {
         const timer = setTimeout(() => {
           try { child.kill('SIGKILL'); } catch { /* ignore */ }
           resolve();
         }, 4000);
-        child.once('exit', () => { clearTimeout(timer); resolve(); });
+        child.once('close', () => { clearTimeout(timer); resolve(); });
       });
     }
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    await fs.promises.rm(dataDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   });
 
   const base = `http://127.0.0.1:${port}`;

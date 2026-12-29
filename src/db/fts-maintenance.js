@@ -2,6 +2,13 @@ import crypto from 'node:crypto';
 import { appendIndexDiaryLine } from '../services/file-log.js';
 import { queryAsync } from '../services/query-pool.js';
 
+// Only the dedicated scan child may rebuild under its parent's index lease.
+let indexOwnerPid = process.pid;
+export function useParentIndexLease() {
+  if (!process.connected) throw new Error('Missing index owner connection');
+  indexOwnerPid = process.ppid;
+}
+
 /** Триггеры синхронизации fts5 (content='books') с таблицей books. */
 /*
  * Для fts5 с content='books' токены строятся из значений, переданных в INSERT/'delete'.
@@ -335,7 +342,7 @@ export function createFtsMaintenanceStore({ db, getMeta, setMeta }) {
         const pid = Number(getMeta('index_pid'));
         const heartbeat = Date.parse(getMeta('index_heartbeat'));
         const previousRun = pid === process.pid && heartbeat < Date.now() - process.uptime() * 1000 - 1000;
-        if (!(indexing && pid === process.pid) && !previousRun && livePid(pid)) return false;
+        if (!(indexing && pid === indexOwnerPid) && !previousRun && livePid(pid)) return false;
       }
       if (!recovery && !indexing) setMeta('books_fts_dirty', '1');
       setMeta('fts_rebuild_owner', ftsOwner);

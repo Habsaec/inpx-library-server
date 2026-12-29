@@ -11,7 +11,7 @@ import { readBookBuffer } from '../src/fb2.js';
 import { zipBuffers } from '../src/utils/zip-buffers.js';
 import { readZipEntryFromBuffer, readArchiveEntryBuffer } from '../src/archives.js';
 import { getSevenZipBinary } from '../src/seven-zip.js';
-import { editBookFile } from '../src/services/book-file-edit.js';
+import { editBookFile, startBookWrite, bookWriteStatus } from '../src/services/book-file-edit.js';
 import { makeEditedBook } from '../src/services/book-edit-worker.js';
 import { getSharp } from '../src/services/sharp-loader.js';
 
@@ -60,13 +60,14 @@ for (const version of ['2.0','3.0']) test('EPUB ' + version + ' edits preserve s
   if (cover) assert.equal((await readZipEntryFromBuffer(bytes, 'OPS/inpx-cover.jpg')).readUInt16BE(), 0xffd8);
 });
 
-test('INPX direct ZIP, solid 7z and nested ZIP edits preserve neighbours and exact original archive backup', async t => {
+test('INPX direct ZIP, solid 7z and nested ZIP edits preserve neighbours without leaving extra files', async t => {
   initDb();
   const dir = await fs.mkdtemp(path.resolve('.test-archive-edit-'));
   t.after(() => fs.rm(dir, {recursive:true,force:true}));
   db.prepare("INSERT INTO sources(id,name,type,path,enabled) VALUES(788,'edit','inpx',?,1)").run(path.join(dir,'library.inpx'));
   for (const [name,member,original,ext] of [
     ['books.zip','книги/123.fb2',fb2,'fb2'],
+    ['separate.7z','123.fb2',fb2,'fb2'],
     ['set.7z','123.epub',await epub('3.0'),'epub'],
     ['range.zip','123.zip',await zip({'single.fb2':fb2}),'fb2']
   ]) {
@@ -74,7 +75,7 @@ test('INPX direct ZIP, solid 7z and nested ZIP edits preserve neighbours and exa
     if (name.endsWith('.7z')) {
       await fs.writeFile(path.join(dir,member), original);
       await fs.writeFile(path.join(dir,'other.fb2'), fb2);
-      execFileSync(getSevenZipBinary(), ['a', name, member, 'other.fb2'], {cwd:dir, windowsHide:true});
+      execFileSync(getSevenZipBinary(), ['a', name === 'separate.7z' ? '-ms=off' : '-ms=on', name, member, 'other.fb2'], {cwd:dir, windowsHide:true});
     } else await fs.writeFile(file, await zip({ [member]: original, 'other.fb2': fb2 }));
     const id = '788:123\0' + name + '\0' + '123\0' + ext;
     db.prepare("INSERT INTO books(id,title,file_name,archive_name,ext,source_id,deleted) VALUES(?,'Old','123',?,?,788,0)").run(id,name,ext);
@@ -106,12 +107,40 @@ test('INPX direct ZIP, solid 7z and nested ZIP edits preserve neighbours and exa
       await fs.unlink(link);
       assert.deepEqual(await fs.readFile(file), before);
     }
-    const bak = await editBookFile(book, fields, true);
-    assert.deepEqual(await fs.readFile(path.join(dir,bak)), before);
+    const entries = await fs.readdir(dir);
+    const stages = [];
+    const writing = editBookFile(book, fields, true, stage => stages.push(stage));
+    const retry = editBookFile(book, structuredClone(fields), true);
+    await assert.rejects(editBookFile(book, { ...fields, title: 'Conflicting' }, true), { code: 'EDIT_IN_PROGRESS' });
+    await Promise.all([writing, retry]);
+    assert.ok(stages.includes('checking'));
+    assert.equal(stages.at(-1), 'saving');
+    assert.equal(retry, writing, 'identical retries share the pending archive write');
+    assert.deepEqual((await fs.readdir(dir)).sort(), entries.sort());
     assert.deepEqual(await readArchiveEntryBuffer(file,'other.fb2'), fb2);
     assert.equal(getBookById(id).title, fields.title);
+    if (name === 'books.zip') assert.match((await readArchiveEntryBuffer(file, member)).toString(), /Книга/);
     const changed = await readBookBuffer(book);
     const xml = ext === 'fb2' ? changed : await readZipEntryFromBuffer(changed, 'OPS/book.opf');
     assert.match(xml.toString(), /Книга &amp; &lt;текст&gt;/);
+    if (name === 'separate.7z') {
+      const job = startBookWrite(book, { ...fields, title: 'Snapshot' }, 'editor');
+      assert.equal(getBookById(id).title, 'Snapshot');
+      assert.equal(bookWriteStatus('editor', { id: job.id }).done, false);
+      assert.equal(bookWriteStatus('someone-else', { id: job.id }), null);
+      assert.throws(() => startBookWrite(book, fields, 'editor'), { code: 'EDIT_IN_PROGRESS' });
+      updateBookMetadata(id, { ...fields, title: 'Newer catalog edit' });
+      await job.task;
+      assert.equal(bookWriteStatus('editor', { bookId: id }).stage, 'written');
+      assert.equal(getBookById(id).title, 'Newer catalog edit');
+      assert.match((await readBookBuffer(book)).toString(), /Snapshot/);
+      const stale = startBookWrite(book, { ...fields, title: 'Interrupted' }, 'editor');
+      db.prepare('UPDATE book_file_writes SET touched = ? WHERE id = ?').run(Date.now() - 180000, stale.id);
+      await assert.rejects(stale.task);
+      assert.equal(bookWriteStatus('editor', { id: stale.id }).stage, 'disconnected');
+      assert.equal(getBookById(id).title, 'Interrupted');
+      assert.match((await readBookBuffer(book)).toString(), /Snapshot/);
+      assert.deepEqual(await readArchiveEntryBuffer(file, 'other.fb2'), fb2);
+    }
   }
 });

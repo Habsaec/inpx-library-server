@@ -1,6 +1,6 @@
 import {
   db,
-  refreshCatalogBookCounts
+  editBookWithCatalogCounts
 } from './db.js';
 import {
   resolvePendingFavoritesForAuthors,
@@ -136,6 +136,7 @@ export function createInpxBookHydrationStore({
   effectiveSourceFlibustaForBook,
   normalizeSeriesIndex,
   buildAuthorsSearchField,
+  editionContribution,
   clearRuntimeQueryCaches
 }) {
   let _stmtGetBookById = null;
@@ -206,9 +207,6 @@ export function createInpxBookHydrationStore({
    * Пересчитывает sort/search поля, обновляет junction-таблицы и кеши.
    */
   function updateBookMetadata(bookId, { title, workTitles, coverOverride, authors, series, seriesNo, genres = '', lang = '', date = '', keywords = '', libRate = '' }) {
-    const existing = db.prepare('SELECT id FROM books WHERE id = ? AND deleted = 0').get(String(bookId));
-    if (!existing) return false;
-
     const titleNorm = normalizeText(title || '');
     const authorsNorm = normalizeText(authors || '');
     const seriesRows = new Map();
@@ -249,7 +247,8 @@ export function createInpxBookHydrationStore({
       .join(' | ');
     const keywordsSearchVal = createSortKey(keywordsNorm);
 
-    const doUpdate = db.transaction(() => {
+    const updated = editBookWithCatalogCounts(bookId, langNorm, () => {
+      const before = editionContribution(bookId);
       const touchedAuthorRows = [];
       const touchedSeriesRows = [];
       db.prepare('INSERT OR REPLACE INTO book_metadata_overrides(book_id, fields) VALUES (?, ?)').run(String(bookId), JSON.stringify({
@@ -382,10 +381,11 @@ export function createInpxBookHydrationStore({
           series_index = excluded.series_index,
           sort_date = excluded.sort_date
       `).run(dedupKey, String(bookId), titleSortVal, authorSortVal, seriesSortVal, seriesIndexVal, String(bookId));
-      return { touchedAuthorRows, touchedSeriesRows };
+      return { touchedAuthorRows, touchedSeriesRows, before, after: before && editionContribution(bookId) };
     });
 
-    const { touchedAuthorRows, touchedSeriesRows } = doUpdate();
+    if (!updated) return false;
+    const { touchedAuthorRows, touchedSeriesRows } = updated;
     // A metadata edit may have just created the author / series row a pending favorite waits for.
     // Resolve only those touched catalog rows instead of scanning the whole catalog on every edit.
     resolvePendingFavoritesForAuthors(touchedAuthorRows);
@@ -395,9 +395,8 @@ export function createInpxBookHydrationStore({
        из кеша TTL=60s и думает, что edit ничего не изменил. clearPageDataCache()
        в route-обработчике сбрасывает только pageDataCache из services/cache.js,
        а runtime-кеши в этом модуле он не трогает. */
-    clearRuntimeQueryCaches();
+    clearRuntimeQueryCaches({ archives: false, edit: updated });
     invalidateAllRecommendations();
-    refreshCatalogBookCounts().catch((err) => console.error('[refreshCatalogBookCounts] after updateBookMetadata:', err));
     return true;
   }
 

@@ -531,6 +531,23 @@ test('(c) browseCountQuery uses direct COUNT(DISTINCT) for selective sargable fi
     'after invalidation, unfiltered grouped count recomputes excess delta cleanly'
   );
 
+  // Split a pair, merge both copies under a new name, then split by co-author.
+  const { updateBookMetadata, searchCatalogAsync } = await import('../src/inpx.js');
+  const prepared = t.mock.method(db, 'prepare');
+  try {
+    for (const [suffix, authors, total] of [['a', 'Writer', 561], ['b', 'Writer', 560], ['b', 'Writer:Other', 561]]) {
+      assert.ok(updateBookMetadata('bc-zeta-0-' + suffix, { title: '000 New', authors, lang: 'ru' }));
+      const page = await searchCatalogAsync({ query: '', groupEditions: true, pageSize: 24 });
+      assert.equal(page.total, total);
+      assert.equal(page.items[0].title, '000 New');
+      assert.equal(page.items[0].editionCount ?? 1, total === 560 ? 2 : 1);
+      assert.equal(searchCatalog({ query: '', groupEditions: true }).total, total);
+    }
+    assert.ok(!prepared.mock.calls.some(c => /WITH pairs AS MATERIALIZED/i.test(c.arguments[0])));
+  } finally {
+    prepared.mock.restore();
+  }
+
   setSetting('excluded_languages', prevExcluded);
 });
 
@@ -659,5 +676,52 @@ test('fallback languages follow active books after soft deletion and repeated di
     assert.deepEqual(listEnabledContentLangs(), ['en', 'fr']);
   } finally {
     ensureSchemaIndexes({ sync: true });
+  }
+});
+
+test('single-book edits match a full recount across language, genre and source filters', async () => {
+  const { updateBookMetadata } = await import('../src/inpx.js');
+  const { rebuildActiveBooksView, getLibraryStatsSnapshot } = await import('../src/db.js');
+  clearAllCatalogData();
+  insertBookRow({ id: 'target' });
+  insertBookRow({ id: 'hidden' });
+  const offline = db.prepare("INSERT INTO sources(name,type,path,enabled) VALUES('disabled','folder','/disabled',0)").run();
+  db.prepare("UPDATE books SET source_id=? WHERE id='hidden'").run(offline.lastInsertRowid);
+  setSetting('excluded_genres', 'blocked');
+  setSetting('excluded_languages', 'fr');
+  await rebuildActiveBooksView();
+  try {
+    await refreshCatalogBookCounts();
+    const counts = () => ({
+      authors: db.prepare('SELECT id, book_count, alias_book_count, is_preferred FROM authors ORDER BY id').all(),
+      series: db.prepare('SELECT id, book_count FROM series_catalog ORDER BY id').all(),
+      genres: db.prepare('SELECT id, book_count FROM genres_catalog ORDER BY id').all(),
+      langs: db.prepare('SELECT * FROM catalog_lang_counts WHERE book_count > 0 ORDER BY kind,id,lang').all(),
+      distinct: getMeta('catalog_distinct_langs'),
+      stats: getLibraryStatsSnapshot()
+    });
+    const edit = (lang, genres, authors = 'First', id = 'target') => {
+      assert.ok(updateBookMetadata(id, { title: id, authors, series: ['One', 'Two'], lang, genres }));
+      assert.equal(getMeta('catalog_lang_counts_live'), '1');
+    };
+    edit('en', 'sf');
+    edit('en', 'sf');
+    edit('de', 'sf', 'Second', 'hidden');
+    assert.deepEqual(listEnabledContentLangs(), ['en']);
+    edit('en', 'blocked');
+    assert.deepEqual(listEnabledContentLangs(), []);
+    edit('en', 'sf');
+    assert.deepEqual(listEnabledContentLangs(), ['en']);
+    edit('fr', 'sf');
+    assert.deepEqual(listEnabledContentLangs(), []);
+    edit('de', 'detective', 'Second');
+    assert.deepEqual(listEnabledContentLangs(), ['de']);
+    const incremental = counts();
+    await refreshCatalogBookCounts();
+    assert.deepEqual(incremental, counts());
+  } finally {
+    setSetting('excluded_genres', '');
+    setSetting('excluded_languages', '');
+    await rebuildActiveBooksView();
   }
 });

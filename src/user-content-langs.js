@@ -109,7 +109,7 @@ let _stmtPresentLangsFromBooks = null;
 let _presentLangsCache = null;
 let _presentLangsCacheFromCounts = false;
 let _presentLangsCacheAt = 0;
-let _fallbackLangRevision = null;
+let _presentLangsRevision = null;
 const PRESENT_LANGS_FALLBACK_TTL_MS = 60_000;
 
 function canReadPresentLangsFromCounts() {
@@ -128,12 +128,13 @@ function canReadPresentLangsFromCounts() {
 function presentRawLangs() {
   const now = Date.now();
   if (_presentLangsCache && (_presentLangsCacheFromCounts
-    ? getMeta('catalog_lang_counts_live') !== '0'
+    ? getMeta('catalog_lang_counts_live') !== '0' && getMeta('catalog_lang_revision') === _presentLangsRevision
     : now - _presentLangsCacheAt < PRESENT_LANGS_FALLBACK_TTL_MS
-      && getMeta('catalog_lang_revision') === _fallbackLangRevision
+      && getMeta('catalog_lang_revision') === _presentLangsRevision
       && !canReadPresentLangsFromCounts())) {
     return _presentLangsCache;
   }
+  _presentLangsRevision = getMeta('catalog_lang_revision');
   if (canReadPresentLangsFromCounts()) {
     _stmtPresentLangsFromCounts ??= db.prepare(`
       SELECT lang AS code
@@ -155,7 +156,6 @@ function presentRawLangs() {
       return _presentLangsCache;
     }
   }
-  _fallbackLangRevision = getMeta('catalog_lang_revision');
   // Bulk imports temporarily drop the language index. Avoid a full scan per spelling then.
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='idx_books_lang'").get()) {
     _presentLangsCache = db.prepare("SELECT DISTINCT lang FROM active_books WHERE lang > ''").pluck().all();

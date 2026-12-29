@@ -689,6 +689,16 @@ html[data-theme="light"] .alert-info {
 .book-edit-help p { margin: 6px 0; }
 .book-edit-help p:nth-last-child(2) { margin-top: 14px; }
 
+.book-write-status {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  margin: .75rem 0;
+  color: var(--accent);
+}
+.book-write-status[data-state="error"] { color: var(--danger, var(--text)); }
+.book-write-status:not([data-state="pending"]) .btn-spinner { display: none; }
+
 .book-edit-flash { overflow-wrap: anywhere; }
 
 .book-edit-actions {

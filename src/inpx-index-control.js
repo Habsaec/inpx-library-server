@@ -218,7 +218,8 @@ export function createInpxIndexControl({ indexState }) {
     }
     indexState.paused = true;
     indexState.pauseRequested = true;
-    while ((indexState.pauseRequested || getMeta('index_pause_requested') === '1')
+    // Resume may come from a different HTTP process.
+    while (getMeta('index_pause_requested') === '1'
            && !indexState.cancelRequested && getMeta('index_cancel_requested') !== '1') {
       await new Promise((resolve) => setTimeout(resolve, 250));
     }

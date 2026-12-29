@@ -60,4 +60,6 @@ Automatic conversion, JXL and delivery concurrency accounts for container CPU li
 Active download/conversion, sample and cover slots defer optional maintenance through `hasBackgroundPressure()`. Interactive downloads keep their own limiter and can run during indexing. Optional metadata preloading checks pressure between batches.
 
 ### Admin metadata editor
+
+Draft downloads use the delivery limiter so they do not wait behind archive rewrites. Write non-ASCII ZIP member names in UTF-8 so the server can reopen the updated path.
 Manual edits always apply after the optional FB2 patch to FB2/FB2.ZIP and EPUB downloads, stored extras and conversion input. Skip raw FB2 streams for edited IDs. Include saved fields, works and cover revision in the conversion cache and lock key. The admin editor processes FB2 and EPUB drafts in a worker (48 MiB per book, 96 MiB expanded EPUB). The copy action uses delivery input. Writes read original bytes, preserving external sidecars and the INPX index file. See book-file-edit.js, book-archive-edit.js, book-edit-worker.js and data-safety.md. Included works use inpx:work custom metadata.

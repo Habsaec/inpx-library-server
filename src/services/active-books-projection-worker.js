@@ -1,9 +1,11 @@
 /** Full visibility rebuild on its own connection; never falls back to main-thread SQL. */
-import { parentPort, workerData } from 'node:worker_threads';
+import { startBackgroundProcess } from './background-process.js';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 
+startBackgroundProcess();
+const workerData = await new Promise(resolve => process.once('message', resolve));
 const CHUNK_ROWS = 2000;
 const started = performance.now();
 let maxChunkMs = 0;
@@ -12,8 +14,8 @@ let generation;
 let result;
 
 const checkpoint = () => new Promise((resolve) => {
-  parentPort.once('message', resolve);
-  parentPort.postMessage({ type: 'checkpoint' });
+  process.once('message', resolve);
+  process.send({ type: 'checkpoint' });
 });
 
 try {
@@ -26,7 +28,7 @@ try {
   const previous = state.get();
   generation = db.prepare(`UPDATE active_books_projection_state
     SET dirty = 2, generation = generation + 1 WHERE id = 1 RETURNING generation`).all()[0].generation;
-  parentPort.postMessage({ type: 'progress', stage: 'building', generation, previousDirty: previous.dirty });
+  process.send({ type: 'progress', stage: 'building', generation, previousDirty: previous.dirty });
 
   // The generation check and each chunk share the same write transaction. A newer
   // worker can supersede an interrupted build, but the older worker cannot then
@@ -101,5 +103,4 @@ try {
   }
   try { db?.close(); } catch { /* already closed */ }
 }
-parentPort.postMessage({ ...result, elapsedMs: Math.round(performance.now() - started), maxChunkMs });
-parentPort.close();
+process.send({ ...result, elapsedMs: Math.round(performance.now() - started), maxChunkMs }, () => process.exit(0));

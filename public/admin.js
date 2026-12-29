@@ -972,7 +972,6 @@ async function pollAdminEventsPage() {
     return;
   }
 
-  watchAdminPerformance(document.querySelector('[data-admin-perf]'));
   const eventsList = document.querySelector('[data-events-list]');
   const totalEl = document.querySelector('[data-admin-events-total]');
   let latestEvents = [];
@@ -3734,7 +3733,10 @@ attachAdminUsersMobileNav();
 attachRegistrationInviteForm();
 attachCopyButtons();
 if (document.querySelector('[data-admin-index-controls]')) pollAdminIndexControls();
-if (document.querySelector('[data-operations-dashboard]')) pollOperationsDashboard();
+if (document.querySelector('[data-operations-dashboard]')) {
+  pollOperationsDashboard();
+  watchAdminPerformance(document.querySelector('[data-admin-perf]'));
+}
 if (document.querySelector('[data-admin-events-page]')) pollAdminEventsPage();
 attachSourcesReindex();
 attachSourceDelete();

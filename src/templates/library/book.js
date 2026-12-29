@@ -198,6 +198,9 @@ export function renderBook({
             <button class="book-detail-icon-action book-detail-shelf-action" type="button" ${bookIdDataAttr(book.id)} data-add-to-shelf="1" aria-label="${escapeHtml(t('book.toShelf'))}" title="${escapeHtml(t('book.toShelf'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16"/><path d="M6.5 19V8.2c0-.7.6-1.2 1.3-1.2H10V19"/><path d="M10 19V6.2c0-.7.6-1.2 1.3-1.2H14V19"/><path d="M14 19V9.2c0-.7.6-1.2 1.3-1.2H18V19"/></svg></button>
           </div>` : ''}
           <h1 class="book-detail-title">${escapeHtml(book.title)}${Number(book.deleted) ? ` <span class="deleted-badge deleted-badge--inline" title="${escapeHtml(t('book.deletedHint'))}">${escapeHtml(t('book.deletedBadge'))}</span>` : ''}</h1>
+          ${book.writeStatus && (!book.writeStatus.done || book.writeStatus.failed) ? `<div class="book-write-status" role="status" data-write-id="${escapeHtml(book.writeStatus.id)}" data-state="${book.writeStatus.failed ? 'error' : 'pending'}">
+            <span class="btn-spinner" aria-hidden="true"></span><span>${escapeHtml(book.writeStatus.message)}</span>
+          </div>` : ''}
           ${Number(book.deleted) ? `<p class="muted book-deleted-note">${escapeHtml(t('book.deletedHint'))}</p>` : ''}
           <div class="author">${book.authors ? renderAuthorLinks(book.authorsList, { limit: 3, bookAuthors: book.authors, inlineExpand: true }) : escapeHtml(t('book.authorUnknown'))}</div>
           ${renderWorkTitles(book.workTitles)}
@@ -245,7 +248,7 @@ export function renderBook({
         </summary>
         <form class="book-edit-form" data-ajax action="${bookPagePath(book.id, '/edit')}" method="post">
           ${csrfHiddenField(csrfToken)}
-          <div class="book-edit-cover" data-invalid="${escapeHtml(t('book.edit.coverInvalid'))}" data-failed="${escapeHtml(t('book.edit.coverFailed'))}">
+          <div class="book-edit-cover" data-disconnected="${escapeHtml(t('book.edit.disconnected'))}" data-invalid="${escapeHtml(t('book.edit.coverInvalid'))}" data-failed="${escapeHtml(t('book.edit.coverFailed'))}">
             <img hidden alt="${escapeHtml(t('book.edit.coverPreview'))}">
             <div>
               <input type="file" hidden accept="image/jpeg,image/png,image/webp">

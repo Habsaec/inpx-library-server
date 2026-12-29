@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Worker } from 'node:worker_threads';
+import { runBackground } from './services/background-process.js';
 import { normalizeLookupEmail } from './utils/email-address.js';
 import { formatGenreLabel, withGenreNameEn } from './genre-map.js';
 import Database from 'better-sqlite3';
@@ -74,59 +74,6 @@ db.pragma(config.totalMemMb <= 1024 ? 'temp_store = FILE' : 'temp_store = MEMORY
 
 // Force WAL checkpoint on startup to clear stale locks from crashed processes
 try { db.pragma('wal_checkpoint(PASSIVE)'); } catch { /* ignore if locked briefly */ }
-
-/**
- * PRAGMA quick_check reads the whole DB file. On multi‑GB libraries with a cold
- * OS page cache this can take minutes, blocks the event loop, and used to delay
- * HTTP bind until it finished. Large DBs skip it unless DB_QUICK_CHECK=1.
- */
-function runStartupIntegrityCheck() {
-  try {
-    const t0 = Date.now();
-    const result = db.pragma('quick_check');
-    const seconds = Number(((Date.now() - t0) / 1000).toFixed(1));
-    if (result[0]?.quick_check !== 'ok') {
-      console.error('[db] DATABASE INTEGRITY WARNING:', result);
-      // logSystemEvent deferred to avoid circular import at module init
-      import('./services/system-events.js').then((m) =>
-        m.logSystemEvent('error', 'database', 'integrity check failed at startup', { result, seconds })
-      ).catch(() => {});
-    } else {
-      console.log(`[db] integrity check passed (${seconds}s)`);
-      if (seconds >= 5) {
-        import('./services/system-events.js').then((m) =>
-          m.logSystemEvent('info', 'database', 'startup integrity check completed', { seconds })
-        ).catch(() => {});
-      }
-    }
-  } catch (err) {
-    console.error('[db] integrity check error:', err.message);
-  }
-}
-
-function envFlagTrue(name) {
-  return ['1', 'true', 'yes'].includes(String(process.env[name] || '').trim().toLowerCase());
-}
-
-const LARGE_DB_QUICK_CHECK_MB = 256;
-let dbFileSizeMb = 0;
-try {
-  dbFileSizeMb = fs.statSync(config.dbPath).size / (1024 * 1024);
-} catch {
-  dbFileSizeMb = 0;
-}
-
-if (envFlagTrue('SKIP_DB_QUICK_CHECK')) {
-  console.log('[db] integrity check skipped (SKIP_DB_QUICK_CHECK)');
-} else if (dbFileSizeMb >= LARGE_DB_QUICK_CHECK_MB && !envFlagTrue('DB_QUICK_CHECK')) {
-  console.log(
-    `[db] integrity check skipped on large DB (${dbFileSizeMb.toFixed(0)} MB). ` +
-      'Set DB_QUICK_CHECK=1 to force, or SKIP_DB_QUICK_CHECK=1 to silence this message.'
-  );
-} else {
-  // After listen: do not block port bind. Still freezes the loop for the scan duration.
-  setImmediate(runStartupIntegrityCheck);
-}
 
 function ensureUsersSchema() {
   const columns = db.prepare(`PRAGMA table_info(users)`).all();
@@ -711,6 +658,7 @@ export const {
   deleteMeta,
   writeLibraryStatsSnapshot,
   adjustCatalogCountsForBook,
+  editBookWithCatalogCounts,
   isBookInActiveView,
   getLibraryStatsSnapshot,
   invalidateSettingsCache,
@@ -1228,6 +1176,11 @@ WHERE rp.progress >= 99
     ) WITHOUT ROWID;
 
     -- Manual catalog data survives deletion/reinsertion of books during a full scan.
+    CREATE TABLE IF NOT EXISTS book_file_writes (
+      id TEXT PRIMARY KEY, book_id TEXT NOT NULL, actor TEXT NOT NULL,
+      stage TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, touched INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_book_file_writes ON book_file_writes(book_id, touched DESC);
     CREATE TABLE IF NOT EXISTS book_metadata_overrides (
       book_id TEXT PRIMARY KEY,
       fields TEXT NOT NULL
@@ -1704,31 +1657,9 @@ const CATALOG_COUNTS_STAGE_PERCENT = { catalog_authors: 75, catalog_series: 85, 
 let _catalogCountsInflight = null;
 
 function runCatalogCountsWorkerOnce(onProgress) {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(CATALOG_COUNTS_WORKER_URL, {
-      workerData: { dbPath: config.dbPath, lowMemory: config.totalMemMb <= 1024 },
-      execArgv: []
-    });
-    let settled = false;
-    const finish = (fn, value) => {
-      if (settled) return;
-      settled = true;
-      fn(value);
-    };
-    worker.on('message', (msg) => {
-      if (msg?.type === 'progress') {
-        onProgress?.({ stage: msg.stage, percent: CATALOG_COUNTS_STAGE_PERCENT[msg.stage] || 75 });
-      } else if (msg?.type === 'done') {
-        finish(resolve, msg.timings || {});
-        worker.terminate().catch(() => {});
-      } else if (msg?.type === 'error') {
-        finish(reject, new Error(msg.message || 'catalog counts worker failed'));
-        worker.terminate().catch(() => {});
-      }
-    });
-    worker.on('error', (err) => finish(reject, err));
-    worker.on('exit', (code) => finish(reject, new Error(`catalog counts worker exited with code ${code}`)));
-  });
+  return runBackground(CATALOG_COUNTS_WORKER_URL, {
+    dbPath: config.dbPath, lowMemory: config.totalMemMb <= 1024
+  }, stage => onProgress?.({ stage, percent: CATALOG_COUNTS_STAGE_PERCENT[stage] || 75 }));
 }
 
 /* Один пересчёт за раз: повторные вызовы (например, view rebuild во время auto-clean) ждут и запускаются следом. */
@@ -1756,7 +1687,7 @@ export async function refreshCatalogBookCounts({ onProgress } = {}) {
   console.log('[index] catalog: пересчёт book_count (authors, series, genres)…');
   const t0 = Date.now();
 
-  /* Основной путь — worker_threads: event loop свободен, HTTP отвечает во время пересчёта.
+  /* Основной путь — дочерний процесс: event loop свободен, HTTP отвечает во время пересчёта.
      Inline-вариант включается только явно. */
   if (process.env.CATALOG_COUNTS_INLINE !== '1') {
     try {

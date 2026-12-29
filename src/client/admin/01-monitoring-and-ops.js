@@ -972,7 +972,6 @@ async function pollAdminEventsPage() {
     return;
   }
 
-  watchAdminPerformance(document.querySelector('[data-admin-perf]'));
   const eventsList = document.querySelector('[data-events-list]');
   const totalEl = document.querySelector('[data-admin-events-total]');
   let latestEvents = [];

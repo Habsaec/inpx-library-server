@@ -83,6 +83,7 @@ export const PORTABLE_SKIPPED_TABLES = new Set([
   'active_books_projection_state', 'library_dedup_projection', 'duplicate_scan_keys',
   'flibusta_author_portrait', 'flibusta_author_shard', 'suppressed_books', 'book_works', 'book_cover_overrides', 'book_metadata_overrides',
   // restore machinery / runtime state
+  'book_file_writes', // transient status of local background writes
   'detached_book_refs', 'meta', 'scan_schedule_log', 'system_events', 'user_reader_revisions',
   // bounded admin activity journal (derived trail); not carried across restore
   'user_activity_log',

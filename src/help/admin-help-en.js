@@ -214,7 +214,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               name: 'How do I save book metadata and covers?',
               level: 'optional',
               description: 'Open the editor on the book page. “Save to catalog” updates the book page and search while leaving the source unchanged. Edits survive reindexing with the same book ID. “Download corrected copy” includes unsaved changes without updating the catalog or original.',
-              advice: '“Save to file and catalog” updates the original after confirmation and saves a backup (.bak) of the file or entire archive alongside it. This requires write access and free space. You can update individual files in folder sources, ZIP, 7z and nested ZIP archives. For Calibre, download a corrected copy.',
+              advice: '“Save to file and catalog” updates the catalog immediately after confirmation. The original is updated in the background. You can close the page. If the write fails, catalog edits remain and the book page shows a warning. This requires write access and free space. You can update individual files in folder sources, ZIP, 7z and nested ZIP archives. For Calibre, download a corrected copy.',
               keywords: 'faq editor metadata cover save archive zip 7z backup bak'
             },
             {
@@ -284,6 +284,13 @@ export const ADMIN_HELP_CONTENT_EN = {
               description: 'Live charts for processor load, app memory, database breakdown (books, covers, activity), free disk space, and readers currently online.',
               advice: 'Helpful on a NAS or mini-PC to spot low disk space early.',
               keywords: 'monitor cpu ram rss memory disk database online charts'
+            },
+            {
+              id: 'performance',
+              name: 'Performance',
+              level: 'advanced',
+              description: 'Charts show load and memory for the current process over the last five minutes. Each chart has its own scale. SQL averages cover the lifetime of the process. Restarting clears the history.',
+              keywords: 'performance latency memory queue charts SQL'
             }
           ],
           callouts: [
@@ -1523,13 +1530,6 @@ export const ADMIN_HELP_CONTENT_EN = {
           title: 'Diagnostics and live logs',
           intro: 'Helpful for deeper troubleshooting or sharing details when asking for support.',
           options: [
-            {
-              id: 'performance',
-              name: 'Performance',
-              level: 'advanced',
-              description: 'Charts show load and memory for the current process over the last five minutes. Each chart has its own scale. SQL averages cover the lifetime of the process. Restarting clears the history.',
-              keywords: 'performance latency memory queue charts SQL'
-            },
             {
               id: 'diagnostics-download',
               name: '"Download diagnostics" button',

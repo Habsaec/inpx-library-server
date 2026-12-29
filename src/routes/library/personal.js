@@ -1,4 +1,5 @@
-import { canWriteBook, editBookFile } from '../../services/book-file-edit.js';
+import { isServerBusyError } from '../../services/heavy-task-limiter.js';
+import { canWriteBook, editBookFile, startBookWrite, bookWriteStatus } from '../../services/book-file-edit.js';
 import { buildDownloadBaseName, contentDispositionAttachment } from '../../download-filename.js';
 import express from 'express';
 import { getSharp } from '../../services/sharp-loader.js';
@@ -36,6 +37,21 @@ import { allowBookDetails, detailsCache, getDetails, getDetailsFull, bookFlibust
 export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, listShelfRefs, broadcastSettingsChanged = null }) {
   const { renderBook, renderFavorites, renderShelves, renderShelfDetail, renderMyLibrary, renderReaderBookmarksPage, renderReaderNotesPage } = templates;
 
+  function writeStatus(actor, query) {
+    const job = bookWriteStatus(actor, query);
+    if (!job) return null;
+    const failed = job.done && job.stage !== 'written';
+    const prefix = failed ? t('book.edit.backgroundFailed') : !job.done ? t('book.edit.background') : '';
+    return { id: job.id, title: job.title, done: job.done, failed, message: (prefix + ' ' + t('book.edit.' + job.stage)).trim() };
+  }
+
+  app.get('/book-edit-status/:id', requireAdminWeb, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const status = writeStatus(req.user.username, { id: req.params.id });
+    if (!status) return res.sendStatus(404);
+    res.json(status);
+  });
+
   app.get('/book/:id', requireBrowseAuth, async (req, res, next) => {
     try {
       const book = getBookById(req.params.id);
@@ -59,7 +75,8 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
 
       res.send(
         renderBook({
-          book: { ...book, canWriteSource: user?.role === 'admin' && canWriteBook(book), hasCustomCover: Boolean(getCoverRevision(book.id)), workTitles: getBookWorkTitles(book.id) }, editions: bookEditions(book.id), details, bookmarked, isRead, wantToRead, myRating, readProgress, user, telegramSendAvailable,
+          book: { ...book, writeStatus: user?.role === 'admin' ? writeStatus(username, { bookId: book.id }) : null,
+            canWriteSource: user?.role === 'admin' && canWriteBook(book), hasCustomCover: Boolean(getCoverRevision(book.id)), workTitles: getBookWorkTitles(book.id) }, editions: bookEditions(book.id), details, bookmarked, isRead, wantToRead, myRating, readProgress, user, telegramSendAvailable,
           stats: getCachedStats(),
           indexStatus: getIndexStatus(),
           similarBooks, csrfToken: req.csrfToken || '',
@@ -116,6 +133,9 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
       if (upload) return res.status(400).json({ error: t('book.edit.titleRequired') });
       return res.redirect(`${bookPagePath(bookId)}?flash=` + encodeURIComponent(t('book.edit.titleRequired')));
     }
+    const background = upload && mode === 'file' && req.body.background === '1';
+    const finish = (status, data) => res.status(status).json(data);
+    let job;
     try {
       const values = value => [value ?? ''].flat().map(item => String(item).trim());
       const originals = values(req.body.originalAuthor);
@@ -137,39 +157,59 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
         keywords: String(keywords || '').trim(),
         libRate: String(libRate || '').trim()
       };
-      let backup;
+      const writeFile = mode === 'file';
       if (mode) {
         const book = getBookById(bookId);
         if (!book) return res.status(404).json({ error: t('book.edit.notFound') });
         fields.workTitles ??= getBookWorkTitles(bookId);
-        const output = await editBookFile(book, fields, mode === 'file');
-        if (mode === 'copy') {
+        if (background) {
+          const actor = req.user.username;
+          job = startBookWrite(book, fields, actor);
+          job.task.then(() => {
+            detailsCache.delete(bookId);
+            clearPageDataCache();
+            clearCardHtmlCache();
+            try { broadcastSettingsChanged?.(); } catch { /* peers refresh lazily */ }
+            logSystemEvent('info', 'operations', 'book file updated', { actor, bookId });
+          }).catch(error => {
+            logSystemEvent('warn', 'operations', 'book file edit failed', { actor, bookId, mode, code: error.code || error.name });
+          });
+        } else if (writeFile) {
+          await editBookFile(book, fields, true);
+        } else {
+          const output = await editBookFile(book, fields, false);
           const name = buildDownloadBaseName({ ...book, title: fields.title, authors: fields.authors, series: fields.series[0], seriesNo: fields.seriesNo[0] });
           return res.set('Content-Disposition', contentDispositionAttachment(name + '.' + book.ext))
             .set('Cache-Control', 'private, no-store').type(book.ext === 'fb2' ? 'application/x-fictionbook+xml' : 'application/epub+zip').send(output);
         }
-        backup = output;
       }
-      const ok = Boolean(backup) || updateBookMetadata(bookId, fields);
-      if (ok && (backup || coverOverride !== undefined)) {
+      const ok = writeFile || updateBookMetadata(bookId, fields);
+      if (ok && (writeFile || coverOverride !== undefined)) {
         await invalidateCoverThumbCachesMany(oldRevision ? [bookId, coverCacheId(bookId, oldRevision)] : [bookId]);
       }
-      detailsCache.delete(bookId);
+      if (!job) detailsCache.delete(bookId);
       clearPageDataCache();
       clearCardHtmlCache();
       if (ok) {
         try { broadcastSettingsChanged?.(); } catch { /* peers refresh lazily */ }
       }
       logSystemEvent('info', 'operations', 'book metadata edited', { actor: req.user.username, bookId });
-      const msg = backup ? t('book.edit.written') + ' ' + backup : ok ? t('book.edit.saved') : t('book.edit.notFound');
+      if (job) return finish(202, { redirect: bookPagePath(bookId), job: job.id });
+      const msg = writeFile ? t('book.edit.written') : ok ? t('book.edit.saved') : t('book.edit.notFound');
       const redirect = bookPagePath(bookId) + '?flash=' + encodeURIComponent(msg);
-      if (upload) return ok ? res.json({ redirect }) : res.status(404).json({ error: msg });
+      if (upload) return ok ? finish(200, { redirect }) : finish(404, { error: msg });
       res.redirect(redirect);
     } catch (error) {
       if (mode) {
+        if (error.code === 'EDIT_IN_PROGRESS') return finish(409, { error: t('book.edit.inProgress') });
+        if (isServerBusyError(error)) {
+          logSystemEvent('warn', 'operations', 'book edit queue busy', { bookId, mode, reason: error.message });
+          if (!res.headersSent) res.set('Retry-After', '30');
+          return finish(503, { error: t('errors.serverBusy') });
+        }
         const denied = ['EACCES', 'EPERM', 'EROFS'].includes(error.code);
         logSystemEvent('warn', 'operations', 'book file edit failed', { actor: req.user.username, bookId, mode, code: error.code || error.name });
-        return res.status(400).json({ error: t(denied ? 'book.edit.denied' : error.code === 'ENOSPC' ? 'book.edit.diskFull' : 'book.edit.fileError') });
+        return finish(400, { error: t(denied ? 'book.edit.denied' : error.code === 'ENOSPC' ? 'book.edit.diskFull' : 'book.edit.fileError') });
       }
       if (upload) return res.status(500).json({ error: t('book.edit.coverFailed') });
       res.redirect(`${bookPagePath(bookId)}?flash=` + encodeURIComponent(error.message));

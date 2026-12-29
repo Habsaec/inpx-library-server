@@ -1,9 +1,10 @@
+import { runBackground } from './background-process.js';
 import { spawn } from 'node:child_process';
 import { config } from '../config.js';
 import { runBackgroundTask } from './background-tasks.js';
 import {
   backfillCatalogSearchFields,
-  mergeSeriesQualifierDuplicates,
+  markLibraryDedupProjectionStale,
   isIndexActive
 } from '../inpx.js';
 import { clearPageDataCache } from './cache.js';
@@ -129,7 +130,8 @@ export async function mergeSeriesQualifiersAfterIndex() {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     await waitForPostIndexMaintenance(60_000, 10_000);
     try {
-      await mergeSeriesQualifierDuplicates();
+      const merged = await runBackground(new URL('./index-process.js', import.meta.url), { type: 'mergeSeries' });
+      if (merged) markLibraryDedupProjectionStale();
       return;
     } catch (error) {
       const busy = String(error?.code || '').startsWith('SQLITE_BUSY')
@@ -158,7 +160,7 @@ export function scheduleDeferredOptimize() {
 }
 
 /**
- * Периодический PASSIVE checkpoint в отдельном потоке; TRUNCATE только если читателей нет.
+ * Периодический PASSIVE checkpoint в отдельном процессе; TRUNCATE только если читателей нет.
  * На медленном диске checkpoint занимает 0.5–3.5 с и держит writer-lock SQLite, из-за чего
  * записи пользователей могут ждать освобождения БД. Поэтому под HTTP-нагрузкой
  * тик переносится: фоновая уборка WAL не конкурирует с запросами пользователей.

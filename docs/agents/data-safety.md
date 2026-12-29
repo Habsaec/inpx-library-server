@@ -8,7 +8,7 @@ Scope: what must never destroy a reader's data, and how the catalog is rebuilt a
 
 ---
 
-The web editor writes originals only on explicit confirmation. For standalone folder books or ZIP/7z members, check containment, links, access and file identity, build a temporary sibling and create an exclusive full .bak backup before rename. The archive path uses the normal INPX resolver. Check names, sizes, CRCs and run 7-Zip integrity testing before replacing the archive. Failed renames roll back the catalog transaction. A filesystem rename and SQLite commit cannot form one crash-atomic transaction. Keep backups for manual recovery.
+The web editor writes originals only on explicit confirmation. For standalone folder books or ZIP/7z members, check containment, links, access and file identity, then write and sync a temporary sibling before replacing the original by rename. The archive path uses the normal INPX resolver. Compare directory names, sizes and stored CRCs against the original listing and edited bytes. Skip payload scans and 7-Zip integrity tests to avoid decompressing unrelated books. Background writes commit the catalog immediately with an actor-scoped book_file_writes row. Keep statuses for one day, expire the writer lease after two minutes without a heartbeat and verify ownership before rename. Tasks run in memory and do not resume after restart. On failure retain the catalog edit. On success update only size and cache state so newer edits survive. Synchronous legacy writes still roll back metadata on rename failure. A filesystem rename and SQLite commit cannot form one crash-atomic transaction. Do not create backup files during metadata edits. Leave existing backups untouched. Within one worker, identical pending writes for a book share one operation. Reject conflicting file writes with 409 and report queue overload as 503.
 
 Manual fields in `book_metadata_overrides`, covers in `book_cover_overrides` and included-work titles in `book_works` are catalog metadata. They survive a same-ID rescan and full database backup. The portable user-data export excludes catalog edits.
 
@@ -79,3 +79,5 @@ INPX checks orphan author, series and genre links in the maintenance worker. Rec
 ## Scheduled portable backup
 
 A due automatic backup joins the serial maintenance queue and can defer up to five minutes at the front under pressure. It checks the schedule and last successful backup again before starting. Manual backups retain the direct path and the existing concurrency guard.
+
+Original book writes stage a sibling temporary file in a child process. The HTTP owner keeps the heartbeat, validates the source and lease again after child exit, and alone performs the guarded rename. A failed or interrupted child must never trigger replacement. Book bytes stay in the staging process.

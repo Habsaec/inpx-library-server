@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { Worker } from 'node:worker_threads';
+import { once } from 'node:events';
+import { launchBackground } from '../src/services/background-process.js';
 import Database from 'better-sqlite3';
 
 const WORKER_URL = new URL('../src/services/db-maintenance-worker.js', import.meta.url);
@@ -17,7 +18,7 @@ function request(worker, id, op) {
       else reject(new Error(msg.error || 'maintenance failed'));
     };
     worker.on('message', onMessage);
-    worker.postMessage({ id, op });
+    worker.send({ id, op });
   });
 }
 
@@ -50,7 +51,7 @@ test('maintenance worker checkpoints, analyzes and writes the stats snapshot', a
   `);
   setup.close();
 
-  const worker = new Worker(WORKER_URL, { workerData: { dbPath }, execArgv: [] });
+  const worker = launchBackground(WORKER_URL, [dbPath]);
   try {
     const repair = await request(worker, 10, 'repairJunctions');
     assert.deepEqual(repair.removedOrphans, { authors: 0, series: 1, genres: 0 });
@@ -87,7 +88,8 @@ test('maintenance worker checkpoints, analyzes and writes the stats snapshot', a
     assert.equal(dbstat.supported, true);
     assert.ok(dbstat.rows.some((row) => row.name === 'books' && row.bytes > 0));
   } finally {
-    await worker.terminate();
+    worker.kill();
+    await once(worker, 'exit');
   }
 
   const check = new Database(dbPath, { readonly: true });
@@ -138,13 +140,14 @@ test('stats snapshot counts languages only from visible, non-deleted books', asy
   `);
   setup.close();
 
-  const worker = new Worker(WORKER_URL, { workerData: { dbPath }, execArgv: [] });
+  const worker = launchBackground(WORKER_URL, [dbPath]);
   try {
     const stats = await request(worker, 1, 'stats');
     assert.equal(stats.totalBooks, 4);
     assert.equal(stats.totalLanguages, 2, 'disabled-source, deleted and empty languages are not visible languages');
   } finally {
-    await worker.terminate();
+    worker.kill();
+    await once(worker, 'exit');
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -187,9 +190,10 @@ test('startup truncate yields to a reader pinning a large WAL', { timeout: 10000
   const writer = new Database(dbPath);
   writer.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE blobs(data BLOB)');
   const reader = new Database(dbPath);
-  const worker = new Worker(WORKER_URL, { workerData: { dbPath, lowMemory: true }, execArgv: [] });
+  const worker = launchBackground(WORKER_URL, [dbPath, '1']);
   t.after(async () => {
-    await worker.terminate();
+    worker.kill();
+    await once(worker, 'exit');
     reader.close();
     writer.close();
     fs.rmSync(dir, { recursive: true, force: true });

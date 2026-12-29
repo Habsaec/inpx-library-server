@@ -1,10 +1,10 @@
 /**
- * worker_threads: обслуживание SQLite вне потока HTTP.
+ * Дочерний процесс: обслуживание SQLite вне потока HTTP.
  *
  * better-sqlite3 блокирует event loop на всё время вызова. PASSIVE checkpoint
  * большого WAL, TRUNCATE, ANALYZE и COUNT(*) снимка статистики поэтому
  * «вешают» все страницы, даже если сами по себе не держат читателей.
- * Здесь у соединения свой поток: сайт в это время отвечает.
+ * Здесь у соединения свой процесс: сайт в это время отвечает.
  *
  * TRUNCATE с коротким busy_timeout не ждёт читателей. Эксклюзивная фаза
  * checkpoint больше не выполняется в потоке, который принимает HTTP.
@@ -12,7 +12,7 @@
 import { removeOrphanJunctions } from '../db/junction-repair.js';
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { parentPort, workerData } from 'node:worker_threads';
+import { startBackgroundProcess } from './background-process.js';
 import Database from 'better-sqlite3';
 
 const WAL_TRUNCATE_MIN_BYTES = 32 * 1024 * 1024;
@@ -178,6 +178,7 @@ function runOp(db, dbPath, op) {
     const truncate = truncateWal(db, dbPath, 50);
     return { ...truncate, ok: true, ms: Date.now() - t0 };
   }
+  if (op === 'quickCheck') return { result: db.pragma('quick_check') };
   if (op === 'stats') return writeStats(db);
   if (op === 'analyze') return analyzeAll(db);
   if (op === 'optimize') {
@@ -201,21 +202,20 @@ function runOp(db, dbPath, op) {
   throw new Error(`unknown maintenance op: ${op}`);
 }
 
-const dbPath = workerData?.dbPath;
-if (!dbPath || !parentPort) {
-  throw new Error('db maintenance worker requires workerData.dbPath');
-}
+startBackgroundProcess();
+const [, , dbPath, lowMemory] = process.argv;
+if (!dbPath || !process.send) throw Error('Missing maintenance process arguments');
 
 const db = new Database(dbPath, { timeout: 30000 });
 db.pragma('journal_mode = WAL');
 db.pragma('busy_timeout = 30000');
-db.pragma(workerData.lowMemory ? 'temp_store = FILE' : 'temp_store = MEMORY');
+db.pragma(lowMemory === '1' ? 'temp_store = FILE' : 'temp_store = MEMORY');
 
-parentPort.on('message', async (msg) => {
+process.on('message', async (msg) => {
   const id = msg?.id;
   try {
-    parentPort.postMessage({ id, ok: true, op: msg?.op, ...await runOp(db, dbPath, msg?.op) });
+    process.send({ id, ok: true, op: msg?.op, ...await runOp(db, dbPath, msg?.op) });
   } catch (err) {
-    parentPort.postMessage({ id, ok: false, op: msg?.op, error: err?.message || String(err) });
+    process.send({ id, ok: false, op: msg?.op, error: err?.message || String(err) });
   }
 });

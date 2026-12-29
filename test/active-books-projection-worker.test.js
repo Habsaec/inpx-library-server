@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { Worker } from 'node:worker_threads';
+import { launchBackground } from '../src/services/background-process.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
 import { db, initDb, ensureActiveBooksProjection, isActiveBooksProjectionFresh, isBackgroundMaintenanceBusy,
@@ -245,13 +245,12 @@ test('a newer worker supersedes an older paused worker without corrupting its re
   try {
     await building;
     const generation = state().generation;
-    const worker = new Worker(new URL('../src/services/active-books-projection-worker.js', import.meta.url), {
-      workerData: { dbPath: config.dbPath, fingerprint: getActiveBooksProjectionFingerprint(),
-        filters: { excluded: '', excludedGenres: '', showDeleted: false, langs: [], genres: [] } }, execArgv: []
-    });
+    const worker = launchBackground(new URL('../src/services/active-books-projection-worker.js', import.meta.url));
+    worker.send({ dbPath: config.dbPath, fingerprint: getActiveBooksProjectionFingerprint(),
+      filters: { excluded: '', excludedGenres: '', showDeleted: false, langs: [], genres: [] } });
     const result = await new Promise((resolve, reject) => {
       worker.on('message', message => {
-        if (message.type === 'checkpoint') worker.postMessage({ type: 'continue' });
+        if (message.type === 'checkpoint') worker.send({ type: 'continue' });
         else if (message.type === 'done') resolve(message);
         else if (message.type === 'error') reject(new Error(message.message));
       });

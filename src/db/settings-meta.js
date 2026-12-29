@@ -190,7 +190,7 @@ export function createSettingsMetaStore({
    * (три GROUP BY по всей библиотеке). Вызывать только если книга видна в active_books
    * до скрытия / после восстановления — иначе счётчики разойдутся.
    */
-  function adjustCatalogCountsForBook(bookId, delta) {
+  function adjustCatalogCountsForBook(bookId, delta, { updateSnapshot = true } = {}) {
     const id = String(bookId);
     const kindMap = getCatalogLangKind();
     db.transaction(() => {
@@ -253,7 +253,7 @@ export function createSettingsMetaStore({
         WHERE id IN (SELECT genre_id FROM book_genres WHERE book_id = ?)`).run(delta, id);
       const lang = db.prepare("SELECT COALESCE(lang, '') AS lang FROM books WHERE id = ?").get(id)?.lang ?? '';
       // Older databases may have per-entity counters but no language totals yet.
-      if (db.prepare('SELECT 1 FROM catalog_lang_counts WHERE kind = 0 LIMIT 1').get()) {
+      if (getMeta('catalog_lang_counts_live') === '1' || db.prepare('SELECT 1 FROM catalog_lang_counts WHERE kind = 0 LIMIT 1').get()) {
         db.prepare(`INSERT INTO catalog_lang_counts(kind, id, lang, book_count)
           VALUES (0, 0, ?, MAX(0, ?))
           ON CONFLICT(kind, id, lang) DO UPDATE SET book_count = MAX(0, book_count + ?)`).run(lang, delta, delta);
@@ -264,7 +264,7 @@ export function createSettingsMetaStore({
         db.prepare(`UPDATE catalog_lang_counts SET book_count = MAX(0, book_count + ?)
           WHERE kind = ? AND lang = ? AND id IN (SELECT ${key} FROM ${link} WHERE book_id = ?)`).run(delta, kind, lang, id);
       }
-      const snapshot = getLibraryStatsSnapshot();
+      const snapshot = updateSnapshot && getLibraryStatsSnapshot();
       if (snapshot) {
         snapshot.totalBooks = Math.max(0, snapshot.totalBooks + delta);
         if (lang && !db.prepare(`SELECT 1 FROM books b LEFT JOIN sources s ON s.id = b.source_id
@@ -276,6 +276,59 @@ export function createSettingsMetaStore({
       }
     })();
     notifyCatalogLangsChange();
+  }
+
+  // The writer lock keeps both sets of links and the dictionary high-water marks consistent.
+  function editBookWithCatalogCounts(bookId, lang, edit) {
+    const id = String(bookId);
+    return db.transaction(() => {
+      const old = db.prepare(`SELECT b.lang, (b.source_id IS NULL OR s.enabled = 1) AS enabled
+        FROM books b LEFT JOIN sources s ON s.id = b.source_id WHERE b.id = ? AND b.deleted = 0`).get(id);
+      if (!old) return null;
+      const snapshot = getLibraryStatsSnapshot();
+      const tables = [['authors', 'totalAuthors'], ['series_catalog', 'totalSeries'], ['genres_catalog', 'totalGenres']];
+      const maxima = snapshot && tables.map(([table]) => db.prepare(`SELECT MAX(id) FROM ${table}`).pluck().get() ?? 0);
+      const live = getMeta('catalog_lang_counts_live') === '1';
+      const wasVisible = isBookInActiveView(id);
+      if (wasVisible) adjustCatalogCountsForBook(id, -1, { updateSnapshot: false });
+      const result = edit();
+      const visible = isBookInActiveView(id);
+      // The language trigger marks totals stale. Only restore previously current totals.
+      if (live && old.lang !== lang) setMeta('catalog_lang_counts_live', '1');
+      if (visible) adjustCatalogCountsForBook(id, 1, { updateSnapshot: false });
+      if (visible !== wasVisible && old.lang === lang) {
+        db.prepare("UPDATE meta SET value = value + 1 WHERE key = 'catalog_lang_revision'").run();
+      }
+
+      // Dashboard totals include excluded languages/genres and all dictionary rows, even unused ones.
+      if (snapshot) {
+        for (const [i, [table, key]] of tables.entries()) {
+          snapshot[key] += db.prepare(`SELECT COUNT(*) FROM ${table} WHERE id > ?`).pluck().get(maxima[i]);
+        }
+      }
+      if (old.lang !== lang) {
+        // SQLite can prefer a table scan for skewed language distributions. Imports temporarily drop this index.
+        const index = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='idx_books_lang'").get()
+          ? 'INDEXED BY idx_books_lang' : '';
+        if (snapshot && old.enabled) {
+          const other = db.prepare(`SELECT 1 FROM books b ${index}
+            WHERE b.lang = ? AND b.id <> ? AND b.deleted = 0 AND (b.source_id IS NULL OR
+              EXISTS (SELECT 1 FROM sources s WHERE s.id = b.source_id AND s.enabled = 1)) LIMIT 1`);
+          if (old.lang && !other.get(old.lang, id)) snapshot.totalLanguages = Math.max(0, snapshot.totalLanguages - 1);
+          if (lang && !other.get(lang, id)) snapshot.totalLanguages++;
+        }
+        let cached;
+        try { cached = JSON.parse(getMeta('catalog_distinct_langs')); } catch { /* missing or stale */ }
+        if (Array.isArray(cached)) {
+          const codes = new Set(cached);
+          if (lang) codes.add(lang);
+          if (old.lang && !db.prepare(`SELECT 1 FROM books ${index} WHERE lang = ? LIMIT 1`).get(old.lang)) codes.delete(old.lang);
+          setMeta('catalog_distinct_langs', JSON.stringify([...codes].sort()));
+        } else deleteMeta('catalog_distinct_langs');
+      }
+      if (snapshot) setMeta(LIBRARY_STATS_META_KEY, JSON.stringify(snapshot));
+      return result;
+    }).immediate();
   }
 
   function isProjectionFresh() {
@@ -438,6 +491,7 @@ export function createSettingsMetaStore({
     deleteMeta,
     writeLibraryStatsSnapshot,
     adjustCatalogCountsForBook,
+    editBookWithCatalogCounts,
     isBookInActiveView,
     getLibraryStatsSnapshot,
     invalidateSettingsCache,

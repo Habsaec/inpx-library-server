@@ -6,6 +6,7 @@ import path from 'node:path';
 import { ZipArchive } from 'archiver';
 import iconv from 'iconv-lite';
 import { initDb, db, addSource, getSourceById, updateSource, getMeta } from '../src/db.js';
+import { runBackgroundTask } from '../src/services/background-tasks.js';
 import { indexFolder } from '../src/folder-indexer.js';
 import { getOrExtractBookDetails, getBookPublishInfo } from '../src/fb2.js';
 import { getBookById } from '../src/inpx.js';
@@ -103,7 +104,11 @@ function buildPdf(info, { padding = 0 } = {}) {
 
 const utf16Hex = (text) => `<FEFF${Buffer.from(text, 'utf16le').swap16().toString('hex').toUpperCase()}>`;
 
-function cleanup(folder) {
+async function cleanup(folder) {
+  // indexFolder schedules the details warmup with setImmediate. Let it enqueue,
+  // then wait behind it before removing files that it may still be reading.
+  await new Promise(resolve => setImmediate(resolve));
+  await runBackgroundTask('sidecar-test-cleanup', () => {}, 0);
   db.prepare('DELETE FROM book_details_cache WHERE book_id IN (SELECT id FROM books WHERE source_id IN (SELECT id FROM sources WHERE path = ?))').run(folder);
   db.prepare('DELETE FROM books WHERE source_id IN (SELECT id FROM sources WHERE path = ?)').run(folder);
   db.prepare('DELETE FROM sources WHERE path = ?').run(folder);
@@ -266,7 +271,7 @@ test('indexFolder: OPF next to a book wins, metadata.opf is ignored in a multi-b
     assert.equal(db.prepare('SELECT title FROM books WHERE id = ?').get(pdf.id).title, 'Second Foundation');
     assert.match((await getOrExtractBookDetails(getBookById(pdf.id))).annotation, /third book/);
   } finally {
-    cleanup(folder);
+    await cleanup(folder);
   }
 });
 
@@ -308,7 +313,7 @@ test('indexFolder: CBZ ComicInfo, «series = folder» and the first page as cove
     const plain = db.prepare('SELECT series FROM books WHERE id = ?').get(xmen.id);
     assert.equal(plain.series, '', 'plain layout: one folder level gives no series');
   } finally {
-    cleanup(folder);
+    await cleanup(folder);
   }
 });
 
@@ -338,7 +343,7 @@ test('CBR: a ZIP renamed to .cbr is read like a CBZ, a real RAR is left alone', 
     assert.deepEqual(details.cover?.data, TINY_JPEG);
     assert.equal((await getOrExtractBookDetails(getBookById(rar.id))).cover, null);
   } finally {
-    cleanup(folder);
+    await cleanup(folder);
   }
 });
 

@@ -272,6 +272,42 @@ document.querySelectorAll('.book-genre-editor').forEach((editor) => {
   });
 });
 
+// Only opaque job IDs travel between pages. The server checks the admin account.
+(() => {
+  const panel = document.querySelector('[data-write-id]');
+  const ids = new Set();
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith('book-write:')) ids.add(key.slice(11));
+    }
+  } catch { /* The book page also carries its current write. */ }
+  if (panel?.dataset.state === 'pending') ids.add(panel.dataset.writeId);
+  async function poll(id, delay = 1500) {
+    const current = panel?.dataset.writeId === id;
+    try {
+      const response = await fetch('/book-edit-status/' + encodeURIComponent(id), { cache: 'no-store' });
+      if ([401, 403, 404].includes(response.status) || response.redirected) {
+        sessionStorage.removeItem('book-write:' + id);
+        return;
+      }
+      if (!response.ok) throw Error('Status unavailable');
+      const status = await response.json();
+      if (current) {
+        panel.lastElementChild.textContent = status.message;
+        panel.dataset.state = status.failed ? 'error' : status.done ? 'success' : 'pending';
+      }
+      if (status.done) {
+        showToast(status.title + ' — ' + status.message, status.failed ? 'error' : 'success', { duration: status.failed ? 10000 : 4000 });
+        try { sessionStorage.removeItem('book-write:' + id); } catch { /* Storage disabled */ }
+        return;
+      }
+      delay = 1500;
+    } catch { delay = Math.min(delay * 2, 30000); }
+    setTimeout(() => poll(id, delay), delay);
+  }
+  for (const id of ids) poll(id);
+})();
+
 document.querySelectorAll('.book-edit-cover').forEach(editor => {
   const form = editor.closest('form');
   const input = editor.querySelector('input[type=file]');
@@ -322,6 +358,7 @@ document.querySelectorAll('.book-edit-cover').forEach(editor => {
     active.textContent = uiT('app.running') || '…';
     actions.forEach(button => { button.disabled = true; });
     try {
+      if (mode === 'file') body.set('background', '1');
       const response = await fetch(form.action, {
         method: 'POST', headers: { 'X-CSRF-Token': body.get('_csrf') || '' }, body
       });
@@ -336,10 +373,13 @@ document.querySelectorAll('.book-edit-cover').forEach(editor => {
         return;
       }
       const result = await response.json();
+      if (result.job) {
+        try { sessionStorage.setItem('book-write:' + result.job, '1'); } catch { /* Storage disabled */ }
+      }
       if (response.ok && result.redirect) location.assign(result.redirect);
       else error.textContent = result.error || editor.dataset.failed;
     } catch {
-      error.textContent = editor.dataset.failed;
+      error.textContent = mode === 'file' ? editor.dataset.disconnected || editor.dataset.failed : editor.dataset.failed;
     } finally {
       active.textContent = label;
       actions.forEach(button => { button.disabled = false; });
