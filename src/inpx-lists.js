@@ -9,6 +9,7 @@ import {
   CATALOG_LANG_KIND
 } from './db.js';
 import { queryAsync } from './services/query-pool.js';
+import { resolveTailFlip, reverseOrderSql } from './inpx-search-filters.js';
 import { editionKey } from './editions.js';
 import { languageFilterClause } from './user-content-langs.js';
 import { PAGE_CACHE_TTL_MS } from './constants.js';
@@ -30,6 +31,42 @@ import {
   tokensLongestFirst
 } from './inpx-authors-match.js';
 
+let _activeListsStore = null;
+
+export function listAuthorsAsync(options = {}) {
+  if (!_activeListsStore) throw new Error('inpx-lists store is not initialized');
+  return _activeListsStore.listAuthorsAsync(options);
+}
+
+export function listSeriesAsync(options = {}) {
+  if (!_activeListsStore) throw new Error('inpx-lists store is not initialized');
+  return _activeListsStore.listSeriesAsync(options);
+}
+
+function parseListOrderTerms(orderSql) {
+  const terms = String(orderSql || '').split(/(?<= ASC| DESC), /).map((term) => {
+    const match = term.trim().match(/^(.+)\s+(ASC|DESC)$/i);
+    return match ? { column: match[1].trim(), desc: match[2].toUpperCase() === 'DESC' } : null;
+  });
+  return terms.some((term) => !term) ? null : terms;
+}
+
+function buildListKeysetWhere(terms, anchorValues) {
+  const params = [];
+  const first = terms[0];
+  const range = `${first.column} ${first.desc ? '<= ?' : '>= ?'}`;
+  params.push(anchorValues[0]);
+  function after(i) {
+    const { column, desc } = terms[i];
+    const cmp = desc ? `(${column} < ? OR ${column} IS NULL)` : `${column} > ?`;
+    params.push(anchorValues[i]);
+    if (i === terms.length - 1) return cmp;
+    params.push(anchorValues[i]);
+    return `(${cmp} OR (${column} = ? AND ${after(i + 1)}))`;
+  }
+  return { sql: `${range} AND ${after(0)}`, params };
+}
+
 export function createInpxListsStore({
   applyOrder,
   buildCatalogSearchSql,
@@ -43,33 +80,57 @@ export function createInpxListsStore({
   logSlowSearchSteps
 }) {
   const _authorsTotalMemo = new Map();
+  const _seriesTotalMemo = new Map();
   const AUTHORS_TOTAL_MEMO_MAX = 256;
+  const _listPageAnchors = new Map();
+  const LIST_PAGE_ANCHORS_MAX = 64;
+
+  function listVersion() {
+    return `${db.pragma('data_version', { simple: true })}/${db.prepare('SELECT total_changes() AS n').get().n}`;
+  }
+
+  function setListPageAnchor(key, value) {
+    _listPageAnchors.delete(key);
+    while (_listPageAnchors.size >= LIST_PAGE_ANCHORS_MAX) {
+      const oldest = _listPageAnchors.keys().next().value;
+      if (oldest === undefined) break;
+      _listPageAnchors.delete(oldest);
+    }
+    _listPageAnchors.set(key, value);
+  }
 
   /** Memo живет PAGE_CACHE_TTL_MS от момента расчёта; hit не продлевает TTL, но обновляет LRU. */
-  function getAuthorsTotalMemo(key) {
-    const memo = _authorsTotalMemo.get(key);
+  function getTimedTotalMemo(map, key) {
+    const memo = map.get(key);
     if (!memo) return null;
     if ((Date.now() - memo.at) >= PAGE_CACHE_TTL_MS) {
-      _authorsTotalMemo.delete(key);
+      map.delete(key);
       return null;
     }
-    _authorsTotalMemo.delete(key);
-    _authorsTotalMemo.set(key, memo);
+    map.delete(key);
+    map.set(key, memo);
     return memo;
   }
 
-  function setAuthorsTotalMemo(key, total) {
-    _authorsTotalMemo.delete(key);
-    _authorsTotalMemo.set(key, { total, at: Date.now() });
-    while (_authorsTotalMemo.size > AUTHORS_TOTAL_MEMO_MAX) {
-      const oldest = _authorsTotalMemo.keys().next().value;
+  function setTimedTotalMemo(map, key, total) {
+    map.delete(key);
+    map.set(key, { total, at: Date.now() });
+    while (map.size > AUTHORS_TOTAL_MEMO_MAX) {
+      const oldest = map.keys().next().value;
       if (oldest === undefined) break;
-      _authorsTotalMemo.delete(oldest);
+      map.delete(oldest);
     }
   }
 
+  const getAuthorsTotalMemo = (key) => getTimedTotalMemo(_authorsTotalMemo, key);
+  const setAuthorsTotalMemo = (key, total) => setTimedTotalMemo(_authorsTotalMemo, key, total);
+  const getSeriesTotalMemo = (key) => getTimedTotalMemo(_seriesTotalMemo, key);
+  const setSeriesTotalMemo = (key, total) => setTimedTotalMemo(_seriesTotalMemo, key, total);
+
   function resetStatements() {
     _authorsTotalMemo.clear();
+    _seriesTotalMemo.clear();
+    _listPageAnchors.clear();
     _stmtGenresGroupedCount = null;
     _stmtGenresGroupedName = null;
     _suggestPrefixStmts.clear();
@@ -78,6 +139,112 @@ export function createInpxListsStore({
 
   function clearAuthorsTotalMemo() {
     _authorsTotalMemo.clear();
+    _seriesTotalMemo.clear();
+    _listPageAnchors.clear();
+  }
+
+  /**
+   * Paginated catalog list reader supporting bounded keyset pageAnchors for sequential pages
+   * and tail-flip for deep jumps, in both sync and async (query-worker) modes.
+   */
+  function readPagedCatalogList({
+    fromSql,
+    selectCols,
+    whereParts,
+    whereParams,
+    orderBy,
+    pageSize,
+    offset,
+    total,
+    anchorPrefix,
+    allowAnchors = true,
+    asyncMode = false
+  }) {
+    if (total <= 0 || offset >= total) {
+      return asyncMode ? Promise.resolve([]) : [];
+    }
+    const execAll = (sql, params) => (
+      asyncMode
+        ? queryAsync(sql, params, { lane: 'interactive', requestBound: true })
+        : db.prepare(sql).all(...params)
+    );
+    const terms = allowAnchors && pageSize <= 200 && whereParams.length <= 32
+      ? parseListOrderTerms(orderBy)
+      : null;
+    const version = terms ? listVersion() : '';
+    const anchorBase = terms ? JSON.stringify([anchorPrefix, orderBy, whereParts, whereParams, pageSize]) : '';
+    const anchorKey = (at) => `${anchorBase}|${at}`;
+    const anchor = terms ? _listPageAnchors.get(anchorKey(offset)) : null;
+    const seek = Boolean(terms && anchor && anchor.version === version && Array.isArray(anchor.values) && anchor.values.length === terms.length);
+    const backward = seek && Boolean(anchor.backward);
+    const flip = seek
+      ? { empty: false, reversed: false, limit: pageSize, offset }
+      : resolveTailFlip(offset, pageSize, total, true);
+    if (flip.empty) {
+      return asyncMode ? Promise.resolve([]) : [];
+    }
+
+    const expectedLen = Math.min(pageSize, Math.max(0, total - offset));
+    const effectiveOrder = (seek ? backward : flip.reversed) ? reverseOrderSql(orderBy) : orderBy;
+    const effectiveTerms = terms ? parseListOrderTerms(effectiveOrder) : null;
+    const selectSeek = effectiveTerms
+      ? `, ${effectiveTerms.map(({ column }, i) => `${column} AS __seek${i}`).join(', ')}`
+      : '';
+    const baseWhereSql = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
+
+    const runFallback = () => {
+      const fbOrder = flip.reversed ? reverseOrderSql(orderBy) : orderBy;
+      const fbSql = `SELECT ${selectCols} ${fromSql} ${baseWhereSql} ORDER BY ${fbOrder} LIMIT ? OFFSET ?`;
+      const finishFb = (rows) => {
+        if (flip.reversed) rows.reverse();
+        return rows;
+      };
+      const res = execAll(fbSql, [...whereParams, flip.limit, flip.offset]);
+      return asyncMode ? res.then(finishFb) : finishFb(res);
+    };
+
+    let sql;
+    let params;
+    if (seek && effectiveTerms) {
+      const cursor = buildListKeysetWhere(effectiveTerms, anchor.values);
+      const combinedWhere = whereParts.length
+        ? `WHERE ${whereParts.join(' AND ')} AND ${cursor.sql}`
+        : `WHERE ${cursor.sql}`;
+      sql = `SELECT ${selectCols}${selectSeek} ${fromSql} ${combinedWhere} ORDER BY ${effectiveOrder} LIMIT ? OFFSET 0`;
+      params = [...whereParams, ...cursor.params, pageSize];
+    } else {
+      sql = `SELECT ${selectCols}${selectSeek} ${fromSql} ${baseWhereSql} ORDER BY ${effectiveOrder} LIMIT ? OFFSET ?`;
+      params = [...whereParams, flip.limit, flip.offset];
+    }
+
+    const onRows = (rows) => {
+      if (seek && (rows.length !== expectedLen || version !== listVersion())) {
+        return runFallback();
+      }
+      const reverseRows = seek ? backward : flip.reversed;
+      if (reverseRows) rows.reverse();
+      if (effectiveTerms && rows.length === pageSize && version === listVersion()) {
+        const lastValues = effectiveTerms.map((_, i) => rows[rows.length - 1][`__seek${i}`]);
+        if (!lastValues.some((v) => v == null)) {
+          setListPageAnchor(anchorKey(offset + pageSize), { version, values: lastValues, backward: false });
+        }
+        if (offset >= pageSize) {
+          const firstValues = effectiveTerms.map((_, i) => rows[0][`__seek${i}`]);
+          if (!firstValues.some((v) => v == null)) {
+            setListPageAnchor(anchorKey(offset - pageSize), { version, values: firstValues, backward: true });
+          }
+        }
+      }
+      if (effectiveTerms) {
+        for (const row of rows) {
+          for (let i = 0; i < effectiveTerms.length; i += 1) delete row[`__seek${i}`];
+        }
+      }
+      return rows;
+    };
+
+    const raw = execAll(sql, params);
+    return asyncMode ? raw.then(onRows) : onRows(raw);
   }
 
   /**
@@ -96,11 +263,21 @@ export function createInpxListsStore({
     };
   }
 
-  function listAuthorsForLangs({ page, pageSize, sort, order, letterNorm, langClause, langs }) {
+  function listAuthorsForLangs({ page, pageSize, sort, order, letterNorm, langClause, langs, asyncMode = false }) {
     const offset = Math.max(0, (page - 1) * pageSize);
     const orderBy = sort === 'name'
-      ? applyOrder('COALESCE(a.sort_name, LOWER(a.name)) ASC', order)
-      : applyOrder('bookCount DESC, COALESCE(a.sort_name, LOWER(a.name)) ASC', order);
+      ? applyOrder('COALESCE(a.sort_name, LOWER(a.name)) ASC, a.id ASC', order)
+      : applyOrder('bookCount DESC, COALESCE(a.sort_name, LOWER(a.name)) ASC, a.id ASC', order);
+    const execGet = (sql, params) => (
+      asyncMode
+        ? queryAsync(sql, params, { mode: 'get', lane: 'heavy', requestBound: true })
+        : db.prepare(sql).get(...params)
+    );
+    const execAll = (sql, params) => (
+      asyncMode
+        ? queryAsync(sql, params, { lane: 'interactive', requestBound: true })
+        : db.prepare(sql).all(...params)
+    );
     const counts = langCountsSubquery(CATALOG_LANG_KIND.authors, langs);
     if (counts) {
       const params = [...counts.params];
@@ -131,23 +308,34 @@ export function createInpxListsStore({
       `;
       /* total не зависит от страницы/сортировки — как _authorsTotalMemo в пути без языков. */
       const memoKey = `langs:${counts.params.join(',')}|${letterNorm}`;
-      let memo = getAuthorsTotalMemo(memoKey);
-      if (!memo) {
-        const total = Number(db.prepare(`SELECT COUNT(*) AS count ${from}`).get(...params).count) || 0;
+      const memo = getAuthorsTotalMemo(memoKey);
+      const loadPage = (total) => {
+        const flip = resolveTailFlip(offset, pageSize, total, true);
+        if (flip.empty) return asyncMode ? Promise.resolve({ total, items: [] }) : { total, items: [] };
+        const effectiveOrder = flip.reversed ? reverseOrderSql(orderBy) : orderBy;
+        const raw = execAll(`
+          SELECT a.name AS name,
+                 COALESCE(a.display_name, a.name) AS displayName,
+                 COALESCE(a.sort_name, LOWER(a.name)) AS sortKey,
+                 t.bookCount AS bookCount
+          ${from}
+          ORDER BY ${effectiveOrder}
+          LIMIT ? OFFSET ?
+        `, [...params, flip.limit, flip.offset]);
+        const finish = (items) => {
+          if (flip.reversed) items.reverse();
+          return { total, items: withAuthorDisplayNames(items) };
+        };
+        return asyncMode ? raw.then(finish) : finish(raw);
+      };
+      if (memo) return loadPage(memo.total);
+      const countRes = execGet(`SELECT COUNT(*) AS count ${from}`, params);
+      const onCount = (row) => {
+        const total = Number(row?.count) || 0;
         setAuthorsTotalMemo(memoKey, total);
-        memo = { total };
-      }
-      const total = memo.total;
-      const items = db.prepare(`
-        SELECT a.name AS name,
-               COALESCE(a.display_name, a.name) AS displayName,
-               COALESCE(a.sort_name, LOWER(a.name)) AS sortKey,
-               t.bookCount AS bookCount
-        ${from}
-        ORDER BY ${orderBy}
-        LIMIT ? OFFSET ?
-      `).all(...params, pageSize, offset);
-      return { total, items: withAuthorDisplayNames(items) };
+        return loadPage(total);
+      };
+      return asyncMode ? countRes.then(onCount) : onCount(countRes);
     }
     const params = [...langClause.params];
     let letterSql = '';
@@ -164,20 +352,29 @@ export function createInpxListsStore({
         ${letterSql}
         AND ${preferredAuthorRowSql('a')}
     `;
-    const total = Number(db.prepare(`
-      SELECT COUNT(*) AS count FROM (SELECT a.id ${from} GROUP BY a.id)
-    `).get(...params).count) || 0;
-    const items = db.prepare(`
-      SELECT a.name AS name,
-             COALESCE(a.display_name, a.name) AS displayName,
-             COALESCE(a.sort_name, LOWER(a.name)) AS sortKey,
-             COUNT(DISTINCT b.id) AS bookCount
-      ${from}
-      GROUP BY a.id
-      ORDER BY ${orderBy}
-      LIMIT ? OFFSET ?
-    `).all(...params, pageSize, offset);
-    return { total, items: withAuthorDisplayNames(items) };
+    const loadFallbackPage = (total) => {
+      const flip = resolveTailFlip(offset, pageSize, total, true);
+      if (flip.empty) return asyncMode ? Promise.resolve({ total, items: [] }) : { total, items: [] };
+      const effectiveOrder = flip.reversed ? reverseOrderSql(orderBy) : orderBy;
+      const raw = execAll(`
+        SELECT a.name AS name,
+               COALESCE(a.display_name, a.name) AS displayName,
+               COALESCE(a.sort_name, LOWER(a.name)) AS sortKey,
+               COUNT(DISTINCT b.id) AS bookCount
+        ${from}
+        GROUP BY a.id
+        ORDER BY ${effectiveOrder}
+        LIMIT ? OFFSET ?
+      `, [...params, flip.limit, flip.offset]);
+      const finish = (items) => {
+        if (flip.reversed) items.reverse();
+        return { total, items: withAuthorDisplayNames(items) };
+      };
+      return asyncMode ? raw.then(finish) : finish(raw);
+    };
+    const countRes = execGet(`SELECT COUNT(*) AS count FROM (SELECT a.id ${from} GROUP BY a.id)`, params);
+    const onCount = (row) => loadFallbackPage(Number(row?.count) || 0);
+    return asyncMode ? countRes.then(onCount) : onCount(countRes);
   }
 
   function withLangEntityCounts(result, langClause, spec) {
@@ -227,6 +424,69 @@ export function createInpxListsStore({
       .filter((item) => item.bookCount > 0);
   }
 
+  function listAuthorsPlain({ page = 1, pageSize = 50, sort = 'name', order = '', letterNorm = '', langClause = null, langs = null, asyncMode = false }) {
+    const offset = Math.max(0, (page - 1) * pageSize);
+    if (langClause) {
+      return listAuthorsForLangs({ page, pageSize, sort, order, letterNorm, langClause, langs, asyncMode });
+    }
+    const useDenorm = authorsAliasCountsReady();
+    const orderBy = useDenorm
+      ? (sort === 'name'
+        ? applyOrder('a.sort_name ASC, a.id ASC', order)
+        : applyOrder('a.alias_book_count DESC, a.sort_name ASC, a.id ASC', order))
+      : (sort === 'name'
+        ? applyOrder('COALESCE(a.sort_name, LOWER(a.name)) ASC, a.id ASC', order)
+        : applyOrder('bookCount DESC, COALESCE(a.sort_name, LOWER(a.name)) ASC, a.id ASC', order));
+    const whereParts = useDenorm
+      ? ['a.is_preferred = 1', 'a.alias_book_count > 0']
+      : ['a.book_count > 0', preferredAuthorRowSql('a')];
+    const whereParams = [];
+    if (letterNorm) {
+      const clause = authorColumnPrefixClause('a.sort_name', letterNorm);
+      whereParts.push(clause.sql);
+      whereParams.push(...clause.params);
+    }
+    const whereClause = `WHERE ${whereParts.join(' AND ')}`;
+    /* total не зависит от страницы/сортировки — не сканировать 180k авторов на каждую страницу. */
+    const memoKey = `${useDenorm ? 'd:' : 'f:'}${letterNorm}`;
+    const countExpr = useDenorm ? 'a.alias_book_count' : authorAliasBookCountSql('a');
+    const selectCols = `
+      a.name AS name,
+      COALESCE(a.display_name, a.name) AS displayName,
+      COALESCE(a.sort_name, LOWER(a.name)) AS sortKey,
+      ${countExpr} AS bookCount
+    `;
+    const loadPage = (total) => {
+      const raw = readPagedCatalogList({
+        fromSql: 'FROM authors a',
+        selectCols,
+        whereParts,
+        whereParams,
+        orderBy,
+        pageSize,
+        offset,
+        total,
+        anchorPrefix: `authors:${useDenorm ? 'd' : 'f'}`,
+        allowAnchors: useDenorm || sort === 'name',
+        asyncMode
+      });
+      const finish = (items) => ({ total, items: withAuthorDisplayNames(items) });
+      return asyncMode ? raw.then(finish) : finish(raw);
+    };
+    const memo = getAuthorsTotalMemo(memoKey);
+    if (memo) return loadPage(memo.total);
+    const countSql = `SELECT COUNT(*) AS count FROM authors a ${whereClause}`;
+    const onCount = (row) => {
+      const total = Number(row?.count) || 0;
+      setAuthorsTotalMemo(memoKey, total);
+      return loadPage(total);
+    };
+    if (asyncMode) {
+      return queryAsync(countSql, whereParams, { mode: 'get', lane: 'heavy', requestBound: true }).then(onCount);
+    }
+    return onCount(db.prepare(countSql).get(...whereParams));
+  }
+
   function listAuthors({ page = 1, pageSize = 50, query = '', sort = 'name', order = '', startsWith = false, letter = '', skipTotal = false, langs = null, overview = false }) {
     const offset = (page - 1) * pageSize;
     const parsed = parseSearchOperator(query);
@@ -262,51 +522,7 @@ export function createInpxListsStore({
     }
 
     if (!needleTokens.length) {
-      if (langClause) {
-        return listAuthorsForLangs({ page, pageSize, sort, order, letterNorm, langClause, langs });
-      }
-      const useDenorm = authorsAliasCountsReady();
-      const orderBy = useDenorm
-        ? (sort === 'name'
-          ? applyOrder('a.sort_name ASC', order)
-          : applyOrder('a.alias_book_count DESC, a.sort_name ASC', order))
-        : (sort === 'name'
-          ? applyOrder('COALESCE(a.sort_name, LOWER(a.name)) ASC', order)
-          : applyOrder('bookCount DESC, COALESCE(a.sort_name, LOWER(a.name)) ASC', order));
-      const whereParts = useDenorm
-        ? ['a.is_preferred = 1', 'a.alias_book_count > 0']
-        : ['a.book_count > 0', preferredAuthorRowSql('a')];
-      const whereParams = [];
-      if (letterNorm) {
-        const clause = authorColumnPrefixClause('a.sort_name', letterNorm);
-        whereParts.push(clause.sql);
-        whereParams.push(...clause.params);
-      }
-      const whereClause = `WHERE ${whereParts.join(' AND ')}`;
-      /* total не зависит от страницы/сортировки — не сканировать 180k авторов на каждую страницу. */
-      const memoKey = `${useDenorm ? 'd:' : 'f:'}${letterNorm}`;
-      const memo = getAuthorsTotalMemo(memoKey);
-      let total;
-      if (memo) {
-        total = memo.total;
-      } else {
-        total = Number(db.prepare(`
-          SELECT COUNT(*) AS count FROM authors a ${whereClause}
-        `).get(...whereParams).count) || 0;
-        setAuthorsTotalMemo(memoKey, total);
-      }
-      const countExpr = useDenorm ? 'a.alias_book_count' : authorAliasBookCountSql('a');
-      const items = db.prepare(`
-        SELECT a.name AS name,
-               COALESCE(a.display_name, a.name) AS displayName,
-               COALESCE(a.sort_name, LOWER(a.name)) AS sortKey,
-               ${countExpr} AS bookCount
-        FROM authors a
-        ${whereClause}
-        ORDER BY ${orderBy}
-        LIMIT ? OFFSET ?
-      `).all(...whereParams, pageSize, offset);
-      return { total, items: withAuthorDisplayNames(items) };
+      return listAuthorsPlain({ page, pageSize, sort, order, letterNorm, langClause, langs, asyncMode: false });
     }
 
     const surnameExpr = `SUBSTR(COALESCE(a.sort_name, ''), 1, INSTR(COALESCE(a.sort_name, '') || ' ', ' ') - 1)`;
@@ -454,11 +670,21 @@ export function createInpxListsStore({
     };
   }
 
-  function listSeriesForLangs({ page, pageSize, sort, order, letterNorm, langClause, langs }) {
+  function listSeriesForLangs({ page, pageSize, sort, order, letterNorm, langClause, langs, asyncMode = false }) {
     const offset = Math.max(0, (page - 1) * pageSize);
     const orderBy = sort === 'name'
-      ? applyOrder('COALESCE(s.sort_name, LOWER(s.name)) ASC', order)
-      : applyOrder('bookCount DESC, COALESCE(s.sort_name, LOWER(s.name)) ASC', order);
+      ? applyOrder('COALESCE(s.sort_name, LOWER(s.name)) ASC, s.id ASC', order)
+      : applyOrder('bookCount DESC, COALESCE(s.sort_name, LOWER(s.name)) ASC, s.id ASC', order);
+    const execGet = (sql, params) => (
+      asyncMode
+        ? queryAsync(sql, params, { mode: 'get', lane: 'heavy', requestBound: true })
+        : db.prepare(sql).get(...params)
+    );
+    const execAll = (sql, params) => (
+      asyncMode
+        ? queryAsync(sql, params, { lane: 'interactive', requestBound: true })
+        : db.prepare(sql).all(...params)
+    );
     const counts = langCountsSubquery(CATALOG_LANG_KIND.series, langs);
     if (counts) {
       const params = [...counts.params];
@@ -473,17 +699,35 @@ export function createInpxListsStore({
         JOIN series_catalog s ON s.id = t.id
         ${letterSql}
       `;
-      const total = Number(db.prepare(`SELECT COUNT(*) AS count ${from}`).get(...params).count) || 0;
-      const items = db.prepare(`
-        SELECT s.name AS name,
-               COALESCE(s.display_name, s.name) AS displayName,
-               COALESCE(s.sort_name, LOWER(s.name)) AS sortKey,
-               t.bookCount AS bookCount
-        ${from}
-        ORDER BY ${orderBy}
-        LIMIT ? OFFSET ?
-      `).all(...params, pageSize, offset);
-      return { total, items };
+      const memoKey = `langs:${counts.params.join(',')}|${letterNorm}`;
+      const memo = getSeriesTotalMemo(memoKey);
+      const loadPage = (total) => {
+        const flip = resolveTailFlip(offset, pageSize, total, true);
+        if (flip.empty) return asyncMode ? Promise.resolve({ total, items: [] }) : { total, items: [] };
+        const effectiveOrder = flip.reversed ? reverseOrderSql(orderBy) : orderBy;
+        const raw = execAll(`
+          SELECT s.name AS name,
+                 COALESCE(s.display_name, s.name) AS displayName,
+                 COALESCE(s.sort_name, LOWER(s.name)) AS sortKey,
+                 t.bookCount AS bookCount
+          ${from}
+          ORDER BY ${effectiveOrder}
+          LIMIT ? OFFSET ?
+        `, [...params, flip.limit, flip.offset]);
+        const finish = (items) => {
+          if (flip.reversed) items.reverse();
+          return { total, items };
+        };
+        return asyncMode ? raw.then(finish) : finish(raw);
+      };
+      if (memo) return loadPage(memo.total);
+      const countRes = execGet(`SELECT COUNT(*) AS count ${from}`, params);
+      const onCount = (row) => {
+        const total = Number(row?.count) || 0;
+        setSeriesTotalMemo(memoKey, total);
+        return loadPage(total);
+      };
+      return asyncMode ? countRes.then(onCount) : onCount(countRes);
     }
     const params = [...langClause.params];
     let letterSql = '';
@@ -499,20 +743,83 @@ export function createInpxListsStore({
       WHERE ${langClause.where}
         ${letterSql}
     `;
-    const total = Number(db.prepare(`
-      SELECT COUNT(*) AS count FROM (SELECT s.id ${from} GROUP BY s.id)
-    `).get(...params).count) || 0;
-    const items = db.prepare(`
-      SELECT s.name AS name,
-             COALESCE(s.display_name, s.name) AS displayName,
-             COALESCE(s.sort_name, LOWER(s.name)) AS sortKey,
-             COUNT(DISTINCT b.id) AS bookCount
-      ${from}
-      GROUP BY s.id
-      ORDER BY ${orderBy}
-      LIMIT ? OFFSET ?
-    `).all(...params, pageSize, offset);
-    return { total, items };
+    const loadFallbackPage = (total) => {
+      const flip = resolveTailFlip(offset, pageSize, total, true);
+      if (flip.empty) return asyncMode ? Promise.resolve({ total, items: [] }) : { total, items: [] };
+      const effectiveOrder = flip.reversed ? reverseOrderSql(orderBy) : orderBy;
+      const raw = execAll(`
+        SELECT s.name AS name,
+               COALESCE(s.display_name, s.name) AS displayName,
+               COALESCE(s.sort_name, LOWER(s.name)) AS sortKey,
+               COUNT(DISTINCT b.id) AS bookCount
+        ${from}
+        GROUP BY s.id
+        ORDER BY ${effectiveOrder}
+        LIMIT ? OFFSET ?
+      `, [...params, flip.limit, flip.offset]);
+      const finish = (items) => {
+        if (flip.reversed) items.reverse();
+        return { total, items };
+      };
+      return asyncMode ? raw.then(finish) : finish(raw);
+    };
+    const countRes = execGet(`SELECT COUNT(*) AS count FROM (SELECT s.id ${from} GROUP BY s.id)`, params);
+    const onCount = (row) => loadFallbackPage(Number(row?.count) || 0);
+    return asyncMode ? countRes.then(onCount) : onCount(countRes);
+  }
+
+  function listSeriesPlain({ page = 1, pageSize = 50, sort = 'name', order = '', letterNorm = '', langClause = null, langs = null, asyncMode = false }) {
+    const offset = Math.max(0, (page - 1) * pageSize);
+    if (langClause) {
+      return listSeriesForLangs({ page, pageSize, sort, order, letterNorm, langClause, langs, asyncMode });
+    }
+    const orderBy = sort === 'name'
+      ? applyOrder('COALESCE(s.sort_name, LOWER(s.name)) ASC, s.id ASC', order)
+      : applyOrder('s.book_count DESC, COALESCE(s.sort_name, LOWER(s.name)) ASC, s.id ASC', order);
+    const whereParts = ['s.book_count > 0'];
+    const whereParams = [];
+    if (letterNorm) {
+      const clause = authorColumnPrefixClause('s.sort_name', letterNorm);
+      whereParts.push(clause.sql);
+      whereParams.push(...clause.params);
+    }
+    const whereClause = `WHERE ${whereParts.join(' AND ')}`;
+    const memoKey = `s:${letterNorm}`;
+    const selectCols = `
+      s.name AS name,
+      COALESCE(s.display_name, s.name) AS displayName,
+      COALESCE(s.sort_name, LOWER(s.name)) AS sortKey,
+      s.book_count AS bookCount
+    `;
+    const loadPage = (total) => {
+      const raw = readPagedCatalogList({
+        fromSql: 'FROM series_catalog s',
+        selectCols,
+        whereParts,
+        whereParams,
+        orderBy,
+        pageSize,
+        offset,
+        total,
+        anchorPrefix: 'series',
+        allowAnchors: true,
+        asyncMode
+      });
+      const finish = (items) => ({ total, items });
+      return asyncMode ? raw.then(finish) : finish(raw);
+    };
+    const memo = getSeriesTotalMemo(memoKey);
+    if (memo) return loadPage(memo.total);
+    const countSql = `SELECT COUNT(*) AS count FROM series_catalog s ${whereClause}`;
+    const onCount = (row) => {
+      const total = Number(row?.count) || 0;
+      setSeriesTotalMemo(memoKey, total);
+      return loadPage(total);
+    };
+    if (asyncMode) {
+      return queryAsync(countSql, whereParams, { mode: 'get', lane: 'heavy', requestBound: true }).then(onCount);
+    }
+    return onCount(db.prepare(countSql).get(...whereParams));
   }
 
   function listSeries({ page = 1, pageSize = 50, query = '', sort = 'name', order = '', letter = '', nameOnly = false, skipTotal = false, langs = null, overview = false } = {}) {
@@ -525,34 +832,7 @@ export function createInpxListsStore({
     const langClause = languageFilterClause('b.lang', '', langs);
 
     if (!hasQuery) {
-      if (langClause) {
-        return listSeriesForLangs({ page, pageSize, sort, order, letterNorm, langClause, langs });
-      }
-      const orderBy = sort === 'name'
-        ? applyOrder('COALESCE(s.sort_name, LOWER(s.name)) ASC', order)
-        : applyOrder('s.book_count DESC, COALESCE(s.sort_name, LOWER(s.name)) ASC', order);
-      const whereParts = ['s.book_count > 0'];
-      const whereParams = [];
-      if (letterNorm) {
-        const clause = authorColumnPrefixClause('s.sort_name', letterNorm);
-        whereParts.push(clause.sql);
-        whereParams.push(...clause.params);
-      }
-      const whereClause = `WHERE ${whereParts.join(' AND ')}`;
-      const total = db.prepare(`
-        SELECT COUNT(*) AS count FROM series_catalog s ${whereClause}
-      `).get(...whereParams).count;
-      const items = db.prepare(`
-        SELECT s.name AS name,
-               COALESCE(s.display_name, s.name) AS displayName,
-               COALESCE(s.sort_name, LOWER(s.name)) AS sortKey,
-               s.book_count AS bookCount
-        FROM series_catalog s
-        ${whereClause}
-        ORDER BY ${orderBy}
-        LIMIT ? OFFSET ?
-      `).all(...whereParams, pageSize, offset);
-      return { total, items };
+      return listSeriesPlain({ page, pageSize, sort, order, letterNorm, langClause, langs, asyncMode: false });
     }
 
     if (skipTotal && parsed.operator !== '=' && parsed.operator !== '*') {
@@ -1420,11 +1700,39 @@ export function createInpxListsStore({
     return { books, authors, series: seriesItems };
   }
 
-  return {
+  async function listAuthorsAsyncLocal(options = {}) {
+    const { page = 1, pageSize = 50, query = '', sort = 'name', order = '', letter = '', skipTotal = false, langs = null } = options;
+    const parsed = parseSearchOperator(query);
+    const needleKey = createSortKey(parsed.value || query);
+    const needleTokens = needleKey.split(/\s+/).filter(Boolean);
+    if (!needleTokens.length && !skipTotal) {
+      const letterNorm = String(letter || '').trim().toLowerCase();
+      const langClause = languageFilterClause('b.lang', '', langs);
+      return listAuthorsPlain({ page, pageSize, sort, order, letterNorm, langClause, langs, asyncMode: true });
+    }
+    return listAuthors(options);
+  }
+
+  async function listSeriesAsyncLocal(options = {}) {
+    const { page = 1, pageSize = 50, query = '', sort = 'name', order = '', letter = '', skipTotal = false, langs = null } = options;
+    const parsed = parseSearchOperator(query);
+    const needleKey = createSortKey(parsed.value || query);
+    const needleTokens = needleKey.split(/\s+/).filter(Boolean);
+    if (!needleTokens.length && !skipTotal) {
+      const letterNorm = String(letter || '').trim().toLowerCase();
+      const langClause = languageFilterClause('b.lang', '', langs);
+      return listSeriesPlain({ page, pageSize, sort, order, letterNorm, langClause, langs, asyncMode: true });
+    }
+    return listSeries(options);
+  }
+
+  const store = {
     resetStatements,
     clearAuthorsTotalMemo,
     listAuthors,
+    listAuthorsAsync: listAuthorsAsyncLocal,
     listSeries,
+    listSeriesAsync: listSeriesAsyncLocal,
     listGenresGrouped,
     listGenres,
     listGenresForLocale,
@@ -1441,4 +1749,6 @@ export function createInpxListsStore({
     listLanguages,
     getSuggestions
   };
+  _activeListsStore = store;
+  return store;
 }

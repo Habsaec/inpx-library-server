@@ -539,6 +539,10 @@ function ensureCatalogSchema(tableName) {
     db.exec(`ALTER TABLE ${tableName} ADD COLUMN search_name TEXT`);
   }
 
+  if (tableName === 'series_catalog' && !columnNames.has('cover_book_id')) {
+    db.exec(`ALTER TABLE series_catalog ADD COLUMN cover_book_id TEXT`);
+  }
+
   const needsBackfill = !columnNames.has('display_name') || !columnNames.has('sort_name') || !columnNames.has('search_name');
   if (needsBackfill) {
     backfillCatalogNames(tableName, true);
@@ -1053,7 +1057,8 @@ WHERE rp.progress >= 99
       name TEXT NOT NULL UNIQUE,
       display_name TEXT,
       sort_name TEXT,
-      search_name TEXT
+      search_name TEXT,
+      cover_book_id TEXT
     );
 
     CREATE TABLE IF NOT EXISTS genres_catalog (
@@ -1739,6 +1744,8 @@ export async function refreshCatalogBookCounts({ onProgress } = {}) {
   setMeta('catalog_lang_counts_ready', '0');
   setMeta('catalog_lang_counts_live', '0');
   setMeta('authors_alias_counts_ready', '0');
+  setMeta('series_cover_book_ids_ready', '0');
+  setMeta('opds_title_prefix_counts_ready', '0');
   onProgress?.({ stage: 'catalog_authors', percent: 75 });
   db.transaction(() => {
     db.exec(`
@@ -1805,7 +1812,32 @@ export async function refreshCatalogBookCounts({ onProgress } = {}) {
         ) t WHERE t.id = series_catalog.id
       ), 0)
     `);
+    db.exec('DROP TABLE IF EXISTS temp.series_cover_pick');
+    db.exec('CREATE TEMP TABLE series_cover_pick (id INTEGER PRIMARY KEY, cover_book_id TEXT)');
+    db.exec(`
+      INSERT INTO temp.series_cover_pick (id, cover_book_id)
+      SELECT series_id, book_id
+      FROM (
+        SELECT
+          bs.series_id AS series_id,
+          bs.book_id AS book_id,
+          ROW_NUMBER() OVER (
+            PARTITION BY bs.series_id
+            ORDER BY (bs.series_no IS NULL OR bs.series_no = ''), CAST(bs.series_no AS INTEGER), b.title, b.id
+          ) AS rn
+        FROM book_series bs
+        JOIN active_books b ON b.id = bs.book_id
+      )
+      WHERE rn = 1
+    `);
+    db.exec(`
+      UPDATE series_catalog
+      SET cover_book_id = (SELECT p.cover_book_id FROM temp.series_cover_pick p WHERE p.id = series_catalog.id)
+      WHERE cover_book_id IS NOT (SELECT p.cover_book_id FROM temp.series_cover_pick p WHERE p.id = series_catalog.id)
+    `);
+    db.exec('DROP TABLE temp.series_cover_pick');
   })();
+  setMeta('series_cover_book_ids_ready', '1');
   await new Promise(r => setImmediate(r));
   console.log(`[index] catalog: series done in ${((Date.now() - t1) / 1000).toFixed(1)} s`);
 
@@ -1822,7 +1854,15 @@ export async function refreshCatalogBookCounts({ onProgress } = {}) {
         ) t WHERE t.id = genres_catalog.id
       ), 0)
     `);
+    db.exec('DELETE FROM opds_title_prefix_counts');
+    db.exec(`
+      INSERT INTO opds_title_prefix_counts (prefix, book_count)
+      SELECT COALESCE(SUBSTR(title_search, 1, 1), '') AS prefix, COUNT(*) AS book_count
+      FROM active_books
+      GROUP BY COALESCE(SUBSTR(title_search, 1, 1), '')
+    `);
   })();
+  setMeta('opds_title_prefix_counts_ready', '1');
   await new Promise(r => setImmediate(r));
   console.log(`[index] catalog: genres done in ${((Date.now() - t2) / 1000).toFixed(1)} s, total ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   notifyCatalogLangsChange();
@@ -1923,6 +1963,10 @@ db.exec(`
     PRIMARY KEY (kind, id, lang)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS idx_catalog_lang_counts_lang ON catalog_lang_counts(kind, lang, id, book_count);
+  CREATE TABLE IF NOT EXISTS opds_title_prefix_counts (
+    prefix TEXT PRIMARY KEY,
+    book_count INTEGER NOT NULL
+  ) WITHOUT ROWID;
 `);
 
 export const CATALOG_LANG_KIND = { authors: 1, series: 2, genres: 3 };
@@ -1935,6 +1979,16 @@ export function catalogLangCountsReady() {
 /** Денормализованные authors.is_preferred / alias_book_count готовы к чтению по partial-индексу. */
 export function authorsAliasCountsReady() {
   return getMeta('authors_alias_counts_ready') === '1';
+}
+
+/** Предрасчитанные series_catalog.cover_book_id готовы к O(1)-чтению в OPDS. */
+export function seriesCoverBookIdsReady() {
+  return getMeta('series_cover_book_ids_ready') === '1';
+}
+
+/** Предрасчитанные depth-1 счётчики opds_title_prefix_counts готовы к чтению в OPDS. */
+export function opdsTitlePrefixCountsReady() {
+  return getMeta('opds_title_prefix_counts_ready') === '1';
 }
 
 function ensureReadingPositionsSchema() {

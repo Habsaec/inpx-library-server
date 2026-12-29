@@ -55,18 +55,45 @@ export function createInpxLibraryViewsStore({
 
   let _recentCutoffMemo = null;
   let pendingCutoff;
+  const _recentPageAnchors = new Map();
+  const RECENT_PAGE_ANCHORS_MAX = 64;
+  const MAX_GROUPED_ANCHOR_KEYS = 2400;
+
   function clearRecentCutoffMemo() {
     pendingCutoff = null;
     _recentCutoffMemo = null;
+    _recentPageAnchors.clear();
+  }
+
+  function recentVersion() {
+    return `${db.pragma('data_version', { simple: true })}/${db.prepare('SELECT total_changes() AS n').get().n}`;
+  }
+
+  function setRecentPageAnchor(key, value) {
+    _recentPageAnchors.delete(key);
+    while (_recentPageAnchors.size >= RECENT_PAGE_ANCHORS_MAX) {
+      const oldest = _recentPageAnchors.keys().next().value;
+      if (oldest === undefined) break;
+      _recentPageAnchors.delete(oldest);
+    }
+    _recentPageAnchors.set(key, value);
   }
 
   function invalidateRecentTotalsForUserLocal(username) {
     const u = String(username || '').trim();
-    if (!u || !_recentCutoffMemo?.totals?.size) return;
+    if (!u) return;
     const quoted = JSON.stringify(u);
-    for (const key of [..._recentCutoffMemo.totals.keys()]) {
-      if (!key.includes('read_books rb WHERE rb.username = ?') || !key.includes(quoted)) continue;
-      _recentCutoffMemo.totals.delete(key);
+    if (_recentCutoffMemo?.totals?.size) {
+      for (const key of [..._recentCutoffMemo.totals.keys()]) {
+        if (!key.includes('read_books rb WHERE rb.username = ?') || !key.includes(quoted)) continue;
+        _recentCutoffMemo.totals.delete(key);
+      }
+    }
+    if (_recentPageAnchors.size) {
+      for (const key of [..._recentPageAnchors.keys()]) {
+        if (!key.includes('read_books rb WHERE rb.username = ?') || !key.includes(quoted)) continue;
+        _recentPageAnchors.delete(key);
+      }
     }
   }
   _recentTotalsInvalidators.add(invalidateRecentTotalsForUserLocal);
@@ -226,29 +253,148 @@ export function createInpxLibraryViewsStore({
     return counted(db.prepare(countSql).get(...whereParams));
 
     function loadPage(total) {
-      const streamRecent = groupEditions
-        && (sort === 'recent' || !sort)
-        && listOrderBy === 'SUBSTR(b.created_at, 1, 19) DESC, b.id DESC';
-      // Stop after the last requested work instead of grouping the whole import.
-      const sql = streamRecent ? `
-          SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
-                 b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
-                 ${editionKey('b')} AS __workKey
-          FROM active_books b
-          WHERE ${whereSql}
-          ORDER BY ${listOrderBy}
-        ` : pageSql;
-      const params = streamRecent ? [offset, limit, ...whereParams] : [...whereParams, limit, offset];
-      function mapped(rows) {
+      const isRecentDefault = sort === 'recent' || !sort;
+      const isRecentDesc = listOrderBy === 'SUBSTR(b.created_at, 1, 19) DESC, b.id DESC';
+      const isRecentAsc = listOrderBy === 'SUBSTR(b.created_at, 1, 19) ASC, b.id ASC';
+      const streamRecent = groupEditions && isRecentDefault && isRecentDesc;
+      const plainRecentKeyset = !groupEditions && isRecentDefault && (isRecentDesc || isRecentAsc);
+      const canUseAnchors = limit <= 200 && whereParams.length <= 32;
+      const expectedLen = Math.min(limit, Math.max(0, total - offset));
+
+      const stripSeekFields = (rows) => {
+        for (const row of rows) {
+          delete row.__seekTs;
+          delete row.__workKey;
+        }
+      };
+
+      const finishRows = (rows) => {
+        stripSeekFields(rows);
         const items = rows.map(mapBookListRow);
         if (groupEditions && !streamRecent) for (const book of items) delete book.newestKey;
         return finish(items, total);
+      };
+
+      if (streamRecent) {
+        const version = canUseAnchors ? recentVersion() : '';
+        const anchorBase = canUseAnchors ? JSON.stringify(['g', whereSql, whereParams, limit]) : '';
+        const anchorKey = (at) => `${anchorBase}|${at}`;
+        const anchor = canUseAnchors && offset > 0 ? _recentPageAnchors.get(anchorKey(offset)) : null;
+        const useAnchor = Boolean(
+          anchor && anchor.version === version && anchor.ts != null && anchor.id != null && Array.isArray(anchor.seenKeys)
+        );
+        const buildStreamSql = (withCursor) => `
+          SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
+                 b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
+                 SUBSTR(b.created_at, 1, 19) AS __seekTs,
+                 ${editionKey('b')} AS __workKey
+          FROM active_books b
+          WHERE ${whereSql}${withCursor ? ' AND SUBSTR(b.created_at, 1, 19) <= ? AND (SUBSTR(b.created_at, 1, 19) < ? OR (SUBSTR(b.created_at, 1, 19) = ? AND b.id < ?))' : ''}
+          ORDER BY ${listOrderBy}
+        `;
+        const runStreamFallback = () => {
+          const fallbackSql = buildStreamSql(false);
+          const fallbackParams = [offset, limit, ...whereParams];
+          if (background) {
+            return queryAsync(fallbackSql, fallbackParams, { lane: 'heavy', mode: 'editionPage' }).then(finishRows);
+          }
+          return finishRows(readEditionPage(db.prepare(fallbackSql), fallbackParams));
+        };
+        const sql = buildStreamSql(useAnchor);
+        const shouldCaptureKeys = canUseAnchors && (offset === 0 || useAnchor);
+        const params = useAnchor
+          ? [{ offset: 0, seenKeys: anchor.seenKeys, keepWorkKey: true }, limit, ...whereParams, anchor.ts, anchor.ts, anchor.ts, anchor.id]
+          : [shouldCaptureKeys ? { offset: 0, keepWorkKey: true } : offset, limit, ...whereParams];
+        const onStreamRows = (rows) => {
+          if (useAnchor && (rows.length !== expectedLen || version !== recentVersion())) {
+            return runStreamFallback();
+          }
+          if (shouldCaptureKeys && rows.length === limit && version === recentVersion()) {
+            const last = rows[rows.length - 1];
+            const pageWorkKeys = rows.map((row) => row.__workKey);
+            const nextSeen = useAnchor ? [...anchor.seenKeys, ...pageWorkKeys] : pageWorkKeys;
+            if (last?.__seekTs != null && last?.id != null && nextSeen.length <= MAX_GROUPED_ANCHOR_KEYS) {
+              setRecentPageAnchor(anchorKey(offset + limit), {
+                version,
+                ts: last.__seekTs,
+                id: last.id,
+                seenKeys: nextSeen
+              });
+            }
+          }
+          return finishRows(rows);
+        };
+        if (background) {
+          return queryAsync(sql, params, { lane: 'heavy', mode: 'editionPage' }).then(onStreamRows);
+        }
+        return onStreamRows(readEditionPage(db.prepare(sql), params));
       }
-      if (background) return queryAsync(sql, params, {
-        lane: 'heavy', mode: streamRecent ? 'editionPage' : 'all'
-      }).then(mapped);
-      const stmt = db.prepare(sql);
-      return mapped(streamRecent ? readEditionPage(stmt, params) : stmt.all(...params));
+
+      if (plainRecentKeyset && canUseAnchors) {
+        const version = recentVersion();
+        const anchorBase = JSON.stringify(['p', listOrderBy, whereSql, whereParams, limit]);
+        const anchorKey = (at) => `${anchorBase}|${at}`;
+        const anchor = _recentPageAnchors.get(anchorKey(offset));
+        const seek = Boolean(anchor && anchor.version === version && anchor.ts != null && anchor.id != null);
+        const backward = seek && Boolean(anchor.backward);
+        const effectiveDesc = backward ? !isRecentDesc : isRecentDesc;
+        const seekOrder = effectiveDesc
+          ? 'SUBSTR(b.created_at, 1, 19) DESC, b.id DESC'
+          : 'SUBSTR(b.created_at, 1, 19) ASC, b.id ASC';
+        const cursorWhere = effectiveDesc
+          ? 'SUBSTR(b.created_at, 1, 19) <= ? AND (SUBSTR(b.created_at, 1, 19) < ? OR (SUBSTR(b.created_at, 1, 19) = ? AND b.id < ?))'
+          : 'SUBSTR(b.created_at, 1, 19) >= ? AND (SUBSTR(b.created_at, 1, 19) > ? OR (SUBSTR(b.created_at, 1, 19) = ? AND b.id > ?))';
+        const sql = `
+          SELECT b.id, b.title, b.authors, b.genres, b.series, b.series_no AS seriesNo, b.ext, b.lang,
+                 b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
+                 SUBSTR(b.created_at, 1, 19) AS __seekTs
+          FROM active_books b
+          WHERE ${whereSql}${seek ? ` AND ${cursorWhere}` : ''}
+          ORDER BY ${seek ? seekOrder : listOrderBy}
+          LIMIT ? OFFSET ?
+        `;
+        const params = seek
+          ? [...whereParams, anchor.ts, anchor.ts, anchor.ts, anchor.id, limit, 0]
+          : [...whereParams, limit, offset];
+        const runPlainFallback = () => {
+          const fallbackParams = [...whereParams, limit, offset];
+          if (background) return queryAsync(pageSql, fallbackParams, { lane: 'heavy', mode: 'all' }).then(finishRows);
+          return finishRows(db.prepare(pageSql).all(...fallbackParams));
+        };
+        const onPlainRows = (rows) => {
+          if (seek && (rows.length !== expectedLen || version !== recentVersion())) {
+            return runPlainFallback();
+          }
+          if (backward) rows.reverse();
+          if (rows.length === limit && version === recentVersion()) {
+            const last = rows[rows.length - 1];
+            const first = rows[0];
+            if (last?.__seekTs != null && last?.id != null) {
+              setRecentPageAnchor(anchorKey(offset + limit), {
+                version,
+                ts: last.__seekTs,
+                id: last.id,
+                backward: false
+              });
+            }
+            if (offset >= limit && first?.__seekTs != null && first?.id != null) {
+              setRecentPageAnchor(anchorKey(offset - limit), {
+                version,
+                ts: first.__seekTs,
+                id: first.id,
+                backward: true
+              });
+            }
+          }
+          return finishRows(rows);
+        };
+        if (background) return queryAsync(sql, params, { lane: 'heavy', mode: 'all' }).then(onPlainRows);
+        return onPlainRows(db.prepare(sql).all(...params));
+      }
+
+      const params = [...whereParams, limit, offset];
+      if (background) return queryAsync(pageSql, params, { lane: 'heavy', mode: 'all' }).then(finishRows);
+      return finishRows(db.prepare(pageSql).all(...params));
     }
 
     function finish(items, total) {

@@ -20,12 +20,10 @@ import {
   getBookWorkTitles, getBookById, getBooksByIds,
   getLibraryView,
   getSuggestions,
-  listAuthors,
   getAlphaIndex,
   ALPHA_INDEX_MAX_DEPTH,
   listGenres,
   listGenresGrouped,
-  listSeries,
   resolveAuthorName,
   resolveSeriesCatalogName,
   searchCatalogAsync,
@@ -36,6 +34,7 @@ import {
   parseGenreMode,
   parseHasSeries
 } from '../inpx.js';
+import { listAuthorsAsync, listSeriesAsync } from '../inpx-lists.js';
 import {
   readFlibustaAuthorBioHtml,
   readFlibustaAuthorPortraitForAuthorName
@@ -217,36 +216,36 @@ export function registerBrowseApiRoutes(app) {
     res.json(await getAlphaIndex(kind, prefix, { langs: effectiveContentLangs(req.user?.username) }));
   }));
 
-  app.get('/api/browse/authors', requireBrowseAuth, (req, res) => {
+  app.get('/api/browse/authors', requireBrowseAuth, asyncHandler(async (req, res) => {
     const page = safePage(req.query.page);
     const pageSize = 50;
     const sort = ['name', 'count'].includes(String(req.query.sort || '')) ? String(req.query.sort) : 'count';
     const query = String(req.query.q || '');
     const letter = String(req.query.letter || '').trim().slice(0, 2);
-    /* Без фильтра listAuthors — скан 180k авторов с коррелированным подзапросом алиасов (~1 с); кэш как у HTML /authors. */
+    /* Без фильтра listAuthorsAsync уходит в query-worker и не блокирует main event loop. */
     const langs = effectiveContentLangs(req.user?.username);
-    const result = getCachedPageData(
+    const result = await getCachedPageDataAsync(
       `api:browse:authors:${contentLangCacheKey(langs)}:${page}:${sort}:${letter}:${query}`,
-      () => listAuthors({ query, page, pageSize, sort, order: '', letter, langs }),
+      () => listAuthorsAsync({ query, page, pageSize, sort, order: '', letter, langs }),
       PAGE_CACHE_TTL_MS
     );
     res.json({ ...result, page, pageSize });
-  });
+  }));
 
-  app.get('/api/browse/series', requireBrowseAuth, (req, res) => {
+  app.get('/api/browse/series', requireBrowseAuth, asyncHandler(async (req, res) => {
     const page = safePage(req.query.page);
     const pageSize = 50;
     const sort = ['name', 'count'].includes(String(req.query.sort || '')) ? String(req.query.sort) : 'count';
     const query = String(req.query.q || '');
     const letter = String(req.query.letter || '').trim().slice(0, 2);
     const langs = effectiveContentLangs(req.user?.username);
-    const result = getCachedPageData(
+    const result = await getCachedPageDataAsync(
       `api:browse:series:${contentLangCacheKey(langs)}:${page}:${sort}:${letter}:${query}`,
-      () => listSeries({ query, page, pageSize, sort, order: '', letter, langs }),
+      () => listSeriesAsync({ query, page, pageSize, sort, order: '', letter, langs }),
       PAGE_CACHE_TTL_MS
     );
     res.json({ ...result, page, pageSize });
-  });
+  }));
 
   app.get('/api/browse/genres', requireBrowseAuth, (req, res) => {
     const sort = ['name', 'count'].includes(String(req.query.sort || '')) ? String(req.query.sort) : 'count';

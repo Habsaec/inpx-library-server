@@ -1,5 +1,6 @@
-import { db, catalogLangCountsReady } from './db.js';
+import { db, catalogLangCountsReady, opdsTitlePrefixCountsReady } from './db.js';
 import { queryAsync } from './services/query-pool.js';
+import { cacheRegistry } from './services/cache-registry.js';
 import { languageFilterClause } from './user-content-langs.js';
 import { createSortKey } from './text-normalize.js';
 import { t } from './i18n.js';
@@ -98,6 +99,7 @@ export function createInpxOpdsStore({
     _opdsQueryMemo.clear();
     _alphaIndexMemo.clear();
     _opdsTitleRowsMemo.clear();
+    cacheRegistry.invalidateByTag('opds-feeds');
   }
 
   /** Books of a series as listed in OPDS (series_catalog.book_count of the resolved key). */
@@ -115,8 +117,17 @@ export function createInpxOpdsStore({
     const key = `${effectiveDepth}|${prefixKey}|${genre}`;
     const hit = _opdsTitleRowsMemo.get(key);
     if (hit && Date.now() - hit.at < OPDS_QUERY_MEMO_TTL_MS) return hit.rows;
-    const { sql, params } = opdsTitleRowsSql(prefixKey, effectiveDepth, genre);
-    const rows = db.prepare(sql).all(...params);
+    let rows;
+    if (!prefixKey && effectiveDepth === 1 && !genre && opdsTitlePrefixCountsReady()) {
+      rows = db.prepare(`
+        SELECT prefix AS prefix_val, book_count AS cnt
+        FROM opds_title_prefix_counts
+        ORDER BY prefix
+      `).all();
+    } else {
+      const { sql, params } = opdsTitleRowsSql(prefixKey, effectiveDepth, genre);
+      rows = db.prepare(sql).all(...params);
+    }
     if (_opdsTitleRowsMemo.size >= 400) _opdsTitleRowsMemo.delete(_opdsTitleRowsMemo.keys().next().value);
     _opdsTitleRowsMemo.set(key, { rows, at: Date.now() });
     return rows;
@@ -131,8 +142,16 @@ export function createInpxOpdsStore({
       const key = `${depth}|${prefixKey}|${genre}`;
       let rows = _opdsTitleRowsMemo.get(key)?.rows;
       if (!rows || Date.now() - _opdsTitleRowsMemo.get(key).at >= OPDS_QUERY_MEMO_TTL_MS) {
-        const { sql, params } = opdsTitleRowsSql(prefixKey, depth, genre);
-        rows = await queryAsync(sql, params, { lane: 'heavy', requestBound: true });
+        if (!prefixKey && depth === 1 && !genre && opdsTitlePrefixCountsReady()) {
+          rows = await queryAsync(
+            'SELECT prefix AS prefix_val, book_count AS cnt FROM opds_title_prefix_counts ORDER BY prefix',
+            [],
+            { lane: 'interactive', requestBound: true }
+          );
+        } else {
+          const { sql, params } = opdsTitleRowsSql(prefixKey, depth, genre);
+          rows = await queryAsync(sql, params, { lane: 'heavy', requestBound: true });
+        }
         if (cacheVersion !== _opdsCacheVersion) return;
         if (_opdsTitleRowsMemo.size >= 400) _opdsTitleRowsMemo.delete(_opdsTitleRowsMemo.keys().next().value);
         _opdsTitleRowsMemo.set(key, { rows, at: Date.now() });

@@ -127,6 +127,50 @@ async function recountAuthorAliases(db) {
   db.exec('DROP TABLE temp.author_alias_stats');
 }
 
+async function recountSeriesCovers(db) {
+  db.exec('DROP TABLE IF EXISTS temp.series_cover_pick');
+  db.exec(`
+    CREATE TEMP TABLE series_cover_pick (
+      id INTEGER PRIMARY KEY,
+      cover_book_id TEXT
+    )
+  `);
+  /* Lowest series_no first, unnumbered last, tie-break by title and id — matches opdsSeriesCoverBookId. */
+  db.exec(`
+    INSERT INTO temp.series_cover_pick (id, cover_book_id)
+    SELECT series_id, book_id
+    FROM (
+      SELECT
+        bs.series_id AS series_id,
+        bs.book_id AS book_id,
+        ROW_NUMBER() OVER (
+          PARTITION BY bs.series_id
+          ORDER BY (bs.series_no IS NULL OR bs.series_no = ''), CAST(bs.series_no AS INTEGER), b.title, b.id
+        ) AS rn
+      FROM book_series bs
+      JOIN active_books b ON b.id = bs.book_id
+    )
+    WHERE rn = 1
+  `);
+  const range = db.prepare('SELECT MIN(id) AS lo, MAX(id) AS hi FROM series_catalog').get();
+  if (range?.lo != null) {
+    const update = db.prepare(`
+      UPDATE series_catalog
+      SET cover_book_id = (SELECT p.cover_book_id FROM temp.series_cover_pick p WHERE p.id = series_catalog.id)
+      WHERE id BETWEEN ? AND ?
+        AND cover_book_id IS NOT (SELECT p.cover_book_id FROM temp.series_cover_pick p WHERE p.id = series_catalog.id)
+    `);
+    const updateChunk = db.transaction((lo, hi) => {
+      update.run(lo, hi);
+    });
+    for (let from = Number(range.lo); from <= Number(range.hi); from += CHUNK_IDS) {
+      updateChunk.immediate(from, from + CHUNK_IDS - 1);
+      await delay(CHUNK_YIELD_MS);
+    }
+  }
+  db.exec('DROP TABLE temp.series_cover_pick');
+}
+
 serveJob(async (workerData, report) => {
   let db;
   try {
@@ -141,6 +185,8 @@ serveJob(async (workerData, report) => {
     db.transaction(() => {
       upsertMeta.run('catalog_lang_counts_ready', '0');
       upsertMeta.run('authors_alias_counts_ready', '0');
+      upsertMeta.run('series_cover_book_ids_ready', '0');
+      upsertMeta.run('opds_title_prefix_counts_ready', '0');
     }).immediate();
     const timings = {};
     for (const target of TARGETS) {
@@ -151,6 +197,10 @@ serveJob(async (workerData, report) => {
         const ta = Date.now();
         await recountAuthorAliases(db);
         timings.author_aliases = Date.now() - ta;
+      } else if (target.table === 'series_catalog') {
+        const ts = Date.now();
+        await recountSeriesCovers(db);
+        timings.series_covers = Date.now() - ts;
       }
       timings[target.table] = Date.now() - t0;
     }
@@ -161,12 +211,19 @@ serveJob(async (workerData, report) => {
     db.exec(`CREATE TEMP TABLE temp.cnt_lang_totals AS
       SELECT COALESCE(lang, '') AS lang, COUNT(*) AS book_count
       FROM active_books GROUP BY COALESCE(lang, '')`);
+    db.exec(`CREATE TEMP TABLE temp.cnt_title_prefixes AS
+      SELECT COALESCE(SUBSTR(title_search, 1, 1), '') AS prefix, COUNT(*) AS book_count
+      FROM active_books GROUP BY COALESCE(SUBSTR(title_search, 1, 1), '')`);
     db.transaction(() => {
       db.exec('DELETE FROM catalog_lang_counts WHERE kind = 0');
       db.exec(`INSERT INTO catalog_lang_counts (kind, id, lang, book_count)
         SELECT 0, 0, lang, book_count FROM temp.cnt_lang_totals`);
+      db.exec('DELETE FROM opds_title_prefix_counts');
+      db.exec(`INSERT INTO opds_title_prefix_counts (prefix, book_count)
+        SELECT prefix, book_count FROM temp.cnt_title_prefixes`);
     }).immediate();
     db.exec('DROP TABLE temp.cnt_lang_totals');
+    db.exec('DROP TABLE temp.cnt_title_prefixes');
     timings.languages = Date.now() - tl;
     const excludedLangs = db.prepare("SELECT value FROM settings WHERE key = 'excluded_languages'").get()?.value || '';
     db.transaction(() => {
@@ -174,6 +231,8 @@ serveJob(async (workerData, report) => {
       upsertMeta.run('catalog_lang_counts_live', '1');
       upsertMeta.run('catalog_lang_counts_excluded', String(excludedLangs));
       upsertMeta.run('authors_alias_counts_ready', '1');
+      upsertMeta.run('series_cover_book_ids_ready', '1');
+      upsertMeta.run('opds_title_prefix_counts_ready', '1');
     }).immediate();
     /* Close before "done": the parent starts the stats snapshot immediately, and
        close() still holds the file. That wait has no timeout and never finishes. */

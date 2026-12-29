@@ -3,12 +3,13 @@
  * «Читаю» / «Прочитано» / «Мои оценки» lists, and pictures of navigation entries (first volume of a series, author
  * portrait). Routes render it (routes/opds.js, routes/opds-v2.js).
  */
-import { db } from './db.js';
+import { db, seriesCoverBookIdsReady } from './db.js';
 import { t } from './i18n.js';
 import { PAGE_CACHE_TTL_MS } from './constants.js';
 import { getLibraryView, getRecentArrivals, listLanguages } from './inpx.js';
 import { listCollections, getCollection } from './collections.js';
 import { getStaleOrScheduleAsync } from './services/cache.js';
+import { cacheRegistry } from './services/cache-registry.js';
 import { effectiveContentLangs, resolveContentLangFilter } from './user-content-langs.js';
 import { withParam } from './opds-common.js';
 
@@ -58,9 +59,40 @@ export function getOpdsUserList(view, username, { page = 1, pageSize = 100 } = {
 }
 
 let _collectionsMemo = { at: 0, value: false };
+let _collectionsHits = 0;
+let _collectionsMisses = 0;
+let _collectionsEvictions = 0;
+
+function clearCollectionsMemo() {
+  if (_collectionsMemo.at > 0) _collectionsEvictions += 1;
+  _collectionsMemo = { at: 0, value: false };
+}
+
+cacheRegistry.register('opdsCollectionsMemo', {
+  tags: ['catalog', 'opds-feeds'],
+  clear: clearCollectionsMemo,
+  trim: (factor) => {
+    if (factor <= 0 && _collectionsMemo.at > 0) {
+      clearCollectionsMemo();
+      return 1;
+    }
+    return 0;
+  },
+  stats: () => ({
+    entries: _collectionsMemo.at > 0 ? 1 : 0,
+    hits: _collectionsHits,
+    misses: _collectionsMisses,
+    evictions: _collectionsEvictions
+  })
+});
+
 /** Whether the catalog root should offer «Подборки» (an enabled collection with a found book); memo 5 min. */
 export function opdsHasCollections() {
-  if (Date.now() - _collectionsMemo.at < 5 * 60_000) return _collectionsMemo.value;
+  if (_collectionsMemo.at > 0 && Date.now() - _collectionsMemo.at < 5 * 60_000) {
+    _collectionsHits += 1;
+    return _collectionsMemo.value;
+  }
+  _collectionsMisses += 1;
   let value = false;
   try {
     value = listCollections().some((c) => Number(c.found) > 0);
@@ -96,27 +128,111 @@ export function getOpdsCollectionBooks(slug, username, { page = 1, pageSize = 10
 const _seriesCoverMemo = new Map();
 const SERIES_COVER_MEMO_MAX = 5000;
 const SERIES_COVER_TTL_MS = 30 * 60_000;
+let _seriesCoverHits = 0;
+let _seriesCoverMisses = 0;
+let _seriesCoverEvictions = 0;
 
+let _stmtSeriesPrecomputedCover = null;
 let _stmtSeriesFirstVolume = null;
+
+function clearSeriesCoverMemo() {
+  _seriesCoverEvictions += _seriesCoverMemo.size;
+  _seriesCoverMemo.clear();
+  _stmtSeriesPrecomputedCover = null;
+  _stmtSeriesFirstVolume = null;
+}
+
+function trimSeriesCoverMemo(factor = 0.25) {
+  const f = Number.isFinite(Number(factor)) ? Math.max(0, Math.min(1, Number(factor))) : 0.25;
+  if (f <= 0) {
+    const count = _seriesCoverMemo.size;
+    _seriesCoverMemo.clear();
+    _seriesCoverEvictions += count;
+    return count;
+  }
+  const target = Math.floor(_seriesCoverMemo.size * (1 - f));
+  let evicted = 0;
+  while (_seriesCoverMemo.size > target) {
+    const oldest = _seriesCoverMemo.keys().next().value;
+    if (oldest === undefined) break;
+    _seriesCoverMemo.delete(oldest);
+    evicted += 1;
+  }
+  _seriesCoverEvictions += evicted;
+  return evicted;
+}
+
+cacheRegistry.register('opdsSeriesCoverMemo', {
+  tags: ['catalog', 'covers', 'opds-feeds'],
+  clear: clearSeriesCoverMemo,
+  trim: trimSeriesCoverMemo,
+  stats: () => ({
+    entries: _seriesCoverMemo.size,
+    maxEntries: SERIES_COVER_MEMO_MAX,
+    hits: _seriesCoverHits,
+    misses: _seriesCoverMisses,
+    evictions: _seriesCoverEvictions
+  })
+});
+
 /** First volume of a series (lowest number, unnumbered last) for the series picture in navigation feeds. */
 export function opdsSeriesCoverBookId(seriesName) {
-  _stmtSeriesFirstVolume ??= db.prepare(`
-    SELECT bs.book_id AS id FROM series_catalog sc
-    JOIN book_series bs ON bs.series_id = sc.id
-    JOIN active_books b ON b.id = bs.book_id
-    WHERE sc.name = ?
-    ORDER BY (bs.series_no IS NULL OR bs.series_no = ''), CAST(bs.series_no AS INTEGER), b.title
-    LIMIT 1`);
   const key = String(seriesName || '');
   const hit = _seriesCoverMemo.get(key);
-  if (hit && Date.now() - hit.at < SERIES_COVER_TTL_MS) return hit.id;
-  let id = null;
-  try {
-    id = _stmtSeriesFirstVolume.get(key)?.id || null;
-  } catch {
-    id = null;
+  if (hit && Date.now() - hit.at < SERIES_COVER_TTL_MS) {
+    _seriesCoverHits += 1;
+    _seriesCoverMemo.delete(key);
+    _seriesCoverMemo.set(key, hit);
+    return hit.id;
   }
-  if (_seriesCoverMemo.size >= SERIES_COVER_MEMO_MAX) _seriesCoverMemo.delete(_seriesCoverMemo.keys().next().value);
+  _seriesCoverMisses += 1;
+  let id = null;
+  let resolved = false;
+  if (seriesCoverBookIdsReady()) {
+    try {
+      _stmtSeriesPrecomputedCover ??= db.prepare(`
+        SELECT sc.book_count AS bookCount,
+               CASE
+                 WHEN sc.cover_book_id IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM active_books b WHERE b.id = sc.cover_book_id)
+                 THEN sc.cover_book_id
+                 ELSE NULL
+               END AS activeCoverId
+        FROM series_catalog sc
+        WHERE sc.name = ?
+        LIMIT 1
+      `);
+      const row = _stmtSeriesPrecomputedCover.get(key);
+      if (row?.activeCoverId) {
+        id = row.activeCoverId;
+        resolved = true;
+      } else if (row && Number(row.bookCount) === 0) {
+        id = null;
+        resolved = true;
+      }
+    } catch {
+      resolved = false;
+    }
+  }
+  if (!resolved) {
+    _stmtSeriesFirstVolume ??= db.prepare(`
+      SELECT bs.book_id AS id FROM series_catalog sc
+      JOIN book_series bs ON bs.series_id = sc.id
+      JOIN active_books b ON b.id = bs.book_id
+      WHERE sc.name = ?
+      ORDER BY (bs.series_no IS NULL OR bs.series_no = ''), CAST(bs.series_no AS INTEGER), b.title, b.id
+      LIMIT 1`);
+    try {
+      id = _stmtSeriesFirstVolume.get(key)?.id || null;
+    } catch {
+      id = null;
+    }
+  }
+  _seriesCoverMemo.delete(key);
+  if (_seriesCoverMemo.size >= SERIES_COVER_MEMO_MAX) {
+    _seriesCoverMemo.delete(_seriesCoverMemo.keys().next().value);
+    _seriesCoverEvictions += 1;
+  }
   _seriesCoverMemo.set(key, { id, at: Date.now() });
   return id;
 }
@@ -135,9 +251,40 @@ export function withSeriesCovers(entries, nameOf = (e) => e.name, max = 200, bud
 }
 
 let _portraitsMemo = { at: 0, value: false };
+let _portraitsHits = 0;
+let _portraitsMisses = 0;
+let _portraitsEvictions = 0;
+
+function clearPortraitsMemo() {
+  if (_portraitsMemo.at > 0) _portraitsEvictions += 1;
+  _portraitsMemo = { at: 0, value: false };
+}
+
+cacheRegistry.register('opdsPortraitsMemo', {
+  tags: ['catalog', 'opds-feeds'],
+  clear: clearPortraitsMemo,
+  trim: (factor) => {
+    if (factor <= 0 && _portraitsMemo.at > 0) {
+      clearPortraitsMemo();
+      return 1;
+    }
+    return 0;
+  },
+  stats: () => ({
+    entries: _portraitsMemo.at > 0 ? 1 : 0,
+    hits: _portraitsHits,
+    misses: _portraitsMisses,
+    evictions: _portraitsEvictions
+  })
+});
+
 /** Author portraits come from Flibusta sidecar folders only: offer them when an enabled source has one (memo 5 min). */
 export function opdsAuthorPortraitsEnabled() {
-  if (Date.now() - _portraitsMemo.at < 5 * 60_000) return _portraitsMemo.value;
+  if (_portraitsMemo.at > 0 && Date.now() - _portraitsMemo.at < 5 * 60_000) {
+    _portraitsHits += 1;
+    return _portraitsMemo.value;
+  }
+  _portraitsMisses += 1;
   let value = false;
   try {
     value = Boolean(db.prepare('SELECT 1 FROM sources WHERE enabled = 1 AND COALESCE(flibusta_sidecar, 0) = 1 LIMIT 1').get());
