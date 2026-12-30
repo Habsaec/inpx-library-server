@@ -294,7 +294,16 @@ export function createUsersStore({
   }
 
   /** `toEmail` — адрес, по которому найден пользователь; иначе email аккаунта, затем e-reader email. */
-  function createPasswordResetToken(username, toEmail = '') {
+  function createPasswordResetToken(username, toEmail = '', verifyOwner = false) {
+    return db.transaction(() => {
+      if (verifyOwner && getUserByResetEmail(toEmail)?.username !== username) {
+        throw new Error('Reset email changed');
+      }
+      return issuePasswordResetToken(username, toEmail);
+    }).immediate();
+  }
+
+  function issuePasswordResetToken(username, toEmail) {
     const normalizedUsername = String(username || '').trim();
     const user = getUserByUsername(normalizedUsername);
     if (!user) throw new Error('User not found');
@@ -358,20 +367,27 @@ export function createUsersStore({
     return role !== 'admin' && getSetting('relaxed_user_passwords') === '1';
   }
 
-  function changePassword(username, newPassword) {
+  function changePassword(username, newPassword, expected = null) {
     const existing = getUserByUsername(username);
     if (!existing) throw new Error('Пользователь не найден');
     const normalizedPassword = String(newPassword || '');
     validatePassword(normalizedPassword, { relaxed: useRelaxedPasswordForRole(existing.role) });
     const passwordRelaxed = isStrictPassword(normalizedPassword) ? 0 : 1;
     const passwordHash = hashPassword(normalizedPassword);
-    const result = db.prepare(
-      `UPDATE users SET password_hash = ?, has_local_password = 1, password_relaxed = ?, session_gen = COALESCE(session_gen, 0) + 1
-       WHERE username = ? AND (role <> 'admin' OR ? = 0)`
-    ).run(passwordHash, passwordRelaxed, username, passwordRelaxed);
-    if (!result.changes && passwordRelaxed) validatePassword(normalizedPassword, { relaxed: false });
-    if (result.changes === 0) throw new Error('Пользователь не найден');
-    db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(username);
+    db.transaction(() => {
+      const current = getUserByUsername(username);
+      if (expected && (!current || current.blocked || current.passwordHash !== expected.passwordHash
+        || current.sessionGen !== expected.sessionGen || current.createdAt !== expected.createdAt)) {
+        throw new Error('Invalid current password');
+      }
+      const result = db.prepare(
+        `UPDATE users SET password_hash = ?, has_local_password = 1, password_relaxed = ?, session_gen = COALESCE(session_gen, 0) + 1
+         WHERE username = ? AND (role <> 'admin' OR ? = 0)`
+      ).run(passwordHash, passwordRelaxed, username, passwordRelaxed);
+      if (!result.changes && passwordRelaxed) validatePassword(normalizedPassword, { relaxed: false });
+      if (result.changes === 0) throw new Error('Пользователь не найден');
+      db.prepare('DELETE FROM password_reset_tokens WHERE username = ?').run(username);
+    }).immediate();
     notifyUserMutation(username);
   }
 

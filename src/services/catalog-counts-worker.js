@@ -9,6 +9,7 @@
  * мешает ни читателям, ни писателю в основном потоке. Затем UPDATE идёт чанками по
  * id, чтобы write lock держался миллисекунды, а не десятки секунд.
  */
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { serveJob } from './background-process.js';
 import Database from 'better-sqlite3';
@@ -202,13 +203,14 @@ serveJob(async (workerData, report) => {
     db.pragma(workerData.lowMemory ? 'temp_store = FILE' : 'temp_store = MEMORY');
     db.pragma(workerData.lowMemory ? 'cache_size = -16384' : 'cache_size = -65536');
     const upsertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    const build = randomUUID();
     /* Mark counts unready before mutating chunks so a mid-run crash never leaves
        half-updated catalog_lang_counts / author alias stats marked ready. */
     db.transaction(() => {
       upsertMeta.run('catalog_lang_counts_ready', '0');
       upsertMeta.run('authors_alias_counts_ready', '0');
-      upsertMeta.run('series_cover_book_ids_ready', '0');
-      upsertMeta.run('opds_title_prefix_counts_ready', '0');
+      upsertMeta.run('series_cover_book_ids_ready', build);
+      upsertMeta.run('opds_title_prefix_counts_ready', build);
     }).immediate();
     const timings = {};
     let seriesCoversComputed = false;
@@ -259,8 +261,9 @@ serveJob(async (workerData, report) => {
       upsertMeta.run('catalog_lang_counts_live', '1');
       upsertMeta.run('catalog_lang_counts_excluded', String(excludedLangs));
       upsertMeta.run('authors_alias_counts_ready', '1');
-      if (seriesCoversComputed) upsertMeta.run('series_cover_book_ids_ready', '1');
-      if (canPrecomputeTitlePrefixes) upsertMeta.run('opds_title_prefix_counts_ready', '1');
+      const publish = db.prepare('UPDATE meta SET value = ? WHERE key = ? AND value = ?');
+      publish.run(seriesCoversComputed ? '1' : '0', 'series_cover_book_ids_ready', build);
+      publish.run(canPrecomputeTitlePrefixes ? '1' : '0', 'opds_title_prefix_counts_ready', build);
     }).immediate();
     /* Close before "done": the parent starts the stats snapshot immediately, and
        close() still holds the file. That wait has no timeout and never finishes. */

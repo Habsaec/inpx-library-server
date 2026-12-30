@@ -19,7 +19,7 @@ To change the catalog cover, select **Set cover** or **Replace cover**. Choose a
 
 - **Save to catalog** updates the book page and search. Regular FB2 and EPUB downloads include saved fields and covers, including for archived books, even when automatic FB2 metadata replacement is off. Edits survive reindexing with the same book ID. The source stays unchanged.
 - **Download corrected copy** creates a separate FB2 or EPUB with the current form values and cover. Both the catalog and the original stay unchanged.
-- **Save to file and catalog** updates the catalog immediately after confirmation. In the background, the server replaces a standalone file in a folder source or a book in a ZIP or 7z archive, including a nested ZIP. You can close the page. If the write fails, catalog edits remain and the book page shows a warning.
+- **Save to file and catalog** starts a background job. The catalog updates after the file is replaced. In the background, the server replaces a standalone file in a folder source or a book in a ZIP or 7z archive, including a nested ZIP. You can close the page. If the write fails, check the status on the book page.
 
 Writing requires write access to the file and its directory and space for the updated file or archive. In Docker, check that the library mount allows writes. For Calibre files, use the download option. File operations support books up to 48 MB and exclude signed or encrypted EPUBs. Included titles use custom fields that some readers may ignore.
 

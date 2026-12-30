@@ -1,4 +1,4 @@
-import { indexUnderPressure } from './index-pressure.js';
+import { indexingThrottled, indexUnderPressure } from './index-pressure.js';
 import { resourceSnapshot } from './resource-pressure.js';
 import { backgroundStats } from './background-tasks.js';
 import { getQueryPoolStats, withQueryContext } from './query-pool.js';
@@ -193,8 +193,11 @@ export function startLoopMonitor() {
     pushBounded(eventLoopLagSamples, lag, EVENT_LOOP_SAMPLE_LIMIT);
   }, intervalMs).unref();
 }
+// Keep cumulative totals in /health/perf, but expire transient alerts after a minute.
+const counterHistory = [];
 function sampleEventLoopLag() {
   const queries = getQueryPoolStats();
+  pushBounded(counterHistory, { queries, retry: getWriteRetryStats(), budget: getMemoryBudgetSnapshot() }, 6);
   const count = Math.max(1, queries.completed);
   pushBounded(history, {
     now: Date.now(), lag: Math.max(0, ...eventLoopLagSamples.slice(-100)), sql: queries.totalSqlMs / count,
@@ -384,21 +387,27 @@ export function getPerfSnapshot() {
   const stalls = getEventLoopStallStats();
   const dispatcher = getDispatcherStats();
   const memoryBudget = getMemoryBudgetSnapshot();
+  const baseline = counterHistory[0];
+  const delta = (value, previous) => Math.max(0, (value || 0) - (previous || 0));
   const slowdownReasons = computeSlowdownReasons({
     resources,
-    writes,
+    writes: { ...writes, retry: { ...writes.retry, exhausted: delta(writes.retry.exhausted, baseline?.retry.exhausted) } },
     background,
     limiters,
-    queries,
+    queries: { ...queries, rejected: delta(queries.rejected, baseline?.queries.rejected),
+      timeouts: delta(queries.timeouts, baseline?.queries.timeouts) },
     wal,
     stalls,
     dispatcher,
-    memoryBudget,
-    indexingPressure: indexUnderPressure(),
+    memoryBudget: { ...memoryBudget,
+      throttledCount: delta(memoryBudget.throttledCount, baseline?.budget.throttledCount),
+      rejectedCount: delta(memoryBudget.rejectedCount, baseline?.budget.rejectedCount) },
+    indexingPressure: indexingThrottled(),
     now
   });
 
   return {
+    pid: process.pid,
     totalRequests,
     inFlight,
     routeCount: routeStats.size,

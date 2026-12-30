@@ -214,7 +214,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               name: 'How do I save book metadata and covers?',
               level: 'optional',
               description: 'Open the editor on the book page. “Save to catalog” updates the book page and search while leaving the source unchanged. Edits survive reindexing with the same book ID. “Download corrected copy” includes unsaved changes without updating the catalog or original.',
-              advice: '“Save to file and catalog” updates the catalog immediately after confirmation. The original is updated in the background. You can close the page. If the write fails, catalog edits remain and the book page shows a warning. This requires write access and free space. You can update individual files in folder sources, ZIP, 7z and nested ZIP archives. For Calibre, download a corrected copy.',
+              advice: '“Save to file and catalog” starts a background job. The catalog updates after the file is replaced. The original is updated in the background. You can close the page. If the write fails, check the status on the book page. This requires write access and free space. You can update individual files in folder sources, ZIP, 7z and nested ZIP archives. For Calibre, download a corrected copy.',
               keywords: 'faq editor metadata cover save archive zip 7z backup bak'
             },
             {

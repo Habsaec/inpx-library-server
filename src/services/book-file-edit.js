@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { limit, transform } from './book-transform.js';
 import { db } from '../db.js';
 import { runBackground } from './background-process.js';
-import { beginSwap, finishSwap, forgetSwap, hashFile, invalidateSwapCaches, recoverBookSwaps } from './book-swap.js';
+import { revision, beginSwap, finishSwap, forgetSwap, hashFile, invalidateSwapCaches, recoverBookSwaps } from './book-swap.js';
 import { resolveBookArchivePath, looseFolderBookPath, readBookBufferForDelivery } from '../fb2.js';
 import { getSourceRoot, getBookById } from '../inpx.js';
 import { getCoverOverride } from './cover.js';
@@ -73,7 +73,10 @@ export function startBookWrite(book, fields, actor) {
       .run(id, book.id, actor, Date.now());
     // Freeze the cover too, even if a newer catalog edit arrives while queued.
     // Metadata stays pending until file staging and swap succeed (no DB-before-disk divergence).
-    return fields.coverOverride === undefined ? { ...fields, coverOverride: getCoverOverride(book.id) ?? null } : fields;
+    return {
+      revision: revision(book.id),
+      fields: fields.coverOverride === undefined ? { ...fields, coverOverride: getCoverOverride(book.id) ?? null } : fields
+    };
   }).immediate();
   function report(stage, done = false) {
     const now = Date.now();
@@ -84,7 +87,7 @@ export function startBookWrite(book, fields, actor) {
   const heartbeat = setInterval(() => {
     try { report(null); } catch { /* Recheck lease before replacing the file. */ }
   }, 30000);
-  const task = editBookFile(book, snapshot, true, report, id).catch(error => {
+  const task = editBookFile(book, snapshot.fields, true, report, id, snapshot.revision).catch(error => {
     const denied = ['EACCES', 'EPERM', 'EROFS'].includes(error.code);
     try {
       report(denied ? 'denied' : error.code === 'ENOSPC' ? 'diskFull' : 'fileError', true);
@@ -94,7 +97,7 @@ export function startBookWrite(book, fields, actor) {
   return { id, task };
 }
 
-export function editBookFile(book, fields, write, report = () => {}, jobId) {
+export function editBookFile(book, fields, write, report = () => {}, jobId, queuedRevision) {
   const pending = pendingWrites.get(book.id);
   if (write && pending) {
     if (isDeepStrictEqual(fields, pending.fields)) {
@@ -103,6 +106,9 @@ export function editBookFile(book, fields, write, report = () => {}, jobId) {
     }
     return Promise.reject(Object.assign(Error('Book edit in progress'), { code: 'EDIT_IN_PROGRESS' }));
   }
+  let initialRevision;
+  try { initialRevision = write ? queuedRevision ?? revision(book.id) : null; }
+  catch (error) { return Promise.reject(error); }
   const task = (write ? edits : deliveries).run(async () => {
     if (!['fb2', 'epub'].includes(book.ext) || book.size > limit) throw Error('Unsupported book');
     const { coverOverride, ...meta } = fields;
@@ -115,16 +121,17 @@ export function editBookFile(book, fields, write, report = () => {}, jobId) {
     const before = await checkFile(book, file);
     const suffix = Date.now() + '-' + randomUUID();
     const tmp = path.join(path.dirname(file), '.' + suffix + '.tmp');
-    let token, replaced = false;
+    let token, stagedStat, replaced = false;
     try {
       const size = await runBackground(new URL('./book-write-process.js', import.meta.url), {
         file, tmp, mode: before.mode, meta,
         book: { ext: book.ext, fileName: book.fileName, archiveName: book.archiveName }
       }, stage => report(stage));
+      stagedStat = await fs.lstat(tmp);
       report('saving');
       await checkFile(book, file);
-      const stagedStat = await fs.lstat(tmp);
       const stagedHash = await hashFile(tmp);
+      if (revision(book.id) !== initialRevision) throw Error('Book changed');
       token = beginSwap(book.id, file, stagedStat, size, fields, jobId, { tmpPath: tmp, stagedHash });
       finishSwap({
         token,
@@ -136,6 +143,7 @@ export function editBookFile(book, fields, write, report = () => {}, jobId) {
         jobId,
         validateBeforeRename: () => {
           checkWriteSlot(book.id, jobId);
+          if (revision(book.id) !== initialRevision) throw Error('Book changed');
           const current = getBookById(book.id);
           const now = lstatSync(file);
           if (!current || current.fileName !== book.fileName || current.ext !== book.ext || resolve(current) !== file ||
@@ -152,7 +160,13 @@ export function editBookFile(book, fields, write, report = () => {}, jobId) {
       if (token && !replaced) forgetSwap(token);
       throw error;
     } finally {
-      await fs.unlink(tmp).catch(() => {});
+      if (!replaced && stagedStat) {
+        const live = await fs.lstat(tmp).catch(() => null);
+        if (live && live.dev === stagedStat.dev && live.ino === stagedStat.ino &&
+            live.size === stagedStat.size && live.ctimeMs === stagedStat.ctimeMs) {
+          await fs.unlink(tmp).catch(() => {});
+        }
+      }
     }
   });
   if (!write) return task;

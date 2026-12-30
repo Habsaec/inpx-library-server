@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { once } from 'node:events';
-import { launchBackground } from '../src/services/background-process.js';
+import { backgroundChildren, launchBackground } from '../src/services/background-process.js';
 import Database from 'better-sqlite3';
 
 const WORKER_URL = new URL('../src/services/db-maintenance-worker.js', import.meta.url);
@@ -113,7 +113,10 @@ test('runDbMaintenance stats completes while the idle worker stays unrefed', asy
     const stats = await runDbMaintenance('stats');
     assert.equal(typeof stats.totalBooks, 'number');
   } finally {
-    stopDbMaintenance();
+    const running = backgroundChildren().some(child => child.name === 'db-maintenance-worker.js');
+    await stopDbMaintenance();
+    assert.ok(running);
+    assert.equal(backgroundChildren().some(child => child.name === 'db-maintenance-worker.js'), false);
   }
 });
 

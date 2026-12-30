@@ -218,11 +218,15 @@ async function rebuildFtsInWorker(db) {
   }
 }
 
-function runOp(db, dbPath, op) {
+async function runOp(db, dbPath, op) {
   if (op && typeof op === 'object' && op.type === 'createIndexes') {
     return createIndexes(db, op.statements);
   }
-  if (op === 'ftsRebuild') return rebuildFtsInWorker(db);
+  if (op === 'ftsRebuild') {
+    db.pragma('wal_autocheckpoint = 1000');
+    try { return await rebuildFtsInWorker(db); }
+    finally { db.pragma('wal_autocheckpoint = 0'); }
+  }
   if (op === 'repairJunctions') return { removedOrphans: removeOrphanJunctions(db) };
   if (op === 'passive') {
     // Bulk imports leave readers and writers running. Never escalate to TRUNCATE here.
@@ -278,6 +282,6 @@ process.on('message', async (msg) => {
   try {
     process.send({ id, ok: true, op: msg?.op, ...await runOp(db, dbPath, msg?.op) });
   } catch (err) {
-    process.send({ id, ok: false, op: msg?.op, error: err?.message || String(err) });
+    process.send({ id, ok: false, op: msg?.op, code: err?.code, error: err?.message || String(err) });
   }
 });

@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import {
-  initDb, db, createUser, getUserByUsername, listUsers, setUserAccountEmail, assertAccountEmailAvailable,
+  initDb, db, changePassword, createUser, getUserByUsername, listUsers, setUserAccountEmail, assertAccountEmailAvailable,
   getUserByResetEmail, createPasswordResetToken
 } from '../src/db.js';
 import { registerUserApiRoutes } from '../src/routes/user-api.js';
@@ -127,3 +127,12 @@ test('account email API: get, set, validation, conflict and profile field', asyn
   assert.deepEqual(await (await post(A, '')).json(), { ok: true, email: '' });
 });
 
+
+test('delayed account writes reject a changed password or reset recipient', () => {
+  const prior = getUserByUsername(A);
+  changePassword(A, 'AnotherPass2!', prior);
+  assert.throws(() => changePassword(A, 'AnotherPass3!', prior), /current password/);
+  setUserAccountEmail(A, 'fresh@example.org');
+  assert.throws(() => createPasswordResetToken(A, 'stale@example.org', true), /email changed/);
+  setUserAccountEmail(A, '');
+});

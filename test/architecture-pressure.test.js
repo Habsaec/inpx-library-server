@@ -65,3 +65,15 @@ test('both directions across ties, NULL boundary, tail and writes match SQLite o
   assert.deepEqual(sections, getLibrarySections());
   assert.deepEqual(recent, getRecentArrivals());
 });
+
+test('parent diagnostics observe index throttling without keeping it active', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { reportIndexPressure, indexingThrottled } = await import('../src/services/index-pressure.js');
+  const child = Object.assign(new EventEmitter(), { connected: true, send() {} });
+  reportIndexPressure(child, () => true);
+  try {
+    assert.equal(indexingThrottled(), true);
+    assert.equal(hasActiveRequests(), false);
+  } finally { child.emit('close'); }
+  assert.equal(indexingThrottled(), false);
+});

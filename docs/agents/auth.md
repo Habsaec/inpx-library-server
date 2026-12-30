@@ -110,3 +110,5 @@ Guest full covers, uncached thumbnail generation, uncached publish-info (only wh
 Full anonymous reading on /read/:id and /lite/read/:id uses the cold book-details budget. Device-token changes and user changes (including Telegram and e-reader mail permissions) evict local auth entries and notify cluster peers via auth-invalidated after synchronous transactions finish. Peers evict without rebroadcasting.
 
 Account deletion reserves the SQLite writer before reading role and activity state. Keep the last-admin check and cleanup in the same immediate transaction. The competing-connection test lives in test/server-scheduling.test.js.
+
+Password changes on web and Lite recheck the authenticated account inside the write transaction. Revalidate the reset address on each token issuance retry.

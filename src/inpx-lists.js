@@ -85,8 +85,9 @@ export function createInpxListsStore({
   const _listPageAnchors = new Map();
   const LIST_PAGE_ANCHORS_MAX = 64;
 
+  let listEpoch = 0;
   function listVersion() {
-    return `${db.pragma('data_version', { simple: true })}/${db.prepare('SELECT total_changes() AS n').get().n}`;
+    return `${listEpoch}/${db.pragma('data_version', { simple: true })}/${db.prepare('SELECT total_changes() AS n').get().n}`;
   }
 
   function setListPageAnchor(key, value) {
@@ -130,6 +131,7 @@ export function createInpxListsStore({
   function resetStatements() {
     _authorsTotalMemo.clear();
     _seriesTotalMemo.clear();
+    listEpoch++;
     _listPageAnchors.clear();
     _stmtGenresGroupedCount = null;
     _stmtGenresGroupedName = null;
@@ -140,6 +142,7 @@ export function createInpxListsStore({
   function clearAuthorsTotalMemo() {
     _authorsTotalMemo.clear();
     _seriesTotalMemo.clear();
+    listEpoch++;
     _listPageAnchors.clear();
   }
 
@@ -330,9 +333,10 @@ export function createInpxListsStore({
       };
       if (memo) return loadPage(memo.total);
       const countRes = execGet(`SELECT COUNT(*) AS count ${from}`, params);
+      const epoch = listEpoch;
       const onCount = (row) => {
         const total = Number(row?.count) || 0;
-        setAuthorsTotalMemo(memoKey, total);
+        if (epoch === listEpoch) setAuthorsTotalMemo(memoKey, total);
         return loadPage(total);
       };
       return asyncMode ? countRes.then(onCount) : onCount(countRes);
@@ -476,9 +480,10 @@ export function createInpxListsStore({
     const memo = getAuthorsTotalMemo(memoKey);
     if (memo) return loadPage(memo.total);
     const countSql = `SELECT COUNT(*) AS count FROM authors a ${whereClause}`;
+    const epoch = listEpoch;
     const onCount = (row) => {
       const total = Number(row?.count) || 0;
-      setAuthorsTotalMemo(memoKey, total);
+      if (epoch === listEpoch) setAuthorsTotalMemo(memoKey, total);
       return loadPage(total);
     };
     if (asyncMode) {
@@ -722,9 +727,10 @@ export function createInpxListsStore({
       };
       if (memo) return loadPage(memo.total);
       const countRes = execGet(`SELECT COUNT(*) AS count ${from}`, params);
+      const epoch = listEpoch;
       const onCount = (row) => {
         const total = Number(row?.count) || 0;
-        setSeriesTotalMemo(memoKey, total);
+        if (epoch === listEpoch) setSeriesTotalMemo(memoKey, total);
         return loadPage(total);
       };
       return asyncMode ? countRes.then(onCount) : onCount(countRes);
@@ -811,9 +817,10 @@ export function createInpxListsStore({
     const memo = getSeriesTotalMemo(memoKey);
     if (memo) return loadPage(memo.total);
     const countSql = `SELECT COUNT(*) AS count FROM series_catalog s ${whereClause}`;
+    const epoch = listEpoch;
     const onCount = (row) => {
       const total = Number(row?.count) || 0;
-      setSeriesTotalMemo(memoKey, total);
+      if (epoch === listEpoch) setSeriesTotalMemo(memoKey, total);
       return loadPage(total);
     };
     if (asyncMode) {

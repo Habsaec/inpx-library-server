@@ -1,3 +1,4 @@
+import { runDispatchedTask } from './task-dispatcher.js';
 import { fork } from 'node:child_process';
 import { setPriority, constants } from 'node:os';
 import { memoryMB } from './resources.js';
@@ -91,6 +92,14 @@ export function serveJob(run) {
 
 // Wait for exit even after the last message: release file handles before rename.
 export function runBackground(url, input, onProgress, onStart, options = {}) {
+  const role = resolveChildRole(url, options.role);
+  const lane = role === 'book-write' ? 'file-mutation'
+    : role === 'index' || role === 'counts' ? 'catalog-write' : null;
+  const start = () => executeBackground(url, input, onProgress, onStart, options);
+  return lane ? runDispatchedTask(lane, role, start, { timeoutMs: 120000 }) : start();
+}
+
+function executeBackground(url, input, onProgress, onStart, options) {
   return new Promise((resolve, reject) => {
     const child = launchBackground(url, [], options);
     let response, failure;

@@ -119,3 +119,5 @@ Web, lite and API use `getCachedRecentPage` with resolved languages, grouping, f
 ## Background home sections
 
 Home sections and the recent cutoff can be calculated on the query worker. Concurrent cutoff requests share a pending calculation and catalog resets discard stale results. Sequential pagination retains anchors on both sides of a complete page. Descending range scans fall back to ordinary pagination at NULL boundaries. A transient books_fts virtual-table construction failure is retried twice after clearing worker statements.
+
+Discard delayed count and page anchor results after catalog invalidation. Invalidate list caches in peer workers after metadata updates.

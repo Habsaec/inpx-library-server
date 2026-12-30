@@ -461,12 +461,18 @@ test('book-level library routes work against a real FB2 in a folder source', asy
     assert.equal(response.status, 202);
     const result = await response.json();
     assert.ok(result.job);
-    for (let n = 0; n < 100; n++) {
-      const status = await (await fetch(base + '/book-edit-status/' + result.job)).json();
+    // The writer is a separate Node process sharing CPU with the entire test suite.
+    const deadline = performance.now() + 30_000;
+    let status;
+    do {
+      const poll = await fetch(base + '/book-edit-status/' + result.job, { signal: AbortSignal.timeout(5000) });
+      assert.equal(poll.status, 200);
+      status = await poll.json();
+      assert.equal(status.id, result.job);
       if (status.done) return status;
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    assert.fail('background write did not finish');
+      await new Promise(resolve => setTimeout(resolve, 100));
+    } while (performance.now() < deadline);
+    assert.fail('background write did not finish: ' + JSON.stringify(status));
   }
   assert.equal((await backgroundEdit('Background title')).failed, false);
   assert.match(await guestPage(), /Background title/);

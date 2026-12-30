@@ -185,8 +185,11 @@ export function createActiveProjectionStore({
   }
 
   function installActiveBooksProjectionSchema() {
+    // A catalog mutation cancels publication of a recount in flight.
+    const invalidateOpds = "UPDATE meta SET value = '0' WHERE key IN ('series_cover_book_ids_ready','opds_title_prefix_counts_ready') AND value <> '0';";
     // The live flag alone cannot distinguish consecutive edits while counts are stale.
     const invalidateLangCountsSql = `
+      ${invalidateOpds}
       UPDATE meta SET value = '0' WHERE key = 'catalog_lang_counts_live' AND value = '1';
       UPDATE meta SET value = value + 1 WHERE key = 'catalog_lang_revision';
     `;
@@ -213,6 +216,10 @@ export function createActiveProjectionStore({
       DROP TRIGGER IF EXISTS active_books_projection_suppressed_insert;
       DROP TRIGGER IF EXISTS active_books_projection_suppressed_delete;
       DROP TRIGGER IF EXISTS active_books_projection_suppressed_update;
+      CREATE TRIGGER IF NOT EXISTS opds_book_metadata AFTER UPDATE OF title_search, series, series_no, series_index ON books
+        BEGIN ${invalidateOpds} END;
+      ${['INSERT', 'UPDATE', 'DELETE'].map(op => `CREATE TRIGGER IF NOT EXISTS opds_series_${op}
+        AFTER ${op} ON book_series BEGIN ${invalidateOpds} END;`).join('\n')}
       CREATE VIEW IF NOT EXISTS catalog_active_books AS
         SELECT b.* FROM books b JOIN active_book_ids visible ON visible.book_id = b.id;
 
@@ -248,32 +255,39 @@ export function createActiveProjectionStore({
         END;
       CREATE TRIGGER IF NOT EXISTS active_books_projection_genres_insert
         AFTER INSERT ON book_genres BEGIN
+          ${invalidateOpds}
           ${updateProjectedBookSql('NEW.book_id')}
         END;
       CREATE TRIGGER IF NOT EXISTS active_books_projection_genres_delete
         AFTER DELETE ON book_genres BEGIN
+          ${invalidateOpds}
           ${updateProjectedBookSql('OLD.book_id')}
         END;
       CREATE TRIGGER IF NOT EXISTS active_books_projection_genres_update
         AFTER UPDATE OF book_id, genre_id ON book_genres
         WHEN OLD.book_id IS NOT NEW.book_id OR OLD.genre_id IS NOT NEW.genre_id BEGIN
+          ${invalidateOpds}
           ${updateProjectedBookSql('OLD.book_id')}
           ${updateProjectedBookSql('NEW.book_id')}
         END;
       CREATE TRIGGER IF NOT EXISTS active_books_projection_genre_name
         AFTER UPDATE OF name ON genres_catalog WHEN OLD.name IS NOT NEW.name BEGIN
+          ${invalidateOpds}
           UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1 AND dirty != 1;
         END;
       CREATE TRIGGER IF NOT EXISTS active_books_projection_suppressed_insert
         AFTER INSERT ON suppressed_books BEGIN
+          ${invalidateOpds}
           ${updateProjectedBookSql('NEW.book_id')}
         END;
       CREATE TRIGGER IF NOT EXISTS active_books_projection_suppressed_delete
         AFTER DELETE ON suppressed_books BEGIN
+          ${invalidateOpds}
           ${updateProjectedBookSql('OLD.book_id')}
         END;
       CREATE TRIGGER IF NOT EXISTS active_books_projection_suppressed_update
         AFTER UPDATE OF book_id ON suppressed_books WHEN OLD.book_id IS NOT NEW.book_id BEGIN
+          ${invalidateOpds}
           ${updateProjectedBookSql('OLD.book_id')}
           ${updateProjectedBookSql('NEW.book_id')}
         END;
@@ -325,6 +339,8 @@ export function createActiveProjectionStore({
       ? ` AND (b.deleted = 0 OR NOT EXISTS (SELECT 1 FROM suppressed_books sp WHERE sp.book_id = b.id))`
       : ` AND b.deleted = 0`;
 
+    setMeta('series_cover_book_ids_ready', '0');
+    setMeta('opds_title_prefix_counts_ready', '0');
     db.exec('DROP VIEW IF EXISTS active_books');
     db.exec(`CREATE VIEW active_books AS SELECT b.* FROM books b LEFT JOIN sources s ON s.id = b.source_id WHERE (b.source_id IS NULL OR s.enabled = 1)${deletedFilter}${langFilter}${genreFilter}`);
     resetDbPreparedStatements();

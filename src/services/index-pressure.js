@@ -5,10 +5,15 @@ export function receiveIndexPressure(message) {
 }
 export function indexUnderPressure() { return Date.now() < pressureUntil; }
 
+const busyChildren = new Set();
+export function indexingThrottled() { return busyChildren.size > 0 || indexUnderPressure(); }
+
 export function reportIndexPressure(child, isBusy) {
   let previous = false;
   function tick() {
     const busy = Boolean(isBusy());
+    if (busy && child.connected) busyChildren.add(child);
+    else busyChildren.delete(child);
     if (child.connected && (busy || previous)) {
       // The short-lived child may disconnect after the connected check.
       child.send({ type: 'index-pressure', busy }, () => {});
@@ -18,5 +23,5 @@ export function reportIndexPressure(child, isBusy) {
   tick();
   const timer = setInterval(tick, 250);
   timer.unref();
-  child.once('close', () => clearInterval(timer));
+  child.once('close', () => { clearInterval(timer); busyChildren.delete(child); });
 }

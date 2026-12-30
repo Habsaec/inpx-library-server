@@ -51,3 +51,5 @@ Both OPDS versions await getOpdsNewBooks. Cold counts and ungrouped pages use th
 ## Worker-backed feeds
 
 Both feed versions await `searchCatalogAsync` for book search, including retries, and await personal list loaders. New arrivals keep ungrouped editions and use the recent language counts when only language is filtered. Preserve the blocked-language sentinel in keys.
+
+Invalidate prefix and series cover readiness on catalog mutations. Publish a completed build only when its generation still matches.

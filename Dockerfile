@@ -67,6 +67,9 @@ COPY converter/fb2cng.yaml /app-image/converter/fb2cng.yaml
 
 WORKDIR /app
 
+# Keep glibc's mmap threshold from growing after large transient allocations.
+ENV MALLOC_TRIM_THRESHOLD_=131072
+ENV MALLOC_ARENA_MAX=4
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV LIBRARY_ROOT=/library

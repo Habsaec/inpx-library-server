@@ -502,7 +502,7 @@ export function registerLiteRoutes(app, { getCachedStats }) {
       return res.status(400).send(renderLiteProfileSettings(buildLiteSettingsProps(req, t('profile.passwordMismatch'))));
     }
     try {
-      await runWriteWithRetry(() => changePassword(user.username, newPassword));
+      await runWriteWithRetry(() => changePassword(user.username, newPassword, fullUser));
       invalidateSessionUserCache(user.username);
       const freshUser = getUserByUsername(user.username);
       logSystemEvent('info', 'auth', 'lite profile password changed', { username: user.username });

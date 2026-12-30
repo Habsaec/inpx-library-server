@@ -402,7 +402,8 @@ export function createFtsMaintenanceStore({ db, getMeta, setMeta }) {
             await runDbMaintenance('ftsRebuild');
             rebuiltInWorker = true;
           } catch (workerErr) {
-            if (!/db maintenance stopped/i.test(String(workerErr?.message || ''))) throw workerErr;
+            if (/db maintenance stopped/i.test(String(workerErr?.message || ''))) return;
+            throw workerErr;
           }
         }
         if (!rebuiltInWorker) {

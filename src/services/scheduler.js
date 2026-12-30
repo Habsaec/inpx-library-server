@@ -36,7 +36,6 @@ const COVER_THUMB_DISK_TTL_MS = config.coverThumbDiskTtlDays * 24 * 60 * 60_000;
 const COVER_THUMB_DISK_MAX_BYTES = config.coverThumbDiskCacheMb * 1024 * 1024;
 const COVER_THUMB_GC_INTERVAL_MS = 24 * 60 * 60_000; // раз в сутки
 const STALE_COVER_THUMB_DIR_GRACE_MS = 60 * 60_000;
-const ORPHAN_EDIT_TEMP_PREFIXES = ['inpx-member-', 'inpx-edit-'];
 const ORPHAN_EDIT_TEMP_MAX_AGE_MS = 60 * 60_000; // 1 hour
 const BOOK_SWAP_RECOVERY_INTERVAL_MS = 5 * 60_000;
 const BOOK_SWAP_RECOVERY_INITIAL_DELAY_MS = 30_000;
@@ -140,12 +139,12 @@ export async function gcOrphanedEditTempEntries({
   try {
     const entries = await fs.promises.readdir(baseDir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
-      if (!ORPHAN_EDIT_TEMP_PREFIXES.some((prefix) => entry.name.startsWith(prefix))) continue;
+      if (!entry.isDirectory() || !/^inpx-(?:member|edit)-[a-zA-Z0-9]{6}$/.test(entry.name)) continue;
       scanned += 1;
       const abs = path.join(baseDir, entry.name);
       try {
         const st = await fs.promises.lstat(abs);
-        if (now - st.mtimeMs < maxAgeMs) continue;
+        if (!st.isDirectory() || now - st.mtimeMs < maxAgeMs) continue;
         await fs.promises.rm(abs, { recursive: true, force: true });
         removed += 1;
       } catch {

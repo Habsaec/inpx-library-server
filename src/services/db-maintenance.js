@@ -12,7 +12,7 @@ const DEFAULT_IDLE_RETIRE_MS = 60_000;
 const envIdleRetireMs = Number.parseInt(String(process.env.DB_MAINTENANCE_IDLE_MS ?? '').trim(), 10);
 
 let worker = null;
-let retiringWorker = null;
+const children = new Set();
 let idleTimer = null;
 let idleRetireMs = Number.isFinite(envIdleRetireMs) && envIdleRetireMs >= 0 ? envIdleRetireMs : DEFAULT_IDLE_RETIRE_MS;
 let stopping = false;
@@ -46,7 +46,6 @@ function retireIdleWorker() {
   if (!worker || pending.size > 0) return;
   const current = worker;
   worker = null;
-  retiringWorker = current;
   current.kill();
 }
 
@@ -80,12 +79,14 @@ function ensureWorker() {
   const next = launchBackground(WORKER_URL, [config.dbPath, config.totalMemMb <= 1024 ? '1' : '0'], {
     role: 'db-maintenance'
   });
+  children.add(next);
+  next.once('close', () => children.delete(next));
   next.on('message', (msg) => {
     const entry = pending.get(msg?.id);
     if (!entry) return;
     pending.delete(msg.id);
     if (msg.ok) entry.resolve(msg);
-    else entry.reject(new Error(msg.error || 'db maintenance failed'));
+    else entry.reject(Object.assign(new Error(msg.error || 'db maintenance failed'), { code: msg.code }));
     unrefIfIdle();
   });
   next.on('error', (err) => {
@@ -96,10 +97,6 @@ function ensureWorker() {
     failPending(err);
   });
   next.on('exit', (code) => {
-    if (retiringWorker === next) {
-      retiringWorker = null;
-      return;
-    }
     if (worker !== next) return;
     clearIdleTimer();
     worker = null;
@@ -152,13 +149,14 @@ export function shouldRefreshDbBreakdown({ fresh, busy, lastAttemptAt, now = Dat
 export function stopDbMaintenance() {
   stopping = true;
   clearIdleTimer();
-  const current = worker;
   worker = null;
   failPending(new Error('db maintenance stopped'));
-  if (current) {
-    retiringWorker = current;
-    current.kill();
-  }
+  // An index subprocess must reap even an idle, unref'ed worker before exiting.
+  return Promise.all(Array.from(children, child => new Promise(resolve => {
+    child.ref();
+    child.once('close', resolve);
+    if (!child.killed) child.kill();
+  })));
 }
 
 /**

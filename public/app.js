@@ -6069,6 +6069,8 @@ document.querySelectorAll('.book-genre-editor').forEach((editor) => {
     }
   } catch { /* The book page also carries its current write. */ }
   if (panel?.dataset.state === 'pending') ids.add(panel.dataset.writeId);
+  let dirty = false;
+  if (panel) document.addEventListener('input', () => { dirty = true; }, { once: true });
   async function poll(id, delay = 1500) {
     const current = panel?.dataset.writeId === id;
     try {
@@ -6086,6 +6088,7 @@ document.querySelectorAll('.book-genre-editor').forEach((editor) => {
       if (status.done) {
         showToast(status.title + ' — ' + status.message, status.failed ? 'error' : 'success', { duration: status.failed ? 10000 : 4000 });
         try { sessionStorage.removeItem('book-write:' + id); } catch { /* Storage disabled */ }
+        if (current && !status.failed && !dirty && panel.isConnected) location.reload();
         return;
       }
       delay = 1500;

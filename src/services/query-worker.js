@@ -10,23 +10,28 @@ import { readEditionPage } from './edition-page.js';
 import { parentPort, workerData } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 
-const db = new Database(workerData.dbPath, { readonly: true, fileMustExist: true });
-try {
-  db.pragma(`cache_size = -${Math.max(8, Number(workerData.cacheMb) || 64) * 1024}`);
-  if (Number(workerData.mmapMb) > 0) db.pragma(`mmap_size = ${Math.floor(Number(workerData.mmapMb) * 1024 * 1024)}`);
-  const totalMemMb = Number(workerData.totalMemMb);
-  const lowMemory = Boolean(workerData.lowMemory) ||
-    (Number.isFinite(totalMemMb) && totalMemMb > 0 && totalMemMb <= 1024);
-  db.pragma(`temp_store = ${lowMemory ? 'FILE' : 'MEMORY'}`);
-  db.pragma('busy_timeout = 30000');
-} catch { /* defaults are fine */ }
+function openReader() {
+  const db = new Database(workerData.dbPath, { readonly: true, fileMustExist: true });
+  try {
+    db.pragma(`cache_size = -${Math.max(8, Number(workerData.cacheMb) || 64) * 1024}`);
+    if (Number(workerData.mmapMb) > 0) db.pragma(`mmap_size = ${Math.floor(Number(workerData.mmapMb) * 1024 * 1024)}`);
+    const totalMemMb = Number(workerData.totalMemMb);
+    const lowMemory = Boolean(workerData.lowMemory) ||
+      (Number.isFinite(totalMemMb) && totalMemMb > 0 && totalMemMb <= 1024);
+    db.pragma(`temp_store = ${lowMemory ? 'FILE' : 'MEMORY'}`);
+    db.pragma('busy_timeout = 30000');
+  } catch { /* defaults are fine */ }
+  return db;
+}
 
+let db = openReader();
 const statements = new Map();
 
 parentPort.on('message', async (msg) => {
   const { id, sql, params = [], mode = 'all' } = msg;
   const start = performance.now();
   for (let attempt = 0; ; attempt++) try {
+    db ??= openReader();
     let stmt = statements.get(sql);
     if (!stmt) {
       stmt = db.prepare(sql);
@@ -40,10 +45,16 @@ parentPort.on('message', async (msg) => {
     return;
   } catch (error) {
     // FTS can briefly be unavailable while a background rebuild changes its schema.
-    if (attempt < 2 && /vtable constructor failed: books_fts/.test(error.message)) {
+    if (db && /^vtable constructor failed: books_fts$/.test(error.message)) {
+      // Dropping triggers invalidates the schema. A cached FTS handle can stay
+      // invalid across prepares on the same connection. No query spans an await.
       statements.clear();
-      await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
-      continue;
+      db.close();
+      db = null;
+      if (attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
+        continue;
+      }
     }
     parentPort.postMessage({ id, ok: false, message: error.message });
     return;

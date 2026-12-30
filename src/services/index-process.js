@@ -9,5 +9,10 @@ serveJob(async (job, report) => {
   if (job.type === 'mergeSeries') return mergeSeriesQualifierDuplicates();
   const { useParentIndexLease } = await import('../db/fts-maintenance.js');
   useParentIndexLease();
-  return executeIndexScan(job, report);
+  const { stopDbMaintenance } = await import('./db-maintenance.js');
+  try {
+    return await executeIndexScan(job, report);
+  } finally {
+    await stopDbMaintenance();
+  }
 });

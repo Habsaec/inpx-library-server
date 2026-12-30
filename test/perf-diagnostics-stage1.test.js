@@ -258,7 +258,9 @@ test('admin operations template includes Stage 1 diagnostics elements', () => {
 
 test('scripts/load-test.js passes HEADERS to /health/perf and prints structured deltas', () => {
   const src = fs.readFileSync(path.join(repoRoot, 'scripts', 'load-test.js'), 'utf8');
-  assert.match(src, /fetch\(BASE \+ '\/health\/perf', \{ headers: HEADERS \}\)/);
+  assert.match(src, /fetch\(BASE \+ '\/health\/perf', \{ signal: AbortSignal\.timeout\(30000\), headers: HEADERS \}\)/);
+  assert.match(src, /ok = res\.ok/);
+  assert.match(src, /memBefore\.perf\.pid === memAfter/);
   assert.match(src, /printPerfDelta/);
   assert.match(src, /slowdownReasons/);
 });

@@ -163,6 +163,7 @@ export function createClusterIpcMessageHandler(deps) {
       return;
     }
     if (message.type === 'book-edited') {
+      markLibraryDedupProjectionStale?.();
       const bookId = typeof message.bookId === 'string' ? message.bookId : '';
       const file = typeof message.file === 'string' ? message.file : '';
       if (bookId) {

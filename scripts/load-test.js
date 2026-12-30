@@ -55,11 +55,11 @@ async function worker(deadline) {
     let ok = false;
     let status = 0;
     try {
-      const res = await fetch(BASE + ep.path, { redirect: 'manual', headers: HEADERS });
+      const res = await fetch(BASE + ep.path, { redirect: 'manual', signal: AbortSignal.timeout(30000), headers: HEADERS });
       status = res.status;
       // drain body to release sockets
       await res.text();
-      ok = res.status < 400;
+      ok = res.ok;
     } catch {
       ok = false;
     }
@@ -70,7 +70,7 @@ async function worker(deadline) {
 
 async function snapshotMem() {
   try {
-    const res = await fetch(BASE + '/health/perf', { headers: HEADERS });
+    const res = await fetch(BASE + '/health/perf', { signal: AbortSignal.timeout(30000), headers: HEADERS });
     if (!res.ok) return null;
     return await res.json();
   } catch { return null; }
@@ -170,7 +170,10 @@ function printPerfDelta(before, after) {
   console.table(rows);
   console.log('');
   console.log(`Total: ${total} req in ${(totalMs/1000).toFixed(1)}s = ${(total/(totalMs/1000)).toFixed(1)} RPS, errors=${errors}`);
-  if (memBefore?.perf && memAfter?.perf) {
+  if (errors || !total) process.exitCode = 1;
+  if (memBefore?.perf?.pid && memBefore.perf.pid === memAfter?.perf?.pid) {
     printPerfDelta(memBefore.perf, memAfter.perf);
+  } else {
+    console.warn("Skipping delta: no matching worker snapshots.");
   }
 })();

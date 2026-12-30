@@ -304,7 +304,7 @@ export function registerAuthRoutes(app, deps) {
     if (user) {
       let issuedToken = '';
       try {
-        const { token, email: recipient } = await runWriteWithRetry(() => createPasswordResetToken(user.username, email));
+        const { token, email: recipient } = await runWriteWithRetry(() => createPasswordResetToken(user.username, email, true));
         issuedToken = token;
         const baseUrl = resolveConfiguredPublicBaseUrl();
         if (!baseUrl) throw new Error('public_base_url is not configured');
@@ -604,7 +604,7 @@ export function registerAuthRoutes(app, deps) {
       return renderErr(t('profile.passwordMismatch'));
     }
     try {
-      await runWriteWithRetry(() => changePassword(req.user.username, newPassword));
+      await runWriteWithRetry(() => changePassword(req.user.username, newPassword, fullUser));
       invalidateSessionUserCache(req.user.username);
       const freshUser = getUserByUsername(req.user.username);
       res.cookie('session', createSessionValue(freshUser.username, freshUser.sessionGen || 0), sessionCookieOptions(req));

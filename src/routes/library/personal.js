@@ -159,6 +159,7 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
         keywords: String(keywords || '').trim(),
         libRate: String(libRate || '').trim()
       };
+      let editedFile = '';
       const writeFile = mode === 'file';
       if (mode) {
         const book = getBookById(bookId);
@@ -179,6 +180,7 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
             logSystemEvent('warn', 'operations', 'book file edit failed', { actor, bookId, mode, code: error.code || error.name });
           });
         } else if (writeFile) {
+          editedFile = book.archiveName ? resolveBookArchivePath(book) : looseFolderBookPath(book);
           await editBookFile(book, fields, true);
         } else {
           const output = await editBookFile(book, fields, false);
@@ -196,8 +198,7 @@ export function registerLibraryPersonalRoutes(app, { getCachedStats, templates, 
         clearPageDataCache();
         clearCardHtmlCache();
         if (ok) {
-          const updatedBook = getBookById(bookId);
-          const file = updatedBook ? (updatedBook.archiveName ? resolveBookArchivePath(updatedBook) : looseFolderBookPath(updatedBook)) : '';
+          const file = editedFile;
           try { broadcastBookEdited({ bookId, file }); } catch { /* peers refresh lazily */ }
         }
       }

@@ -360,6 +360,7 @@ test('targeted book-edited cluster IPC invalidates book caches without restartin
   const calls = [];
   const record = (name) => (...args) => calls.push([name, ...args]);
   const handler = createClusterIpcMessageHandler({
+    markLibraryDedupProjectionStale: record('resetCatalog'),
     invalidateBookDetails: record('invalidateBookDetails'),
     invalidateCoverThumbCaches: record('invalidateCoverThumbCaches'),
     invalidateArchiveReadCache: record('invalidateArchiveReadCache'),
@@ -372,6 +373,7 @@ test('targeted book-edited cluster IPC invalidates book caches without restartin
 
   handler({ type: 'book-edited', bookId: 'b-1', file: '/lib/a.zip' });
   assert.deepEqual(calls, [
+    ['resetCatalog'],
     ['invalidateBookDetails', 'b-1'],
     ['invalidateCoverThumbCaches', 'b-1'],
     ['invalidateArchiveReadCache', '/lib/a.zip'],
@@ -442,4 +444,50 @@ test('POST /book/:id/edit broadcasts book-edited (not settings-changed)', async 
   assert.equal(detailsCache.get(bookId), undefined, 'detailsCache invalidated for edited book');
   assert.equal(getBookById(bookId).title, 'Edited Via Route');
   assert.ok(fs.existsSync(file));
+});
+
+test('recovery preserves unrelated replacement at stale temporary path', async t => {
+  initDb();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swap-safe-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = seedLooseBook(862, 'safe-tmp', dir);
+  const tmpPath = file + '.tmp';
+  fs.writeFileSync(tmpPath, 'staged');
+  const token = beginSwap('safe-tmp', file, fs.lstatSync(tmpPath), 6, null, null, { tmpPath, stagedHash: await hashFile(tmpPath) });
+  db.prepare('UPDATE book_swaps SET created=0 WHERE token=?').run(token);
+  fs.unlinkSync(tmpPath);
+  fs.writeFileSync(tmpPath, 'another file');
+  await recoverBookFileSwaps();
+  assert.equal(fs.readFileSync(tmpPath, 'utf8'), 'another file');
+});
+
+test('second swap cannot overwrite a shared archive while first rename is pending', t => {
+  initDb();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swap-lock-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = seedLooseBook(863, 'swap-lock', dir);
+  const tmpPath = file + '.tmp';
+  fs.writeFileSync(tmpPath, 'staged');
+  const token = beginSwap('swap-lock', file, fs.lstatSync(tmpPath), 6, null, null, { tmpPath });
+  const other = { bookId: 'other-book', state: 'swapping', file };
+  db.prepare("INSERT INTO book_swaps VALUES ('other', ?, ?)").run(JSON.stringify(other), Date.now());
+  t.after(() => db.prepare('DELETE FROM book_swaps').run());
+  assert.throws(() => finishSwap({ token, tmpPath, file }), /in progress/);
+  assert.equal(fs.readFileSync(file, 'utf8'), BASE_FB2);
+});
+
+test('recovery releases the archive claim without reverting later metadata', async t => {
+  initDb();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swap-newer-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = seedLooseBook(864, 'swap-newer', dir);
+  const tmpPath = file + '.tmp';
+  fs.writeFileSync(tmpPath, BASE_FB2.replace('Original Title', 'On disk'));
+  const stat = fs.lstatSync(tmpPath);
+  const token = beginSwap('swap-newer', file, stat, stat.size, { title: 'On disk' }, null, { tmpPath });
+  fs.renameSync(tmpPath, file);
+  db.prepare("UPDATE books SET title='Newer' WHERE id='swap-newer'").run();
+  assert.equal(await recoverBookFileSwaps(), 1);
+  assert.equal(getBookById('swap-newer').title, 'Newer');
+  assert.equal(db.prepare('SELECT 1 FROM book_swaps WHERE token=?').get(token), undefined);
 });

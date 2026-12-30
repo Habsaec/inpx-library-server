@@ -87,11 +87,21 @@ function isSafeSwapTmpPath(tmpPath, file) {
   if (typeof tmpPath !== 'string' || !tmpPath || typeof file !== 'string' || !file) return false;
   const resolvedTmp = path.resolve(tmpPath);
   const resolvedFile = path.resolve(file);
-  if (resolvedTmp === resolvedFile) return false;
+  if (resolvedTmp === resolvedFile || (process.platform === 'win32' &&
+      resolvedTmp.toLowerCase() === resolvedFile.toLowerCase())) return false;
   return path.dirname(resolvedTmp) === path.dirname(resolvedFile) && path.basename(resolvedTmp).endsWith('.tmp');
 }
 
-function revision(id) {
+async function removeStagedFile(tmpPath, file, stagedIdentity, stagedHash) {
+  if (!isSafeSwapTmpPath(tmpPath, file) || !stagedIdentity) return;
+  try {
+    if (identity(await fs.lstat(tmpPath)) !== stagedIdentity) return;
+    if (stagedHash && await hashFile(tmpPath) !== stagedHash) return;
+    if (identity(lstatSync(tmpPath)) === stagedIdentity) await fs.unlink(tmpPath);
+  } catch { /* Missing, replaced or inaccessible. Never guess ownership. */ }
+}
+
+export function revision(id) {
   const row = db.prepare(`SELECT b.*, o.fields AS overrides, c.revision AS coverRevision, w.titles AS workTitles FROM books b
     LEFT JOIN book_cover_overrides c ON c.book_id = b.id
     LEFT JOIN book_works w ON w.book_id = b.id
@@ -178,6 +188,19 @@ export function finishSwap(arg1, legacySize, legacyToken) {
     const row = db.prepare('SELECT intent FROM book_swaps WHERE token = ?').get(token);
     if (!row) throw Error('Book replacement superseded');
     const parsed = JSON.parse(row.intent);
+    // A book lease does not cover other members of the same archive.
+    // Claim the physical target inside this IMMEDIATE transaction, through commit or recovery.
+    const key = name => process.platform === 'win32' ? path.resolve(name).toLowerCase() : path.resolve(name);
+    if (optBookId && optBookId !== parsed.bookId) throw Error('Changed book id');
+    if (optTmpPath && parsed.tmpPath && optTmpPath !== parsed.tmpPath) throw Error('Changed staging path');
+    if (optFile && optFile !== parsed.file) throw Error('Changed book path');
+    for (const other of db.prepare('SELECT intent FROM book_swaps WHERE token <> ?').iterate(token)) {
+      const active = JSON.parse(other.intent);
+      if (active.state === 'swapping' && key(active.file) === key(parsed.file)) {
+        throw Object.assign(Error('Book edit in progress'), { code: 'EDIT_IN_PROGRESS' });
+      }
+    }
+    if (revision(parsed.bookId) !== parsed.revision) throw Error('Book changed');
     parsed.state = 'swapping';
     db.prepare('UPDATE book_swaps SET intent = ? WHERE token = ?').run(JSON.stringify(parsed), token);
     resolvedIntent = parsed;
@@ -196,6 +219,7 @@ export function finishSwap(arg1, legacySize, legacyToken) {
 
   // 3. Perform filesystem rename OUTSIDE SQLite write lock, then best-effort parent dir fsync.
   if (tmpPath && file) {
+    if (identity(lstatSync(tmpPath)) !== resolvedIntent.stagedIdentity) throw Error('Changed staging file');
     renameSync(tmpPath, file);
     if (typeof onRenamed === 'function') onRenamed();
     fsyncDirBestEffort(path.dirname(file));
@@ -203,7 +227,9 @@ export function finishSwap(arg1, legacySize, legacyToken) {
 
   // 4. Commit DB metadata, size, write-status, and remove book_swaps row in one short IMMEDIATE tx.
   db.transaction(() => {
-    commitSwapDbState({ bookId, size, token, pendingFields, jobId });
+    // A newer catalog edit wins even in the rename-to-commit window.
+    const fields = revision(bookId) === resolvedIntent.revision ? pendingFields : null;
+    commitSwapDbState({ bookId, size, token, pendingFields: fields, jobId });
   }).immediate();
 }
 
@@ -254,9 +280,7 @@ export async function recoverBookSwaps(checkFile, { leaseMs = 120000 } = {}) {
       if (!matchedByIdentity && !matchedByHash) {
         // Another worker may still be between staging and rename.
         if (Date.now() - row.created > leaseMs) {
-          if (isSafeSwapTmpPath(tmpPath, file)) {
-            await fs.unlink(tmpPath).catch(() => {});
-          }
+          await removeStagedFile(tmpPath, file, stagedIdentity, stagedHash);
           if (forgetSwap(token)) {
             console.warn('[book-swap] Unconfirmed replacement, catalog unchanged', token);
           }
@@ -266,7 +290,7 @@ export async function recoverBookSwaps(checkFile, { leaseMs = 120000 } = {}) {
 
       const applied = db.transaction(() => {
         if (!db.prepare('SELECT 1 FROM book_swaps WHERE token = ?').get(token)) return false;
-        if (revision(bookId) !== expected || resolve(getBookById(bookId)) !== file) {
+        if (resolve(getBookById(bookId)) !== file) {
           throw Error('Changed book or file');
         }
         const liveStat = lstatSync(file);
@@ -275,14 +299,13 @@ export async function recoverBookSwaps(checkFile, { leaseMs = 120000 } = {}) {
         } else if (liveStat.size !== fileStat.size || liveStat.mtimeMs !== fileStat.mtimeMs) {
           throw Error('Changed book or file');
         }
-        commitSwapDbState({ bookId, size, token, pendingFields, jobId });
+        const fields = revision(bookId) === expected ? pendingFields : null;
+        commitSwapDbState({ bookId, size, token, pendingFields: fields, jobId });
         return true;
       }).immediate();
 
       if (applied) {
-        if (isSafeSwapTmpPath(tmpPath, file)) {
-          await fs.unlink(tmpPath).catch(() => {});
-        }
+        await removeStagedFile(tmpPath, file, stagedIdentity, stagedHash);
         if (book.archiveName) invalidateArchiveReadCache(file);
         clearKosyncXmlCache();
         invalidateBookDetails(book.id);

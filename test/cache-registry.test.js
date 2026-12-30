@@ -109,6 +109,7 @@ test('core caches register into the global cacheRegistry and appear in getPerfSn
     'coverThumbCache',
     'coverTones',
     'flibustaAuthorExtras',
+    'flibustaAnnotationShards',
     'flibustaSidecarCover',
     'sessionUserCache',
     'deviceBearerCache'

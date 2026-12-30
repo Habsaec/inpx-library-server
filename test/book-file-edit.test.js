@@ -173,6 +173,12 @@ test('INPX direct ZIP, solid 7z and nested ZIP edits preserve neighbours without
       assert.equal(bookWriteStatus('editor', { bookId: id }).stage, 'written');
       assert.equal(getBookById(id).title, 'Snapshot');
       assert.match((await readBookBuffer(book)).toString(), /Snapshot/);
+      const conflict = startBookWrite(book, { ...fields, title: 'Queued' }, 'editor');
+      updateBookMetadata(id, { ...fields, title: 'Newer catalog edit' });
+      await assert.rejects(conflict.task, /Book changed/);
+      assert.equal(getBookById(id).title, 'Newer catalog edit');
+      assert.match((await readBookBuffer(book)).toString(), /Snapshot/);
+      updateBookMetadata(id, { ...fields, title: 'Snapshot' });
       const stale = startBookWrite(book, { ...fields, title: 'Interrupted' }, 'editor');
       db.prepare('UPDATE book_file_writes SET touched = ? WHERE id = ?').run(Date.now() - 180000, stale.id);
       await assert.rejects(stale.task);

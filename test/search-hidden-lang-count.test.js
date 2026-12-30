@@ -146,8 +146,10 @@ test('refreshCatalogBookCounts never rebuilds the projection synchronously; ensu
   insertBook(id, 'ru', 'projection refresh');
   db.prepare('UPDATE active_books_projection_state SET dirty = 1 WHERE id = 1').run();
   assert.equal(isActiveBooksProjectionFresh(), false);
-  await refreshCatalogBookCounts();
-  assert.equal(isActiveBooksProjectionFresh(), false, 'only a debounced background rebuild is scheduled');
+  const refreshing = refreshCatalogBookCounts();
+  assert.equal(isActiveBooksProjectionFresh(), false, 'refresh does not rebuild the projection synchronously');
+  await refreshing;
+  // The debounced background job may finish while the counts worker is awaited.
 
   assert.equal(await ensureActiveBooksProjection(), true);
   assert.equal(isActiveBooksProjectionFresh(), true);

@@ -24,6 +24,7 @@ import { readArchiveEntryBuffer, readFirstMatchingZipEntry, listArchiveFiles } f
 import { decodeJxlInWorker, getJxlWorkerLimit } from './services/jxl-pool.js';
 import { getSharp } from './services/sharp-loader.js';
 import { acquireSharpSlot, releaseSharpSlot } from './services/cover.js';
+import { SizedCache } from './services/sized-cache.js';
 import { cacheRegistry, resolveClusterCacheBudget } from './services/cache-registry.js';
 import { parseEnvTimeoutMs } from './utils/async-timeout.js';
 import { statSyncCached, statCached, invalidateFsProbe, clearFsProbeCache } from './utils/fs-probe.js';
@@ -1063,7 +1064,8 @@ function parseAnnotationFromShardXml(xml, archiveName, fileBase) {
 export async function readFlibustaAnnotation(libraryRoot, archiveName, fileName) {
   const root = path.resolve(libraryRoot);
   const annPath = path.join(root, ANNOTATIONS_REL);
-  if (!(await fs.promises.stat(annPath).then((st) => st.isFile(), () => false))) return { annotation: '', resolved: false };
+  const annStat = await fs.promises.stat(annPath).catch(() => null);
+  if (!annStat?.isFile()) return { annotation: '', resolved: false };
   const resolved = await resolveLibraryArchiveRelPathAsync(root, archiveName);
   const keySet = new Set([
     ...candidateAnnotationSevenZipInternals(archiveName),
@@ -1075,7 +1077,7 @@ export async function readFlibustaAnnotation(libraryRoot, archiveName, fileName)
     const internal = String(internalRaw || '').replace(/\\/g, '/').replace(/^\/+/, '');
     if (!internal || internal.includes('..')) continue;
     /* Use shard cache — raw 7z extract on every /book/:id was multi-second on NAS. */
-    xml = await loadAnnotationShardXml(annPath, internal);
+    xml = await loadAnnotationShardXml(annPath, internal, annStat);
     if (xml) break;
   }
   if (!xml) return { annotation: '', resolved: false };
@@ -1104,24 +1106,23 @@ const SIDECAR_ANNOTATION_SHARD_MAX_ENTRIES = Math.max(
   4,
   Number.parseInt(String(process.env.SIDECAR_ANNOTATION_SHARD_MAX_ENTRIES || ''), 10) || 32
 );
-const annotationShardCache = new Map();
+const annotationShardCache = new SizedCache(
+  resolveClusterCacheBudget('SIDECAR_ANNOTATION_SHARD_MAX_BYTES', 32 * 1024 * 1024, { min: 1024 * 1024 })
+);
+cacheRegistry.register('flibustaAnnotationShards', {
+  tags: ['catalog'],
+  clear: () => annotationShardCache.clear(),
+  trim: factor => annotationShardCache.trim(factor),
+  stats: () => annotationShardCache.stats()
+});
 
-function evictAnnotationShardCacheIfNeeded() {
-  while (annotationShardCache.size > SIDECAR_ANNOTATION_SHARD_MAX_ENTRIES) {
-    const oldest = annotationShardCache.keys().next().value;
-    if (oldest === undefined) break;
-    annotationShardCache.delete(oldest);
-  }
-}
-
-async function loadAnnotationShardXml(annPath, internalKey) {
-  const cacheKey = `${annPath}|${internalKey}`;
+async function loadAnnotationShardXml(annPath, internalKey, stat) {
+  const cacheKey = [annPath, stat.size, stat.mtimeMs, stat.ctimeMs, internalKey].join('|');
   const now = Date.now();
   const cached = annotationShardCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
     /* LRU: переставляем в конец Map. */
-    annotationShardCache.delete(cacheKey);
-    annotationShardCache.set(cacheKey, cached);
+    annotationShardCache.touch(cacheKey);
     return cached.xml;
   }
   if (cached) annotationShardCache.delete(cacheKey);
@@ -1130,13 +1131,12 @@ async function loadAnnotationShardXml(annPath, internalKey) {
     const buf = await readSevenZipEntry(annPath, internalKey, config.sevenZipPath);
     xml = buf.toString('utf8');
   } catch {
-    xml = '';
+    return '';
   }
   annotationShardCache.set(cacheKey, {
     xml,
     expiresAt: Date.now() + SIDECAR_ANNOTATION_SHARD_TTL_MS
-  });
-  evictAnnotationShardCacheIfNeeded();
+  }, SIDECAR_ANNOTATION_SHARD_MAX_ENTRIES, xml.length * 2 + cacheKey.length * 2 + 128);
   return xml;
 }
 
@@ -1207,7 +1207,8 @@ export async function attachFlibustaAnnotationsFromShards(books) {
         const idx = cursor++;
         const group = entries[idx];
         try {
-          if (!(await fs.promises.access(group.annPath).then(() => true, () => false))) continue;
+          const annStat = await fs.promises.stat(group.annPath).catch(() => null);
+          if (!annStat?.isFile()) continue;
           const resolved = await resolveLibraryArchiveRelPathAsync(group.root, group.archiveName);
           const internals = [
             ...new Set([
@@ -1217,7 +1218,7 @@ export async function attachFlibustaAnnotationsFromShards(books) {
           ].filter((s) => s && !s.includes('..'));
           let xml = '';
           for (const internal of internals) {
-            xml = await loadAnnotationShardXml(group.annPath, internal);
+            xml = await loadAnnotationShardXml(group.annPath, internal, annStat);
             if (xml) break;
           }
           if (!xml) continue;

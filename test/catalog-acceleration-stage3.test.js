@@ -25,7 +25,7 @@ import {
 import { cacheRegistry } from '../src/services/cache-registry.js';
 import { registerBrowseApiRoutes } from '../src/routes/browse-api.js';
 
-function seedCatalogForStage3() {
+function seedCatalogForStage3(count = 27) {
   initDb();
   db.prepare(`
     INSERT INTO sources (id, name, type, path, enabled, flibusta_sidecar)
@@ -57,7 +57,7 @@ function seedCatalogForStage3() {
 
   db.transaction(() => {
     // 27 authors and 27 series (non-multiple of pageSize=5) for sequential & tail-flip pagination tests.
-    for (let i = 1; i <= 27; i += 1) {
+    for (let i = 1; i <= count; i += 1) {
       const pad = String(i).padStart(2, '0');
       const authorId = 1000 + i;
       const seriesId = 2000 + i;
@@ -352,4 +352,28 @@ test('GET /api/browse/authors and /api/browse/series serve async paginated JSON'
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('OPDS title and cover reflect metadata edits before recount', async () => {
+  const { updateBookMetadata } = await import('../src/inpx.js');
+  seedCatalogForStage3(61);
+  await refreshCatalogBookCounts();
+  assert.equal(opdsSeriesCoverBookId('cover-order-series'), 'cov-vol-2');
+  assert.equal(updateBookMetadata('cov-vol-2', { title: 'Zebra', authors: 'Other', series: 'Other', seriesNo: '1', lang: 'ru' }), true);
+  markLibraryDedupProjectionStale();
+  assert.deepEqual(opdsQuery('title', '').map(x => x.prefix), ['a', 'b', 's', 'z']);
+  assert.equal(opdsSeriesCoverBookId('cover-order-series'), 'cov-vol-10');
+});
+
+test('changing a genre link cancels OPDS publication', () => {
+  seedCatalogForStage3();
+  const add = db.prepare('INSERT INTO genres_catalog(name) VALUES (?)');
+  const first = add.run('stage3-old').lastInsertRowid;
+  const second = add.run('stage3-new').lastInsertRowid;
+  db.prepare("INSERT INTO book_genres(book_id, genre_id) VALUES ('cov-vol-2', ?)").run(first);
+  setMeta('series_cover_book_ids_ready', '1');
+  setMeta('opds_title_prefix_counts_ready', '1');
+  db.prepare("UPDATE book_genres SET genre_id = ? WHERE book_id = 'cov-vol-2' AND genre_id = ?").run(second, first);
+  assert.equal(seriesCoverBookIdsReady(), false);
+  assert.equal(opdsTitlePrefixCountsReady(), false);
 });

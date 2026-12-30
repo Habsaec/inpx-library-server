@@ -361,7 +361,7 @@ export class HeavyTaskDispatcher {
       this._pollTimer = null;
       this.drain();
     }, this._pollIntervalMs);
-    if (typeof this._pollTimer.unref === 'function') this._pollTimer.unref();
+    // Pending promises alone do not keep a CLI process alive. Cleared when the queue drains.
   }
 
   _clearPollIfIdle() {

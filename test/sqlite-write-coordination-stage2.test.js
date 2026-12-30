@@ -86,12 +86,12 @@ test('catalog-counts-worker: marks ready=0 before chunk mutations and ready=1 af
     PRAGMA journal_mode = WAL;
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
-    CREATE TABLE active_books (id TEXT PRIMARY KEY, lang TEXT);
+    CREATE TABLE active_books (id TEXT PRIMARY KEY, lang TEXT, title TEXT);
     CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, search_name TEXT, book_count INTEGER DEFAULT 0, is_preferred INTEGER DEFAULT 1, alias_book_count INTEGER DEFAULT 0);
     CREATE TABLE series_catalog (id INTEGER PRIMARY KEY, name TEXT, book_count INTEGER DEFAULT 0);
     CREATE TABLE genres_catalog (id INTEGER PRIMARY KEY, name TEXT, book_count INTEGER DEFAULT 0);
     CREATE TABLE book_authors (book_id TEXT, author_id INTEGER);
-    CREATE TABLE book_series (book_id TEXT, series_id INTEGER);
+    CREATE TABLE book_series (book_id TEXT, series_id INTEGER, series_no TEXT);
     CREATE TABLE book_genres (book_id TEXT, genre_id INTEGER);
     CREATE TABLE catalog_lang_counts (kind INTEGER NOT NULL, id INTEGER NOT NULL, lang TEXT NOT NULL, book_count INTEGER NOT NULL, PRIMARY KEY (kind, id, lang));
     INSERT INTO meta (key, value) VALUES ('catalog_lang_counts_ready', '1'), ('authors_alias_counts_ready', '1');
@@ -100,7 +100,7 @@ test('catalog-counts-worker: marks ready=0 before chunk mutations and ready=1 af
     INSERT INTO series_catalog (id, name) VALUES (1, 'Series One');
     INSERT INTO genres_catalog (id, name) VALUES (1, 'sf');
     INSERT INTO book_authors VALUES ('b1', 1), ('b2', 1);
-    INSERT INTO book_series VALUES ('b1', 1);
+    INSERT INTO book_series (book_id, series_id) VALUES ('b1', 1);
     INSERT INTO book_genres VALUES ('b1', 1), ('b2', 1);
   `);
   setup.close();
@@ -254,9 +254,10 @@ test('runSeriesQualifierMergeDetached tracks child in backgroundChildren via lau
   while (backgroundChildren().some((c) => c.name === 'merge-series-qualifiers.js') && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 25));
   }
+  assert.ok(!backgroundChildren().some(c => c.name === 'merge-series-qualifiers.js'));
 });
 
-test('chunked portable restore handles 20,000 records with event-loop yields', async (t) => {
+test('staged portable restore handles 20,000 records with event-loop yields', async (t) => {
   const { initDb, db } = await import('../src/db.js');
   initDb();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-pbk-20k-'));
@@ -290,11 +291,27 @@ test('chunked portable restore handles 20,000 records with event-loop yields', a
     const summary = await importPortableBackup(file);
     assert.equal(summary.bookRows, 20_000);
     assert.equal(summary.users.created, 1);
-    assert.ok(timerTicks >= 5, `expected event loop to yield between restore chunks (ticks=${timerTicks})`);
+    assert.ok(timerTicks > 0, `expected event loop to yield while staging restore records (ticks=${timerTicks})`);
   } finally {
     clearInterval(ticker);
   }
 
   const count = db.prepare('SELECT COUNT(*) AS c FROM read_books WHERE username = ?').get(username).c;
   assert.equal(count, 20_000);
+});
+
+test('late restore failure rolls back records from earlier batches', async t => {
+  const { initDb, db } = await import('../src/db.js');
+  initDb();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'restore-atomic-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'fail.gz');
+  const records = [{ format: PORTABLE_BACKUP_FORMAT, version: 1 },
+    ...Array.from({ length: 250 }, () => ({ t: 'setting', r: { key: 'restore_atomic_test', value: 'partial' } })),
+    { t: 'setting', r: { key: 'restore_end', value: 'fail' } }];
+  fs.writeFileSync(file, gzipSync(records.map(x => JSON.stringify(x)).join('\n')));
+  db.exec("CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON settings WHEN NEW.key='restore_end' BEGIN SELECT RAISE(ABORT, 'late failure'); END");
+  t.after(() => db.exec("DROP TRIGGER fail_restore"));
+  await assert.rejects(importPortableBackup(file, { includeSettings: true }), /late failure/);
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='restore_atomic_test'").get(), undefined);
 });

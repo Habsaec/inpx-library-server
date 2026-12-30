@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-query-pool-stage1-'));
@@ -173,4 +174,34 @@ test('getQueryPoolStats exposes per-lane byLane metrics with bounded 64-sample r
   assert.ok(after.byLane.heavy.maxSqlMs >= 0);
 
   stopQueryWorker();
+});
+
+test('FTS schema race discards the stale reader and restores its low-memory settings', async t => {
+  const url = new URL('../src/services/query-worker.js', import.meta.url);
+  // Simulate a connection that cannot reconstruct FTS even with a fresh statement.
+  const worker = new Worker(`
+    const Database = require('better-sqlite3');
+    const prepare = Database.prototype.prepare;
+    let stale;
+    Database.prototype.prepare = function(sql) {
+      stale ??= this;
+      if (sql === 'SELECT count(*) FROM books_fts' && this === stale) {
+        throw new Error('vtable constructor failed: books_fts');
+      }
+      if (this !== stale && stale.open) throw new Error('old reader still open');
+      return prepare.call(this, sql);
+    };
+    import(${JSON.stringify(url.href)});
+  `, { eval: true, workerData: { dbPath: config.dbPath, lowMemory: true } });
+  t.after(() => worker.terminate());
+  async function get(sql) {
+    const reply = once(worker, 'message');
+    worker.postMessage({ id: 1, sql, mode: 'get' });
+    const [msg] = await reply;
+    assert.ok(msg.ok, msg.message);
+    return msg.result;
+  }
+  assert.equal((await get('PRAGMA temp_store')).temp_store, 1);
+  assert.deepEqual(await get('SELECT count(*) FROM books_fts'), { 'count(*)': 0 });
+  assert.equal((await get('PRAGMA temp_store')).temp_store, 1);
 });
