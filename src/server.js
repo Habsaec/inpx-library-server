@@ -1009,6 +1009,12 @@ app.use((error, req, res, next) => {
 });
 
 async function bootstrap() {
+  try {
+    const mem = applyDbMemorySettings();
+    console.log(`[perf] SQLite memory: cache ${mem.cacheMb} MB, mmap ${mem.mmapMb} MB`);
+  } catch (err) {
+    console.warn('[perf] SQLite memory settings not applied:', err.message);
+  }
   initDb();
   releasePreviousIndexOwner();
   if (db.prepare('SELECT 1 FROM book_swaps LIMIT 1').get()) {
@@ -1016,12 +1022,6 @@ async function bootstrap() {
     await recoverBookFileSwaps();
   }
   migrateAppearanceSettings();
-  try {
-    const mem = applyDbMemorySettings();
-    console.log(`[perf] SQLite memory: cache ${mem.cacheMb} MB, mmap ${mem.mmapMb} MB`);
-  } catch (err) {
-    console.warn('[perf] SQLite memory settings not applied:', err.message);
-  }
   initCollections();
   // Book ids change on folder reindex / source re-add: re-match the collection lists in the background.
   onIndexComplete(({ unchanged }) => {

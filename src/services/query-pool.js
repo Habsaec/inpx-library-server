@@ -29,10 +29,19 @@ let seq = 0;
 let _configuredMmapMb = null;
 const dispatchedByLane = { interactive: 0, heavy: 0 };
 
-/** Forward admin `db_mmap_mb` updates (takes effect on next worker start on >= 4 GiB hosts). */
-export function setQueryWorkerMmapMb(mmapMb) {
-  const n = Math.floor(Number(mmapMb));
-  _configuredMmapMb = Number.isFinite(n) && n >= 0 ? n : null;
+let configuredCacheMb = null;
+
+// Worker messages share the SQL queue's FIFO port. Never interrupt a running read.
+export function setQueryWorkerMemory(cacheMb, mmapMb) {
+  const before = resolveQueryPoolConfig();
+  configuredCacheMb = cacheMb;
+  _configuredMmapMb = mmapMb;
+  const next = resolveQueryPoolConfig();
+  for (const [lane, thread] of workers) {
+    if (before.laneCacheMb[lane] !== next.laneCacheMb[lane] || before.mmapMb !== next.mmapMb) {
+      thread.postMessage({ type: 'memory', cacheMb: next.laneCacheMb[lane], mmapMb: next.mmapMb });
+    }
+  }
 }
 
 /**
@@ -67,6 +76,12 @@ export function resolveQueryPoolConfig(totalMemBytes = memoryBytes / resolveClus
     laneCacheMb = { interactive: cacheMb, heavy: cacheMb };
   }
 
+  // The combined reader allowance stays within the main cache (8 MiB floor per reader).
+  if (!hasEnvCache && configuredCacheMb != null) {
+    const cap = Math.max(8, Math.floor(configuredCacheMb / lanes));
+    for (const key of Object.keys(laneCacheMb)) laneCacheMb[key] = Math.min(cap, laneCacheMb[key]);
+    cacheMb = laneCacheMb.heavy;
+  }
   const envMmap = process.env.QUERY_WORKER_MMAP_MB;
   let mmapMb = 0;
   if (envMmap !== undefined && String(envMmap).trim() !== '') {

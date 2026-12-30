@@ -157,3 +157,5 @@ The memory tile splits the server and resident database file pages when the OS e
 Keep CPU and memory meters and graphs aligned. Show the total above the memory graph and the matching server/database split in a stacked bar and legend below it. Show a pending message until the first database breakdown arrives. Empty polls must not clear a populated legend.
 
 CPU headline, meter and graph use the same all-CPU percentage. Show only the library process load, without host or per-core statistics. Keep cpuSingle available to existing API consumers.
+
+The database memory form shows main connection settings and current reader budgets per HTTP process. Save validates both integer fields. Recommended and Reset ignore pending inputs. Reset restores environment/profile defaults, which can exceed recommendations. The dashboard includes SQLite caches under Server and resident DB mappings under Database pages.

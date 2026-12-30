@@ -11,7 +11,7 @@ import { runMigrations } from './services/migrations.js';
 import { resolveIndexImportMode } from './index-import-mode.js';
 import { createSortKey } from './text-normalize.js';
 import { IDLE_MS, sessionStatusFromActivityAt } from '../public/position-sync.js';
-import { setQueryWorkerMmapMb } from './services/query-pool.js';
+import { resolveQueryPoolConfig, setQueryWorkerMemory } from './services/query-pool.js';
 import { encryptValue, decryptValue } from './db/crypto.js';
 export { encryptValue, decryptValue };
 
@@ -683,7 +683,8 @@ const _settingsMetaStore = createSettingsMetaStore({
   setCacheSizeKb: (v) => { _cacheSizeKb = v; },
   getMmapSize: () => _mmapSize,
   setMmapSize: (v) => { _mmapSize = v; },
-  onMmapChange: (mmapMb) => setQueryWorkerMmapMb(mmapMb)
+  onMemoryChange: setQueryWorkerMemory,
+  getReaderConfig: resolveQueryPoolConfig
 });
 
 export const {

@@ -318,7 +318,7 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'cache-mb',
               name: 'Database page cache',
               level: 'advanced',
-              description: 'Amount of RAM in megabytes reserved for frequently browsed catalog pages, reducing disk reads.',
+              description: 'The server memory figure includes the main connection cache and reader caches. The table sets the main cache size.',
               advice: 'Keep around 64 MB on a low-RAM NAS or Raspberry Pi.',
               keywords: 'cacheMb sqlite page cache memory ram nas 500k SQLITE_CACHE_SIZE_MB'
             },
@@ -326,15 +326,15 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'mmap-mb',
               name: 'Fast memory-mapped reads',
               level: 'advanced',
-              description: 'Lets the operating system keep part of the database file directly in memory (0 = off, up to 2048 MB).',
-              advice: 'Leave at 0 on systems with 2 GB RAM or less; helps noticeably with 500k+ book libraries on bigger servers.',
+              description: 'Each connection can map part of the database. The chart sums resident pages across the mappings.',
+              advice: 'Leave this at 0 on devices with up to 2 GB of RAM. Start with 64 MB on an 8 GB NAS.',
               keywords: 'mmapMb mmap memory sqlite large library performance SQLITE_MMAP_SIZE_MB'
             }
           ],
           callouts: [
             {
               type: 'tip',
-              text: 'If you run multiple worker processes, additional workers pick up updated memory settings after the next server restart.'
+              text: 'Readers apply changes after the current query. Explicit reader limits at startup take precedence. Each server process has its own caches.'
             }
           ]
         },

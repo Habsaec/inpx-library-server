@@ -10,7 +10,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-query-pool-stage1-'))
 process.env.DATA_DIR = tmpDir;
 process.env.LIBRARY_PATH = tmpDir;
 
-const { db, initDb } = await import('../src/db.js');
+const { db, initDb, saveDbMemorySettings, getDbMemoryInfo, recommendDbMemory } = await import('../src/db.js');
 const { config } = await import('../src/config.js');
 const {
   resolveQueryPoolConfig,
@@ -204,4 +204,47 @@ test('FTS schema race discards the stale reader and restores its low-memory sett
   assert.equal((await get('PRAGMA temp_store')).temp_store, 1);
   assert.deepEqual(await get('SELECT count(*) FROM books_fts'), { 'count(*)': 0 });
   assert.equal((await get('PRAGMA temp_store')).temp_store, 1);
+});
+
+test('live SQLite memory updates reach running and replacement readers, including mmap off', async (t) => {
+  const prev = { ...process.env };
+  t.after(() => {
+    for (const key of ['QUERY_WORKER_CACHE_MB', 'QUERY_WORKER_MMAP_MB']) {
+      if (prev[key] == null) delete process.env[key];
+      else process.env[key] = prev[key];
+    }
+    saveDbMemorySettings({ cacheMb: '', mmapMb: '' });
+  });
+  delete process.env.QUERY_WORKER_CACHE_MB;
+  delete process.env.QUERY_WORKER_MMAP_MB;
+  assert.deepEqual(recommendDbMemory({ totalMemMb: 7692, dbSizeMb: 2048 }), { cacheMb: 64, mmapMb: 64 });
+  const read = (lane, pragma) => queryAsync('PRAGMA ' + pragma, [], { mode: 'get', lane }).then(row => row[pragma]);
+  async function check() {
+    const { readers, cacheMb, mmapMb } = getDbMemoryInfo();
+    assert.equal(db.pragma('cache_size', { simple: true }), -cacheMb * 1024);
+    assert.equal(db.pragma('mmap_size', { simple: true }), mmapMb * 1048576);
+    for (const lane of readers.lanes === 2 ? ['interactive', 'heavy'] : ['interactive']) {
+      assert.equal(await read(lane, 'cache_size'), -readers.laneCacheMb[lane] * 1024);
+      assert.equal(await read(lane, 'mmap_size'), readers.mmapMb * 1048576);
+    }
+  }
+  saveDbMemorySettings({ cacheMb: 64, mmapMb: 64 });
+  await check();
+  const running = queryAsync('SELECT 42 AS n', [], { mode: 'get' });
+  saveDbMemorySettings({ cacheMb: 8, mmapMb: 0 });
+  assert.equal((await running).n, 42);
+  assert.equal(resolveQueryPoolConfig().cacheMb, 8);
+  await check();
+  stopQueryWorker();
+  await check();
+  saveDbMemorySettings({ cacheMb: '', mmapMb: '' });
+  assert.equal(getDbMemoryInfo().custom, false);
+  await check();
+  process.env.QUERY_WORKER_CACHE_MB = '21';
+  process.env.QUERY_WORKER_MMAP_MB = '32';
+  stopQueryWorker();
+  saveDbMemorySettings({ cacheMb: 8, mmapMb: 0 });
+  assert.equal(resolveQueryPoolConfig().cacheMb, 21);
+  assert.equal(resolveQueryPoolConfig().mmapMb, 32);
+  await check();
 });

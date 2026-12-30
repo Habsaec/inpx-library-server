@@ -547,7 +547,7 @@ test('admin pages render on a minimal install', async (t) => {
     ['/admin/settings/scan-schedule', { scanScheduleEnabled: '0' }],
     ['/admin/settings/folder-watch', { folderWatch: '0' }],
     ['/admin/settings/covers', { coverCacheMode: 'auto' }],
-    ['/admin/settings/db-memory', { dbCacheMb: '', dbMmapMb: '' }],
+    ['/admin/settings/db-memory', { cacheMb: '37', mmapMb: '0' }],
     ['/admin/settings/oidc', { oidcEnabled: '0' }],
     ['/admin/settings/password-reset', { passwordResetEnabled: '0' }],
     ['/admin/settings/site', { siteName: 'Smoke Library', homeSubtitle: 'Test' }],
@@ -558,6 +558,16 @@ test('admin pages render on a minimal install', async (t) => {
     const res = await postAdmin(route, fields);
     assert.equal(res.status, 302, `${route} -> ${res.status}`);
   }
+  assert.equal(getSetting('db_cache_mb'), '37');
+  assert.equal(getSetting('db_mmap_mb'), '0');
+  await postAdmin('/admin/settings/db-memory', { cacheMb: '8', mmapMb: '-1' });
+  assert.equal(getSetting('db_cache_mb'), '37');
+  assert.equal(getSetting('db_mmap_mb'), '0');
+  await postAdmin('/admin/settings/db-memory', { action: 'recommended' });
+  assert.ok(Number(getSetting('db_cache_mb')) >= 8);
+  await postAdmin('/admin/settings/db-memory', { action: 'reset' });
+  assert.equal(getSetting('db_cache_mb'), '');
+  assert.equal(getSetting('db_mmap_mb'), '');
   /* Password reset: an unparseable public URL is a localized flash, never a 500 or a saved value. */
   const badReset = await postAdmin('/admin/settings/password-reset', {
     enabled: '1', publicBaseUrl: 'not a url'

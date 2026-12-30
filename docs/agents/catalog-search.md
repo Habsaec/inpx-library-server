@@ -121,3 +121,5 @@ Web, lite and API use `getCachedRecentPage` with resolved languages, grouping, f
 Home sections and the recent cutoff can be calculated on the query worker. Concurrent cutoff requests share a pending calculation and catalog resets discard stale results. Sequential pagination retains anchors on both sides of a complete page. Descending range scans fall back to ordinary pagination at NULL boundaries. A transient books_fts virtual-table construction failure is retried twice after clearing worker statements.
 
 Discard delayed count and page anchor results after catalog invalidation. Invalidate list caches in peer workers after metadata updates.
+
+Recent arrivals use a likelihood hint on the date cutoff only for ordered page walks and newest sections when the stats snapshot has at least 10,000 books. Sampled ANALYZE can otherwise favour a deletion index and a temporary sort. Keep count queries and small catalogs unhinted. Cover both plans in test/recent-arrivals-query-plan.test.js.

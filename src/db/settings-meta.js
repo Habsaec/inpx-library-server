@@ -49,19 +49,13 @@ function clampInt(value, min, max) {
   return Math.max(min, Math.min(max, n));
 }
 
-/**
- * Recommended sizes: mmap covers the whole DB file when RAM allows (cold pages are then
- * read straight from the OS file cache), but cache + mmap stay within ~25% of RAM.
- * Low-memory boxes (≤ 2 GB, Raspberry Pi / NAS) keep the small embedded profile.
- */
+// Conservative starting point per HTTP process. Readers also cache pages and
+// can map the same file independently, which increases reported process RSS.
 export function recommendDbMemory({ totalMemMb, dbSizeMb }) {
   const ram = Math.max(0, Number(totalMemMb) || 0);
   const dbMb = Math.max(0, Number(dbSizeMb) || 0);
-  if (ram <= 2048) return { cacheMb: 64, mmapMb: 0 };
-  const cacheMb = ram >= 8192 ? 512 : ram >= 4096 ? 256 : 128;
-  const budget = Math.floor(ram * 0.25) - cacheMb;
-  const wanted = Math.ceil((dbMb * 1.1) / 64) * 64;
-  const mmapMb = Math.max(0, Math.min(DB_MEMORY_LIMITS.mmapMaxMb, wanted, Math.floor(budget / 64) * 64));
+  const cacheMb = ram <= 1024 ? 32 : ram < 8192 ? 64 : ram < 16384 ? 128 : 256;
+  const mmapMb = ram <= 2048 ? 0 : Math.min(cacheMb, Math.ceil(dbMb / 64) * 64);
   return { cacheMb, mmapMb };
 }
 
@@ -72,7 +66,8 @@ export function createSettingsMetaStore({
   setCacheSizeKb,
   getMmapSize,
   setMmapSize,
-  onMmapChange,
+  onMemoryChange,
+  getReaderConfig,
   isActiveBooksProjectionFresh
 }) {
   db.exec(`CREATE TABLE IF NOT EXISTS settings (
@@ -416,11 +411,17 @@ export function createSettingsMetaStore({
     const mmapMb = clampInt(getSetting('db_mmap_mb') || NaN, L.mmapMinMb, L.mmapMaxMb) ?? config.sqliteMmapSizeMb;
     const nextCacheKb = cacheMb * 1024;
     const nextMmap = mmapMb * 1024 * 1024;
-    setCacheSizeKb(nextCacheKb);
-    setMmapSize(nextMmap);
-    db.pragma(`cache_size = -${nextCacheKb}`);
-    db.pragma(`mmap_size = ${nextMmap}`);
-    try { onMmapChange?.(mmapMb); } catch { /* ignore */ }
+    const previousKb = getCacheSizeKb();
+    if (previousKb !== nextCacheKb) {
+      db.pragma(`cache_size = -${nextCacheKb}`);
+      setCacheSizeKb(nextCacheKb);
+      if (nextCacheKb < previousKb) db.pragma('shrink_memory');
+    }
+    if (getMmapSize() !== nextMmap) {
+      db.pragma(`mmap_size = ${nextMmap}`);
+      setMmapSize(nextMmap);
+    }
+    onMemoryChange?.(cacheMb, mmapMb);
     return { cacheMb, mmapMb };
   }
 
@@ -429,8 +430,10 @@ export function createSettingsMetaStore({
     const L = DB_MEMORY_LIMITS;
     const c = cacheMb === '' || cacheMb == null ? null : clampInt(cacheMb, L.cacheMinMb, L.cacheMaxMb);
     const m = mmapMb === '' || mmapMb == null ? null : clampInt(mmapMb, L.mmapMinMb, L.mmapMaxMb);
-    setSetting('db_cache_mb', c == null ? '' : String(c));
-    setSetting('db_mmap_mb', m == null ? '' : String(m));
+    db.transaction(() => {
+      setSetting('db_cache_mb', c ?? '');
+      setSetting('db_mmap_mb', m ?? '');
+    })();
     return applyDbMemorySettings();
   }
 
@@ -445,6 +448,7 @@ export function createSettingsMetaStore({
       dbSizeMb,
       cacheMb: Math.round(getCacheSizeKb() / 1024),
       mmapMb: Math.round(getMmapSize() / (1024 * 1024)),
+      readers: getReaderConfig?.(),
       defaultCacheMb: config.sqliteCacheSizeMb,
       defaultMmapMb: config.sqliteMmapSizeMb,
       custom,

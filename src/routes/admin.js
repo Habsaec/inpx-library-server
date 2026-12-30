@@ -21,7 +21,7 @@ import {
   getUserActivityLog, flushUserActivityLog,
   isPasswordResetEnabled, getPublicBaseUrlSetting, setPasswordResetSettings,
   getOidcSettings, setOidcSettings,
-  getScheduleLog, getDbMemoryInfo, saveDbMemorySettings
+  getScheduleLog, getDbMemoryInfo, saveDbMemorySettings, DB_MEMORY_LIMITS
 } from '../db.js';
 import {
   getBookById, getIndexStatus, getConfiguredInpxFile, setConfiguredInpxFile,
@@ -478,14 +478,24 @@ export function registerAdminRoutes(app, deps) {
     }));
   });
 
-  /* SQLite page cache + mmap. Applied to this process at once; other cluster workers pick it up on restart. */
+  /* SQLite page cache + mmap. Peers reload both values via settings-changed. */
   app.post('/admin/settings/db-memory', requireAdminWeb, (req, res) => {
     try {
       const action = String([].concat(req.body.action ?? 'save').pop() || 'save');
       let input;
       if (action === 'reset') input = { cacheMb: '', mmapMb: '' };
       else if (action === 'recommended') input = getDbMemoryInfo().recommended;
-      else input = { cacheMb: String(req.body.cacheMb ?? '').trim(), mmapMb: String(req.body.mmapMb ?? '').trim() };
+      else {
+        const { cacheMb, mmapMb } = req.body;
+        const valid = (value, min, max) => typeof value === 'string' && /^\d+$/.test(value.trim()) &&
+          Number(value) >= min && Number(value) <= max;
+        const L = DB_MEMORY_LIMITS;
+        if (action !== 'save' || !valid(cacheMb, L.cacheMinMb, L.cacheMaxMb) ||
+            !valid(mmapMb, L.mmapMinMb, L.mmapMaxMb)) {
+          return res.redirect('/admin?flash=' + encodeURIComponent(t('admin.dbMemory.invalid')));
+        }
+        input = { cacheMb, mmapMb };
+      }
       const applied = saveDbMemorySettings(input);
       logSystemEvent('info', 'admin', 'db memory settings updated', { admin: req.user.username, action, ...applied });
       res.redirect('/admin?flash=' + encodeURIComponent(tp('admin.dbMemory.flashSaved', { cache: applied.cacheMb, mmap: applied.mmapMb })));

@@ -419,7 +419,8 @@ function renderDbMemoryForm({ dbMemory, csrfToken }) {
       ? `${(n / 1024).toLocaleString(getLocale() === 'en' ? 'en-US' : 'ru-RU', { maximumFractionDigits: 1 })} ${t('common.unitGB')}`
       : `${n} ${t('common.unitMB')}`;
   };
-  const { totalMemMb, dbSizeMb, cacheMb, mmapMb, recommended, custom, limits } = dbMemory;
+  const { totalMemMb, dbSizeMb, cacheMb, mmapMb, recommended, custom, limits, readers } = dbMemory;
+  const readerCache = readers && (readers.laneCacheMb.interactive + (readers.lanes === 2 ? readers.laneCacheMb.heavy : 0));
   const isRecommended = cacheMb === recommended.cacheMb && mmapMb === recommended.mmapMb;
   const source = custom ? t('admin.dbMemory.sourceCustom') : t('admin.dbMemory.sourceAuto');
   const row = ({ id, name, label, hint, now, rec, min, max, step }) => `
@@ -427,7 +428,7 @@ function renderDbMemoryForm({ dbMemory, csrfToken }) {
                   <th scope="row"><label for="${id}">${escapeHtml(label)}</label><span class="db-memory-hint">${escapeHtml(hint)}</span></th>
                   <td class="db-memory-now" data-label="${escapeHtml(t('admin.dbMemory.colNow'))}">${escapeHtml(mb(now))}</td>
                   <td class="db-memory-rec${now === rec ? ' is-match' : ''}" data-label="${escapeHtml(t('admin.dbMemory.colRecommended'))}">${escapeHtml(mb(rec))}</td>
-                  <td data-label="${escapeHtml(t('admin.dbMemory.colNew'))}"><span class="db-memory-input"><input id="${id}" type="number" name="${name}" value="${now}" min="${min}" max="${max}" step="${step}"><span class="muted">${escapeHtml(t('common.unitMB'))}</span></span></td>
+                  <td data-label="${escapeHtml(t('admin.dbMemory.colNew'))}"><span class="db-memory-input"><input id="${id}" type="number" required name="${name}" value="${now}" min="${min}" max="${max}" step="${step}"><span class="muted">${escapeHtml(t('common.unitMB'))}</span></span></td>
                 </tr>`;
   return `
         <div class="admin-card">
@@ -435,6 +436,9 @@ function renderDbMemoryForm({ dbMemory, csrfToken }) {
           <div class="admin-card-subtitle">${escapeHtml(t('admin.dbMemory.hint'))} · ${escapeHtml(tp('admin.dbMemory.context', { ram: mb(totalMemMb), db: mb(dbSizeMb) }))}</div>
           <form action="/admin/settings/db-memory" method="post" data-track-dirty>
             ${csrfHiddenField(csrfToken)}
+            ${readers ? `<p class="admin-field-hint">${escapeHtml(tp('admin.dbMemory.readers', {
+              count: readers.lanes, cache: mb(readerCache), mmap: mb(readers.mmapMb), total: mb(cacheMb + readerCache)
+            }))}</p>` : ''}
             <table class="db-memory-table">
               <thead><tr>
                 <th scope="col"></th>
@@ -442,14 +446,14 @@ function renderDbMemoryForm({ dbMemory, csrfToken }) {
                 <th scope="col">${escapeHtml(t('admin.dbMemory.colRecommended'))}</th>
                 <th scope="col">${escapeHtml(t('admin.dbMemory.colNew'))}</th>
               </tr></thead>
-              <tbody>${row({ id: 'db-cache-mb', name: 'cacheMb', label: t('admin.dbMemory.cacheLabel'), hint: t('admin.dbMemory.cacheHint'), now: cacheMb, rec: recommended.cacheMb, min: limits.cacheMinMb, max: limits.cacheMaxMb, step: 8 })}${row({ id: 'db-mmap-mb', name: 'mmapMb', label: t('admin.dbMemory.mmapLabel'), hint: tp('admin.dbMemory.mmapHint', { max: mb(limits.mmapMaxMb) }), now: mmapMb, rec: recommended.mmapMb, min: limits.mmapMinMb, max: limits.mmapMaxMb, step: 64 })}
+              <tbody>${row({ id: 'db-cache-mb', name: 'cacheMb', label: t('admin.dbMemory.cacheLabel'), hint: t('admin.dbMemory.cacheHint'), now: cacheMb, rec: recommended.cacheMb, min: limits.cacheMinMb, max: limits.cacheMaxMb, step: 1 })}${row({ id: 'db-mmap-mb', name: 'mmapMb', label: t('admin.dbMemory.mmapLabel'), hint: tp('admin.dbMemory.mmapHint', { max: mb(limits.mmapMaxMb) }), now: mmapMb, rec: recommended.mmapMb, min: limits.mmapMinMb, max: limits.mmapMaxMb, step: 1 })}
               </tbody>
             </table>
             <div class="admin-field-hint">${escapeHtml(isRecommended ? t('admin.dbMemory.isRecommended') : (custom ? t('admin.dbMemory.notRecommended') : ''))} ${escapeHtml(t('admin.dbMemory.applyNote'))}</div>
             <div class="admin-actions-row">
-              ${isRecommended ? '' : `<button type="submit" name="action" value="recommended" class="button button-primary">${escapeHtml(t('admin.dbMemory.applyRecommended'))}</button>`}
+              ${isRecommended ? '' : `<button type="submit" name="action" value="recommended" formnovalidate class="button button-primary">${escapeHtml(t('admin.dbMemory.applyRecommended'))}</button>`}
               <button type="submit" name="action" value="save" class="button${isRecommended ? ' button-primary' : ''}">${escapeHtml(t('admin.dbMemory.saveCustom'))}</button>
-              ${custom ? `<button type="submit" name="action" value="reset" class="button">${escapeHtml(t('admin.dbMemory.reset'))}</button>` : ''}
+              ${custom ? `<button type="submit" name="action" value="reset" formnovalidate class="button">${escapeHtml(t('admin.dbMemory.reset'))}</button>` : ''}
             </div>
           </form>
         </div>`;

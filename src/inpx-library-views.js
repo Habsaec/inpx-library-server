@@ -2,7 +2,7 @@ import { readLibraryPage, resetLibraryStatements } from './services/library-page
 import { readEditionPage } from './services/edition-page.js';
 import { editionKey } from './editions.js';
 import { queryAsync } from './services/query-pool.js';
-import { db } from './db.js';
+import { db, getLibraryStatsSnapshot } from './db.js';
 import { PAGE_CACHE_TTL_MS } from './constants.js';
 import { normalizeCachedAnnotation } from './html-sanitize.js';
 import { withGenreNameEn } from './genre-map.js';
@@ -122,6 +122,12 @@ export function createInpxLibraryViewsStore({
     return _recentCutoffMemo;
   }
 
+  // A sampled ANALYZE may estimate only 1001 undeleted books. On large
+  // catalogs favour the ordered date index for short walks, never for counts.
+  function orderedCutoff(predicate) {
+    return _recentCutoffMemo?.large ? `likelihood(${predicate}, 0.0001)` : predicate;
+  }
+
   function saveCutoff(maxStamp) {
     pendingCutoff = null;
     const maxDate = maxStamp ? maxStamp.slice(0, 10) : null;
@@ -129,7 +135,7 @@ export function createInpxLibraryViewsStore({
       ? db.prepare(`SELECT date(?, ?) AS d`).get(maxDate, `-${RECENT_ARRIVAL_WINDOW_DAYS} days`)?.d
       : null;
     const bounds = maxDate && cutoff ? { maxDate, maxStamp, cutoff, cutoffStamp: `${cutoff} 00:00:00` } : null;
-    _recentCutoffMemo = { bounds, at: Date.now(), totals: new Map(), pending: new Map() };
+    _recentCutoffMemo = { bounds, large: getLibraryStatsSnapshot()?.totalBooks >= 10000, at: Date.now(), totals: new Map(), pending: new Map() };
     return _recentCutoffMemo;
   }
 
@@ -194,6 +200,7 @@ export function createInpxLibraryViewsStore({
     }
     const whereSql = whereParts.join(' AND ');
 
+    const orderedWhere = [whereParts[0], orderedCutoff(whereParts[1]), ...whereParts.slice(2)].join(' AND ');
     const listOrderBy = sort === 'recent' || !sort
       ? applyOrder('SUBSTR(b.created_at, 1, 19) DESC, b.id DESC', order)
       : resolveBookAliasSort(sort, 'b', order);
@@ -289,7 +296,7 @@ export function createInpxLibraryViewsStore({
                  SUBSTR(b.created_at, 1, 19) AS __seekTs,
                  ${editionKey('b')} AS __workKey
           FROM active_books b
-          WHERE ${whereSql}${withCursor ? ' AND SUBSTR(b.created_at, 1, 19) <= ? AND (SUBSTR(b.created_at, 1, 19) < ? OR (SUBSTR(b.created_at, 1, 19) = ? AND b.id < ?))' : ''}
+          WHERE ${orderedWhere}${withCursor ? ' AND SUBSTR(b.created_at, 1, 19) <= ? AND (SUBSTR(b.created_at, 1, 19) < ? OR (SUBSTR(b.created_at, 1, 19) = ? AND b.id < ?))' : ''}
           ORDER BY ${listOrderBy}
         `;
         const runStreamFallback = () => {
@@ -349,7 +356,7 @@ export function createInpxLibraryViewsStore({
                  b.lib_rate AS libRate, b.archive_name AS archiveName, b.deleted,
                  SUBSTR(b.created_at, 1, 19) AS __seekTs
           FROM active_books b
-          WHERE ${whereSql}${seek ? ` AND ${cursorWhere}` : ''}
+          WHERE ${orderedWhere}${seek ? ` AND ${cursorWhere}` : ''}
           ORDER BY ${seek ? seekOrder : listOrderBy}
           LIMIT ? OFFSET ?
         `;
@@ -486,7 +493,7 @@ export function createInpxLibraryViewsStore({
       SELECT id, title, authors, genres, series, series_no AS seriesNo, ext, lang, lib_rate AS libRate, archive_name AS archiveName,
              ${editionKey('active_books')} AS workKey
       FROM active_books
-      WHERE ${ADDED_AT_PRED()} AND SUBSTR(created_at, 1, 19) >= ?
+      WHERE ${ADDED_AT_PRED()} AND ${orderedCutoff('SUBSTR(created_at, 1, 19) >= ?')}
         ${languageWhere ? `AND ${languageWhere}` : ''}
       ORDER BY SUBSTR(created_at, 1, 19) DESC, id DESC
     `;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initDb, db, ensureSchemaIndexes } from '../src/db.js';
+import { initDb, db, ensureSchemaIndexes, setMeta } from '../src/db.js';
 import { getRecentArrivals, markLibraryDedupProjectionStale } from '../src/inpx.js';
 
 import { createInpxLibraryViewsStore } from '../src/inpx-library-views.js';
@@ -27,7 +27,6 @@ test('grouped recent default page walks the created_at index and memoizes the fi
   seed();
   ensureSchemaIndexes({ sync: true });
   db.exec('ANALYZE');
-
   const expected = getRecentArrivals({ groupEditions: true, page: 1, pageSize: 24, sort: 'recent' });
   assert.equal(expected.total, 203, 'three works from paired editions plus 200 fillers');
   assert.deepEqual(expected.items.slice(0, 3).map((b) => b.id), ['wb-new', 'wa-new', 'wc-1']);
@@ -68,6 +67,28 @@ test('grouped recent default page walks the created_at index and memoizes the fi
     .map((row) => row.detail).join(' | ');
   assert.match(plan, /idx_books_created_at19/, 'page walk uses the created_at index');
   assert.doesNotMatch(plan, /TEMP B-TREE/, 'no temporary sort/group B-tree for the recent page');
+
+  // Sampled stats on a large catalog can make deleted=0 appear highly selective.
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sqlite_stat4'").get()) {
+    db.exec("DELETE FROM sqlite_stat4 WHERE tbl='books'");
+  }
+  db.exec(`
+    UPDATE sqlite_stat1 SET stat='673738' || substr(stat,instr(stat,' ')) WHERE tbl='books';
+    UPDATE sqlite_stat1 SET stat='522979 1001' WHERE idx='idx_books_deleted_deleted0';
+    UPDATE sqlite_stat1 SET stat='673738 1001 1' WHERE idx LIKE 'idx_books_created_at19%';
+
+    ANALYZE sqlite_schema;
+  `);
+
+  setMeta('library_stats_snapshot', JSON.stringify({ totalBooks: 522979 }));
+  markLibraryDedupProjectionStale();
+  const large = getRecentArrivals({ groupEditions: true, page: 1, pageSize: 24, sort: 'recent' });
+  assert.deepEqual(large.items, result.items);
+  const largeSql = sqlsNow().findLast(sql => sql.includes('AS __workKey'));
+  const sampled = db.prepare(`EXPLAIN QUERY PLAN ${largeSql}`).all(result.cutoffStamp)
+    .map(row => row.detail).join(' | ');
+  assert.match(sampled, /idx_books_created_at19/);
+  assert.doesNotMatch(sampled, /TEMP B-TREE/);
 
   const beforeSecond = countSqls();
   getRecentArrivals({ groupEditions: true, page: 1, pageSize: 24, sort: 'recent' });
