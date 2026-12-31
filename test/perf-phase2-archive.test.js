@@ -9,6 +9,7 @@ import unzipper from 'unzipper';
 import { initDb, db, addSource } from '../src/db.js';
 import {
   ARCHIVE_ENTRY_NOT_FOUND,
+  trimIdleArchiveListings,
   clearArchiveReadCaches,
   readArchiveEntryBuffer,
   readFirstMatchingZipEntry
@@ -30,6 +31,7 @@ import {
   sliceFb2Description
 } from '../src/fb2.js';
 import { clearFsProbeCache } from '../src/utils/fs-probe.js';
+import { cacheRegistry } from '../src/services/cache-registry.js';
 import { TINY_JPEG } from './calibre-fixture.js';
 
 initDb();
@@ -48,6 +50,30 @@ function writeZip(filePath, entries, level = 0) {
     zip.finalize();
   });
 }
+
+test('idle trim retains the recently touched ZIP and reloads an evicted listing', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'idle-zip-'));
+  clearArchiveReadCaches();
+  t.after(() => {
+    clearArchiveReadCaches();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const stats = () => cacheRegistry.getStats().caches.archiveListings;
+  const read = name => readArchiveEntryBuffer(path.join(dir, name), 'book.fb2');
+  for (const name of ['a.zip', 'b.zip']) {
+    await writeZip(path.join(dir, name), { 'book.fb2': name });
+    await read(name);
+  }
+  await read('a.zip');
+  assert.equal(stats().entries, 2);
+  trimIdleArchiveListings();
+  assert.equal(stats().entries, 1);
+  const hits = stats().hits;
+  assert.equal(String(await read('a.zip')), 'a.zip');
+  assert.equal(stats().hits, hits + 1);
+  assert.equal(String(await read('b.zip')), 'b.zip');
+  assert.equal(stats().entries, 2);
+});
 
 test('readArchiveEntryBuffer skips linear scan on bare filenames while matching multi-segment paths', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-p2-zip-lookup-'));

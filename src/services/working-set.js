@@ -60,3 +60,16 @@ export function workingSetSample() {
   }
   return sample && Date.now() - sample.measuredAt < 40000 ? sample : null;
 }
+
+// shrink_memory releases private pages but leaves the file mapped. Restoring
+// mmap_size re-enables fast reads without faulting the old pages back in.
+export function releaseIdleSqliteMemory(db) {
+  if (!db.open || db.inTransaction) return false;
+  db.pragma('shrink_memory');
+  const limit = db.pragma('mmap_size', { simple: true });
+  if (Number.isSafeInteger(limit) && limit > 0) {
+    db.pragma('mmap_size = 0');
+    db.pragma('mmap_size = ' + limit);
+  }
+  return true;
+}

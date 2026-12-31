@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import Database from 'better-sqlite3';
 import { parseWorkingSet } from '../src/services/working-set.js';
 import { createMaintenanceAndRatingsStore } from '../src/db/maintenance-and-ratings.js';
@@ -27,4 +30,34 @@ test('dashboard deletion count uses index ranges and excludes suppressed rows', 
     const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all();
     assert.ok(plan.some(row => row.detail.includes('SEARCH b USING INDEX idx_books_deleted')));
   } finally { db.close(); }
+});
+
+test('Docker uses the whole container less inactive file pages, with a safe RSS fallback', async () => {
+  const { dockerWorkingBytes } = await import('../src/services/resource-pressure.js');
+  assert.equal(dockerWorkingBytes(1000, 'inactive_file 200\nactive_file 50', true), 800);
+  assert.equal(dockerWorkingBytes(1000, 'inactive_file 200\ntotal_inactive_file 400', false), 600);
+  assert.equal(dockerWorkingBytes(1000, 'inactive_file 2000', true), 1000);
+  assert.equal(dockerWorkingBytes(1000, '', true), null);
+  assert.equal(dockerWorkingBytes(null, 'inactive_file 200', true), null);
+});
+
+test('idle SQLite cleanup preserves the configured mapping limit and prepared queries', async t => {
+  const { releaseIdleSqliteMemory } = await import('../src/services/working-set.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-idle-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = new Database(path.join(dir, 'library.db'));
+  try {
+    db.exec('CREATE TABLE books(id INTEGER); INSERT INTO books VALUES(42)');
+    const query = db.prepare('SELECT id FROM books');
+    for (const limit of [4194304, 0]) {
+      db.pragma('mmap_size = ' + limit);
+      const configured = db.pragma('mmap_size', { simple: true });
+      assert.equal(query.get().id, 42);
+      assert.equal(releaseIdleSqliteMemory(db), true);
+      assert.equal(db.pragma('mmap_size', { simple: true }), configured);
+      assert.equal(query.get().id, 42);
+    }
+    db.transaction(() => assert.equal(releaseIdleSqliteMemory(db), false))();
+  } finally { db.close(); }
+  assert.equal(releaseIdleSqliteMemory(db), false);
 });

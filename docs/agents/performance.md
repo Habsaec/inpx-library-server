@@ -37,8 +37,9 @@ Scheduled jobs (`scheduleActiveBooksProjection`, called by `refreshCatalogBookCo
 - **Single DB & health**: Settings, users, catalog, FTS and cover cache live in **one** `library.db` (do not split). Dashboard counters use `library_stats_snapshot` (written after catalog refresh) so admin pages never `COUNT(DISTINCT)` million-row views. `/health` does no DB work — a watchdog timeout means the Node event loop is blocked (heavy sync SQLite), not a missing health query. Check `[perf] event loop stalled N s` in `runtime.log` (threshold `LOOP_STALL_LOG_MS`, default 2000) first for "server hangs" reports; `/health/perf` reports per-route p95.
 - **Catalog & language counts worker**: `refreshCatalogBookCounts` runs in a child process (`src/services/catalog-counts-worker.js`, own connection, chunked UPDATEs; `CATALOG_COUNTS_INLINE=1` forces the old inline path) — never call it for a single book, use `adjustCatalogCountsForBook(id, ±1)`. Metadata edits use `editBookWithCatalogCounts` inside an immediate transaction. It removes the visible old contribution and adds the visible new one after relinking. Dashboard totals follow enabled sources independently of catalog filters. With a fresh active projection and a warm grouped browse count, probe the old and new edition groups by author/title inside the edit transaction. Carry only the corrected unfiltered count and excess into the next cache generation. Evict page rows and filtered results. The same worker pass groups by language and fills `catalog_lang_counts` (`kind` 1 authors / 2 series / 3 genres, raw `lang`, `book_count`; meta `catalog_lang_counts_ready`, set to `0` by the inline fallback, rebuilt once at boot when missing): author / series / genre lists filtered by profile languages read it instead of a `GROUP BY` over `active_books` (genres 11 s → 2 ms, series 4.5 s → 0.1 s, authors 50 s → ~0.4 s on 684k books) and fall back to counting books until it is ready.
 - **Index stats & browse `ORDER BY`**: `dropBooksTableIndexes` → `ensureBooksTableIndexes` must end with `analyzeBooksIndexesYielding()` (or the maintenance-worker ANALYZE path): `DROP INDEX` wipes `sqlite_stat1` and without stats the planner sorts the whole catalog in a TEMP B-TREE (~800 ms per page instead of ~2 ms); boot re-checks via `booksIndexStatsMissing()`. Browse `ORDER BY` must match an existing index exactly (`idx_books_title_nocase_id`, `idx_books_series_full` — no `CAST`, `idx_books_recent_sort`, `idx_books_created_at19` for novinki); a sort key from the joined `sources` table (`flibusta_sidecar`) is added only when enabled sources differ in that flag. `show_deleted_books=1` rewrites `active_books` as `deleted = 0 OR NOT EXISTS(suppressed)`, which disables every `WHERE deleted = 0` partial index — keep it off unless debugging.
-- **SQLite page cache & mmap**. Apply persisted `db_cache_mb` / `db_mmap_mb` before DB initialization. Save the pair in one transaction. Reset restores `SQLITE_CACHE_SIZE_MB` / `SQLITE_MMAP_SIZE_MB` or profile defaults. Reload settings in peer HTTP processes and queue changes to running query workers after existing reads. Restore temporary mmap changes from the current module value. Shrink SQLite caches on reduction. Freed native memory may remain in RSS.
-- Per process the main cache is separate from the readers. Each reader uses the smaller of its lane default and the main allowance divided by lane count (8 MiB floor). Reader mmap follows the main limit up to 512 MiB on hosts with at least 4 GiB per process, otherwise zero. Explicit `QUERY_WORKER_CACHE_MB` and `QUERY_WORKER_MMAP_MB` take priority. File mappings may count repeatedly in RSS. Recommendations use 32 MiB cache up to 1 GiB RAM, 64 below 8 GiB, 128 below 16 GiB and 256 above. Recommended mmap is disabled up to 2 GiB and otherwise bounded by the cache and DB size rounded up to 64 MiB.
+- **SQLite page cache & mmap**. Size automatically at startup from RAM per process. Old admin values `db_cache_mb` and `db_mmap_mb` are ignored, with no destructive migration. Explicit `PERF_PROFILE` presets and `SQLITE_CACHE_SIZE_MB` / `SQLITE_MMAP_SIZE_MB` still override automatic sizing.
+- Per process the main cache is separate from the readers. Each reader uses the smaller of its lane default and the main allowance divided by lane count (8 MiB floor). Reader mmap follows the main limit up to 512 MiB on hosts with at least 4 GiB per process, otherwise zero. Explicit `QUERY_WORKER_CACHE_MB` and `QUERY_WORKER_MMAP_MB` take priority. File mappings may count repeatedly in RSS. The automatic main cache is 16 MiB. Automatic mmap is off up to 2 GiB, 64 MiB above 2 GiB and 256 MiB from 4 GiB per process. Larger hosts keep spare RAM for the shared filesystem cache instead of multiplying private page caches across connections.
+- SQLite caches fill on use. The existing resource sampler retires individual readers 90 s after their last completed SQL job (15 s under memory pressure), never with active or queued jobs. The next query recreates the reader. Once per idle period the HTTP process also runs SQLite `shrink_memory` and trims the page data cache to the most recent 16 MiB without lowering its active capacity. Health and dashboard polls and reading-position sync do not extend the cache idle period. Position sync still defers maintenance and active requests block reclamation. Idle trimming also retains at most one recent listing per archive format (up to 8 MiB each). The idle connection temporarily resets mmap_size to drop resident mappings and immediately restores the configured limit. Allocators may retain freed pages. Scheduled five-minute cache warming requires recent activity to avoid waking readers during idle periods. Docker dashboards use memory.current minus inactive_file (v1 usage_in_bytes minus total_inactive_file) from the resource sampler. The original memoryMB field remains process RSS.
 - **Download & 7z concurrency**: `resolveDownload` runs through `downloadLimiter` (`src/services/heavy-task-limiter.js`) so download waves cannot starve the 7z queue shared with covers and the reader (see `conversion-delivery.md`).
 
 Issue #43's `slow overview ... series=...` was reproduced with a fresh projection and no rebuild. Its series substring query used `idx_series_catalog_book_count` for a scattered read of almost every series; see `catalog-search.md` for the sequential-scan fallback. Projection invalidation is a separate defect, not proof of the cause of that search stall.
@@ -239,3 +240,48 @@ Compared b94d03d with the revised reader limits and ordered date plan on Linux D
 Peak sampled RSS fell from 634.5 to 521.8 MiB. After 30 s idle, Linux smaps showed server 397.1 → 309.2 MiB and mapped DB 165.9 → 163.1 MiB. SQLite connection cache counters summed to 146.4 → 59.8 MiB. These are local measurements with identical diagnostic sampling, not expected absolute values on a physical NAS.
 
 A separate control omitted recent arrivals and ran baseline, revised, revised, baseline. Each run used 100 rounds of four requests and 50 ms pauses. Excluding the first 20 rounds per run, p95 for health, catalog API, search and HTML was 26/30/30/31 ms before and 26/29/29/30 ms after.
+
+### Automatic memory and idle reader check
+
+Using the same 673,738-book fixture and 7692 MiB / 4 CPU Docker setup, compare the pre-idle automatic profile and the revised build at 64/64 MiB. Two bursts of 72 rounds each (same five routes as above, pages 1–36 then 37–72, 12 search pages per burst, two catalog passes). Space rounds by at least 85 ms with a 25 ms minimum pause after completion. Poll /health/perf every 5 s during 105 s of idle time. These are local samples with warm filesystem caches, not NAS guarantees.
+
+| Metric | Before | With idle release |
+| --- | ---: | ---: |
+| Validated responses | 720 | 720 |
+| RSS after first burst (MiB) | 386 | 382 |
+| RSS after 105 s idle (MiB) | 378 | 298 |
+| Peak sampled RSS across both bursts (MiB) | 447 | 486 |
+| First search after idle (ms) | 185 | 277 |
+| Warm second-burst HTML catalog p95 (ms) | 31 | 32 |
+
+The heavy reader had done background work and was still alive at 105 s. Closing idle readers trades the first request's startup time for lower idle memory. Active peak RSS can rise during a restart.
+
+A separate repeat with 170 s and 110 s idle periods saw RSS drop from 376 to 293 MiB and from 487 to 368 MiB respectively. The interactive reader retired each time. The heavy reader remained present at the end of both pauses. These measurements do not establish a fixed idle floor or a long-term trend.
+
+### Single-reader memory check
+
+Local Docker, 4 CPUs, 7692 MiB, one synthetic 3 MiB loose FB2. An authenticated catalog request followed by the reader page, full content and position returned HTTP 200. Process RSS was 154.4 MiB before opening, 162.4 MiB at sampled peak and 150.7 MiB after 107 s. With position GETs every 10 s for 110 s, final RSS was 144.9 MiB before and 145.6 MiB after adding idle archive trimming and exempting position sync from the cache timer. No measurable RSS improvement for a loose file.
+
+Separate Node experiment with 14 ZIPs of 2850 entries each, explicitly invoking idle trimming in the changed build. Estimated listings fell from 61.0 to 4.4 MiB. After forced GC in both benchmark processes, heap used was 39.2 vs 10.0 MiB and RSS 151.2 vs 149.5 MiB. Forty reads of the retained entry took 70 vs 71 ms total. Production does not force GC. Returning to an evicted archive requires a directory read. Neither test represents full-catalog NAS memory use.
+
+### Idle memory on a large catalog
+
+Linux Docker Desktop, Node 24, 4 CPUs, 7692 MiB limit, one server process. Compare 77945a9 with automatic sizing and idle release on copies of the initialized 673,738-book fixture above. No real archives or cover traffic. Host filesystem caches were not flushed.
+
+Without login, 310 seconds after launch, docker stats reported 200.4 vs 132.7 MiB and process RSS 361 vs 159 MiB. A separate trace exposed periodic FTS counts even without HTTP traffic. Polling /api/operations and /monitoring/snapshot also needs passive status at the route level as well as inside getOperationsSnapshot. Monitoring can still touch ordinary SQLite pages. Sample before and after the poll separately.
+
+Diagnostic only — scan dbstat on the same file with three simultaneous SQLite handles, 512 MiB mapping and 64 MiB page cache each. After each handle touched the file, RSS reached 630, 1209 and 1788 MiB while cgroup working memory reached 81, 148 and 216 MiB. The same file pages contribute repeatedly to RSS. PSS apportions shared pages, while Docker subtracts inactive file pages from cgroup usage. These figures measure different things and must not be added. Closing two connections and running shrink_memory left RSS at 706 MiB. Resetting the last mapping reduced RSS to 194 MiB with cgroup working memory still 159 MiB.
+
+Two bursts of 72 rounds of five concurrent requests (health, catalog API, recent API, search, catalog HTML), validated 720/720 per version. Idle gaps 105 and 115 seconds with performance probes and occasional authenticated dashboard polls. Samples below precede the final operations poll at each gap. The additional index-status traffic exemption was tested separately with polling every five seconds, RSS 276 MiB at 75 s and 133 MiB at 125 s.
+
+| Metric | 77945a9 | Automatic |
+| --- | ---: | ---: |
+| Sampled Docker working peak, MiB | 263.2 | 219.8 |
+| Docker working after gaps, MiB | 212.6 / 224.8 | 138.3 / 149.9 |
+| RSS after gaps, MiB | 625.2 / 673.5 | 160.0 / 173.6 |
+| RSS immediately after last operations poll, MiB | 675 | 214 |
+| Resident SQLite mappings after poll, MiB | 431 | 40 |
+| Warm p95 in route order, ms (exclude first round of each burst) | 35 / 42 / 41 / 140 / 43 | 32 / 40 / 42 / 138 / 42 |
+| First round after idle, ms | 9 / 22 / 22 / 128 / 49 | 15 / 90 / 90 / 214 / 91 |
+
+Single paired run, no latency guarantee. Both query lanes retired in both gaps. Opening readers again costs latency on the first request.

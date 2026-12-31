@@ -53,6 +53,12 @@ const routeStats = new Map();
 let totalRequests = 0;
 let inFlight = 0;
 let lastClientRequestAt = 0;
+let lastCacheActivityAt = 0;
+
+// Position sync remains foreground traffic for maintenance, but does not use catalog caches.
+export function hadRecentCacheActivity(windowMs, now = Date.now()) {
+  return lastCacheActivityAt > 0 && now - lastCacheActivityAt < windowMs;
+}
 
 export function hadRecentClientTraffic(windowMs, now = Date.now()) {
   return lastClientRequestAt > 0 && now - lastClientRequestAt < windowMs;
@@ -139,19 +145,29 @@ function getOrCreateRouteStats(label) {
   return stats;
 }
 
+// An open dashboard must not keep an otherwise idle library warm indefinitely.
+const probes = new Set(['/health', '/ready', '/health/perf', '/api/index-status', '/monitoring/snapshot', '/api/operations']);
+
 export function createPerfMetricsMiddleware() {
   return function perfMetricsMiddleware(req, res, next) {
     totalRequests += 1;
     inFlight += 1;
-    const clientRequest = req.path !== '/health' && req.path !== '/ready';
-    if (clientRequest) lastClientRequestAt = Date.now();
+    const clientRequest = !probes.has(req.path);
+    const cacheActivity = clientRequest && !/^\/api\/books\/[^/]+\/position\/?$/.test(req.path);
+    if (clientRequest) {
+      lastClientRequestAt = Date.now();
+      if (cacheActivity) lastCacheActivityAt = lastClientRequestAt;
+    }
     const startedAt = process.hrtime.bigint();
     let done = false;
 
     const finalize = () => {
       if (done) return;
       done = true;
-      if (clientRequest) lastClientRequestAt = Date.now();
+      if (clientRequest) {
+        lastClientRequestAt = Date.now();
+        if (cacheActivity) lastCacheActivityAt = lastClientRequestAt;
+      }
       /* An SSE response already released its slot when it became a stream. */
       if (!streamingResponses.delete(res)) inFlight = Math.max(0, inFlight - 1);
       const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;

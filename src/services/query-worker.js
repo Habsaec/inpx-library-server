@@ -10,7 +10,7 @@ import { readEditionPage } from './edition-page.js';
 import { parentPort, workerData } from 'node:worker_threads';
 import Database from 'better-sqlite3';
 
-let { cacheMb, mmapMb } = workerData;
+const { cacheMb, mmapMb } = workerData;
 
 function applyMemory(reader) {
   reader.pragma(`cache_size = -${Math.max(8, Number(cacheMb) || 64) * 1024}`);
@@ -34,15 +34,6 @@ let db = openReader();
 const statements = new Map();
 
 parentPort.on('message', async (msg) => {
-  if (msg.type === 'memory') {
-    const shrink = msg.cacheMb < cacheMb;
-    ({ cacheMb, mmapMb } = msg);
-    if (db) {
-      applyMemory(db);
-      if (shrink) db.pragma('shrink_memory');
-    }
-    return;
-  }
   const { id, sql, params = [], mode = 'all' } = msg;
   const start = performance.now();
   for (let attempt = 0; ; attempt++) try {

@@ -759,7 +759,7 @@ export function isIndexActive() {
   return indexState.active || isClusterIndexActive();
 }
 
-export function getIndexStatus() {
+export function getIndexStatus({ refreshFts = true } = {}) {
   // A single-source pass records its timestamp on the source, not in global
   // index metadata. Preserve that readiness across process restarts.
   const indexedAt = getMeta('indexed_at') || db.prepare(
@@ -767,7 +767,7 @@ export function getIndexStatus() {
   ).get().stamp;
   let ftsStatus = null;
   try {
-    ftsStatus = getBooksFtsStatus({ recover: false });
+    ftsStatus = getBooksFtsStatus({ recover: false, refresh: refreshFts });
   } catch {
     ftsStatus = null;
   }

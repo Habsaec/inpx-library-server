@@ -11,7 +11,7 @@ import { runMigrations } from './services/migrations.js';
 import { resolveIndexImportMode } from './index-import-mode.js';
 import { createSortKey } from './text-normalize.js';
 import { IDLE_MS, sessionStatusFromActivityAt } from '../public/position-sync.js';
-import { resolveQueryPoolConfig, setQueryWorkerMemory } from './services/query-pool.js';
+
 import { encryptValue, decryptValue } from './db/crypto.js';
 export { encryptValue, decryptValue };
 
@@ -78,11 +78,9 @@ export function resolveSqlitePragmas({
   };
 }
 
-/* Startup values from env / perf profile; Admin → Dashboard can override them at runtime
-   (applyDbMemorySettings). Code that temporarily drops mmap restores _mmapSize. */
 const _startupPragmas = resolveSqlitePragmas();
-let _cacheSizeKb = _startupPragmas.cacheSizeKb;
-let _mmapSize = _startupPragmas.mmapSize;
+const _cacheSizeKb = _startupPragmas.cacheSizeKb;
+const _mmapSize = _startupPragmas.mmapSize;
 db.pragma(`cache_size = -${_cacheSizeKb}`);        // configurable page cache
 db.pragma(`mmap_size = ${_mmapSize}`);              // configurable memory-mapped I/O
 db.pragma(`temp_store = ${_startupPragmas.tempStore}`);
@@ -669,22 +667,14 @@ function getBootstrapAdminPassword() {
 
 import {
   createSettingsMetaStore,
-  DB_MEMORY_LIMITS,
-  recommendDbMemory,
   onCatalogLangsChange,
   notifyCatalogLangsChange
 } from './db/settings-meta.js';
-export { DB_MEMORY_LIMITS, recommendDbMemory, onCatalogLangsChange };
+export { onCatalogLangsChange };
 
 const _settingsMetaStore = createSettingsMetaStore({
   db,
-  getCatalogLangKind: () => CATALOG_LANG_KIND,
-  getCacheSizeKb: () => _cacheSizeKb,
-  setCacheSizeKb: (v) => { _cacheSizeKb = v; },
-  getMmapSize: () => _mmapSize,
-  setMmapSize: (v) => { _mmapSize = v; },
-  onMemoryChange: setQueryWorkerMemory,
-  getReaderConfig: resolveQueryPoolConfig
+  getCatalogLangKind: () => CATALOG_LANG_KIND
 });
 
 export const {
@@ -701,9 +691,6 @@ export const {
   getSetting,
   dryRunSettings,
   setSetting,
-  applyDbMemorySettings,
-  saveDbMemorySettings,
-  getDbMemoryInfo,
   getDistinctLanguages,
   getDistinctGenres
 } = _settingsMetaStore;

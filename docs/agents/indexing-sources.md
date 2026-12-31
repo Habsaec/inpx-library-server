@@ -128,3 +128,7 @@ For both single-source and global scans the requesting HTTP process claims the i
 ## Live indexing pressure
 
 The scan child receives pressure updates over IPC. The next batch is reduced during foreground activity or memory pressure. Ordered title, author and recent indexes remain available during live rebuilds; empty imports still build indexes in bulk. An expired IPC signal releases pressure if the owner disappears.
+
+Idle archive cache reclamation keeps only the most recently used ZIP and 7z listings, each up to 8 MiB. In-flight lookups and filesystem probes are preserved. See [performance](performance.md).
+
+Index progress polling, readiness and the server timer consume the last healthy FTS snapshot without triggering periodic counts. Index progress and dirty-state detection are still live. See catalog-search.md for refresh rules.

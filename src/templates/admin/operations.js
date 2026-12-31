@@ -7,7 +7,7 @@ import {
 } from '../shared.js';
 import { renderAdminHelpLink, renderCollapsibleAdminCard, renderAdminTabs, renderAdminTabPanel } from './helpers.js';
 
-export function renderOperations({ user, stats = {}, indexStatus = {}, operations = {}, defaultLocale = 'auto', flash = '', dbMemory = null, csrfToken = '' }) {
+export function renderOperations({ user, stats = {}, indexStatus = {}, operations = {}, defaultLocale = 'auto', flash = '', csrfToken = '' }) {
   /* Сплошной цвет по тому же градиенту (для одиночных элементов — donut, иконки и т.п.).
      0-70% → зелёный → жёлтый; 70-100% → жёлтый → красный. */
   const monitorSeverityColor = (value) => {
@@ -64,7 +64,7 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
   const cpuAllPct = Number(operations.cpuAll ?? operations.cpuPercent);
   const fmtPct = (n) => Number.isFinite(n) ? n.toLocaleString(loc, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : t('common.dash');
   const cpuStr = fmtPct(cpuAllPct) + '%';
-  const rssMemMb = Number(operations.memoryMB);
+  const rssMemMb = Number(operations.containerMemoryMB ?? operations.memoryMB);
   const systemMemMb = Number(operations.systemMemoryMB);
   const memPct = Number.isFinite(rssMemMb) && Number.isFinite(systemMemMb) && systemMemMb > 0
     ? Math.max(0, Math.min(100, (rssMemMb / systemMemMb) * 100))
@@ -234,7 +234,7 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
             <div class="spark-stats" data-operations-field="monitorCpuStats"></div>
             <svg class="monitor-spark monitor-spark--lg" data-operations-field="monitorCpuSpark" aria-hidden="true"></svg>
           </div>
-          <div class="monitor-item monitor-item--graph" data-monitor-key="mem" title="${escapeHtml(t('admin.monitor.memHint'))}">
+          <div class="monitor-item monitor-item--graph" data-monitor-key="mem" title="${escapeHtml(t(operations.containerMemoryMB != null ? 'admin.monitor.memDockerHint' : 'admin.monitor.memHint'))}">
             <div class="monitor-item-top">
               <span class="monitor-label">${escapeHtml(t('admin.monitor.mem'))}</span>
               <span class="monitor-value" data-operations-field="monitorMem">${memStr}</span>
@@ -260,6 +260,7 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
                 </span>
               </div>
             </div>
+            <div class="admin-field-hint">${escapeHtml(t('admin.monitor.memScope'))}</div>
           </div>
           <div class="monitor-item" data-monitor-key="db" title="${escapeHtml(t('admin.monitor.dbHint'))}">
             <div class="monitor-item-top">
@@ -303,73 +304,25 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
         </div>
       </div>
 
-      <section class="admin-card admin-perf" data-admin-perf data-error="${escapeHtml(t('admin.perf.error'))}" data-unit-ms="${escapeHtml(t('admin.perf.ms'))}" data-unit-mb="${escapeHtml(t('admin.perf.mb'))}" data-no-data="${escapeHtml(t('admin.perf.noData'))}">
+      <section class="admin-card admin-perf" data-admin-perf data-error="${escapeHtml(t('admin.perf.error'))}">
         <div class="admin-card-head">
           <div>
             <h2 class="admin-card-title">${escapeHtml(t('admin.perf.title'))}${renderAdminHelpLink('performance')}</h2>
             <div class="admin-card-subtitle" data-perf-note>${escapeHtml(t('admin.perf.note'))}</div>
           </div>
         </div>
-        <div class="admin-status-bar" data-perf-reasons hidden aria-label="${escapeHtml(t('admin.perf.slowdowns'))}" style="margin-bottom:12px;"></div>
         <div class="admin-perf-grid">
-          ${['lag', 'sql', 'wait', 'ram'].map(key => `
+          ${['lag', 'sql', 'wait'].map(key => `
             <div class="admin-perf-chart" data-chart="${key}">
               <span>${escapeHtml(t('admin.perf.' + key))}</span>
-              <strong><span data-value>—</span> ${escapeHtml(t(key === 'ram' ? 'admin.perf.mb' : 'admin.perf.ms'))}</strong>
+              <strong><span data-value>—</span> ${escapeHtml(t('admin.perf.ms'))}</strong>
               <svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><polyline /></svg>
             </div>`).join('')}
         </div>
-        <div class="admin-perf-totals">${['pending', 'retries', 'entries', 'wal', 'stalls'].map(key =>
-          `<span>${escapeHtml(t('admin.perf.' + key))} <b data-total="${key}">—</b></span>`).join('')}</div>
-        <div class="admin-perf-totals" data-perf-lanes hidden style="margin-top:8px;"></div>
-        <details style="margin-top:14px;" data-perf-details>
-          <summary style="cursor:pointer;font-weight:600;">${escapeHtml(t('admin.perf.detailsToggle'))}</summary>
-          <div class="admin-layout-2col" style="margin-top:12px;">
-            <div>
-              <div class="muted" style="font-weight:600;margin-bottom:6px;">${escapeHtml(t('admin.perf.routesTitle'))}</div>
-              <div class="admin-table-scroll">
-                <table class="admin-table" style="width:100%;">
-                  <thead>
-                    <tr>
-                      <th>${escapeHtml(t('admin.perf.routeCol'))}</th>
-                      <th>${escapeHtml(t('admin.perf.countCol'))}</th>
-                      <th>${escapeHtml(t('admin.perf.p95Col'))}</th>
-                      <th>${escapeHtml(t('admin.perf.p99Col'))}</th>
-                      <th>${escapeHtml(t('admin.perf.busy503Col'))}</th>
-                      <th>${escapeHtml(t('admin.perf.errorsCol'))}</th>
-                    </tr>
-                  </thead>
-                  <tbody data-perf-routes>
-                    <tr><td colspan="6" class="muted">${escapeHtml(t('admin.perf.noData'))}</td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            <div>
-              <div class="muted" style="font-weight:600;margin-bottom:6px;">${escapeHtml(t('admin.perf.cachesTitle'))}</div>
-              <div class="admin-table-scroll">
-                <table class="admin-table" style="width:100%;">
-                  <thead>
-                    <tr>
-                      <th>${escapeHtml(t('admin.perf.cacheNameCol'))}</th>
-                      <th>${escapeHtml(t('admin.perf.cacheEntriesCol'))}</th>
-                      <th>${escapeHtml(t('admin.perf.cacheSizeCol'))}</th>
-                      <th>${escapeHtml(t('admin.perf.cacheHitRateCol'))}</th>
-                    </tr>
-                  </thead>
-                  <tbody data-perf-caches>
-                    <tr><td colspan="4" class="muted">${escapeHtml(t('admin.perf.noData'))}</td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        </details>
       </section>
 
       <div class="admin-layout-2col">
-        ${renderDbMemoryForm({ dbMemory, csrfToken })}
-        <div class="admin-card${dbMemory ? '' : ' admin-span-full'}">
+        <div class="admin-card admin-span-full">
           <div class="admin-card-title">${escapeHtml(t('admin.maintenance.title'))}${renderAdminHelpLink('maintenance')}</div>
           <div class="admin-action-item">
             <div class="admin-action-item-info">
@@ -408,55 +361,6 @@ export function renderOperations({ user, stats = {}, indexStatus = {}, operation
     </div>
   `;
   return pageShell({ title: t('admin.ops.title'), content, user, stats, indexStatus, breadcrumbs: [{ label: t('admin.ops.title') }], mode: 'admin', currentPath: '/admin', csrfToken });
-}
-
-/** «Память базы данных»: table «сейчас / рекомендуется / новое значение» for SQLite page cache + mmap. */
-function renderDbMemoryForm({ dbMemory, csrfToken }) {
-  if (!dbMemory) return '';
-  const mb = (v) => {
-    const n = Math.max(0, Number(v) || 0);
-    return n >= 1024
-      ? `${(n / 1024).toLocaleString(getLocale() === 'en' ? 'en-US' : 'ru-RU', { maximumFractionDigits: 1 })} ${t('common.unitGB')}`
-      : `${n} ${t('common.unitMB')}`;
-  };
-  const { totalMemMb, dbSizeMb, cacheMb, mmapMb, recommended, custom, limits, readers } = dbMemory;
-  const readerCache = readers && (readers.laneCacheMb.interactive + (readers.lanes === 2 ? readers.laneCacheMb.heavy : 0));
-  const isRecommended = cacheMb === recommended.cacheMb && mmapMb === recommended.mmapMb;
-  const source = custom ? t('admin.dbMemory.sourceCustom') : t('admin.dbMemory.sourceAuto');
-  const row = ({ id, name, label, hint, now, rec, min, max, step }) => `
-                <tr>
-                  <th scope="row"><label for="${id}">${escapeHtml(label)}</label><span class="db-memory-hint">${escapeHtml(hint)}</span></th>
-                  <td class="db-memory-now" data-label="${escapeHtml(t('admin.dbMemory.colNow'))}">${escapeHtml(mb(now))}</td>
-                  <td class="db-memory-rec${now === rec ? ' is-match' : ''}" data-label="${escapeHtml(t('admin.dbMemory.colRecommended'))}">${escapeHtml(mb(rec))}</td>
-                  <td data-label="${escapeHtml(t('admin.dbMemory.colNew'))}"><span class="db-memory-input"><input id="${id}" type="number" required name="${name}" value="${now}" min="${min}" max="${max}" step="${step}"><span class="muted">${escapeHtml(t('common.unitMB'))}</span></span></td>
-                </tr>`;
-  return `
-        <div class="admin-card">
-          <div class="admin-card-title">${escapeHtml(t('admin.dbMemory.title'))}${renderAdminHelpLink('db-memory')}</div>
-          <div class="admin-card-subtitle">${escapeHtml(t('admin.dbMemory.hint'))} · ${escapeHtml(tp('admin.dbMemory.context', { ram: mb(totalMemMb), db: mb(dbSizeMb) }))}</div>
-          <form action="/admin/settings/db-memory" method="post" data-track-dirty>
-            ${csrfHiddenField(csrfToken)}
-            ${readers ? `<p class="admin-field-hint">${escapeHtml(tp('admin.dbMemory.readers', {
-              count: readers.lanes, cache: mb(readerCache), mmap: mb(readers.mmapMb), total: mb(cacheMb + readerCache)
-            }))}</p>` : ''}
-            <table class="db-memory-table">
-              <thead><tr>
-                <th scope="col"></th>
-                <th scope="col">${escapeHtml(t('admin.dbMemory.colNow'))}<span class="db-memory-hint">${escapeHtml(source)}</span></th>
-                <th scope="col">${escapeHtml(t('admin.dbMemory.colRecommended'))}</th>
-                <th scope="col">${escapeHtml(t('admin.dbMemory.colNew'))}</th>
-              </tr></thead>
-              <tbody>${row({ id: 'db-cache-mb', name: 'cacheMb', label: t('admin.dbMemory.cacheLabel'), hint: t('admin.dbMemory.cacheHint'), now: cacheMb, rec: recommended.cacheMb, min: limits.cacheMinMb, max: limits.cacheMaxMb, step: 1 })}${row({ id: 'db-mmap-mb', name: 'mmapMb', label: t('admin.dbMemory.mmapLabel'), hint: tp('admin.dbMemory.mmapHint', { max: mb(limits.mmapMaxMb) }), now: mmapMb, rec: recommended.mmapMb, min: limits.mmapMinMb, max: limits.mmapMaxMb, step: 1 })}
-              </tbody>
-            </table>
-            <div class="admin-field-hint">${escapeHtml(isRecommended ? t('admin.dbMemory.isRecommended') : (custom ? t('admin.dbMemory.notRecommended') : ''))} ${escapeHtml(t('admin.dbMemory.applyNote'))}</div>
-            <div class="admin-actions-row">
-              ${isRecommended ? '' : `<button type="submit" name="action" value="recommended" formnovalidate class="button button-primary">${escapeHtml(t('admin.dbMemory.applyRecommended'))}</button>`}
-              <button type="submit" name="action" value="save" class="button${isRecommended ? ' button-primary' : ''}">${escapeHtml(t('admin.dbMemory.saveCustom'))}</button>
-              ${custom ? `<button type="submit" name="action" value="reset" formnovalidate class="button">${escapeHtml(t('admin.dbMemory.reset'))}</button>` : ''}
-            </div>
-          </form>
-        </div>`;
 }
 
 export function renderBackupPanel(portable, csrfToken, setup = '') {

@@ -18,7 +18,7 @@ For settings in the admin panel, choose a topic in the [FAQ index](../admin-guid
 | `SCAN_INTERVAL_HOURS` | `0` | Rescan sources every N hours |
 | `FOLDER_WATCH` | `1` | Watch folders and index new files |
 | `DOWNLOAD_MAX_CONCURRENT` | `4` | How many books are prepared for download at once |
-| `PERF_PROFILE` | auto | `embedded` for a NAS / low memory |
+| `PERF_PROFILE` | auto | The server detects available memory and Docker limits. Most installations can use the default. |
 | `CLUSTER_WORKERS` | `0` | Number of processes (0 — one) |
 
 ## Large libraries and low-end hardware

@@ -199,24 +199,21 @@ export const config = {
   telegramWebhookSecret: (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim(),
 };
 
+// Per HTTP process, after container and cluster limits. Each reader has its
+// own cache and mapping, so leave spare RAM for the shared OS file cache.
+export function automaticSqliteMemory(ramMb) {
+  // Shared file pages cost less than multiplying private caches across readers.
+  return { cacheMb: 16, mmapMb: ramMb <= 2048 ? 0 : ramMb < 4096 ? 64 : 256 };
+}
+
 function resolvePerfProfile() {
   const totalMemMb = workerMemoryMB;
   const envProfile = (process.env.PERF_PROFILE || '').trim().toLowerCase();
-  let isEmbedded;
-  let profileLabel;
-  if (envProfile === 'embedded') {
-    isEmbedded = true;
-    profileLabel = 'embedded';
-  } else if (envProfile === 'default') {
-    isEmbedded = false;
-    profileLabel = 'default';
-  } else {
-    isEmbedded = totalMemMb <= 2048;
-    profileLabel = isEmbedded ? 'auto-embedded' : 'auto-default';
-  }
-
-  const defaultCache = isEmbedded ? 64 : 256;
-  const defaultMmap = isEmbedded ? 0 : 256;
+  const profileLabel = envProfile === 'embedded' || envProfile === 'default'
+    ? envProfile : totalMemMb <= 2048 ? 'auto-embedded' : 'auto-default';
+  const { cacheMb: defaultCache, mmapMb: defaultMmap } = envProfile === 'embedded'
+    ? { cacheMb: 64, mmapMb: 0 }
+    : envProfile === 'default' ? { cacheMb: 256, mmapMb: 256 } : automaticSqliteMemory(totalMemMb);
 
   const sqliteCacheSizeMb = parseEnvInt('SQLITE_CACHE_SIZE_MB', process.env.SQLITE_CACHE_SIZE_MB, defaultCache, { min: 8, max: 2048 });
   const sqliteMmapSizeMb = parseEnvInt('SQLITE_MMAP_SIZE_MB', process.env.SQLITE_MMAP_SIZE_MB, defaultMmap, { min: 0, max: 2048 });

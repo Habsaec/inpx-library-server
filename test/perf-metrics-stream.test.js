@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import {
-  createPerfMetricsMiddleware, hadRecentClientTraffic, hasActiveRequests, markStreamingResponse,
+  createPerfMetricsMiddleware, hadRecentCacheActivity, hadRecentClientTraffic, hasActiveRequests, markStreamingResponse,
 } from '../src/services/perf-metrics.js';
 
 function fakeRequest(path = '/api/admin/runtime-logs/stream') {
@@ -18,14 +18,26 @@ function fakeResponse() {
   return Object.assign(new EventEmitter(), { statusCode: 200 });
 }
 
-test('health probes do not defer ANALYZE, client bursts do', () => {
+test('position sync defers ANALYZE without retaining catalog memory, probes defer neither', () => {
   const middleware = createPerfMetricsMiddleware();
-  for (const path of ['/health', '/ready', '/api/catalog']) {
+  for (const path of ['/health', '/ready', '/health/perf', '/api/index-status', '/monitoring/snapshot', '/api/operations']) {
     const res = fakeResponse();
     middleware(fakeRequest(path), res, () => {});
     res.emit('finish');
-    assert.equal(hadRecentClientTraffic(3000), path === '/api/catalog');
+    assert.equal(hadRecentClientTraffic(3000), false);
   }
+  for (const method of ['GET', 'POST']) {
+    const res = fakeResponse();
+    middleware({ ...fakeRequest('/api/books/book-id/position'), method }, res, () => {});
+    assert.equal(hasActiveRequests(), true);
+    res.emit('finish');
+    assert.equal(hadRecentClientTraffic(3000), true);
+    assert.equal(hadRecentCacheActivity(3000), false);
+  }
+  const res = fakeResponse();
+  middleware(fakeRequest('/api/books/book-id/content'), res, () => {});
+  res.emit('finish');
+  assert.equal(hadRecentCacheActivity(3000), true);
   assert.equal(hadRecentClientTraffic(3000, Date.now() + 3000), false);
 });
 

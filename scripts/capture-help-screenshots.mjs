@@ -1026,35 +1026,7 @@ async function sanitizeAndAuditDom(cdp, { section, locale, theme, forbiddenPatte
       if (cur) el.setAttribute('data-copy-text', replaceLoopback(cur));
     }
 
-    /* Normalize real host RAM / DB size context inside DB Memory card on /admin so host specs never leak. */
     if (sectionId === 'overview' || sectionId === 'dashboard') {
-      const dbCard = document.querySelector('form[action="/admin/settings/db-memory"]')?.closest('.admin-card');
-      if (dbCard) {
-        const sub = dbCard.querySelector('.admin-card-subtitle');
-        if (sub) {
-          sub.textContent = locale === 'en'
-            ? 'Page cache and memory-mapped I/O · 4.0 GB RAM, 48 MB DB'
-            : 'Кэш страниц и отображение в память · 4,0 ГБ ОЗУ, БД 48 МБ';
-        }
-        const rows = dbCard.querySelectorAll('tbody tr');
-        const synthVals = locale === 'en'
-          ? [['64 MB', '64 MB', '64'], ['128 MB', '128 MB', '128']]
-          : [['64 МБ', '64 МБ', '64'], ['128 МБ', '128 МБ', '128']];
-        rows.forEach((tr, idx) => {
-          const vals = synthVals[idx];
-          if (!vals) return;
-          const nowCell = tr.querySelector('.db-memory-now');
-          const recCell = tr.querySelector('.db-memory-rec');
-          const inp = tr.querySelector('input[type="number"]');
-          if (nowCell) nowCell.textContent = vals[0];
-          if (recCell) {
-            recCell.textContent = vals[1];
-            recCell.classList.add('is-match');
-          }
-          if (inp) inp.value = vals[2];
-        });
-      }
-
       /* Draw subtle steady sparkline paths in CPU / RAM monitor tiles so graphs look populated. */
       const drawSpark = (sel, points, stroke) => {
         const svg = document.querySelector(sel);

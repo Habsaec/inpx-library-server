@@ -252,8 +252,8 @@ export const ADMIN_HELP_CONTENT_EN = {
       navTitle: 'Dashboard',
       summary: 'At-a-glance health of your library: how many books are indexed, whether fast search is ready, and how much memory and disk space are free.',
       leadNote: 'If browsing feels snappy and search finds your books, you do not need to change anything here.',
-      illustrationCaption: 'The Dashboard screen: catalog and search status, live server monitor, database memory, and quick maintenance controls.',
-      illustrationAlt: 'Screenshot of the Dashboard admin screen showing catalog counts, system monitor charts, database memory settings, and maintenance actions.',
+      illustrationCaption: 'The Dashboard screen: catalog and search status, live server monitor, and quick maintenance controls.',
+      illustrationAlt: 'Screenshot of the Dashboard admin screen showing catalog counts, system monitor charts, and maintenance actions.',
       subsections: [
         {
           id: 'status-monitor',
@@ -289,52 +289,14 @@ export const ADMIN_HELP_CONTENT_EN = {
               id: 'performance',
               name: 'Performance',
               level: 'advanced',
-              description: 'Charts show load and memory for the current process over the last five minutes. Each chart has its own scale. SQL averages cover the lifetime of the process. Restarting clears the history.',
-              keywords: 'performance latency memory queue charts SQL'
+              description: 'Charts show event loop lag, SQL execution time and queue wait time over the last five minutes. Each chart has its own scale. SQL averages cover the lifetime of the process. Restarting clears the history.',
+              keywords: 'performance latency queue charts SQL'
             }
           ],
           callouts: [
             {
               type: 'info',
               text: 'Whenever scanning is running, a progress bar with Pause and Stop buttons appears at the top of every admin page.'
-            }
-          ]
-        },
-        {
-          id: 'db-memory',
-          tabLabel: '',
-          title: 'Database memory',
-          intro: 'Controls how much RAM the server can use to keep browsing fast in large libraries.',
-          options: [
-            {
-              id: 'apply-recommended',
-              name: '"Apply recommended" and "Reset" buttons',
-              level: 'optional',
-              description: 'Automatically picks safe memory values based on your machine RAM and library size, or restores the defaults.',
-              advice: 'If you are unsure what numbers to enter, just click "Apply recommended".',
-              keywords: 'recommended reset auto perf_profile memory database'
-            },
-            {
-              id: 'cache-mb',
-              name: 'Database page cache',
-              level: 'advanced',
-              description: 'The server memory figure includes the main connection cache and reader caches. The table sets the main cache size.',
-              advice: 'Keep around 64 MB on a low-RAM NAS or Raspberry Pi.',
-              keywords: 'cacheMb sqlite page cache memory ram nas 500k SQLITE_CACHE_SIZE_MB'
-            },
-            {
-              id: 'mmap-mb',
-              name: 'Fast memory-mapped reads',
-              level: 'advanced',
-              description: 'Each connection can map part of the database. The chart sums resident pages across the mappings.',
-              advice: 'Leave this at 0 on devices with up to 2 GB of RAM. Start with 64 MB on an 8 GB NAS.',
-              keywords: 'mmapMb mmap memory sqlite large library performance SQLITE_MMAP_SIZE_MB'
-            }
-          ],
-          callouts: [
-            {
-              type: 'tip',
-              text: 'Readers apply changes after the current query. Explicit reader limits at startup take precedence. Each server process has its own caches.'
             }
           ]
         },

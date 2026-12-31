@@ -78,8 +78,9 @@ import {
   installClusterIpcListener
 } from './services/cluster-ipc.js';
 import { setBackgroundPressure, runBackgroundTask } from './services/background-tasks.js';
-import { startLoopMonitor, createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests, hadRecentClientTraffic } from './services/perf-metrics.js';
-import { adjustPageCacheBudget, getCachedPageDataAsync, getCachedPageData, clearPageDataCache, invalidateUserPageCaches } from './services/cache.js';
+import { startLoopMonitor, createPerfMetricsMiddleware, getPerfSnapshot, recentSlowRequests, hasActiveRequests, hadRecentClientTraffic, hadRecentCacheActivity } from './services/perf-metrics.js';
+import { retireIdleReaders } from './services/query-pool.js';
+import { trimIdlePages, adjustPageCacheBudget, getCachedPageDataAsync, getCachedPageData, clearPageDataCache, invalidateUserPageCaches } from './services/cache.js';
 import { cacheRegistry } from './services/cache-registry.js';
 import { getPublicUiSettingsJson, invalidateUiCustomizationCache, serveUiAsset, bundledAssetUrl } from './services/ui-customization.js';
 import { versionManifestIcons } from './services/pwa-manifest.js';
@@ -87,7 +88,9 @@ import { logSystemEvent } from './services/system-events.js';
 import { releasePreviousIndexOwner } from './inpx-index-control.js';
 import { drainDbWriteQueue } from './services/db-write-queue.js';
 
-import { startResourceSampling } from './services/resource-pressure.js';
+import { isRunningInDocker } from './services/self-update.js';
+import { releaseIdleSqliteMemory } from './services/working-set.js';
+import { resourceSnapshot, startResourceSampling } from './services/resource-pressure.js';
 import { backgroundChildren, stopBackgroundProcesses } from './services/background-process.js';
 import { mirrorIndexingLogsToDataFile } from './services/file-log.js';
 import { installRuntimeLogCapture } from './services/runtime-logs.js';
@@ -115,9 +118,9 @@ import { startTelegramBot, stopTelegramBot, restartTelegramBot, isTelegramBotRun
 import {
   STATS_CACHE_TTL_MS, HOME_SECTIONS_CACHE_TTL_MS
 } from './constants.js';
-import { clearArchiveReadCaches } from './archives.js';
+import { clearArchiveReadCaches, trimIdleArchiveListings } from './archives.js';
 import { clearEnabledContentLangCache } from './user-content-langs.js';
-import { db, getUserByUsername, hasAdminUser, initDb, applyDbMemorySettings, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, isGuestReadingEnabled, setSetting, invalidateSettingsCache, invalidateReadCache, setSettingsChangedNotifier, getSources, decryptValue, getMeta, setMeta, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
+import { db, getUserByUsername, hasAdminUser, initDb, ensureSchemaIndexes, getSmtpSettings, getUserStats, getSetting, isGuestReadingEnabled, setSetting, invalidateSettingsCache, invalidateReadCache, setSettingsChangedNotifier, getSources, decryptValue, getMeta, setMeta, rebuildActiveBooksView, refreshCatalogBookCounts, countSuppressedBooks, countIndexedDeletedBooks, getDbBreakdown, isDbBreakdownFresh, storeDbBreakdownFromStatRows, markDbBreakdownUnsupported, getBooksFtsStatus, tryIdleWalTruncate, getLibraryStatsSnapshot, catalogLangCountsReady, isBackgroundMaintenanceBusy } from './db.js';
 import { runDbMaintenance, scheduleStartupIntegrityCheck, stopDbMaintenance, shouldRunDbMaintenanceInThisProcess, shouldRefreshDbBreakdown } from './services/db-maintenance.js';
 import {
   backfillCatalogSearchFields,
@@ -373,7 +376,8 @@ function warmSharedPageCaches() {
 function schedulePeriodicCacheWarm() {
   const delayMs = 5 * 60 * 1000; // 5 минут — гарантирует прогрев до истечения stats (10 мин)
   const t = setTimeout(() => {
-    warmSharedPageCaches();
+    // Do not restart SQLite workers every five minutes in an idle library.
+    if (hadRecentCacheActivity(90_000)) warmSharedPageCaches();
     schedulePeriodicCacheWarm();
   }, delayMs);
   if (typeof t.unref === 'function') t.unref();
@@ -525,7 +529,9 @@ function requestDbBreakdownRefresh() {
   });
 }
 
+const dockerDashboard = isRunningInDocker();
 function getOperationsSnapshot() {
+  const { containerBytes } = resourceSnapshot();
   const dbStats = fs.existsSync(config.dbPath) ? fs.statSync(config.dbPath) : null;
   const inpxFile = getConfiguredInpxFile();
   if (!_stmtCacheStats) {
@@ -583,7 +589,7 @@ function getOperationsSnapshot() {
     console.warn('[ops snapshot] getDbBreakdown failed:', err.message);
   }
   const coverSegBytes = Number((dbBreakdown?.segments || []).find((s) => s.key === 'covers')?.bytes) || 0;
-  const idx = getIndexStatus();
+  const idx = getIndexStatus({ refreshFts: false });
   return {
     ...operationsState,
     pid: process.pid,
@@ -606,6 +612,8 @@ function getOperationsSnapshot() {
     totalUsers: _opsCountsCache.value.totalUsers,
     onlineUsers: getOnlineUserCount(),
     memoryMB: Math.round(mem.rss / 1024 / 1024),
+    ...(dockerDashboard && Number.isFinite(containerBytes)
+      ? { containerMemoryMB: containerBytes / 1048576 } : {}),
     systemMemoryMB: getSystemMemoryLimitMB(),
     heapUsedMB: Math.round(mem.heapUsed / 1024 / 1024),
     heapTotalMB: Math.round(mem.heapTotal / 1024 / 1024),
@@ -645,7 +653,7 @@ function getOperationsSnapshot() {
        когда на /admin/sources дата сканирования известна. */
     lastIndexedAt: String(idx?.indexedAt || ''),
     ftsStatus: idx?.ftsStatus || (() => {
-      try { return getBooksFtsStatus({ recover: false }); } catch { return null; }
+      try { return getBooksFtsStatus({ recover: false, refresh: false }); } catch { return null; }
     })()
   };
 }
@@ -1009,12 +1017,6 @@ app.use((error, req, res, next) => {
 });
 
 async function bootstrap() {
-  try {
-    const mem = applyDbMemorySettings();
-    console.log(`[perf] SQLite memory: cache ${mem.cacheMb} MB, mmap ${mem.mmapMb} MB`);
-  } catch (err) {
-    console.warn('[perf] SQLite memory settings not applied:', err.message);
-  }
   initDb();
   releasePreviousIndexOwner();
   if (db.prepare('SELECT 1 FROM book_swaps LIMIT 1').get()) {
@@ -1063,9 +1065,23 @@ async function bootstrap() {
   // HTTP handlers share the event loop. Leave long lock waits to background connections.
   db.pragma('busy_timeout = 50');
   startLoopMonitor();
+  let released = false;
+  const startedAt = performance.now();
   startResourceSampling(config.dbPath, backgroundChildren, ({ pressured }) => {
     if (pressured) adjustPageCacheBudget(undefined, 0);
     refreshMediaLimits();
+    const idleMs = pressured ? 15_000 : 90_000;
+    retireIdleReaders(idleMs);
+    if (hadRecentCacheActivity(idleMs)) {
+      released = false;
+    } else if (!released && performance.now() - startedAt >= idleMs &&
+        db.open && !db.inTransaction && !hasActiveRequests() &&
+        !isIndexActive() && !isPortableBackupRunning() && !isBackgroundMaintenanceBusy()) {
+      released = true;
+      trimIdlePages();
+      trimIdleArchiveListings();
+      releaseIdleSqliteMemory(db);
+    }
   });
   const httpServer = app.listen(config.port, () => {
     checkStartupPaths().catch(error => console.warn('[startup] source paths:', error.message));
@@ -1193,7 +1209,7 @@ async function bootstrap() {
   }, 100);
 
   setInterval(() => {
-    const status = getIndexStatus();
+    const status = getIndexStatus({ refreshFts: false });
     operationsState.reindexRunning = status.active;
     if (status.active && !lastKnownIndexActive) {
       logSystemEvent('info', 'index', 'background indexing started', {

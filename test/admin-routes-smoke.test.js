@@ -287,7 +287,8 @@ test('admin pages render on a minimal install', async (t) => {
   assert.doesNotMatch(eventsPage, /data-admin-perf/);
   const dashboardPage = await (await fetch(`${base}/admin`)).text();
   assert.match(dashboardPage, /class="monitor-foot"[\s\S]*?data-admin-perf[\s\S]*?class="admin-layout-2col"/);
-  for (const key of ['lag', 'sql', 'wait', 'ram']) assert.ok(dashboardPage.includes(`data-chart="${key}"`));
+  assert.doesNotMatch(dashboardPage, /data-chart="ram"/);
+  for (const key of ['lag', 'sql', 'wait']) assert.ok(dashboardPage.includes(`data-chart="${key}"`));
   assert.match(eventsPage, /admin-utility-strip/, 'events page renders compact diagnostics utility strip');
   assert.match(eventsPage, /admin-toolbar admin-events-bar/, 'events page renders unified toolbar');
 
@@ -547,7 +548,6 @@ test('admin pages render on a minimal install', async (t) => {
     ['/admin/settings/scan-schedule', { scanScheduleEnabled: '0' }],
     ['/admin/settings/folder-watch', { folderWatch: '0' }],
     ['/admin/settings/covers', { coverCacheMode: 'auto' }],
-    ['/admin/settings/db-memory', { cacheMb: '37', mmapMb: '0' }],
     ['/admin/settings/oidc', { oidcEnabled: '0' }],
     ['/admin/settings/password-reset', { passwordResetEnabled: '0' }],
     ['/admin/settings/site', { siteName: 'Smoke Library', homeSubtitle: 'Test' }],
@@ -558,16 +558,6 @@ test('admin pages render on a minimal install', async (t) => {
     const res = await postAdmin(route, fields);
     assert.equal(res.status, 302, `${route} -> ${res.status}`);
   }
-  assert.equal(getSetting('db_cache_mb'), '37');
-  assert.equal(getSetting('db_mmap_mb'), '0');
-  await postAdmin('/admin/settings/db-memory', { cacheMb: '8', mmapMb: '-1' });
-  assert.equal(getSetting('db_cache_mb'), '37');
-  assert.equal(getSetting('db_mmap_mb'), '0');
-  await postAdmin('/admin/settings/db-memory', { action: 'recommended' });
-  assert.ok(Number(getSetting('db_cache_mb')) >= 8);
-  await postAdmin('/admin/settings/db-memory', { action: 'reset' });
-  assert.equal(getSetting('db_cache_mb'), '');
-  assert.equal(getSetting('db_mmap_mb'), '');
   /* Password reset: an unparseable public URL is a localized flash, never a 500 or a saved value. */
   const badReset = await postAdmin('/admin/settings/password-reset', {
     enabled: '1', publicBaseUrl: 'not a url'

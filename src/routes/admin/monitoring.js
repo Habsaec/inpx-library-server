@@ -16,7 +16,7 @@ export function registerAdminMonitoringRoutes(app, { getOperationsSnapshot, getS
   app.get('/monitoring/snapshot', requireAdminApi, asyncHandler(async (req, res) => {
     await flushSystemEventsQueue();
     if (res.destroyed) return;
-    const indexStatus = getIndexStatus();
+    const indexStatus = getIndexStatus({ refreshFts: false });
     const validation = getServiceValidation();
     const ready = {
       ok: !indexStatus.error && validation.ok,
@@ -35,7 +35,7 @@ export function registerAdminMonitoringRoutes(app, { getOperationsSnapshot, getS
     await flushSystemEventsQueue();
     if (res.destroyed) return;
     res.json({
-      indexStatus: getIndexStatus(),
+      indexStatus: getIndexStatus({ refreshFts: false }),
       operations: getOperationsSnapshot(),
       ...(req.query.memory === '1' ? { workingSet: workingSetSample() } : {}),
       events: getRecentSystemEvents()

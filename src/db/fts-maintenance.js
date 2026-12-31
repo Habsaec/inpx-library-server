@@ -256,7 +256,7 @@ export function createFtsMaintenanceStore({ db, getMeta, setMeta }) {
     _ftsHealthCache = { at: 0, status: null };
   }
 
-  function getBooksFtsStatus({ force = false, recover = false } = {}) {
+  function getBooksFtsStatus({ force = false, recover = false, refresh = true } = {}) {
     const now = Date.now();
     if (_ftsHealthCache.status && _ftsHealthCache.status.dirty !== isBootFtsRecoveryPending()) {
       invalidateBooksFtsHealthCache();
@@ -269,7 +269,8 @@ export function createFtsMaintenanceStore({ db, getMeta, setMeta }) {
     if (!force && _ftsHealthCache.status
       && (_ftsHealthCache.status.status === 'ok' || _ftsHealthCache.status.status === 'empty')
       && getMeta('books_fts_dirty') !== '1') {
-      refreshFtsHealthAsync();
+      // Passive monitoring must not wake a reader every minute in an idle catalog.
+      if (refresh || recover) refreshFtsHealthAsync();
       return { ..._ftsHealthCache.status };
     }
     /* First call after boot on a large catalog: cheap probes only (both tables have rows, the index has tokens, not

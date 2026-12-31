@@ -53,8 +53,7 @@ admin blocks of `public/styles.css`). Appearance-specific behaviour is in [`appe
   `td[data-label]::before` prints the column name) — add its class to the selector group in the
   `@media (max-width: 768px)` block of `public/styles.css` (sources / duplicates / languages / genre
   groups / collections / stored backups `.admin-backups-table` use it). A small table without labels is wrapped in `.admin-table-scroll` instead
-  of being clipped. The narrow "Память базы данных" table (`table.db-memory-table`) has its own
-  card-view block at `@media (max-width: 600px)` and needs `data-label` on every `<td>`.
+  of being clipped.
 - **Inline-hidden rows in a card-view table**: the `display: block !important` of the phone card view
   wins over an inline `style="display:none"`, so a JS-toggled row (e.g. `tr.source-edit-row` on
   Sources) would be stuck visible. Keep the exception
@@ -148,14 +147,14 @@ Keep responsive grid overrides after base rules in the admin CSS bundle. The mon
 
 Admin event and activity views await the corresponding log flush. Performance metrics for administrators are served by GET /health/perf. Timings are process-local and restart with the server.
 
-The dashboard renders four responsive charts immediately below the system monitor and above the database controls from the admin-only performance snapshot. The current process keeps 30 samples spaced 10 seconds apart. Each line uses its own scale. SQL duration and queue wait are cumulative averages. Hidden tabs skip polling.
+The dashboard renders three responsive charts (event loop lag, SQL duration and queue wait) immediately below the system monitor and above the database controls from the admin-only performance snapshot. The current process keeps 30 samples spaced 10 seconds apart. Each line uses its own scale. SQL duration and queue wait are cumulative averages. Hidden tabs skip polling. Keep process RSS, slowdown reasons, counters, SQL lanes, route and cache tables in /health/perf for diagnostics only. Only the system monitor displays memory usage on the dashboard.
 
 ### Process memory monitor
 
-The memory tile splits the server and resident database file pages when the OS exposes them. The graph always shows total RSS as a share of RAM. Fall back to the total alone if sampling fails.
+In Docker the memory tile, meter and graph use operations.containerMemoryMB (the docker stats working set, sampled every 3 s). Do not combine container usage with the process RSS split. Outside Docker, or without a cgroup reading, use the process RSS split when available and total process RSS otherwise.
 
-Keep CPU and memory meters and graphs aligned. Show the total above the memory graph and the matching server/database split in a stacked bar and legend below it. Show a pending message until the first database breakdown arrives. Empty polls must not clear a populated legend.
+Keep CPU and memory meters and graphs aligned. For process RSS show the total above the memory graph and the matching server/database split in a stacked bar and legend below it. Show a pending message until the first database breakdown arrives. Empty polls must not clear a populated legend.
 
 CPU headline, meter and graph use the same all-CPU percentage. Show only the library process load, without host or per-core statistics. Keep cpuSingle available to existing API consumers.
 
-The database memory form shows main connection settings and current reader budgets per HTTP process. Save validates both integer fields. Recommended and Reset ignore pending inputs. Reset restores environment/profile defaults, which can exceed recommendations. The dashboard includes SQLite caches under Server and resident DB mappings under Database pages.
+Show actual memory use on the dashboard. The server sizes its SQLite caches automatically at startup. There is no memory tuning form.

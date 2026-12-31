@@ -26,23 +26,7 @@ const workers = new Map(); // laneKey ('interactive' | 'heavy') -> Worker
 let seq = 0;
 
 
-let _configuredMmapMb = null;
 const dispatchedByLane = { interactive: 0, heavy: 0 };
-
-let configuredCacheMb = null;
-
-// Worker messages share the SQL queue's FIFO port. Never interrupt a running read.
-export function setQueryWorkerMemory(cacheMb, mmapMb) {
-  const before = resolveQueryPoolConfig();
-  configuredCacheMb = cacheMb;
-  _configuredMmapMb = mmapMb;
-  const next = resolveQueryPoolConfig();
-  for (const [lane, thread] of workers) {
-    if (before.laneCacheMb[lane] !== next.laneCacheMb[lane] || before.mmapMb !== next.mmapMb) {
-      thread.postMessage({ type: 'memory', cacheMb: next.laneCacheMb[lane], mmapMb: next.mmapMb });
-    }
-  }
-}
 
 /**
  * Resolve worker count, per-lane page cache, and mmap budget for the given host RAM.
@@ -77,8 +61,8 @@ export function resolveQueryPoolConfig(totalMemBytes = memoryBytes / resolveClus
   }
 
   // The combined reader allowance stays within the main cache (8 MiB floor per reader).
-  if (!hasEnvCache && configuredCacheMb != null) {
-    const cap = Math.max(8, Math.floor(configuredCacheMb / lanes));
+  if (!hasEnvCache) {
+    const cap = Math.max(8, Math.floor(config.sqliteCacheSizeMb / lanes));
     for (const key of Object.keys(laneCacheMb)) laneCacheMb[key] = Math.min(cap, laneCacheMb[key]);
     cacheMb = laneCacheMb.heavy;
   }
@@ -88,7 +72,7 @@ export function resolveQueryPoolConfig(totalMemBytes = memoryBytes / resolveClus
     const parsed = Math.floor(Number(envMmap));
     mmapMb = Number.isFinite(parsed) && parsed > 0 ? Math.min(MAX_WORKER_MMAP_MB, parsed) : 0;
   } else if (has4GiB) {
-    const configuredMmap = Math.floor(Number(_configuredMmapMb ?? config.sqliteMmapSizeMb) || 0);
+    const configuredMmap = Math.floor(Number(config.sqliteMmapSizeMb) || 0);
     mmapMb = configuredMmap > 0 ? Math.min(MAX_WORKER_MMAP_MB, configuredMmap) : 0;
   }
   return { has4GiB, hasTwoLanes, lanes, cacheMb, laneCacheMb, mmapMb, totalMemMb, lowMemory };
@@ -216,8 +200,10 @@ export function getQueryPoolStats() {
 function finish(lane, job, error, result, elapsed = 0) {
   clearTimeout(job.timer);
   job.signal?.removeEventListener('abort', job.cancel);
-  if (lane.active === job) lane.active = null;
-  else {
+  if (lane.active === job) {
+    lane.active = null;
+    lane.lastFinished = performance.now();
+  } else {
     const index = lane.queue.indexOf(job);
     if (index >= 0) lane.queue.splice(index, 1);
   }
@@ -369,6 +355,18 @@ function enqueueQuery(sql, params, {
   // Keep the shared result private. The first caller may mutate rows before
   // a later subscriber's promise handler has had a chance to clone them.
   return job.promise.then(value => job.subscribers > 1 ? structuredClone(value) : value);
+}
+
+// Detach before terminating. A new request may start a replacement immediately,
+// and the old worker's exit handler must never reject that request.
+export function retireIdleReaders(idleMs, now = performance.now()) {
+  for (const [key, thread] of workers) {
+    const lane = lanes.get(key);
+    if (!lane || lane.active || lane.queue.length || lane.stopping ||
+        lane.lastFinished == null || now - lane.lastFinished < idleMs) continue;
+    workers.delete(key);
+    void thread.terminate().catch(() => {});
+  }
 }
 
 export function stopQueryWorker() {

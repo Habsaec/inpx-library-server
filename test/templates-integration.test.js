@@ -277,6 +277,20 @@ test('renderOperations returns admin page with dashboard', async () => {
   assert.ok(html.includes('data-operations-dashboard'));
 });
 
+test('renderOperations uses Docker memory for both headline and meter', async () => {
+  const { renderOperations } = await import('../src/templates/admin.js');
+  const html = renderOperations({
+    user: { username: 'admin', role: 'admin' },
+    stats: { totalBooks: 10, totalAuthors: 5, totalSeries: 3, totalGenres: 2, totalLanguages: 1 },
+    indexStatus: { totalArchives: 1 },
+    operations: { memoryMB: 998, containerMemoryMB: 256, systemMemoryMB: 1024 },
+    csrfToken: 'tok'
+  });
+  assert.ok(html.includes('<!doctype html>'));
+  assert.match(html, /data-operations-field="monitorMem">256/);
+  assert.match(html, /data-operations-field="monitorMemBar" style="width:25.0%/);
+});
+
 test('renderAdminSmtp returns SMTP config page', async () => {
   const { renderAdminSmtp } = await import('../src/templates/admin.js');
   const html = renderAdminSmtp({
@@ -746,7 +760,7 @@ test('mobile card-view tables keep inline-hidden rows hidden (sources edit row)'
   );
 });
 
-test('db-memory table cells carry data-label and the dashboard falls back to lastIndexedAt', async () => {
+test('dashboard shows automatic cache sizing and falls back to lastIndexedAt', async () => {
   const { runWithLocaleLang } = await import('../src/i18n.js');
   const { renderOperations } = await import('../src/templates/admin.js');
   const html = runWithLocaleLang('ru', () => renderOperations({
@@ -754,17 +768,10 @@ test('db-memory table cells carry data-label and the dashboard falls back to las
     stats: { totalBooks: 10, totalAuthors: 5, totalSeries: 3, totalGenres: 2, totalLanguages: 1 },
     indexStatus: {},
     operations: { lastIndexedAt: '2026-12-03T20:46:00.000Z' },
-    dbMemory: {
-      totalMemMb: 1024, dbSizeMb: 512, cacheMb: 512, mmapMb: 2048,
-      recommended: { cacheMb: 512, mmapMb: 1990 },
-      custom: true,
-      limits: { cacheMinMb: 64, cacheMaxMb: 2048, mmapMinMb: 0, mmapMaxMb: 2048 }
-    },
     csrfToken: 'tok'
   }));
-  assert.match(html, /class="db-memory-now"[^>]*data-label="Сейчас"/);
-  assert.match(html, /class="db-memory-rec[^"]*"[^>]*data-label="Рекомендуется"/);
-  assert.match(html, /data-label="Новое значение"/);
+  assert.match(html, /автоматически подбирает размер кэша/);
+  assert.doesNotMatch(html, /db-memory|db-cache-mb|db-mmap-mb/);
   assert.ok(!html.includes('Нет данных о последней индексации'), 'the dashboard uses the persisted scan date');
   assert.match(html, /data-operations-field="statsLastIndex"[^>]*>Последняя индексация: [^<]*2026/);
 });

@@ -1,7 +1,3 @@
-import fs from 'node:fs';
-import { workerMemoryMB } from '../services/cache-registry.js';
-import { config } from '../config.js';
-
 const LIBRARY_STATS_META_KEY = 'library_stats_snapshot';
 const ACTIVE_BOOKS_PROJECTION_VERSION = 'v1';
 
@@ -40,34 +36,9 @@ function notifyMetaChange(op, key) {
   }
 }
 
-/* ── SQLite memory (page cache + mmap), editable in Admin → Dashboard ── */
-export const DB_MEMORY_LIMITS = { cacheMinMb: 8, cacheMaxMb: 2048, mmapMinMb: 0, mmapMaxMb: 2048 };
-
-function clampInt(value, min, max) {
-  const n = Math.floor(Number(value));
-  if (!Number.isFinite(n)) return null;
-  return Math.max(min, Math.min(max, n));
-}
-
-// Conservative starting point per HTTP process. Readers also cache pages and
-// can map the same file independently, which increases reported process RSS.
-export function recommendDbMemory({ totalMemMb, dbSizeMb }) {
-  const ram = Math.max(0, Number(totalMemMb) || 0);
-  const dbMb = Math.max(0, Number(dbSizeMb) || 0);
-  const cacheMb = ram <= 1024 ? 32 : ram < 8192 ? 64 : ram < 16384 ? 128 : 256;
-  const mmapMb = ram <= 2048 ? 0 : Math.min(cacheMb, Math.ceil(dbMb / 64) * 64);
-  return { cacheMb, mmapMb };
-}
-
 export function createSettingsMetaStore({
   db,
   getCatalogLangKind,
-  getCacheSizeKb,
-  setCacheSizeKb,
-  getMmapSize,
-  setMmapSize,
-  onMemoryChange,
-  getReaderConfig,
   isActiveBooksProjectionFresh
 }) {
   db.exec(`CREATE TABLE IF NOT EXISTS settings (
@@ -404,59 +375,6 @@ export function createSettingsMetaStore({
     try { _settingsChangedNotifier?.(); } catch { /* peer refresh is best-effort */ }
   }
 
-  /** Read admin overrides (empty = env / auto profile) and apply them to this process's connection. */
-  function applyDbMemorySettings() {
-    const L = DB_MEMORY_LIMITS;
-    const cacheMb = clampInt(getSetting('db_cache_mb') || NaN, L.cacheMinMb, L.cacheMaxMb) ?? config.sqliteCacheSizeMb;
-    const mmapMb = clampInt(getSetting('db_mmap_mb') || NaN, L.mmapMinMb, L.mmapMaxMb) ?? config.sqliteMmapSizeMb;
-    const nextCacheKb = cacheMb * 1024;
-    const nextMmap = mmapMb * 1024 * 1024;
-    const previousKb = getCacheSizeKb();
-    if (previousKb !== nextCacheKb) {
-      db.pragma(`cache_size = -${nextCacheKb}`);
-      setCacheSizeKb(nextCacheKb);
-      if (nextCacheKb < previousKb) db.pragma('shrink_memory');
-    }
-    if (getMmapSize() !== nextMmap) {
-      db.pragma(`mmap_size = ${nextMmap}`);
-      setMmapSize(nextMmap);
-    }
-    onMemoryChange?.(cacheMb, mmapMb);
-    return { cacheMb, mmapMb };
-  }
-
-  /** Save admin values ('' / null = back to env / auto) and apply them right away. */
-  function saveDbMemorySettings({ cacheMb, mmapMb }) {
-    const L = DB_MEMORY_LIMITS;
-    const c = cacheMb === '' || cacheMb == null ? null : clampInt(cacheMb, L.cacheMinMb, L.cacheMaxMb);
-    const m = mmapMb === '' || mmapMb == null ? null : clampInt(mmapMb, L.mmapMinMb, L.mmapMaxMb);
-    db.transaction(() => {
-      setSetting('db_cache_mb', c ?? '');
-      setSetting('db_mmap_mb', m ?? '');
-    })();
-    return applyDbMemorySettings();
-  }
-
-  /** Current values, where they come from, and the recommendation for the admin card. */
-  function getDbMemoryInfo() {
-    const totalMemMb = workerMemoryMB;
-    let dbSizeMb = 0;
-    try { dbSizeMb = Math.round(fs.statSync(config.dbPath).size / (1024 * 1024)); } catch { /* ignore */ }
-    const custom = getSetting('db_cache_mb') !== '' || getSetting('db_mmap_mb') !== '';
-    return {
-      totalMemMb,
-      dbSizeMb,
-      cacheMb: Math.round(getCacheSizeKb() / 1024),
-      mmapMb: Math.round(getMmapSize() / (1024 * 1024)),
-      readers: getReaderConfig?.(),
-      defaultCacheMb: config.sqliteCacheSizeMb,
-      defaultMmapMb: config.sqliteMmapSizeMb,
-      custom,
-      recommended: recommendDbMemory({ totalMemMb, dbSizeMb }),
-      limits: DB_MEMORY_LIMITS
-    };
-  }
-
   /**
    * Список всех уникальных языков из таблицы books (включая удалённые/отключённые),
    * чтобы админ видел полную картину.
@@ -503,9 +421,6 @@ export function createSettingsMetaStore({
     getSetting,
     dryRunSettings,
     setSetting,
-    applyDbMemorySettings,
-    saveDbMemorySettings,
-    getDbMemoryInfo,
     getDistinctLanguages,
     getDistinctGenres
   };

@@ -10,10 +10,11 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inpx-query-pool-stage1-'))
 process.env.DATA_DIR = tmpDir;
 process.env.LIBRARY_PATH = tmpDir;
 
-const { db, initDb, saveDbMemorySettings, getDbMemoryInfo, recommendDbMemory } = await import('../src/db.js');
-const { config } = await import('../src/config.js');
+const { db, initDb } = await import('../src/db.js');
+const { config, automaticSqliteMemory } = await import('../src/config.js');
 const {
   resolveQueryPoolConfig,
+  retireIdleReaders,
   queryAsync,
   getQueryPoolStats,
   stopQueryWorker
@@ -34,6 +35,7 @@ test('resolveQueryPoolConfig enables 2-lane pool down to 1.5 GiB with per-lane c
   delete process.env.QUERY_WORKER_MMAP_MB;
 
   try {
+    const cap = Math.max(8, Math.floor(config.sqliteCacheSizeMb / 2));
     const ram1g = resolveQueryPoolConfig(1024 * 1024 ** 2);
     assert.equal(ram1g.lanes, 1);
     assert.equal(ram1g.hasTwoLanes, false);
@@ -54,29 +56,30 @@ test('resolveQueryPoolConfig enables 2-lane pool down to 1.5 GiB with per-lane c
     assert.equal(ram15g.has4GiB, false);
     assert.equal(ram15g.mmapMb, 0);
     assert.equal(ram15g.lowMemory, false);
-    assert.equal(ram15g.laneCacheMb.interactive, 12);
-    assert.equal(ram15g.laneCacheMb.heavy, 24);
+    assert.equal(ram15g.laneCacheMb.interactive, Math.min(cap, 12));
+    assert.equal(ram15g.laneCacheMb.heavy, Math.min(cap, 24));
 
     const ram2g = resolveQueryPoolConfig(2 * 1024 ** 3);
     assert.equal(ram2g.lanes, 2);
     assert.equal(ram2g.hasTwoLanes, true);
     assert.equal(ram2g.has4GiB, false);
     assert.equal(ram2g.mmapMb, 0);
-    assert.ok(ram2g.laneCacheMb.interactive >= 8 && ram2g.laneCacheMb.interactive <= 16);
-    assert.ok(ram2g.laneCacheMb.heavy >= 24 && ram2g.laneCacheMb.heavy <= 32);
+    assert.equal(ram2g.laneCacheMb.interactive, Math.min(cap, 12));
+    assert.equal(ram2g.laneCacheMb.heavy, Math.min(cap, 24));
 
     const ram3g = resolveQueryPoolConfig(3 * 1024 ** 3);
     assert.equal(ram3g.lanes, 2);
     assert.equal(ram3g.has4GiB, false);
     assert.equal(ram3g.mmapMb, 0);
-    assert.equal(ram3g.laneCacheMb.interactive, 12);
-    assert.equal(ram3g.laneCacheMb.heavy, 32);
+    assert.equal(ram3g.laneCacheMb.interactive, Math.min(cap, 12));
+    assert.equal(ram3g.laneCacheMb.heavy, Math.min(cap, 32));
 
     const ram4g = resolveQueryPoolConfig(4 * 1024 ** 3);
     assert.equal(ram4g.lanes, 2);
     assert.equal(ram4g.hasTwoLanes, true);
     assert.equal(ram4g.has4GiB, true);
     assert.equal(ram4g.lowMemory, false);
+    assert.equal(ram4g.cacheMb, Math.min(cap, 64));
     assert.equal(ram4g.laneCacheMb.interactive, ram4g.cacheMb);
     assert.equal(ram4g.laneCacheMb.heavy, ram4g.cacheMb);
 
@@ -206,21 +209,36 @@ test('FTS schema race discards the stale reader and restores its low-memory sett
   assert.equal((await get('PRAGMA temp_store')).temp_store, 1);
 });
 
-test('live SQLite memory updates reach running and replacement readers, including mmap off', async (t) => {
+test('automatic SQLite memory leaves room for the OS and caps large hosts', () => {
+  for (const ram of [256, 512]) {
+    assert.deepEqual(automaticSqliteMemory(ram), { cacheMb: 16, mmapMb: 0 });
+  }
+  for (const ram of [513, 1024, 1536, 2048]) {
+    assert.deepEqual(automaticSqliteMemory(ram), { cacheMb: 16, mmapMb: 0 });
+  }
+  for (const ram of [2049, 4095]) {
+    assert.deepEqual(automaticSqliteMemory(ram), { cacheMb: 16, mmapMb: 64 });
+  }
+  for (const ram of [4096, 7692, 8192, 16384, 65536]) {
+    assert.deepEqual(automaticSqliteMemory(ram), { cacheMb: 16, mmapMb: 256 });
+  }
+});
+
+test('automatic SQLite budgets apply at startup and when readers restart', async (t) => {
   const prev = { ...process.env };
   t.after(() => {
     for (const key of ['QUERY_WORKER_CACHE_MB', 'QUERY_WORKER_MMAP_MB']) {
       if (prev[key] == null) delete process.env[key];
       else process.env[key] = prev[key];
     }
-    saveDbMemorySettings({ cacheMb: '', mmapMb: '' });
+    stopQueryWorker();
   });
   delete process.env.QUERY_WORKER_CACHE_MB;
   delete process.env.QUERY_WORKER_MMAP_MB;
-  assert.deepEqual(recommendDbMemory({ totalMemMb: 7692, dbSizeMb: 2048 }), { cacheMb: 64, mmapMb: 64 });
   const read = (lane, pragma) => queryAsync('PRAGMA ' + pragma, [], { mode: 'get', lane }).then(row => row[pragma]);
   async function check() {
-    const { readers, cacheMb, mmapMb } = getDbMemoryInfo();
+    const readers = resolveQueryPoolConfig();
+    const { sqliteCacheSizeMb: cacheMb, sqliteMmapSizeMb: mmapMb } = config;
     assert.equal(db.pragma('cache_size', { simple: true }), -cacheMb * 1024);
     assert.equal(db.pragma('mmap_size', { simple: true }), mmapMb * 1048576);
     for (const lane of readers.lanes === 2 ? ['interactive', 'heavy'] : ['interactive']) {
@@ -228,23 +246,59 @@ test('live SQLite memory updates reach running and replacement readers, includin
       assert.equal(await read(lane, 'mmap_size'), readers.mmapMb * 1048576);
     }
   }
-  saveDbMemorySettings({ cacheMb: 64, mmapMb: 64 });
-  await check();
-  const running = queryAsync('SELECT 42 AS n', [], { mode: 'get' });
-  saveDbMemorySettings({ cacheMb: 8, mmapMb: 0 });
-  assert.equal((await running).n, 42);
-  assert.equal(resolveQueryPoolConfig().cacheMb, 8);
-  await check();
   stopQueryWorker();
   await check();
-  saveDbMemorySettings({ cacheMb: '', mmapMb: '' });
-  assert.equal(getDbMemoryInfo().custom, false);
+  stopQueryWorker();
   await check();
   process.env.QUERY_WORKER_CACHE_MB = '21';
   process.env.QUERY_WORKER_MMAP_MB = '32';
   stopQueryWorker();
-  saveDbMemorySettings({ cacheMb: 8, mmapMb: 0 });
   assert.equal(resolveQueryPoolConfig().cacheMb, 21);
   assert.equal(resolveQueryPoolConfig().mmapMb, 32);
   await check();
+});
+
+test('idle readers release memory without interrupting work or losing the next request', async () => {
+  stopQueryWorker();
+  const read = n => queryAsync('SELECT ? AS n', [n], { mode: 'get', lane: 'interactive' });
+  const first = read(1);
+  const next = read(2);
+  retireIdleReaders(90_000, performance.now() + 100_000);
+  assert.deepEqual(await Promise.all([first, next]), [{ n: 1 }, { n: 2 }]);
+  const now = performance.now();
+  retireIdleReaders(90_000, now + 10_000);
+  assert.deepEqual(getQueryPoolStats().activeLanes, ['interactive']);
+  const failures = getQueryPoolStats().failures;
+  retireIdleReaders(90_000, now + 100_000);
+  assert.deepEqual(getQueryPoolStats().activeLanes, []);
+  assert.deepEqual(await read(3), { n: 3 });
+  assert.equal(getQueryPoolStats().failures, failures);
+  stopQueryWorker();
+});
+
+test('passive status polling does not restart readers for an expired healthy FTS snapshot', async t => {
+  const { getBooksFtsStatus } = await import('../src/db.js');
+  const { getIndexStatus } = await import('../src/inpx.js');
+  const snapshot = getBooksFtsStatus({ force: true });
+  assert.ok(['empty', 'ok'].includes(snapshot.status));
+  stopQueryWorker();
+  const later = Date.now() + 120_000;
+  t.mock.method(Date, 'now', () => later);
+  assert.deepEqual(getIndexStatus({ refreshFts: false }).ftsStatus, snapshot);
+  assert.deepEqual(getQueryPoolStats().activeLanes, []);
+  const { registerAdminMonitoringRoutes } = await import('../src/routes/admin/monitoring.js');
+  const routes = new Map();
+  registerAdminMonitoringRoutes({ get: (url, ...handlers) => routes.set(url, handlers.at(-1)) }, {
+    getOperationsSnapshot: () => ({}), getServiceValidation: () => ({ ok: true })
+  });
+  for (const url of ['/monitoring/snapshot', '/api/operations']) {
+    const body = await new Promise((resolve, reject) => {
+      routes.get(url)({ query: {} }, { json: resolve }, reject);
+    });
+    assert.deepEqual(body.indexStatus.ftsStatus, snapshot);
+    assert.deepEqual(getQueryPoolStats().activeLanes, [], url);
+  }
+  assert.deepEqual(getIndexStatus().ftsStatus, snapshot);
+  assert.ok(getQueryPoolStats().activeLanes.length > 0);
+  await queryAsync('SELECT 1', [], { lane: 'heavy' });
 });

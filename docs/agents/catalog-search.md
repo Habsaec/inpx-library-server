@@ -123,3 +123,7 @@ Home sections and the recent cutoff can be calculated on the query worker. Concu
 Discard delayed count and page anchor results after catalog invalidation. Invalidate list caches in peer workers after metadata updates.
 
 Recent arrivals use a likelihood hint on the date cutoff only for ordered page walks and newest sections when the stats snapshot has at least 10,000 books. Sampled ANALYZE can otherwise favour a deletion index and a temporary sort. Keep count queries and small catalogs unhinted. Cover both plans in test/recent-arrivals-query-plan.test.js.
+
+### Idle search health
+
+Passive monitoring uses getIndexStatus({ refreshFts: false }). A healthy, clean FTS snapshot can outlive its one-minute TTL during polling. Checking it from the index timer used to dispatch two full COUNTs every minute, keeping the heavy reader alive past its 90-second idle deadline. Ordinary catalog requests still refresh an expired snapshot asynchronously. First startup, dirty or unhealthy state, explicit recovery and forced checks retain their original paths.

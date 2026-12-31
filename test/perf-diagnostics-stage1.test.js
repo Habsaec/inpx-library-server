@@ -240,7 +240,7 @@ test('perf-metrics: computeSlowdownReasons synthesizes and prioritizes active si
   }
 });
 
-test('admin operations template includes Stage 1 diagnostics elements', () => {
+test('admin performance card shows only the three timing charts', () => {
   const html = renderOperations({
     user: { id: 1, username: 'admin', role: 'admin' },
     stats: { totalBooks: 10, totalAuthors: 5, totalSeries: 2 },
@@ -248,12 +248,10 @@ test('admin operations template includes Stage 1 diagnostics elements', () => {
     operations: { uptimeSeconds: 120, sources: [] },
     csrfToken: 'tok'
   });
-  assert.match(html, /data-perf-reasons/);
-  assert.match(html, /data-total="wal"/);
-  assert.match(html, /data-total="stalls"/);
-  assert.match(html, /data-perf-lanes/);
-  assert.match(html, /data-perf-routes/);
-  assert.match(html, /data-perf-caches/);
+  const card = html.match(/data-admin-perf[\s\S]*?<\/section>/)?.[0];
+  assert.ok(card);
+  assert.deepEqual([...card.matchAll(/data-chart="([^"]+)"/g)].map(m => m[1]), ['lag', 'sql', 'wait']);
+  assert.doesNotMatch(card, /data-perf-(reasons|lanes|routes|caches|details)|data-total=|<table/);
 });
 
 test('scripts/load-test.js passes HEADERS to /health/perf and prints structured deltas', () => {

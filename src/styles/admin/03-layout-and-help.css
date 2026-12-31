@@ -2296,4 +2296,3 @@ html[data-eink="1"] .admin-help-toc-all.is-active {
 .admin-perf-chart strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
 .admin-perf-chart svg { display: block; width: 100%; height: 48px; border-bottom: 1px solid var(--border); }
 .admin-perf-chart polyline { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.admin-perf-totals { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 14px; }

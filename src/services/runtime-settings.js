@@ -1,4 +1,4 @@
-import { applyDbMemorySettings, getSetting } from '../db.js';
+import { getSetting } from '../db.js';
 import { setDisabledDownloadFormats } from '../download-formats.js';
 import { setDownloadFilenameStyle } from '../download-filename.js';
 import { setFb2WebpMode } from '../fb2-webp-images.js';
@@ -9,7 +9,6 @@ import { setFb2WebpMode } from '../fb2-webp-images.js';
  * getSetting cache). Admin startup does the same for the initial values.
  */
 export function reloadRuntimeSettingsFromDb() {
-  applyDbMemorySettings();
   setDisabledDownloadFormats(getSetting('disabled_download_formats') || '');
   setDownloadFilenameStyle(getSetting('download_filename_style'));
   setFb2WebpMode(getSetting('fb2_webp_images'));

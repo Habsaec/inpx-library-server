@@ -243,6 +243,16 @@ cacheRegistry.register('archiveListings', {
   })
 });
 
+// Keep the most recently used directory per format if small enough. Pending reads
+// retain their own references and still share the same in-flight lookup.
+export function trimIdleArchiveListings() {
+  for (const cache of [zipDirectoryCache, sevenZipListCache]) {
+    while (cache.size > 1 || cache.bytes > 8 * 1024 * 1024) {
+      cache.delete(cache.keys().next().value);
+    }
+  }
+}
+
 export function clearArchiveReadCaches() {
   zipDirectoryCache.clear();
   zipDirectoryInflight.clear();

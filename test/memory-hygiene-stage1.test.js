@@ -245,6 +245,27 @@ test('wired caches expose hits/misses/evictions and respond to cacheRegistry.tri
   assert.equal(afterClear.caches.pageDataCache.entries, 0);
 });
 
+test('idle trim keeps recent pages and allows the page cache to grow again', async (t) => {
+  const cache = await import('../src/services/cache.js');
+  const stats = () => cacheRegistry.getStats().caches.pageDataCache;
+  cache.clearPageDataCache();
+  t.after(() => cache.clearPageDataCache());
+  const mib = 1024 * 1024;
+  const page = i => cache.getCachedPageData('idle-' + i, () => Buffer.alloc(mib, i));
+  for (let i = 0; i < 18; i++) page(i);
+  const recent = page(17);
+  const before = stats();
+  cache.trimIdlePages();
+  const after = stats();
+  assert.ok(after.bytes <= 16 * mib);
+  assert.equal(after.maxBytes, before.maxBytes);
+  assert.equal(page(17), recent);
+  if (before.bytes > 16 * mib) {
+    page(18);
+    assert.ok(stats().bytes > after.bytes);
+  }
+});
+
 test('background-process computes per-role V8 caps, passes INPX_CHILD_ROLE & --max-old-space-size, and tracks external children', async (t) => {
   assert.equal(resolveChildRole('file:///app/src/services/db-maintenance-worker.js'), 'db-maintenance');
   assert.equal(resolveChildRole('file:///app/src/services/active-books-projection-worker.js'), 'projection');

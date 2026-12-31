@@ -172,6 +172,15 @@ export function clearPageDataCache() {
   _asyncInflight.clear();
 }
 
+// Retain the most recently viewed pages for a quick return to the library.
+export function trimIdlePages() {
+  const keepBytes = 16 * 1024 * 1024;
+  while (pageDataCache.bytes > keepBytes && pageDataCache.size) {
+    pageDataCache.delete(pageDataCache.keys().next().value);
+    counters.evictions++;
+  }
+}
+
 export function trimPageDataCache(factor = 0.25) {
   const evicted = pageDataCache.trim(factor);
   counters.evictions += evicted;

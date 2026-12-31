@@ -39,14 +39,14 @@ export function registerHealthRoutes(app, deps) {
   app.get('/api/index-status', (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({
-      ...getIndexStatus(),
+      ...getIndexStatus({ refreshFts: false }),
       stats: getCachedStats(),
       port: config.port
     });
   });
 
   app.get('/ready', (req, res) => {
-    const status = getIndexStatus();
+    const status = getIndexStatus({ refreshFts: false });
     const validation = getServiceValidation();
     const ok = !status.error && validation.ok;
     const body = {

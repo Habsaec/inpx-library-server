@@ -55,6 +55,15 @@ async function read(path) {
   return readFile(path, 'utf8').catch(() => '');
 }
 
+// Docker CLI subtracts inactive file pages, including descendants on cgroup v1.
+export function dockerWorkingBytes(current, stat, v2) {
+  if (!Number.isFinite(current) || current <= 0) return null;
+  const field = v2 ? /^inactive_file (\d+)$/m : /^total_inactive_file (\d+)$/m;
+  const inactive = Number(stat.match(field)?.[1]);
+  if (!Number.isFinite(inactive)) return null;
+  return inactive < current ? current - inactive : current;
+}
+
 export async function sampleResources(dbPath, children) {
   const linux = process.platform === 'linux';
   const base = '/sys/fs/cgroup/';
@@ -68,10 +77,10 @@ export async function sampleResources(dbPath, children) {
       return { pid, name, rss: Number(status.match(/^VmRSS:\s+(\d+)/m)?.[1]) * 1024 || null };
     }))
   ]);
-  const inactive = Number(usage.match(/^(?:total_)?inactive_file (\d+)/m)?.[1] || 0);
   const cgroupBytes = Number(current) || null;
   const available = process.availableMemory?.() ?? Infinity;
-  const workingBytes = cgroupBytes ? Math.max(0, cgroupBytes - inactive) : Math.max(process.memoryUsage.rss(), memoryBytes - available);
+  const containerBytes = dockerWorkingBytes(cgroupBytes, usage, Boolean(currentV2));
+  const workingBytes = containerBytes ?? cgroupBytes ?? Math.max(process.memoryUsage.rss(), memoryBytes - available);
   const cpu = process.cpuUsage();
   const now = performance.now();
   const cpuCores = (cpu.user + cpu.system - lastCpu.user - lastCpu.system) / (1000 * Math.max(1, now - lastTime));
@@ -81,7 +90,7 @@ export async function sampleResources(dbPath, children) {
   const pressureLevel = resolvePressureLevel(workingBytes, memoryBytes, snapshot.pressured);
   const pressured = pressureLevel !== 'normal';
   applyPressureTrim(pressureLevel, { now: sampledAt });
-  snapshot = { cpuCores, sampledAt, cgroupBytes, workingBytes, walBytes: wal?.size ?? 0,
+  snapshot = { cpuCores, sampledAt, cgroupBytes, containerBytes, workingBytes, walBytes: wal?.size ?? 0,
     children: processes, pressured, pressureLevel };
   return snapshot;
 }
