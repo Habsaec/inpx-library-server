@@ -333,7 +333,7 @@ export class TTS {
     }
     blockFrom(range) {
         const { doc, mark } = this.#locate(range)
-        return { ssml: this.#speak(doc), mark }
+        return { ssml: this.#speak(doc), mark, sentence: this.#ranges.get(mark)?.cloneRange() }
     }
     setMark(mark, blockOffset = 0) {
         // Lookahead moves the iterator independently of the sentence being played.

@@ -525,6 +525,7 @@ export class View extends HTMLElement {
     #sectionProgress
     #tocProgress
     #pageProgress
+    #searchGeneration = 0
     #searchResults = new Map()
     #cursorAutohider = new CursorAutohider(this, () =>
         this.hasAttribute('autohide-cursor'))
@@ -900,7 +901,9 @@ export class View extends HTMLElement {
     }
     async * search(opts) {
         this.clearSearch()
+        const generation = this.#searchGeneration
         const { searchMatcher } = await import('./search.js')
+        if (generation !== this.#searchGeneration) return
         const { query, index } = opts
         const matcher = searchMatcher(textWalker,
             { defaultLocale: this.language, ...opts })
@@ -912,6 +915,7 @@ export class View extends HTMLElement {
         this.#searchResults.set(index, list)
 
         for await (const result of iter) {
+            if (generation !== this.#searchGeneration) return
             if (result.subitems){
                 const list = result.subitems
                     .map(({ cfi }) => ({ value: SEARCH_PREFIX + cfi }))
@@ -934,6 +938,7 @@ export class View extends HTMLElement {
         yield 'done'
     }
     clearSearch() {
+        this.#searchGeneration++
         for (const list of this.#searchResults.values())
             for (const item of list) this.deleteAnnotation(item)
         this.#searchResults.clear()

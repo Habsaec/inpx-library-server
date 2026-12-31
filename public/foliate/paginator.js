@@ -1444,7 +1444,7 @@ export class Paginator extends HTMLElement {
         const offset = this.#getRectMapper()(rect).left
         // Page 0 / last page are empty sentinels. A range at the start of a
         // column can have a slightly negative offset and land on a blank page.
-        let page = Math.floor(offset / size) + (this.#rtl ? -1 : 1)
+        let page = Math.floor((offset + 0.5) / size) + (this.#rtl ? -1 : 1)
         const lastContent = Math.max(1, this.pages - 2)
         if (page < 1) page = 1
         else if (page > lastContent) page = lastContent
@@ -1525,7 +1525,7 @@ export class Paginator extends HTMLElement {
         if (rects?.length) {
             const rect = Array.from(rects).find(r => r.width > 0 && r.height > 0) || rects[0]
             if (rect) {
-                const mappedPage = Math.floor(this.#getRectMapper()(rect).left / size) + (this.#rtl ? -1 : 1)
+                const mappedPage = Math.floor((this.#getRectMapper()(rect).left + 0.5) / size) + (this.#rtl ? -1 : 1)
                 const pinFrac = this.#textOffset != null
                     ? this.#textOffset / this.#sectionTextLength()
                     : 0
@@ -1542,16 +1542,48 @@ export class Paginator extends HTMLElement {
             await this.#scrollToPage(this.#pageFromTextOffset(this.#textOffset), reason)
         }
     }
-    #getVisibleRange() {
-        if (this.scrolled) return getVisibleRange(this.#view.document,
-            this.start + this.#margin, this.end - this.#margin, this.#getRectMapper())
-        const size = this.#rtl ? -this.size : this.size
-        return getVisibleRange(this.#view.document,
-            this.start - size, this.end - size, this.#getRectMapper())
+    visibleTextRange() {
+        if (!this.#view?.document) return
+        // Adjacent justified columns can share an edge within a fraction of a
+        // CSS pixel. A touching line is not the first line of this page.
+        const shift = this.scrolled ? -this.#margin : this.#rtl ? -this.size : this.size
+        const start = this.start - shift + 1
+        const end = (this.scrolled ? this.end - this.#margin : this.end - shift) - 1
+        const map = this.#getRectMapper()
+        const range = getVisibleRange(this.#view.document, start, end, map)
+        const node = range?.startContainer
+        if (node?.nodeType !== 3) return range
+        // A paragraph may span multiple columns. Find the first character
+        // whose line actually overlaps the viewport, including flush-left text.
+        let lo = 0, hi = node.length
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1
+            const part = makeRange(this.#view.document, node, lo, mid + 1)
+            if (Array.from(part.getClientRects()).some(rect => map(rect).right > start)) hi = mid
+            else lo = mid + 1
+        }
+        range.setStart(node, lo)
+        return range
+    }
+    revealSpeech(range, force = false) {
+        if (range.startContainer.ownerDocument !== this.#view?.document || !this.size) return
+        const rect = Array.from(range.getClientRects()).find(r => r.width && r.height)
+        if (!rect) return
+        const { left, right } = this.#getRectMapper()(rect)
+        const shift = this.scrolled ? -this.#margin : this.#rtl ? -this.size : this.size
+        const end = this.scrolled ? this.end - this.#margin : this.end - shift
+        if (!force && left >= this.start - shift - 1 && right <= end + 1) return
+        const info = textAnchorFromRange(this.#view.document, range)
+        this.#textOffset = info?.textOffset ?? null
+        this.#textQuote = info?.textQuote || ''
+        this.#anchor = range.cloneRange()
+        if (this.scrolled) return this.#scrollToRect(rect, 'navigation')
+        const page = Math.floor((left + right) / (2 * this.size)) + (this.#rtl ? -1 : 1)
+        return this.#scrollToPage(Math.max(1, Math.min(this.pages - 2, page)), 'navigation')
     }
     #afterScroll(reason) {
         if (this.#loadingView && reason !== 'navigation' && reason !== 'selection' && reason !== 'display') return
-        const range = this.#getVisibleRange()
+        const range = this.visibleTextRange()
         if (!range) return
         this.#lastVisibleRange = range
         // don't set new anchor if relocation was to scroll to anchor

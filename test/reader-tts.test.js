@@ -135,3 +135,10 @@ describe('sleep timer helpers', () => {
     assert.equal(hand.slice(0, 5).some((deg) => moved(...tilt(deg), (t += 200))), false);
   });
 });
+
+it('starts at visible text even with repeated words and collapsed whitespace', async () => {
+  const { visibleSpeech } = await import('../public/reader-shared/reader-tts.js');
+  assert.equal(visibleSpeech('раз два раз три', 'раз  два\nраз три', 9), 'раз три');
+  assert.equal(visibleSpeech('раз два', 'раз два', 0), 'раз два');
+  assert.equal(visibleSpeech('раз', 'раз  ', 3), '');
+});

@@ -341,6 +341,12 @@ export function alignSpokenText(spoken, source) {
   return map;
 }
 
+export function visibleSpeech(text, source, offset) {
+  if (!offset) return text;
+  const i = alignSpokenText(text, source).findIndex(k => k >= offset);
+  return i < 0 ? '' : text.slice(i);
+}
+
 /** Length of the word starting at `index` when the engine sends no charLength. */
 export function wordLengthAt(text, index) {
   const m = /^[\p{L}\p{N}\p{M}'’‐-]+/u.exec(String(text).slice(index));
@@ -510,6 +516,7 @@ html[data-eink="1"] .rtts-chip.is-on{border-width:2px;color:inherit;border-color
  * @param {(state: {active: boolean, paused: boolean}) => void} [host.onStateChange]
  * @param {(endsAt: number) => void} [host.onSleepChange]  sleep timer end in epoch ms (0 = off or «до конца главы»); the Android read-aloud widget counts it down
  * @param {() => void} [host.onBeforeStart]         clear selection, show chrome …
+ * @param {(range: Range | null) => void} [host.onSpeechStop]  before the dock collapses
  * @param {() => void} [host.onSpeechStart]         every utterance start (keep-alive)
  * @param {() => boolean} [host.canAdvance]         false while the platform cancels hidden speech
  * @param {() => Promise<void>} [host.ensureVoices]
@@ -556,6 +563,7 @@ export function createReaderTts(host) {
   let advancing = false;
   const pendingMoves = [];
   let sentenceRange = null;
+  let spokenWord = null;
   let wordCache = null;
   let paraTimer = null;
   let speechTimer = null;
@@ -745,9 +753,9 @@ export function createReaderTts(host) {
       if (!pos) { void finishSection(); return; }
     }
     inflight = [];
-    waitForStartSince = Date.now();
     markSegment(segAt(pos));
     renderTitle();
+    waitForStartSince = Date.now();
     if (enqueue(pos)) fillAhead();
   }
 
@@ -944,7 +952,10 @@ export function createReaderTts(host) {
     if (!s) return;
     const head = inflight[0];
     if (head?.started) return;
-    if (Date.now() - waitForStartSince < STALL_MS) return;
+    // A cold Android engine may still be preparing a long utterance. Keep
+    // the first retry fast, then give synthesis time instead of cancelling it repeatedly.
+    const timeout = host.nativePause && stallTries ? STALL_MS * 3 : STALL_MS;
+    if (Date.now() - waitForStartSince < timeout) return;
     if (!head && (s.speaking || s.pending)) return;
     if (++stallTries > 3) {
       paused = true;
@@ -1001,10 +1012,15 @@ export function createReaderTts(host) {
 
   function showSentence(range) {
     if (!range) return;
+    spokenWord = null;
     sentenceRange = range.cloneRange();
+    const cut = segAt(pos)?.cut;
+    if (cut && sentenceRange.isPointInRange(cut.startContainer, cut.startOffset)) {
+      sentenceRange.setStart(cut.startContainer, cut.startOffset);
+    }
     wordCache = null;
     if (S().ttsFollow !== false) {
-      try { void view()?.renderer?.scrollToAnchor?.(range, false); } catch { /* */ }
+      reveal(sentenceRange);
     }
     drawSentence(sentenceRange);
   }
@@ -1046,7 +1062,7 @@ export function createReaderTts(host) {
   }
 
   function showWord(seg, charIndex, charLength) {
-    if (S().ttsHighlight !== 'word' || !sentenceRange || !seg) return;
+    if (!sentenceRange || !seg) return;
     if (!wordCache || wordCache.seg !== seg) wordCache = buildWordCache(seg, sentenceRange);
     const c = wordCache;
     if (!c) return;
@@ -1064,6 +1080,9 @@ export function createReaderTts(host) {
       const r = c.doc.createRange();
       r.setStart(c.nodes[a], c.offs[a]);
       r.setEnd(c.nodes[b], c.offs[b] + 1);
+      spokenWord = r;
+      if (S().ttsFollow !== false) reveal(r);
+      if (S().ttsHighlight !== 'word') return;
       const ov = overlayerFor(r);
       ov?.remove(KEY_WORD);
       ov?.add(KEY_WORD, r, drawFill, { color: hlColor(), opacity: isEink() ? 0.35 : 0.5 });
@@ -1098,11 +1117,12 @@ export function createReaderTts(host) {
     for (const c of v.renderer?.getContents?.() || []) watchDocActivity(c.doc);
     let first = null;
     let startMark = null;
+    let sentence;
     const from = opts.range?.cloneRange ? opts.range.cloneRange()
-      : v.lastLocation?.range?.cloneRange ? v.lastLocation.range.cloneRange() : null;
+      : v.renderer?.visibleTextRange?.() ?? v.lastLocation?.range?.cloneRange?.();
     try {
       if (from && v.tts.blockFrom) {
-        ({ ssml: first, mark: startMark } = v.tts.blockFrom(from));
+        ({ ssml: first, mark: startMark, sentence } = v.tts.blockFrom(from));
       } else {
         first = from ? v.tts.from(from) : v.tts.start();
       }
@@ -1118,6 +1138,18 @@ export function createReaderTts(host) {
       // Marks are sequential within a paragraph. A footnote-only sentence may be filtered out.
       const i = blocks.get(0).findIndex(seg => seg.mark != null && Number(seg.mark) >= Number(startMark));
       pos = i >= 0 ? { b: 0, i } : firstPosFrom(1);
+      const seg = i >= 0 && segAt(pos);
+      if (seg && String(seg.mark) === String(startMark) && sentence?.isPointInRange(from.startContainer, from.startOffset)) {
+        const prefix = sentence.cloneRange();
+        prefix.setEnd(from.startContainer, from.startOffset);
+        const text = visibleSpeech(seg.text, sentence.toString(), prefix.toString().length);
+        if (!text) pos = nextPos(pos);
+        else if (text !== seg.text) {
+          seg.text = text;
+          seg.cut = from.cloneRange();
+          seg.cut.collapse(true);
+        }
+      }
     } else {
       pos = firstPosFrom(0);
     }
@@ -1133,6 +1165,7 @@ export function createReaderTts(host) {
   function stop() {
     // A start() still waiting for voices must not turn the player back on after Stop.
     startSeq++;
+    if (active) host.onSpeechStop?.(spokenWord || sentenceRange);
     stallTries = 0;
     interrupt();
     clearTimeout(liveTimer);
@@ -1147,6 +1180,7 @@ export function createReaderTts(host) {
     advancing = false;
     pendingMoves.length = 0;
     sentenceRange = null;
+    spokenWord = null;
     wordCache = null;
     if (sleepMode) setSleep(0);
     closeMenu();
@@ -1271,9 +1305,15 @@ export function createReaderTts(host) {
     afterMove();
   }
 
+  function reveal(range, force = false) {
+    const renderer = view()?.renderer;
+    if (!range || !renderer) return;
+    if (renderer.revealSpeech) void renderer.revealSpeech(range, force);
+    else if (force || range === sentenceRange) void renderer.scrollToAnchor?.(range, false);
+  }
+
   function locate() {
-    if (!sentenceRange) return;
-    try { void view()?.renderer?.scrollToAnchor?.(sentenceRange, false); } catch { /* */ }
+    reveal(spokenWord || sentenceRange, true);
   }
 
   function applyLive() {
