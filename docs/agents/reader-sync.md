@@ -1,5 +1,7 @@
 # Reader plane (position, bookmarks, notes, KOSync, TTS)
 
+The web content endpoint sends the post-edit FB2 buffer directly when the XML header declares UTF-8 and the bytes validate. Other inputs retain the existing decoding and encoding repair path. EPUB delivery and reader position formats are unchanged.
+
 Part of the INPX Library Server agent spec. The rules every task must obey are in
 [`AGENTS.md`](../../AGENTS.md); this file is the detailed reference of one subsystem.
 Read it before changing that area and update it in the same commit as the code.

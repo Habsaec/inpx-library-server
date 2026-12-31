@@ -1,5 +1,7 @@
 # Performance and event-loop rules
 
+The SQLite maintenance child retires after 10 seconds without pending work by default. This keeps consecutive jobs together but releases the process between periodic WAL checkpoints. An explicit `DB_MAINTENANCE_IDLE_MS` still takes precedence (zero disables retirement).
+
 Collection summaries group only the current collection (up to 1,000 positions), probe `active_books` by ID with `EXISTS`, and retain only preview IDs. Collection detail reads its own slug directly to avoid computing every other list.
 
 Part of the INPX Library Server agent spec. The rules every task must obey are in

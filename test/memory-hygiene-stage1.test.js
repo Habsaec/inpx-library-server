@@ -350,7 +350,7 @@ test('db-maintenance worker retires after idle timeout and respawns cleanly on n
   } = await import('../src/services/db-maintenance.js');
   initDb();
   t.after(() => {
-    setDbMaintenanceIdleTimeoutMs(60_000);
+    setDbMaintenanceIdleTimeoutMs(undefined);
     stopDbMaintenance();
   });
 

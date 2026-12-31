@@ -2,7 +2,7 @@ import { getCachedRecentPage } from '../services/recent-page.js';
 /**
  * JSON API каталога и подсказок поиска (браузерный каталог).
  */
-import { catalogBooks, authorEditions, countSuggestedWorks } from './catalog-editions.js';
+import { cachedCatalogPage, catalogBooks, authorEditions, countSuggestedWorks } from './catalog-editions.js';
 import { bookEditions } from '../editions.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { queryReaderAnnotations } from '../db.js';
@@ -26,7 +26,6 @@ import {
   listGenresGrouped,
   resolveAuthorName,
   resolveSeriesCatalogName,
-  searchCatalogAsync,
   listSearchGenresAsync,
   searchOverview,
   listSearchGenres,
@@ -191,16 +190,10 @@ export function registerBrowseApiRoutes(app) {
     const username = req.user?.username || '';
     const langFilter = resolveContentLangFilter(username, lang);
     const hideReadUser = resolveHideReadUser(req);
-    const cacheKey = `api:catalog:v4:${field}:${sort}:${order}:${genre}:${genreMode}:${letter}:${lang}:${contentLangCacheKey(effectiveContentLangs(username))}:${format}:${year}:${minRate}:${hasSeries}:${query}:p${page}:s${pageSize}:r:${hideReadUser}`;
-    const result = await getCachedPageDataAsync(
-      cacheKey,
-      () => searchCatalogAsync({
-        groupEditions: true,
-        query, page, pageSize, field, sort, order, genre, genreMode, letter,
-        lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
-      }),
-      PAGE_CACHE_TTL_MS
-    );
+    const result = await cachedCatalogPage({
+      query, field, page, pageSize, sort, order, genre, genreMode, letter,
+      lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
+    });
     const items = isBookField ? catalogBooks(req, result.items, { ...langFilter, genre, genreMode, format, year, minRate, hasSeries, hideReadUser, query, field }) : result.items;
     const payload = { items, total: result.total, page, pageSize, field: result.field };
     if (result.searchHints) payload.searchHints = result.searchHints;

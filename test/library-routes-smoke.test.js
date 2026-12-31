@@ -13,6 +13,8 @@ import http from 'node:http';
 import express from 'express';
 import { initDb, db, invalidateReadCache, createShelf, addBookToShelf, createUser, setShelfShared } from '../src/db.js';
 import { registerLibraryRoutes } from '../src/routes/library.js';
+import { registerBrowseApiRoutes } from '../src/routes/browse-api.js';
+import { cacheRegistry } from '../src/services/cache-registry.js';
 import * as templates from '../src/templates.js';
 import { stopQueryWorker } from '../src/services/query-pool.js';
 
@@ -68,11 +70,22 @@ test('browser pages render on a minimal catalog', async (t) => {
       'renderReaderBookmarksPage', 'renderReaderNotesPage'
     ].map((name) => [name, templates[name]]))
   });
+  registerBrowseApiRoutes(app);
   const server = await new Promise((resolve) => {
     const listener = http.createServer(app).listen(0, '127.0.0.1', () => resolve(listener));
   });
   t.after(() => { server.close(); stopQueryWorker(); });
   const base = `http://127.0.0.1:${server.address().port}`;
+
+  const pagesCached = () => cacheRegistry.getStats().caches.pageDataCache;
+  assert.equal((await fetch(base + '/catalog')).status, 200);
+  const beforeApi = pagesCached();
+  const sharedPage = await (await fetch(base + '/api/catalog')).json();
+  assert.equal(sharedPage.items.length, 2);
+  assert.equal(pagesCached().entries, beforeApi.entries, 'same raw page for HTML and API');
+  assert.ok(pagesCached().hits > beforeApi.hits);
+  const filtered = await (await fetch(base + '/api/catalog?format=epub')).json();
+  assert.equal(filtered.items.length, 0);
 
   const pages = [
     '/',

@@ -12,6 +12,7 @@ import http from 'node:http';
 import { ZipArchive } from 'archiver';
 import unzipper from 'unzipper';
 import express from 'express';
+import iconv from 'iconv-lite';
 import { initDb, db, setSetting } from '../src/db.js';
 import { allowGuestMedia, GUEST_MEDIA_PER_MINUTE } from '../src/middleware/rate-limiter-browse.js';
 import { registerLibraryRoutes } from '../src/routes/library.js';
@@ -352,7 +353,18 @@ test('book-level library routes work against a real FB2 in a folder source', asy
   // Raw content streams the original file
   const content = await fetch(`${base}/api/books/${id}/content`);
   assert.equal(content.status, 200);
-  assert.match(await content.text(), /Hello route world/);
+  assert.match(content.headers.get('content-type'), /application\/xml; charset=utf-8/i);
+  assert.deepEqual(Buffer.from(await content.arrayBuffer()), Buffer.from(FB2));
+
+  const fb2Path = path.join(folder, 'route-book.fb2');
+  const russian = FB2.replace('Hello route world', 'Привет, мир');
+  try {
+    fs.writeFileSync(fb2Path, iconv.encode(russian.replace('utf-8', 'windows-1251'), 'windows-1251'));
+    const legacy = await fetch(`${base}/api/books/${id}/content`);
+    assert.equal(await legacy.text(), russian);
+  } finally {
+    fs.writeFileSync(fb2Path, FB2);
+  }
 
   // Cover / thumb / illustrations / review / author photo / portrait answer without a server error
   for (const endpoint of [

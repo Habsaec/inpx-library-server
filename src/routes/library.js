@@ -2,7 +2,7 @@ import { getCachedRecentPage } from '../services/recent-page.js';
 import { groupReadBooks } from '../read-groups.js';
 import { readGroupRows } from '../inpx-library-views.js';
 import { config } from '../config.js';
-import { catalogBooks, authorEditions } from './catalog-editions.js';
+import { cachedCatalogPage, catalogBooks, authorEditions } from './catalog-editions.js';
 import { t, tp, getLocale } from '../i18n.js';
 import { ApiErrorCode, apiFail } from '../api-errors.js';
 import { requireApiAuth, requireBrowseAuth, requireBrowseOrOpds, requireWebAuth, requireAdminWeb } from '../middleware/auth.js';
@@ -70,7 +70,6 @@ import {
   resolveAuthorName,
   resolveSeriesCatalogName,
   recordReadingHistory,
-  searchCatalogAsync,
   getAlphaIndex,
   ALPHA_INDEX_MAX_DEPTH,
   listEntitiesByGenreAsync,
@@ -346,12 +345,10 @@ export function registerLibraryRoutes(app, deps) {
     const contentLangs = effectiveContentLangs(username);
     const langFilter = resolveContentLangFilter(username, lang);
     const hideReadUser = resolveHideReadUser(req);
-    const cacheKey = `catalog:v5:${field}:${sort}:${order}:${genre}:${genreMode}:${letter}:${lang}:${contentLangCacheKey(contentLangs)}:${format}:${year}:${minRate}:${hasSeries}:${query}:p${page}:r:${hideReadUser}`;
-    const cachedCatalog = await getCachedPageDataAsync(cacheKey, () => searchCatalogAsync({
-      groupEditions: true,
+    const cachedCatalog = await cachedCatalogPage({
       query, field, page, pageSize, sort, order, genre, genreMode, letter,
       lang: langFilter.lang, langs: langFilter.langs, format, year, minRate, hasSeries, hideReadUser
-    }), PAGE_CACHE_TTL_MS);
+    });
     const result = isBookField ? { ...cachedCatalog, items: catalogBooks(req, cachedCatalog.items, { ...langFilter, genre, genreMode, format, year, minRate, hasSeries, hideReadUser, query, field }) } : cachedCatalog;
     const allLangs = listEnabledContentLangs();
     const langs = contentLangs.length

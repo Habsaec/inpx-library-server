@@ -1,12 +1,19 @@
+import { getCachedPageDataAsync } from '../services/cache.js';
 import { queryAsync } from '../services/query-pool.js';
 import { ADDED_AT_PRED } from '../inpx-following.js';
 import { db, getUserDownloadFormat } from '../db.js';
 import { getLocale } from '../i18n.js';
 import { editionKey } from '../editions.js';
-import { attachCachedAnnotationsToBooks, getBooksByIds, searchBooks } from '../inpx.js';
+import { attachCachedAnnotationsToBooks, getBooksByIds, searchBooks, searchCatalogAsync } from '../inpx.js';
 import { buildCatalogExtraFilters, buildGenreFilterSql } from '../inpx-filters.js';
 import { authorAliasMatchSql } from '../inpx-authors-match.js';
 import { effectiveContentLangs } from '../user-content-langs.js';
+
+// Share only raw results. Edition selection and user state stay per request.
+export function cachedCatalogPage({ hideReadUser, ...filters }) {
+  const key = `catalog:v5:${JSON.stringify(filters)}:r:${hideReadUser || ''}`;
+  return getCachedPageDataAsync(key, () => searchCatalogAsync({ ...filters, hideReadUser, groupEditions: true }));
+}
 
 // Suggestion counts use the same visible works as the destination page.
 // Run the aggregate off-thread, including for large publisher series.

@@ -1,5 +1,7 @@
 # Catalog, search and facets
 
+HTML and API catalog requests share raw grouped pages and in-flight queries via `cachedCatalogPage` in `src/routes/catalog-editions.js`. Pass the same ordered search options including resolved languages, page size and filters. Keep the trailing `:r:<user>` for hide-read invalidation. Select user-specific editions on copies after lookup.
+
 Admin `POST /book/:id/edit` accepts the existing form or a CSRF-header multipart upload with repeated metadata fields and an optional cover. The default saves to the catalog. `editMode=copy` downloads the draft only. `editMode=file` requires `confirmWrite=1` and saves the file and catalog. These actions are web-admin only. Validate and normalize the image before committing the metadata and cover together. Omission preserves artwork. Only `resetCover=1` restores the source.
 
 Series pages support shared administrator descriptions (see personal-lists.md).

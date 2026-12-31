@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { SizedCache } from '../../services/sized-cache.js';
 import { allowGuestMedia } from '../../middleware/rate-limiter-browse.js';
 import fs from 'node:fs';
@@ -703,6 +704,11 @@ export function registerBookMediaRoutes(app, { renderReader, resolveAuthorNameLo
       const buffer = await withCatalogEdits(book, await readBookBufferForDelivery(book));
       const ext = String(book.ext || 'fb2').toLowerCase();
       if (ext === 'fb2') {
+        // Avoid a full XML string and re-encoding for already valid UTF-8.
+        const header = buffer.toString('latin1', 0, 256);
+        if (/^(?:\xEF\xBB\xBF)?\s*<\?xml\s+[^?>]*?\bencoding=["']utf-?8["']/i.test(header) && isUtf8(buffer)) {
+          return res.type('application/xml; charset=utf-8').send(buffer);
+        }
         if (bookFlibustaSidecarEffective(book)) {
           res.type('application/xml; charset=utf-8');
           res.send(buffer.toString('utf8'));

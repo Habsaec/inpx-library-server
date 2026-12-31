@@ -8,7 +8,8 @@ import { launchBackground } from './background-process.js';
 import { config } from '../config.js';
 
 const WORKER_URL = new URL('./db-maintenance-worker.js', import.meta.url);
-const DEFAULT_IDLE_RETIRE_MS = 60_000;
+// Reuse the child during a burst, release it between periodic WAL checkpoints.
+const DEFAULT_IDLE_RETIRE_MS = 10_000;
 const envIdleRetireMs = Number.parseInt(String(process.env.DB_MAINTENANCE_IDLE_MS ?? '').trim(), 10);
 
 let worker = null;
