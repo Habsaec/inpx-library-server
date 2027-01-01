@@ -150,4 +150,6 @@ For reflowable text, blockFrom returns the marked sentence range. Start at the c
 
 Foliate relocation and speech use the same visible range, excluding adjacent column edges. Page mapping allows half a CSS pixel for fractional WebView column widths. Android bookmarks prefer the collapsed visible CFI over a chapter href. Clearing Foliate search invalidates pending iterators before they can add more marks.
 
+Full-book search groups results by the TOC item at each match range. A single FB2 section can contain several chapters, whose highlights must remain available together. Between sections the iterator periodically yields to UI events. Pass the canonical language tag for sections with no explicit language. Plain ASCII English substring searches can use direct offsets. Unicode, word boundaries and whitespace folding retain the locale-aware matcher.
+
 The optional onSpeechStop callback receives the last word or sentence before the shared player clears its highlight. Android uses it to keep the current word visible when the page gets taller.

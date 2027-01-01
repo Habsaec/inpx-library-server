@@ -6,10 +6,10 @@ const normalizeWhitespace = str => str.replace(/\s+/g, ' ')
 const makeExcerpt = (strs, { startIndex, startOffset, endIndex, endOffset }) => {
     const start = strs[startIndex]
     const end = strs[endIndex]
-    const match = start === end
+    const match = startIndex === endIndex
         ? start.slice(startOffset, endOffset)
         : start.slice(startOffset)
-            + strs.slice(start + 1, end).join('')
+            + strs.slice(startIndex + 1, endIndex).join('')
             + end.slice(0, endOffset)
     const trimmedStart = normalizeWhitespace(start.slice(0, startOffset)).trimStart()
     const trimmedEnd = normalizeWhitespace(end.slice(endOffset)).trimEnd()
@@ -22,24 +22,33 @@ const makeExcerpt = (strs, { startIndex, startOffset, endIndex, endOffset }) => 
 
 const simpleSearch = function* (strs, query, options = {}) {
     const { locales = 'en', sensitivity } = options
-    const matchCase = sensitivity === 'variant'
+    const matchCase = sensitivity === 'variant' || sensitivity === 'case'
     const haystack = strs.join('')
     const lowerHaystack = matchCase ? haystack : haystack.toLocaleLowerCase(locales)
     const needle = matchCase ? query : query.toLocaleLowerCase(locales)
     const needleLength = needle.length
+    // Lowercasing can expand characters such as İ. In that case search the
+    // original text so indices still refer to the DOM, even on old WebViews.
+    const raw = lowerHaystack.length !== haystack.length || needleLength !== query.length
+        ? new RegExp(query.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'), 'gi') : null
     let index = -1
     let strIndex = -1
     let sum = 0
     do {
-        index = lowerHaystack.indexOf(needle, index + 1)
+        if (raw) {
+            raw.lastIndex = index + 1
+            index = raw.exec(haystack)?.index ?? -1
+        } else index = lowerHaystack.indexOf(needle, index + 1)
         if (index > -1) {
             while (sum <= index) sum += strs[++strIndex].length
             const startIndex = strIndex
             const startOffset = index - (sum - strs[strIndex].length)
-            const end = index + needleLength
-            while (sum <= end) sum += strs[++strIndex].length
-            const endIndex = strIndex
-            const endOffset = end - (sum - strs[strIndex].length)
+            const end = index + (raw ? query.length : needleLength)
+            // End is exclusive. Keep the start cursor independent for overlapping matches.
+            let endIndex = strIndex
+            let endSum = sum
+            while (endSum < end) endSum += strs[++endIndex].length
+            const endOffset = end - (endSum - strs[endIndex].length)
             const range = { startIndex, startOffset, endIndex, endOffset }
             yield { range, excerpt: makeExcerpt(strs, range) }
         }
@@ -100,8 +109,14 @@ const segmenterSearch = function* (strs, query, options = {}) {
     }
 }
 
-export const search = (strs, query, options) => {
+export const search = (strs, query, options = {}) => {
     const { granularity = 'grapheme', sensitivity = 'base' } = options
+    if (!query || !strs.length) return [][Symbol.iterator]()
+    // Plain English needs neither grapheme segmentation nor accent folding.
+    // Keep the collator for Unicode, whitespace normalization and word boundaries.
+    if (granularity === 'grapheme' && /^en(?:-|$)/i.test(options.locales ?? 'en')
+        && !/[^ -~]|  /.test(query) && !/[^ -~]|  /.test(strs.join('')))
+        return simpleSearch(strs, query, options)
     if (!Intl?.Segmenter || granularity === 'grapheme'
     && (sensitivity === 'variant' || sensitivity === 'accent'))
         return simpleSearch(strs, query, options)

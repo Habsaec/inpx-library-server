@@ -889,14 +889,28 @@ export class View extends HTMLElement {
     }
     async * #searchBook(matcher, query) {
         const { sections } = this.book
+        let lastYield = performance.now()
         for (const [index, { createDocument }] of sections.entries()) {
             if (!createDocument) continue
+            // FB2 documents can resolve synchronously. Give Back and cancellation a turn.
+            if (performance.now() - lastYield > 40) {
+                await new Promise(resolve => setTimeout(resolve, 0))
+                lastYield = performance.now()
+            }
             const doc = await createDocument()
-            const subitems = Array.from(matcher(doc, query), ({ range, excerpt }) =>
-                ({ cfi: this.getCFI(index, range), excerpt }))
+            const groups = []
+            let previous
+            for (const { range, excerpt } of matcher(doc, query)) {
+                const chapter = this.#tocProgress?.getProgress(index, range)
+                if (!groups.length || previous !== chapter) {
+                    groups.push({ label: chapter?.label ?? '', subitems: [] })
+                    previous = chapter
+                }
+                groups[groups.length - 1].subitems.push({ cfi: this.getCFI(index, range), excerpt })
+            }
             const progress = (index + 1) / sections.length
             yield { progress }
-            if (subitems.length) yield { index, subitems }
+            if (groups.length) yield { index, groups }
         }
     }
     async * search(opts) {
@@ -906,7 +920,7 @@ export class View extends HTMLElement {
         if (generation !== this.#searchGeneration) return
         const { query, index } = opts
         const matcher = searchMatcher(textWalker,
-            { defaultLocale: this.language, ...opts })
+            { defaultLocale: this.language.canonical, ...opts })
         const iter = index != null
             ? this.#searchSection(matcher, query, index)
             : this.#searchBook(matcher, query)
@@ -916,14 +930,14 @@ export class View extends HTMLElement {
 
         for await (const result of iter) {
             if (generation !== this.#searchGeneration) return
-            if (result.subitems){
-                const list = result.subitems
-                    .map(({ cfi }) => ({ value: SEARCH_PREFIX + cfi }))
+            if (result.groups) {
+                const list = result.groups.flatMap(group =>
+                    group.subitems.map(({ cfi }) => ({ value: SEARCH_PREFIX + cfi })))
                 this.#searchResults.set(result.index, list)
                 for (const item of list) this.addAnnotation(item)
-                yield {
-                    label: this.#tocProgress.getProgress(result.index)?.label ?? '',
-                    subitems: result.subitems,
+                for (const group of result.groups) {
+                    if (generation !== this.#searchGeneration) return
+                    yield group
                 }
             }
             else {

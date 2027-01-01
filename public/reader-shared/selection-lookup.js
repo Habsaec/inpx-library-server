@@ -1,3 +1,8 @@
+// WebView 83 exposes signal.aborted but lacks throwIfAborted() and reason.
+function checkAbort(signal) {
+  if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+}
+
 /** Shared by the web and Android Foliate readers. The live DOM range is the only
  * boundary for the current section. A percentage or a TOC item cannot identify
  * which words in the current paragraph are safe to quote. */
@@ -85,7 +90,7 @@ async function sectionMentions({ doc, boundary, pattern, limit, signal, toCfi })
     if (atCutoff) break;
     if (++visited % 512 === 0) {
       await new Promise(resolve => setTimeout(resolve, 0));
-      signal.throwIfAborted();
+      checkAbort(signal);
     }
   }
   flush();
@@ -104,7 +109,7 @@ export async function findEarlierMentions({ view, selection, signal, includeCfi 
   const pattern = mentionPattern(text);
   const items = [];
   for (let i = index; i >= 0 && items.length <= LIMIT; i--) {
-    signal.throwIfAborted();
+    checkAbort(signal);
     const section = sections[i];
     if (section.linear === 'no') continue;
     if (i !== index && !section.createDocument) continue;
@@ -113,11 +118,11 @@ export async function findEarlierMentions({ view, selection, signal, includeCfi 
       try {
         sectionDoc = await section.createDocument();
       } catch {
-        signal.throwIfAborted();
+        checkAbort(signal);
         continue;
       }
     }
-    signal.throwIfAborted();
+    checkAbort(signal);
     items.push(...await sectionMentions({
       doc: sectionDoc, boundary: i === index ? boundary : null, pattern,
       limit: LIMIT + 1 - items.length, signal, toCfi: includeCfi ? r => view.getCFI(i, r) : null
