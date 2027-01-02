@@ -8,6 +8,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import unzipper from 'unzipper';
 import iconv from 'iconv-lite';
 import { parseEnvTimeoutMs, promiseWithTimeout } from './utils/async-timeout.js';
@@ -21,6 +23,8 @@ import {
 } from './calibre.js';
 import { detectImageMimeFromBuffer } from './services/cover.js';
 import { DOCUMENT_FORMATS } from './utils/book-format.js';
+
+const execFileAsync = promisify(execFile);
 
 /**
  * Decode an XML buffer using its BOM or XML declaration encoding (CP1251 / UTF-16 uploads
@@ -50,6 +54,27 @@ const MAX_FBD_BYTES = 24 * 1024 * 1024;
 const MAX_COMIC_INFO_BYTES = 1024 * 1024;
 const MAX_COVER_BYTES = 15 * 1024 * 1024;
 const PDF_PROBE_BYTES = 256 * 1024;
+
+// Encrypted/malformed PDF Info dictionaries sometimes yield raw bytes or broken escapes
+// instead of text (e.g. `âK«íw§`, control chars, `\376\377...`). Never show them as metadata.
+const PDF_CONTROL_CHARS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\u007F-\u009F\uFFFD]/;
+const PDF_OCTAL_ESCAPE_RE = /\\[0-7]{3}/;
+const PDF_HEX_STRING_RE = /^<[0-9A-Fa-f\s]{16,}>$/;
+
+/** True when PDF metadata text looks like raw binary/mojibake rather than a human title/author. */
+export function isGarbagePdfText(value) {
+  const s = String(value || '').trim();
+  if (!s) return false;
+  if (PDF_CONTROL_CHARS_RE.test(s)) return true;
+  if (PDF_OCTAL_ESCAPE_RE.test(s)) return true;
+  if (PDF_HEX_STRING_RE.test(s)) return true;
+  if (/[\uE000-\uF8FF]/.test(s)) return true;
+  if (s.length >= 4) {
+    const latinExt = (s.match(/[\u00A0-\u00FF]/g) || []).length;
+    if (latinExt / s.length > 0.35) return true;
+  }
+  return false;
+}
 
 /* ---------- XML helpers ---------- */
 
@@ -664,12 +689,16 @@ async function readPdfXref(fh, size, xrefAt, num, re, remaining) {
 const JUNK_TITLE_RE = /^(untitled|unknown|no title|title|document|doc\d*|без названия|документ|документ microsoft word|presentation)\b/i;
 const JUNK_TITLE_PREFIX_RE = /^(microsoft (word|powerpoint|excel)\s*-|word\s*-|untitled\s*-)/i;
 const FILE_EXT_RE = /\.(docx?|pdf|odt|rtf|txt|indd|qxd|qxp|tex|dvi|ps|eps|p65|pm\d|fm|cdr|html?|xml|djvu?)$/i;
-const JUNK_AUTHOR_RE = /^(admin|administrator|user|owner|unknown|author|пользователь|администратор|автор|1|test|default|customer|microsoft)$/i;
+const JUNK_AUTHOR_RE = /^(admin|administrator|user|owner|unknown|author|пользователь|администратор|автор|1|test|default|customer|microsoft|subject:|creator:|producer:)$/i;
+const GARBAGE_AUTHOR_TEXT_RE = /^(?:https?:|www\.)|(?:^|[./])(?:[a-z0-9-]+\.)+(?:ru|com|net|org|info|ws)\b/i;
 
 /** Мусорное название из PDF («Microsoft Word - doc1.docx», «Untitled», имя файла) → ''. */
 export function cleanPdfTitle(title, fileBaseName = '') {
-  const value = String(title || '').replace(/\s+/g, ' ').trim();
+  const raw = String(title || '');
+  if (isGarbagePdfText(raw)) return '';
+  const value = raw.replace(/\s+/g, ' ').trim();
   if (value.length < 2 || !/\p{L}/u.test(value)) return '';
+  if (/^(?:subject|creator|producer|author|name):$/i.test(value)) return '';
   if (JUNK_TITLE_RE.test(value) || JUNK_TITLE_PREFIX_RE.test(value) || FILE_EXT_RE.test(value)) return '';
   if (/[\\/]/.test(value) && /\.\w{2,4}$/.test(value)) return '';
   if (fileBaseName && value.toLowerCase() === String(fileBaseName).toLowerCase()) return '';
@@ -680,7 +709,7 @@ export function cleanPdfTitle(title, fileBaseName = '') {
 /** «A; B», «A & B», «A and B», «Asimov, Isaac» (одна запятая между двумя словами = «Фамилия,Имя»). */
 export function splitPdfAuthors(value) {
   const raw = String(value || '').replace(/\s+/g, ' ').trim();
-  if (!raw) return [];
+  if (!raw || isGarbagePdfText(raw)) return [];
   const parts = raw.split(/\s*[;&]\s*|\s+(?:and|и)\s+/i).filter(Boolean);
   const out = [];
   for (const part of parts) {
@@ -690,7 +719,7 @@ export function splitPdfAuthors(value) {
   }
   return out
     .map((name) => name.replace(/:/g, ' ').trim())
-    .filter((name) => name.length > 1 && !JUNK_AUTHOR_RE.test(name) && /\p{L}/u.test(name));
+    .filter((name) => name.length > 1 && !JUNK_AUTHOR_RE.test(name) && !isGarbagePdfText(name) && !GARBAGE_AUTHOR_TEXT_RE.test(name) && /\p{L}/u.test(name));
 }
 
 function parseXmpPacket(xmp) {
@@ -717,17 +746,18 @@ function documentKeywords(value) {
 }
 
 /**
- * Название / авторы / язык / описание из PDF без чтения всего файла: первые и последние 256 КБ
- * (XMP пакет и словарь Info, если он не в сжатом потоке объектов). null — файл не PDF или ничего нет.
+ * Быстрое чтение метаданных PDF без чтения всего файла: первые и последние 256 КБ
+ * (XMP пакет и словарь Info, если он не в сжатом потоке объектов).
+ * `needsPoppler` — были сырые строки/мусор, но пригодного названия не получилось.
  */
-export async function readPdfMetadata(filePath) {
+async function readPdfMetadataLegacy(filePath) {
   let fh;
   try {
     fh = await fs.promises.open(filePath, 'r');
     const { size } = await fh.stat();
-    if (size < 16) return null;
+    if (size < 16) return { meta: null, needsPoppler: false };
     const head = await readRange(fh, 0, Math.min(size, PDF_PROBE_BYTES));
-    if (head.subarray(0, 1024).indexOf('%PDF-') < 0) return null;
+    if (head.subarray(0, 1024).indexOf('%PDF-') < 0) return { meta: null, needsPoppler: false };
     const tailStart = Math.max(head.length, size - PDF_PROBE_BYTES);
     const tail = tailStart < size ? await readRange(fh, tailStart, size - tailStart) : Buffer.alloc(0);
     const chunks = [head.toString('latin1'), tail.toString('latin1')];
@@ -747,21 +777,80 @@ export async function readPdfMetadata(filePath) {
     if (infoRef) info = await findPdfObject(fh, size, chunks, Number(infoRef[1]), Number(infoRef[2]));
 
     const base = path.parse(filePath).name;
-    const title = cleanPdfTitle(xmp.title, base) || cleanPdfTitle(pdfDictString(info, 'Title'), base);
+    const rawTitle = pdfDictString(info, 'Title');
+    const rawAuthor = pdfDictString(info, 'Author');
+    const rawSubject = pdfDictString(info, 'Subject');
+    const rawKeywords = pdfDictString(info, 'Keywords');
+    const rawValues = [xmp.title, xmp.description, rawTitle, rawAuthor, rawSubject, rawKeywords, ...xmp.authors];
+    const sawRawMetadata = rawValues.some((v) => String(v || '').trim());
+    const sawGarbage = rawValues.some((v) => isGarbagePdfText(v));
+
+    const title = cleanPdfTitle(xmp.title, base) || cleanPdfTitle(rawTitle, base);
     let authors = xmp.authors.flatMap(splitPdfAuthors);
-    if (!authors.length) authors = splitPdfAuthors(pdfDictString(info, 'Author'));
-    const subject = pdfDictString(info, 'Subject');
-    const annotation = xmp.description || (subject.length >= 40 ? subject : '');
-    const keywords = pdfDictString(info, 'Keywords');
-    if (!title && !authors.length && !annotation) return null;
+    if (!authors.length) authors = splitPdfAuthors(rawAuthor);
+    const annotation = (isGarbagePdfText(xmp.description) ? '' : xmp.description)
+      || (!isGarbagePdfText(rawSubject) && rawSubject.length >= 40 ? rawSubject : '');
+    const keywords = isGarbagePdfText(rawKeywords) ? '' : documentKeywords(rawKeywords);
+    if (!title && !authors.length && !annotation) {
+      return { meta: null, needsPoppler: !title && (sawGarbage || sawRawMetadata) };
+    }
+    return {
+      meta: {
+        title,
+        authors: [...new Set(authors)].join(':'),
+        genres: '',
+        series: '',
+        seriesNo: '',
+        lang: calibreLangToIso1(String(xmp.lang).split(/[-_]/)[0]),
+        keywords,
+        date: '',
+        annotation,
+        annotationIsHtml: false,
+        publishYear: null,
+        isbn: ''
+      },
+      needsPoppler: !title && (sawGarbage || sawRawMetadata)
+    };
+  } catch {
+    return { meta: null, needsPoppler: false };
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+}
+
+/**
+ * Метаданные через poppler `pdfinfo` (уже есть в Docker-образе): понимает сжатые Info-словари,
+ * UTF-16/PDFDocEncoding и расшифровывает метаданные PDF с пустым паролем. На Windows/без утилиты
+ * тихо возвращает null, и остаётся встроенное чтение выше.
+ */
+async function readPdfMetadataViaPoppler(filePath) {
+  try {
+    const { stdout } = await execFileAsync('pdfinfo', [String(filePath)], {
+      timeout: 12_000,
+      maxBuffer: 1024 * 1024,
+      windowsHide: true
+    });
+    const fields = new Map();
+    for (const line of String(stdout || '').split(/\r?\n/)) {
+      const match = /^([A-Za-z][A-Za-z ]*):\s*(.*)$/.exec(line);
+      if (match) fields.set(match[1].trim().toLowerCase(), match[2].trim());
+    }
+    const base = path.parse(filePath).name;
+    const title = cleanPdfTitle(fields.get('title') || '', base);
+    const authors = splitPdfAuthors(fields.get('author') || '');
+    const subject = String(fields.get('subject') || '').trim();
+    const annotation = !isGarbagePdfText(subject) && subject.length >= 40 ? subject : '';
+    const keywordsRaw = String(fields.get('keywords') || '').trim();
+    const keywords = isGarbagePdfText(keywordsRaw) ? '' : documentKeywords(keywordsRaw);
+    if (!title && !authors.length && !annotation && !keywords) return null;
     return {
       title,
       authors: [...new Set(authors)].join(':'),
       genres: '',
       series: '',
       seriesNo: '',
-      lang: calibreLangToIso1(String(xmp.lang).split(/[-_]/)[0]),
-      keywords: documentKeywords(keywords),
+      lang: '',
+      keywords,
       date: '',
       annotation,
       annotationIsHtml: false,
@@ -770,9 +859,29 @@ export async function readPdfMetadata(filePath) {
     };
   } catch {
     return null;
-  } finally {
-    await fh?.close().catch(() => {});
   }
+}
+
+/**
+ * Название / авторы / язык / описание из PDF. Основной путь — быстрый разбор head/tail;
+ * если он не дал пригодного названия из-за зашифрованных/битых Info-строк, пробуем poppler `pdfinfo`.
+ * null — файл не PDF или ничего пригодного нет.
+ */
+export async function readPdfMetadata(filePath) {
+  const legacy = await readPdfMetadataLegacy(filePath);
+  if (legacy.meta?.title || !legacy.needsPoppler) return legacy.meta;
+  const poppler = await readPdfMetadataViaPoppler(filePath);
+  if (poppler && (poppler.title || poppler.authors)) {
+    if (!legacy.meta) return poppler;
+    return {
+      ...legacy.meta,
+      ...poppler,
+      annotation: poppler.annotation || legacy.meta.annotation || '',
+      keywords: poppler.keywords || legacy.meta.keywords || '',
+      lang: legacy.meta.lang || ''
+    };
+  }
+  return legacy.meta;
 }
 
 /** djvused -u -e print-meta emits UTF-8 key/value lines with quoted strings. */

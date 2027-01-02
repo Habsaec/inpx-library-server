@@ -7,9 +7,12 @@ import zlib from 'node:zlib';
 import { addSource, db, getMeta, initDb } from '../src/db.js';
 import { indexFolder, parseFilenameMetadata } from '../src/folder-indexer.js';
 import {
+  cleanPdfTitle,
   isGarbageOpfTitle,
+  isGarbagePdfText,
   parseSidecarOpf,
-  sanitizeOpfXml
+  sanitizeOpfXml,
+  splitPdfAuthors
 } from '../src/folder-sidecar-meta.js';
 
 /** Minimal uncompressed (STORE) ZIP builder for tests — no external tools needed. */
@@ -145,6 +148,71 @@ test('parseFilenameMetadata strips format tags, extracts year, and formats magaz
 
   const junk = parseFilenameMetadata('001.pdf');
   assert.equal(junk.unparseableName, true);
+
+  const seriesBook = parseFilenameMetadata('1 - Stephen King - The Gunslinger - 1982 (Expanded).pdf');
+  assert.equal(seriesBook.authors, 'Stephen King');
+  assert.equal(seriesBook.title, 'The Gunslinger (Expanded)');
+  assert.equal(seriesBook.seriesNo, '1');
+  assert.equal(seriesBook.publishYear, 1982);
+  assert.equal(seriesBook.authorFromFilename, true);
+
+  const cycleBook = parseFilenameMetadata('#English/Stephen King/Циклы/The Talisman/1 - Stephen King & Peter Straub - The Talisman - 1984.pdf');
+  assert.equal(cycleBook.authors, 'Stephen King & Peter Straub');
+  assert.equal(cycleBook.title, 'The Talisman');
+  assert.equal(cycleBook.series, 'The Talisman');
+  assert.equal(cycleBook.seriesNo, '1');
+  assert.equal(cycleBook.publishYear, 1984);
+
+  const longTitleYear = parseFilenameMetadata('Янссон Туве - Собрание/Комиксы/Том 1. 01. Муми-тролль и разбойники (пер. Курышева А.) - 2010.pdf');
+  assert.equal(longTitleYear.authors, 'Янссон Туве');
+  assert.equal(longTitleYear.title, 'Том 1. 01. Муми-тролль и разбойники (пер. Курышева А.)');
+  assert.equal(longTitleYear.publishYear, 2010);
+});
+
+test('PDF metadata rejects binary/garbage text', () => {
+  for (const bad of ['\x03Garbage\x04', 'âK«íw§', '\\376\\377\\000S', '<CFF0EEE3F0E0ECECE8>', 'ab\uFFFD']) {
+    assert.equal(isGarbagePdfText(bad), true, `expected garbage: ${JSON.stringify(bad)}`);
+    assert.equal(cleanPdfTitle(bad), '');
+    assert.deepEqual(splitPdfAuthors(bad), []);
+  }
+  for (const good of ['Carrie', 'Stephen King', 'Сонеты', 'Café Society', 'Java 8. Полное руководство']) {
+    assert.equal(isGarbagePdfText(good), false, `expected real text: ${good}`);
+    assert.equal(cleanPdfTitle(good), good);
+  }
+  assert.equal(cleanPdfTitle('Subject:'), '');
+  assert.deepEqual(splitPdfAuthors('Falkner and Jones'), ['Falkner', 'Jones']);
+});
+
+test('indexFolder: PDF filename metadata wins over garbage/wrong PDF Info', async (t) => {
+  initDb();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-pdf-info-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pdfWithInfo = (titleBytes, authorBytes) => Buffer.concat([
+    Buffer.from('%PDF-1.4\n1 0 obj\n<< /Title (', 'latin1'),
+    Buffer.isBuffer(titleBytes) ? titleBytes : Buffer.from(titleBytes, 'latin1'),
+    Buffer.from(') /Author (', 'latin1'),
+    Buffer.isBuffer(authorBytes) ? authorBytes : Buffer.from(authorBytes, 'latin1'),
+    Buffer.from(') >>\nendobj\ntrailer\n<< /Info 1 0 R >>\n%%EOF\n', 'latin1')
+  ]);
+  fs.writeFileSync(path.join(root, 'Real Author - Real Title.pdf'), pdfWithInfo('Wrong PDF Title', 'PDF Uploader'));
+  fs.writeFileSync(path.join(root, 'Broken Author - Broken Title.pdf'), pdfWithInfo('\x03Garbage\x04', '\x01Bad\x02'));
+  fs.writeFileSync(path.join(root, 'Latin Author - Latin Title.pdf'), pdfWithInfo(Buffer.from([0xe2, 0x4b, 0xab, 0xed, 0x77, 0xa7]), Buffer.from([0xf2, 0x5e, 0xbc, 0xef])));
+  fs.writeFileSync(path.join(root, 'CodeName.pdf'), pdfWithInfo('\x03Garbage\x04', '\x01Bad\x02'));
+  const source = addSource({ name: 'PDF Info Test', path: root, type: 'folder' });
+  await indexFolder(source, { incremental: false });
+  const rows = db.prepare('SELECT title, authors, file_name AS fileName FROM books WHERE source_id = ? ORDER BY file_name').all(source.id);
+  const byFile = new Map(rows.map((r) => [r.fileName, r]));
+  assert.equal(byFile.get('Real Author - Real Title').title, 'Real Title');
+  assert.equal(byFile.get('Real Author - Real Title').authors, 'Real Author');
+  assert.equal(byFile.get('Broken Author - Broken Title').title, 'Broken Title');
+  assert.equal(byFile.get('Broken Author - Broken Title').authors, 'Broken Author');
+  assert.equal(byFile.get('Latin Author - Latin Title').title, 'Latin Title');
+  assert.equal(byFile.get('Latin Author - Latin Title').authors, 'Latin Author');
+  assert.equal(byFile.get('CodeName').title, 'CodeName');
+  assert.equal(byFile.get('CodeName').authors, '');
+  for (const row of rows) {
+    assert.doesNotMatch(`${row.title} ${row.authors}`, /[\x00-\x1F\x7F\uFFFD]/);
+  }
 });
 
 test('indexFolder: fbz, cb7, zip-inner OPF, archive basename fallback, and folder_attention_<id>', async (t) => {

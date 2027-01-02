@@ -53,8 +53,10 @@ import { prepareBookCatalogWriter } from './index-book-writer.js';
 import { DOCUMENT_FORMATS } from './utils/book-format.js';
 import { detectFormatFromFile, normalizeFormatExt } from './format-sniff.js';
 import {
+  cleanPdfTitle,
   folderSeriesMetadata,
   isGarbageOpfTitle,
+  isGarbagePdfText,
   isZipComicFile,
   mergeBookMetadata,
   parseSidecarOpf,
@@ -64,7 +66,8 @@ import {
   decodeXmlBuffer,
   readPdfMetadata,
   readSidecarFbd,
-  readSidecarOpf
+  readSidecarOpf,
+  splitPdfAuthors
 } from './folder-sidecar-meta.js';
 import { invalidateCoverThumbCaches, invalidateCoverThumbCachesMany } from './services/cover.js';
 import { resolvePendingFavorites } from './services/pending-favorites.js';
@@ -505,15 +508,25 @@ export function parseFilenameMetadata(relativePath) {
       title: `${magTitle.trim()} - №${issue} (${year})`,
       authors: '',
       series: '',
+      seriesNo: '',
       publishYear: year,
       date: String(year),
-      unparseableName: false
+      unparseableName: false,
+      authorFromFilename: false
     };
   };
   const magYearFirst = cleaned.match(MAGAZINE_YEAR_BEFORE_ISSUE_RE);
   if (magYearFirst) return asMagazineResult(magYearFirst[1], magYearFirst[3], magYearFirst[2]);
   const magIssueFirst = cleaned.match(MAGAZINE_ISSUE_BEFORE_YEAR_RE);
   if (magIssueFirst) return asMagazineResult(magIssueFirst[1], magIssueFirst[2], magIssueFirst[3]);
+
+  // Leading series ordinal ("1 - Author - Title"): keep it as seriesNo, parse the rest as usual.
+  let leadingSeriesNo = '';
+  const leadingOrdinal = cleaned.match(/^(\d{1,3})\s+[-–—]\s+(.+)$/);
+  if (leadingOrdinal) {
+    leadingSeriesNo = leadingOrdinal[1];
+    cleaned = leadingOrdinal[2].trim();
+  }
 
   // 2. Only explicit trailing bracketed years are safe to strip. A bare year inside
   // a title ("Moscow 2042", "2001 A Space Odyssey") stays part of the title.
@@ -528,6 +541,7 @@ export function parseFilenameMetadata(relativePath) {
   let author = '';
   let title = cleaned;
   let series = '';
+  let authorFromFilename = false;
 
   // 3. Split "Author - Title". A year at the end is allowed only when it is the
   // whole title ("George Orwell - 1984"), never an arbitrary token in the middle.
@@ -535,13 +549,34 @@ export function parseFilenameMetadata(relativePath) {
   if (dashMatch) {
     author = dashMatch[1].trim();
     title = dashMatch[2].trim();
+    authorFromFilename = true;
+    // Strip a trailing " - YYYY" / " - YYYY (Edition)" from the title part, but keep a sole year title.
+    const titleYear = title.match(/^(.+?)\s+[-–—]\s+((?:19|20)\d{2})(?:\s*(\([^)]*\)))?\s*$/);
+    if (titleYear) {
+      title = titleYear[1].trim();
+      if (!publishYear) publishYear = Number.parseInt(titleYear[2], 10);
+      const suffix = titleYear[3];
+      if (suffix && !/^\((?:19|20)\d{2}\)$/.test(suffix)) title = `${title} ${suffix}`;
+    }
+  }
+
+  // In a subdirectory a long/parenthesized title followed by a year is a title, not an author.
+  if (dirParts.length >= 1 && authorFromFilename && /^(?:19|20)\d{2}$/.test(title)
+    && (author.length > 25 || /[(]/.test(author))) {
+    publishYear = Number.parseInt(title, 10);
+    title = author;
+    author = '';
+    authorFromFilename = false;
   }
 
   if (!author && dirParts.length >= 1) {
-    author = dirParts[0];
+    // "Янссон Туве - Собрание произведений..." -> author part before the dash.
+    const dirAuthor = dirParts[0].split(/\s+[-–—]\s+/)[0].trim();
+    author = dirAuthor || dirParts[0];
   }
   if (!series && dirParts.length >= 2) {
-    series = dirParts[1];
+    const cyclesIdx = dirParts.findIndex((part) => /^(?:циклы|cycles)$/i.test(part));
+    series = cyclesIdx >= 0 && dirParts[cyclesIdx + 1] ? dirParts[cyclesIdx + 1] : dirParts[1];
   }
   if (!publishYear && new RegExp(`^${YEAR_TOKEN}$`).test(title)) {
     publishYear = Number.parseInt(title, 10);
@@ -553,9 +588,11 @@ export function parseFilenameMetadata(relativePath) {
     title,
     authors: author,
     series,
+    seriesNo: leadingSeriesNo,
     publishYear,
     date: publishYear ? String(publishYear) : '',
-    unparseableName
+    unparseableName,
+    authorFromFilename
   };
 }
 
@@ -737,9 +774,11 @@ function parseFb2FromBuffer(raw) {
 
 /**
  * Метаданные файла: OPF рядом (`sidecarOpf`) и ComicInfo.xml (CBZ) важнее встроенных в книгу,
- * затем сама книга (FB2 / EPUB / MOBI / PDF), затем имя файла. В режиме «серия = папка» серия и номер
- * тома, которых нет ни в одном слое, берутся из папки и имени файла. Быстрое сканирование книгу
- * не открывает, но OPF рядом читает (маленький файл, найден ещё при обходе папок).
+ * затем сама книга (FB2 / EPUB / MOBI / PDF), затем имя файла. Для отдельных PDF с явным
+ * «Автор - Название» в имени файла имя важнее PDF Info; иначе PDF-метаданные заполняют поля,
+ * а имя файла добирает пустые. В режиме «серия = папка» серия и номер тома, которых нет ни в одном
+ * слое, берутся из папки и имени файла. Быстрое сканирование книгу не открывает, но OPF рядом
+ * читает (маленький файл, найден ещё при обходе папок).
  */
 async function extractMetadata(filePath, relativePath, ext, { zipEntry = null, zipPath = null, fastScan = false, sidecarOpf = null, sidecarOpfEntry = null, sidecarFbd = null, folderSeries = false, attention = null } = {}) {
   const nameForParsing = zipEntry || relativePath;
@@ -763,23 +802,40 @@ async function extractMetadata(filePath, relativePath, ext, { zipEntry = null, z
     }
   }
   const comic = loose && !fastScan && await isZipComicFile(filePath, ext) ? await readComicInfo(filePath) : null;
-  const pdf = loose && !fastScan && ext === 'pdf' ? await readPdfMetadata(filePath) : null;
+  const pdfRaw = loose && !fastScan && ext === 'pdf' ? await readPdfMetadata(filePath) : null;
+  const pdf = pdfRaw ? {
+    ...pdfRaw,
+    title: cleanPdfTitle(pdfRaw.title || '', path.parse(nameForParsing).name),
+    authors: splitPdfAuthors(pdfRaw.authors || '').join(':'),
+    keywords: isGarbagePdfText(pdfRaw.keywords || '') ? '' : (pdfRaw.keywords || ''),
+    annotation: isGarbagePdfText(pdfRaw.annotation || '') ? '' : (pdfRaw.annotation || '')
+  } : null;
   const fbd = loose && sidecarFbd ? await readSidecarFbd(sidecarFbd) : null;
   const embedded = fastScan ? null : await extractEmbeddedMetadata(filePath, relativePath, ext, zipEntry);
-  const layers = [fbd, comic, opf, embedded, pdf];
-  const hadMetadataTitle = layers.some((layer) => layer?.title);
+  const baseLayers = [fbd, comic, opf, embedded, pdf];
+  const hadMetadataTitle = baseLayers.some((layer) => layer?.title);
   // Имя файла — когда больше нечего взять (как раньше), а для документов (PDF, CBZ…) всегда: прежде у них
   // были только имя файла, и автор «Автор - Название.pdf» не должен пропасть из-за названия из PDF.
   let filenameMeta = null;
   if (!hadMetadataTitle || LOOSE_ONLY_EXTENSIONS.has(ext)) {
     filenameMeta = folderSeries ? folderSeriesMetadata(nameForParsing) : parseFilenameMetadata(nameForParsing);
-    layers.push(filenameMeta);
     if (!hadMetadataTitle && filenameMeta?.unparseableName) {
       attention?.add(relativePath, 'unparseable_name');
     }
   } else if (folderSeries) {
-    layers.push({ ...folderSeriesMetadata(nameForParsing), title: '' });
+    filenameMeta = { ...folderSeriesMetadata(nameForParsing), title: '' };
   }
+  // Для отдельных PDF с явным «Автор - Название» в имени файла имя надёжнее Info-словаря PDF
+  // (там часто имя сканера/загрузчика или чужой/серийный заголовок). Иначе — PDF-метаданные,
+  // имя файла добирает пустые поля.
+  const preferFilenameForPdf = Boolean(
+    ext === 'pdf' && loose && filenameMeta && !folderSeries && filenameMeta.authorFromFilename
+    && filenameMeta.title && !isGarbagePdfText(filenameMeta.title)
+    && !isGarbagePdfText(filenameMeta.authors || '')
+  );
+  const layers = preferFilenameForPdf
+    ? [fbd, comic, opf, filenameMeta, pdf]
+    : [...baseLayers, filenameMeta].filter(Boolean);
   const merged = mergeBookMetadata(...layers);
 
   // For books inside .zip/.7z archives whose parsed title is generic/unnamed or missing author context,
