@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { addSource, db, getMeta, initDb } from '../src/db.js';
+import { addSource, db, getMeta, initDb, setMeta } from '../src/db.js';
 import { indexFolder, parseFilenameMetadata } from '../src/folder-indexer.js';
 import {
   cleanPdfTitle,
@@ -181,6 +181,32 @@ test('PDF metadata rejects binary/garbage text', () => {
   }
   assert.equal(cleanPdfTitle('Subject:'), '');
   assert.deepEqual(splitPdfAuthors('Falkner and Jones'), ['Falkner', 'Jones']);
+});
+
+test('PDF metadata preserves accented Latin words and names', () => {
+  assert.equal(cleanPdfTitle('Étés'), 'Étés');
+  assert.deepEqual(splitPdfAuthors('Ádám'), ['Ádám']);
+});
+
+test('indexFolder keeps separate PDF authors and refreshes legacy PDFs once', async (t) => {
+  initDb();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-pdf-refresh-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'CodeName.pdf'),
+    '%PDF-1.4\n1 0 obj\n<< /Title (Some Title) /Author (Alice Smith & Bob Jones) >>\nendobj\ntrailer\n<< /Info 1 0 R >>\n%%EOF\n');
+  const source = addSource({ name: 'PDF refresh', path: root, type: 'folder' });
+  await indexFolder(source, { incremental: false });
+  const row = db.prepare('SELECT authors FROM books WHERE source_id = ?');
+  const initial = row.get(source.id).authors;
+  const key = `folder_index_${source.id}`;
+  const files = JSON.parse(getMeta(key));
+  files['CodeName.pdf'].documentVersion = 1;
+  setMeta(key, JSON.stringify(files));
+  db.prepare("UPDATE books SET authors = 'Old' WHERE source_id = ?").run(source.id);
+  await indexFolder(source, { incremental: true });
+  assert.equal(row.get(source.id).authors, 'Alice Smith:Bob Jones');
+  assert.equal(initial, 'Alice Smith:Bob Jones');
+  assert.equal((await indexFolder(source, { incremental: true })).unchanged, true);
 });
 
 test('indexFolder: PDF filename metadata wins over garbage/wrong PDF Info', async (t) => {

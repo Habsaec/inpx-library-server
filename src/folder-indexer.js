@@ -53,7 +53,6 @@ import { prepareBookCatalogWriter } from './index-book-writer.js';
 import { DOCUMENT_FORMATS } from './utils/book-format.js';
 import { detectFormatFromFile, normalizeFormatExt } from './format-sniff.js';
 import {
-  cleanPdfTitle,
   folderSeriesMetadata,
   isGarbageOpfTitle,
   isGarbagePdfText,
@@ -66,8 +65,7 @@ import {
   decodeXmlBuffer,
   readPdfMetadata,
   readSidecarFbd,
-  readSidecarOpf,
-  splitPdfAuthors
+  readSidecarOpf
 } from './folder-sidecar-meta.js';
 import { invalidateCoverThumbCaches, invalidateCoverThumbCachesMany } from './services/cover.js';
 import { resolvePendingFavorites } from './services/pending-favorites.js';
@@ -802,14 +800,7 @@ async function extractMetadata(filePath, relativePath, ext, { zipEntry = null, z
     }
   }
   const comic = loose && !fastScan && await isZipComicFile(filePath, ext) ? await readComicInfo(filePath) : null;
-  const pdfRaw = loose && !fastScan && ext === 'pdf' ? await readPdfMetadata(filePath) : null;
-  const pdf = pdfRaw ? {
-    ...pdfRaw,
-    title: cleanPdfTitle(pdfRaw.title || '', path.parse(nameForParsing).name),
-    authors: splitPdfAuthors(pdfRaw.authors || '').join(':'),
-    keywords: isGarbagePdfText(pdfRaw.keywords || '') ? '' : (pdfRaw.keywords || ''),
-    annotation: isGarbagePdfText(pdfRaw.annotation || '') ? '' : (pdfRaw.annotation || '')
-  } : null;
+  const pdf = loose && !fastScan && ext === 'pdf' ? await readPdfMetadata(filePath) : null;
   const fbd = loose && sidecarFbd ? await readSidecarFbd(sidecarFbd) : null;
   const embedded = fastScan ? null : await extractEmbeddedMetadata(filePath, relativePath, ext, zipEntry);
   const baseLayers = [fbd, comic, opf, embedded, pdf];
@@ -1124,7 +1115,7 @@ export async function indexFolder(source, { incremental = true, onProgress = nul
     // Refresh existing loose documents once. Fast scans and a missing optional
     // tool must not invalidate previously extracted metadata.
     if (!fastScan && !file.zipEntry && (file.ext === 'pdf' || (file.ext === 'djvu' && canReadDjvu))) {
-      currentFiles[key].documentVersion = 1;
+      currentFiles[key].documentVersion = file.ext === 'pdf' ? 2 : 1;
     }
     if (file.sidecarOpf) {
       const opfStat = statCache.get(file.sidecarOpf);

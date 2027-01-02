@@ -70,8 +70,9 @@ export function isGarbagePdfText(value) {
   if (PDF_HEX_STRING_RE.test(s)) return true;
   if (/[\uE000-\uF8FF]/.test(s)) return true;
   if (s.length >= 4) {
-    const latinExt = (s.match(/[\u00A0-\u00FF]/g) || []).length;
-    if (latinExt / s.length > 0.35) return true;
+    // Accented letters alone are common in short titles and names.
+    const latinExt = s.match(/[\u00A1-\u00FF]/g);
+    if (latinExt && latinExt.length / s.length > 0.35 && latinExt.some((ch) => !/\p{L}/u.test(ch))) return true;
   }
   return false;
 }
