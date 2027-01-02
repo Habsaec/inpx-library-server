@@ -142,3 +142,19 @@ it('starts at visible text even with repeated words and collapsed whitespace', a
   assert.equal(visibleSpeech('раз два', 'раз два', 0), 'раз два');
   assert.equal(visibleSpeech('раз', 'раз  ', 3), '');
 });
+
+describe('Foliate TTS on legacy WebView', () => {
+  it('keeps UTF-16 ranges across inline nodes without Intl.Segmenter', async () => {
+    const { getSegmenter } = await import('../public/foliate/tts.js');
+    const original = Intl.Segmenter;
+    try {
+      Intl.Segmenter = undefined;
+      const ranges = (mode, nodes) => Array.from(getSegmenter('ru', mode)(nodes, (...args) => args), entry => entry[1]);
+      assert.deepEqual(ranges('sentence', ['Перв', 'ая! ', 'Ещё? Конец']), [[0, 0, 1, 4], [2, 0, 2, 5], [2, 5, 2, 10]]);
+      assert.deepEqual(ranges('word', ['😀 Тес', 'т, два']), [[0, 3, 1, 1], [1, 3, 1, 6]]);
+      assert.deepEqual(ranges('sentence', ['']), []);
+    } finally {
+      Intl.Segmenter = original;
+    }
+  });
+});

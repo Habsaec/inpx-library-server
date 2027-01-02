@@ -73,6 +73,8 @@ The web reader keeps a pending position when the session becomes idle during the
 
 ## Reader UI (web + Android)
 
+Foliate TTS uses native Intl.Segmenter where available. Older WebViews use punctuation-based sentence splitting with UTF-16 offsets across text nodes. The Android build copies public/foliate/tts.js from this repository.
+
 Starting TTS dismisses the general reader menu and leaves the TTS player visible, so the two panels do not take up the reading area together. A tap can still open the general menu during playback.
 
 The TTS dock has a labelled voice selector, kept in sync with the voice selector in settings; choosing a voice saves `ttsVoice` and repeats the current sentence with that voice. Local voices precede online voices within the book language; Android reports `localService` from `Voice.isNetworkConnectionRequired()`. The disabled sleep timer explicitly says «Таймер: выкл.» / «Timer: off». A synthesis failure pauses at the failed sentence and shows a localized message; it must never be treated as a successful `onend` and skip unread text. Preview is disabled during an active reading session. Native Android background playback and volume keys are described in `android-app.md`; no API change.

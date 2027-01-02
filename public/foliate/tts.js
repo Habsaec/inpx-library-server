@@ -21,15 +21,32 @@ const getAlphabet = el => {
     return x ? x : el.parentElement ? getAlphabet(el.parentElement) : null
 }
 
-const getSegmenter = (lang = 'en', granularity = 'word') => {
-    const segmenter = new Intl.Segmenter(lang || 'en', { granularity })
+// Older Android WebViews lack Intl.Segmenter. Match offsets use DOM UTF-16 units.
+function* fallbackSegments(str, granularity) {
+    const pattern = granularity === 'sentence'
+        ? /[^.!?…。！？]*[.!?…。！？]+[»”"')]*\s*|[^.!?…。！？]+/gu
+        : granularity === 'word' ? /[\p{L}\p{M}\p{N}]+/gu : /./gu
+    for (const match of str.matchAll(pattern))
+        yield { index: match.index, segment: match[0], isWordLike: true }
+}
+
+export const getSegmenter = (lang = 'en', granularity = 'word') => {
+    let segmenter
+    if (typeof Intl.Segmenter === 'function') {
+        try {
+            segmenter = new Intl.Segmenter(lang || 'en', { granularity })
+        } catch {
+            // Some books provide an invalid language tag.
+            segmenter = new Intl.Segmenter('en', { granularity })
+        }
+    }
     const granularityIsWord = granularity === 'word'
     return function* (strs, makeRange) {
         const str = strs.join('').replace(/\r\n/g, '  ').replace(/\r/g, ' ').replace(/\n/g, ' ')
         let name = 0
         let strIndex = -1
         let sum = 0
-        const rawSegments = Array.from(segmenter.segment(str))
+        const rawSegments = Array.from(segmenter?.segment(str) ?? fallbackSegments(str, granularity))
         const mergedSegments = []
         for (let i = 0; i < rawSegments.length; i++) {
             const current = rawSegments[i]
